@@ -4154,12 +4154,24 @@ impl Types {
         Type::Variable(TypeVariable::flexible(self.counter))
     }
 
-    fn add_binder(&mut self, binding: TypeBinder) {
-        self.env.insert(binding.name, binding.tpe);
+    /// Bring `binding` into scope, and hand back the type of the binder of the same name
+    /// it shadows, if there was one, for [`restore_binder`](Self::restore_binder).
+    fn add_binder(&mut self, binding: TypeBinder) -> Option<Type> {
+        self.env.insert(binding.name, binding.tpe)
     }
 
-    fn remove_binder(&mut self, name: &str) {
-        self.env.remove(name);
+    /// End the scope of the binder `name`, which [`add_binder`](Self::add_binder) added
+    /// over `shadowed`: the enclosing scope's binder of that name is in reach again, or
+    /// the name is bound no more when there was none.
+    fn restore_binder(&mut self, name: &str, shadowed: Option<Type>) {
+        match shadowed {
+            Some(tpe) => {
+                self.env.insert(name.to_string(), tpe);
+            }
+            None => {
+                self.env.remove(name);
+            }
+        }
     }
 
     /// The type of one use of `name` — a binder's own type, or a fresh instance of a

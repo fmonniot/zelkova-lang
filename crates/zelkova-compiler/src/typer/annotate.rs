@@ -127,13 +127,19 @@ pub(super) fn annotate(term: Term, types: &mut Types) -> Result<TypedTerm, Error
                 // top binds the scrutinee's type variable; one inside a constructor or a
                 // tuple binds the type its position carries.
                 let new_bindings = pattern.bindings(&scrutinee.tpe);
-                for (name, tpe) in &new_bindings {
-                    types.add_binder(TypeBinder::new(name.clone(), tpe.clone()));
-                }
+                let shadowed: Vec<_> = new_bindings
+                    .iter()
+                    .map(|(name, tpe)| {
+                        let previous = types.add_binder(TypeBinder::new(name.clone(), tpe.clone()));
+                        (name, previous)
+                    })
+                    .collect();
                 let typed_body = Box::new(annotate(*body, types)?);
-                // Restore scope: remove bindings added for this branch.
-                for (name, _) in &new_bindings {
-                    types.remove_binder(name);
+                // Restore scope: put back what each binding shadowed, last first, so a
+                // name an enclosing scope bound is bound again for the branches after
+                // this one.
+                for (name, previous) in shadowed.into_iter().rev() {
+                    types.restore_binder(name, previous);
                 }
                 typed_branches.push((pattern, typed_body));
             }

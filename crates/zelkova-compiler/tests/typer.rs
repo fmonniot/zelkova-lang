@@ -648,6 +648,41 @@ fn case_branches_type_mismatch() {
     );
 }
 
+/// A pattern variable that shadows an outer name ends with its branch, and the outer name is
+/// bound again in the branches after it: `False`'s `n` is the parameter, not the `n` the
+/// `True` branch's inner `case` bound.
+///
+/// Mutation-checked by making `Types::restore_binder` remove the name whatever it shadowed:
+/// `g` is then `Solved::UnboundName` and the `Solved::Typed` match fails.
+#[test]
+fn a_pattern_variable_shadowing_an_outer_name_restores_it_when_its_branch_ends() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        type Pair = Pair Int
+
+        g : Bool -> Pair -> Int
+        g b n =
+          case b of
+            True ->
+              case n of
+                Pair n ->
+                  n
+
+            False ->
+              case n of
+                Pair m ->
+                  m
+    "#};
+    let solved = solved(source);
+
+    assert!(
+        matches!(solved.get(&Name::new("g")), Some(Solved::Typed { .. })),
+        "{:?}",
+        solved.get(&Name::new("g"))
+    );
+}
+
 // ── If expression ─────────────────────────────────────────────────────────────
 
 /// `if` condition must be `Bool` and both branches must have matching types.
@@ -5426,6 +5461,44 @@ fn a_derivation_that_needs_a_class_of_a_variable_it_is_not_given_is_missing_a_co
         "{:?}",
         error.notes()
     );
+}
+
+/// A derivation whose pattern variable shadows another is checked all the same: the `1` is
+/// a `Bool` where the class wants one, and the `y` of the `False` branch is the parameter the
+/// inner `case`'s `y` shadowed only inside its own branch.
+///
+/// Mutation-checked by making `Types::restore_binder` remove the name whatever it shadowed:
+/// the `y` is unbound, `DerivationCheck::binding` drops that answer, the class checks and
+/// `one_type_error` panics.
+#[test]
+fn a_derivation_that_shadows_a_binder_is_still_checked() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        class Eq a where
+          eq : a -> a -> Bool
+
+          derived eq
+            matched = True
+            differed _ _ = False
+            combine x y =
+              case x of
+                True ->
+                  case y of
+                    y ->
+                      1
+
+                False ->
+                  y
+    "#};
+    let error = one_type_error(source);
+
+    assert!(
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "{:?}",
+        error.kind
+    );
+    assert_eq!(ranges(&error.labels())[0], range_of(source, "1"),);
 }
 
 /// A variable the member's signature binds beyond the class's is in the answer type `R` too,
