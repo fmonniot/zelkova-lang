@@ -50,8 +50,9 @@ describe shape =
 
 ## Where a pattern may appear
 
-A pattern appears in two places: as a parameter in a function declaration's head, and as the
-left-hand side of a `case` branch.
+A pattern appears in three places: as a parameter in a function declaration's head, as the
+left-hand side of a `case` branch, and as the left-hand side of a
+[`let` binding](expressions.md#let--in).
 
 ```zel expect=ok
 module Example exposing (Flag, Pair, first, invert)
@@ -77,8 +78,30 @@ invert flag =
       On
 ```
 
-**Not implemented:** a pattern will also stand on the left of a `let` binding and as a
-lambda's parameter. Neither construct exists yet; see [Layout](layout.md#let--in).
+A `let` binding's left-hand side is a pattern when it is anything but a name, alone or
+followed by parameters — those are a value and a function binding. The pattern binds its
+variables for the whole `let`:
+
+```zel expect=ok
+module Example exposing (Pair, swap)
+
+type Flag
+  = On
+  | Off
+
+type Pair
+  = Pair Flag Flag
+
+swap : Pair -> Pair
+swap pair =
+  let
+    Pair a b = pair
+  in
+  Pair b a
+```
+
+**Not implemented:** a pattern will also stand as a lambda's parameter. The construct does not
+exist yet ([`docs/tickets/lang-34.md`](../tickets/lang-34.md)).
 
 ## A pattern that can fail, and one that cannot
 
@@ -89,7 +112,10 @@ refutable, and so is every list pattern, the cons form included. A constructor p
 irrefutable only when its type has that one constructor and its arguments are themselves
 irrefutable.
 
-Both positions accept both kinds. The language requires the patterns in a position to
+A `let` binding's left-hand side accepts only an irrefutable pattern, since a `let` has no
+other binding for a failed match to fall through to
+([Expressions](expressions.md#let--in) shows the error). The other two positions accept both
+kinds. The language requires the patterns in a position to
 **cover** the type between them — a `case` with its branches, a function declaration with its
 clauses. Both are tried in the order written, so an earlier branch or clause wins over a later
 one that would also have matched:
@@ -609,6 +635,7 @@ Every other position is ended by a token, and takes any pattern without parenthe
 | Position | Ended by | Example |
 |---|---|---|
 | the left-hand side of a `case` branch | `->` | `Circle n ->` |
+| the left-hand side of a `let` binding | `=` | `Pair a b =` |
 | a tuple pattern's element | `,` or `)` | `(Circle n, Dot)` |
 | a record pattern's entry | `,` or `}` | `{ taken = Celsius t }` |
 | a bracketed list pattern's element | `,` or `]` | `[Circle n, _]` |

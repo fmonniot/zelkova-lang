@@ -414,11 +414,10 @@ at 7 ([`docs/tickets/lang-27.md`](../tickets/lang-27.md)).
 
 ## Where a declaration may appear
 
-At the top level of a module, and nowhere else.
-
-**Not implemented:** `let … in` introduces bindings local to an expression. The construct does
-not exist yet; see [Layout](layout.md#let--in) for what its declarations will be laid out
-against.
+At the top level of a module. A [`let … in`](expressions.md#let--in) expression holds
+bindings of its own, local to that expression: annotations, value and function bindings, and
+destructuring patterns. A type, a class, an instance and an `infix` declaration are written at
+the top level only.
 
 A [`module foreign`](interop.md) facade is the one module that restricts the list: it
 may hold imports and annotations, and may not hold a binding, a type declaration or an

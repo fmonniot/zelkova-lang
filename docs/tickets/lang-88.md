@@ -41,7 +41,7 @@ bounds it, and a reader of either would not expect it.
    walk's parameters, and each mention is a call and not a copy. Size is linear. The laziness holds
    because a call is evaluated where the body reaches it. It is a design change: the instance gets
    more definitions than the class has members, and `GEN-24`'s specialisation has to emit them.
-2. **`let`** ([`LANG-33`](lang-33.md)), once the language has it, binding the rest where it is
+2. **`let`** ([`LANG-33`](README.md), closed; emitted by [`GEN-27`](gen-27.md)), binding the rest where it is
    named more than once. It evaluates the rest eagerly unless `let` is lazy, which is a language
    question this ticket does not settle.
 3. **Bound the arity or the mentions**, and report an error naming the derivation. It rejects a

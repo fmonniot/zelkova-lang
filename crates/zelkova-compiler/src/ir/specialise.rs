@@ -111,8 +111,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::{
     Body, Declaration, Field, InstanceMember, Module, Predicate, Reference, ReferenceKind,
-    Saturation, SubPattern, Subject, TermPattern, TermPatternKind, TypeBinder, TypedTerm,
-    TypedTermKind,
+    Saturation, SubPattern, Subject, TermPattern, TermPatternKind, TypeBinder, TypedLetTerm,
+    TypedTerm, TypedTermKind,
 };
 use crate::canonical::HeadName;
 use crate::name::{Name, QualName};
@@ -708,13 +708,20 @@ impl Reader<'_, '_> {
                 true_branch: Box::new(self.term(true_branch)),
                 false_branch: Box::new(self.term(false_branch)),
             },
-            TypedTermKind::Let {
-                binding,
-                value,
-                body,
-            } => TypedTermKind::Let {
-                binding: self.binder(binding),
-                value: Box::new(self.term(value)),
+            TypedTermKind::Let { groups, body } => TypedTermKind::Let {
+                groups: groups
+                    .iter()
+                    .map(|group| {
+                        group
+                            .iter()
+                            .map(|binding| TypedLetTerm {
+                                binder: self.binder(&binding.binder),
+                                annotation: binding.annotation,
+                                value: self.term(&binding.value),
+                            })
+                            .collect()
+                    })
+                    .collect(),
                 body: Box::new(self.term(body)),
             },
             TypedTermKind::Tuple(tuple) => TypedTermKind::Tuple(match tuple {
@@ -1428,8 +1435,11 @@ fn references<'a>(term: &'a TypedTerm, into: &mut Vec<&'a Reference>) {
             references(true_branch, into);
             references(false_branch, into);
         }
-        TypedTermKind::Let { value, body, .. } => {
-            references(value, into);
+        TypedTermKind::Let { groups, body } => {
+            groups
+                .iter()
+                .flatten()
+                .for_each(|binding| references(&binding.value, into));
             references(body, into);
         }
         TypedTermKind::Tuple(tuple) => tuple.iter().for_each(|element| references(element, into)),

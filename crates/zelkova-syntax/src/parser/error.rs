@@ -243,6 +243,21 @@ impl Error {
                     "every member of a `class` or `instance` starts on the column of the first one".to_owned()
                 ]),
 
+            Error::Layout(LayoutError::MisplacedIn {
+                token,
+                let_column,
+                let_line,
+            }) => Diagnostic::error()
+                .with_message("this `in` is not lined up with its `let`")
+                .with_labels(vec![Label::primary(name, non_empty(token_range(token)))
+                    .with_message(format!(
+                        "this `in` closes the `let` on line {}, which starts at column {}",
+                        let_line, let_column
+                    ))])
+                .with_notes(vec![
+                    "`in` goes on the line of its `let`, or at the start of a line on the `let`'s column".to_owned()
+                ]),
+
             Error::InvalidToken(position) => Diagnostic::error()
                 .with_message("the parser could not read this token")
                 .with_labels(vec![Label::primary(name, one_byte_at(*position))

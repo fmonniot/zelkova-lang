@@ -204,9 +204,6 @@ infix  let    module of         then   type
 class  instance
 ```
 
-`let` and `in` are reserved although the construct that uses them is not implemented; see
-[Layout](layout.md#let--in).
-
 Eight further words are **soft keywords**. Each is a keyword only in the position listed against
 it, and an ordinary identifier everywhere else:
 

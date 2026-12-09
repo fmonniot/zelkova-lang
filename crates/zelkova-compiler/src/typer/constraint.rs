@@ -28,7 +28,7 @@
 use super::classes::Obligation;
 use super::{
     bool_type, CaseForm, Constraint, FieldConstraint, Reason, RecordUse, SubPattern, TermPattern,
-    TermPatternKind, Type, TypeLiteral, TypedTerm, TypedTermKind,
+    TermPatternKind, Type, TypeLiteral, TypedLetTerm, TypedTerm, TypedTermKind,
 };
 use zelkova_syntax::tuple::Tuple;
 
@@ -36,6 +36,28 @@ pub(super) fn collect(term: &TypedTerm) -> Constraints {
     let mut constraints = Constraints::default();
     walk(term, &mut constraints);
     constraints
+}
+
+/// The equation between a `let` binding's binder and its value. An annotated binder is
+/// the annotation's type, so the equation is the annotation's, declared side first;
+/// otherwise it is written value-first, so that the side named by the span — the value —
+/// is `left`. `annotate` solves a group's equations with this one before the rest of the
+/// declaration's.
+pub(super) fn let_binding_equation(binding: &TypedLetTerm) -> Constraint {
+    match binding.annotation {
+        Some(annotation) => Constraint::new(
+            binding.binder.tpe.clone(),
+            binding.value.tpe.clone(),
+            Reason::Annotation,
+            annotation,
+        ),
+        None => Constraint::new(
+            binding.value.tpe.clone(),
+            binding.binder.tpe.clone(),
+            Reason::LetBinding,
+            binding.value.span,
+        ),
+    }
 }
 
 /// Push `term`'s constraints, then its children's, onto `out`.
@@ -156,11 +178,7 @@ fn walk(term: &TypedTerm, out: &mut Constraints) {
             walk(true_branch, out);
             walk(false_branch, out);
         }
-        TypedTermKind::Let {
-            binding,
-            value,
-            body,
-        } => {
+        TypedTermKind::Let { groups, body } => {
             // The let expression has the body type.
             out.equations.push(Constraint::new(
                 tpe.clone(),
@@ -168,16 +186,17 @@ fn walk(term: &TypedTerm, out: &mut Constraints) {
                 Reason::LetBody,
                 span,
             ));
-            // The binding type is the one of the value. Written value-first so that
-            // the side named by the span — the value — is `left`.
-            out.equations.push(Constraint::new(
-                value.tpe.clone(),
-                binding.tpe.clone(),
-                Reason::LetBinding,
-                value.span,
-            ));
+            // Each binder has the type of its value. An annotated one's binder is the
+            // annotation's type, so the equation is the annotation's, declared side
+            // first; otherwise it is written value-first, so that the side named by
+            // the span — the value — is `left`.
+            for binding in groups.iter().flatten() {
+                out.equations.push(let_binding_equation(binding));
+            }
 
-            walk(value, out);
+            for binding in groups.iter().flatten() {
+                walk(&binding.value, out);
+            }
             walk(body, out);
         }
         TypedTermKind::Case {
@@ -192,6 +211,8 @@ fn walk(term: &TypedTerm, out: &mut Constraints) {
             let (pattern_reason, branch_reason) = match form {
                 CaseForm::Expression => (Reason::CasePattern, Reason::CaseBranch),
                 CaseForm::Parameter => (Reason::ParameterPattern, Reason::DeclarationBody),
+                // The one branch's body is the variable the binding destructures to.
+                CaseForm::Destructure => (Reason::LetPattern, Reason::LetBinding),
             };
 
             // Every branch's own constraints, all of them, before any child is walked
@@ -627,13 +648,16 @@ mod tests {
             constraint(t3.clone(), t2.clone(), Reason::LetBinding),
         ];
 
-        let value = Box::new(identifier(t3, "val"));
+        let value = identifier(t3, "val");
         let body = Box::new(identifier(t4, "body"));
         let let_ = typed(
             t1,
             TypedTermKind::Let {
-                binding: TypeBinder::new("b".to_string(), t2),
-                value,
+                groups: vec![vec![TypedLetTerm {
+                    binder: TypeBinder::new("b".to_string(), t2),
+                    annotation: None,
+                    value,
+                }]],
                 body,
             },
         );

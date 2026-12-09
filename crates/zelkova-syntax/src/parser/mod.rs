@@ -671,7 +671,7 @@ pub struct Import {
 }
 
 /// Represents the type signature of a particular function
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 pub struct FunType {
     pub name: Name,
     /// The type after `=>`, or the whole annotation when there is no context.
@@ -712,7 +712,7 @@ pub struct FunType {
 ///
 /// A list of any length rather than a [`Tuple`]: a context has no arity limit,
 /// and a tuple type keeps its own.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 pub struct Context {
     /// What was written between the parentheses, in order, or the one constraint
     /// written without them.
@@ -805,7 +805,7 @@ pub enum Associativity {
 ///     }
 /// )
 /// ```
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 pub struct FunBinding {
     pub name: Name,
     pub pattern: Match,
@@ -867,7 +867,7 @@ impl FunBinding {
 }
 
 /// The match structure is composed of a serie of patterns and an associated expression
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 pub struct Match {
     pub patterns: Vec<Pattern>,
     pub body: Expression,
@@ -986,6 +986,32 @@ pub enum ExpressionKind {
     /// An accessor, `.name`, the function reading that field: the label, and where the
     /// label alone was written. The expression's own span covers the `.` as well.
     Accessor(Name, NodeSpan),
+    /// `let bindings in expression`: the bindings in the order written, never none, and
+    /// the expression after `in`.
+    ///
+    /// The bindings are the declaration productions themselves, an annotation and a
+    /// function binding exactly as a module writes them, plus the destructuring form a
+    /// module's top level does not have. Nothing groups an annotation with its binding
+    /// here, as nothing does for a module's declarations until
+    /// `Module::from_declarations`: that is canonicalization's job for a `let`.
+    Let(Vec<LetBinding>, Box<Expression>),
+}
+
+/// One binding of a `let`, as written (`docs/spec/expressions.md`, *`let … in`*).
+#[derive(Debug, PartialEq, Clone)]
+pub enum LetBinding {
+    /// `name : Type`, the production a module's annotation is read with.
+    Annotation(FunType),
+    /// `name patterns = expression`, the production a module's binding is read with.
+    Function(FunBinding),
+    /// `pattern = expression`, where the pattern is not a lone variable: a lone variable
+    /// is a [`Function`](LetBinding::Function) with no parameters. `span` covers the
+    /// pattern through the end of the expression.
+    Destructure {
+        pattern: Pattern,
+        body: Expression,
+        span: NodeSpan,
+    },
 }
 
 impl Expression {

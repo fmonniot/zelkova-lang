@@ -5,7 +5,10 @@
 //! them off the typed term when it decides what each constraint is about, so nothing
 //! below this point ever has to go looking for a position again.
 
-use super::{ErrorKind, Field, Term, TermKind, Type, TypeBinder, TypedTerm, TypedTermKind, Types};
+use super::{
+    constraint, free_variables_in_order, unifier, ErrorKind, Field, LetTerm, Local, Term, TermKind,
+    Type, TypeBinder, TypedLetTerm, TypedTerm, TypedTermKind, Types,
+};
 use zelkova_syntax::tuple::Tuple;
 
 pub(super) fn annotate(term: Term, types: &mut Types) -> Result<TypedTerm, ErrorKind> {
@@ -23,9 +26,14 @@ pub(super) fn annotate(term: Term, types: &mut Types) -> Result<TypedTerm, Error
         TermKind::Hole => (types.fresh_var(), TypedTermKind::Hole),
         TermKind::Fun { param, body } => {
             let param = TypeBinder::new(param, types.fresh_var());
-            types.add_binder(param.clone());
+            let shadowed = types.add_binder(param.clone());
 
-            let body = annotate(*body, types)?;
+            let body = annotate(*body, types);
+            // The parameter is in scope in the body and nowhere after it: a `let`-bound
+            // function's parameter would otherwise stand in for a same-named binder of
+            // the `let`'s own scope once the binding has been read.
+            types.restore_binder(&param.name, shadowed);
+            let body = body?;
 
             (
                 types.fresh_var(),
@@ -81,25 +89,25 @@ pub(super) fn annotate(term: Term, types: &mut Types) -> Result<TypedTerm, Error
                 },
             )
         }
-        TermKind::Let {
-            binding,
-            value,
-            body,
-        } => {
-            let binding_tpe = types.fresh_var();
-            let binding = TypeBinder::new(binding, binding_tpe);
-            let value = Box::new(annotate(*value, types)?);
-
-            // scoping: We need to add the binding before evaluating the body but after the value
-            types.add_binder(binding.clone());
-            let body = Box::new(annotate(*body, types)?);
+        // One group at a time, in the order `TermKind::Let` holds them: a group's
+        // binders are in scope in its own values at one type each, then the group is
+        // solved and generalised (`generalise`), and only then are its names in scope
+        // for the groups after it and for the body, each use at an instance. A binder
+        // shadows what an enclosing scope bound under its name until the `let` ends.
+        TermKind::Let { groups, body } => {
+            let mut shadowed = Vec::new();
+            let annotated = annotate_let(groups, *body, types, &mut shadowed);
+            // Restored whether or not the `let` annotated, as the `Fun` arm does.
+            for (name, previous) in shadowed.into_iter().rev() {
+                types.restore_binder(&name, previous);
+            }
+            let (groups, body) = annotated?;
 
             (
                 types.fresh_var(),
                 TypedTermKind::Let {
-                    binding,
-                    value,
-                    body,
+                    groups,
+                    body: Box::new(body),
                 },
             )
         }
@@ -209,4 +217,109 @@ fn annotate_fields(
             })
         })
         .collect()
+}
+
+/// The groups and the body of a `let`, annotated with its binders in scope. Every binder
+/// added is pushed onto `shadowed` with what it replaced, for the caller to restore in
+/// reverse once the `let` ends, which it does whether or not this succeeds.
+fn annotate_let(
+    groups: Vec<Vec<LetTerm>>,
+    body: Term,
+    types: &mut Types,
+    shadowed: &mut Vec<(String, Option<Local>)>,
+) -> Result<(Vec<Vec<TypedLetTerm>>, TypedTerm), ErrorKind> {
+    let mut typed_groups = Vec::new();
+
+    for group in groups {
+        let mut binders = Vec::new();
+        for binding in &group {
+            // An annotation names no variable, so the binder is its type.
+            let tpe = match &binding.annotation {
+                Some((tpe, _)) => tpe.clone(),
+                None => types.fresh_var(),
+            };
+            let binder = TypeBinder::new(binding.name.clone(), tpe);
+            shadowed.push((binding.name.clone(), types.add_binder(binder.clone())));
+            binders.push(binder);
+        }
+
+        let mut typed = Vec::new();
+        for (binding, binder) in group.into_iter().zip(binders) {
+            typed.push(TypedLetTerm {
+                binder,
+                annotation: binding.annotation.map(|(_, span)| span),
+                value: annotate(binding.value, types)?,
+            });
+        }
+
+        generalise(&typed, types)?;
+        typed_groups.push(typed);
+    }
+
+    Ok((typed_groups, annotate(body, types)?))
+}
+
+/// Solve one group of a `let` on its own and bind each of its names to its type,
+/// generalised over every variable no use outside the group can still decide.
+///
+/// This is let-polymorphism, and it is why a group is solved here, before the rest of
+/// the declaration is even annotated: a variable can only be generalised once the
+/// group's own equations have said all they will about it. The equations are collected
+/// from the group's values as `constraint::collect` collects them, with each binder's own
+/// equation, and solved alone. They are collected again with the whole declaration's
+/// later, so the solution here decides nothing the declaration's would not.
+///
+/// A variable is kept, not generalised, when
+///
+/// - another binder in scope shares it: a parameter of the enclosing function, or a
+///   binding of an earlier group that was not generalised over it. A use of that binder
+///   can still decide it.
+/// - a field constraint or a class obligation of the group mentions it. Neither is
+///   answered until the whole declaration has been solved, so a use at a fresh copy
+///   would escape it. A constraint is never inferred
+///   (`docs/spec/type-classes.md`, *A constraint is never inferred*), and a variable a
+///   class is required of is decided by the uses of the binding instead.
+/// - it is rigid: an annotation's variable is not the binding's to generalise.
+///
+/// An annotated binding is not generalised at all: its annotation names no variable.
+fn generalise(group: &[TypedLetTerm], types: &mut Types) -> Result<(), ErrorKind> {
+    let mut equations = Vec::new();
+    let mut undecided = Vec::new();
+
+    for binding in group {
+        equations.push(constraint::let_binding_equation(binding));
+
+        let constraint::Constraints {
+            equations: own,
+            fields,
+            obligations,
+            holes,
+        } = constraint::collect(&binding.value);
+        equations.extend(own);
+        for field in fields {
+            undecided.push(field.record);
+            undecided.push(field.field);
+        }
+        undecided.extend(obligations.into_iter().map(|obligation| obligation.tpe));
+        undecided.extend(holes);
+    }
+
+    let substitution = unifier::unify(equations)?;
+
+    let names: Vec<String> = group.iter().map(|b| b.binder.name.clone()).collect();
+    let mut kept = types.shared_variables(&substitution, &names);
+    for tpe in &undecided {
+        kept.extend(free_variables_in_order(&substitution.apply_type(tpe)));
+    }
+
+    for binding in group.iter().filter(|b| b.annotation.is_none()) {
+        let tpe = substitution.apply_type(&binding.binder.tpe);
+        let quantified = free_variables_in_order(&tpe)
+            .into_iter()
+            .filter(|variable| !variable.is_rigid() && !kept.contains(variable))
+            .collect();
+        types.generalise_binder(&binding.binder.name, tpe, quantified);
+    }
+
+    Ok(())
 }

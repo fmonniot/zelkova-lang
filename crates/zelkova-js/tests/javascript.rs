@@ -2252,6 +2252,35 @@ fn a_case_matching_a_pattern_hole_is_refused() {
     }
 }
 
+/// A `let` checks and reaches the IR, and this backend refuses it by name, with a caret
+/// under the whole `let`, rather than emitting the declaration without it.
+///
+/// Mutation-checked by emitting a `let`'s body in place of the `let` in
+/// `Emitter::expression`: the module is then emitted.
+#[test]
+fn a_let_is_refused_by_name() {
+    let source = indoc! {r#"
+        module Test exposing (f)
+
+        f : Int -> Int
+        f n =
+          let y = n in y
+    "#};
+
+    match refused(source).as_slice() {
+        [Error::Unsupported {
+            construct: Construct::Let,
+            declaration,
+            span,
+        }] => {
+            assert_eq!(declaration, &Name::new("f"));
+            let start = position(source, "let y");
+            assert_eq!(span.to_range(), Some(start..start + "let y = n in y".len()));
+        }
+        other => panic!("expected one refused `let`, got {:?}", other),
+    }
+}
+
 // ── Records ───────────────────────────────────────────────────────────────────
 
 /// A record is a plain object keyed by its labels, with no `$`, whose fields stand in the

@@ -39,9 +39,9 @@ use super::canonical;
 use super::canonical::Module;
 use super::scalars;
 use crate::ir::{
-    pattern_parameter, CaseForm, Constructor, Field, LiteralValue, Predicate, Reference,
-    ReferenceKind, Saturation, Solved, SolvedInstance, SubPattern, Term, TermKind, TermPattern,
-    TermPatternKind, TypeBinder, TypedTerm, TypedTermKind,
+    destructured_value, pattern_parameter, CaseForm, Constructor, Field, LetTerm, LiteralValue,
+    Predicate, Reference, ReferenceKind, Saturation, Solved, SolvedInstance, SubPattern, Term,
+    TermKind, TermPattern, TermPatternKind, TypeBinder, TypedLetTerm, TypedTerm, TypedTermKind,
 };
 use crate::name::{Name, QualName};
 use crate::{Interface, ModuleName, PhaseError, SpanLabel};
@@ -85,6 +85,8 @@ pub enum Reason {
     DeclarationBody,
     /// A `let` binding has the type of the value bound to it.
     LetBinding,
+    /// The pattern of a destructuring `let` binding has to match the type of its value.
+    LetPattern,
     /// A `let` has the type of its body.
     LetBody,
     /// A tuple's type is the tuple of its elements' types.
@@ -171,6 +173,7 @@ impl Reason {
             Reason::ParameterPattern => "this pattern",
             Reason::DeclarationBody => "the body of this declaration",
             Reason::LetBinding => "the value bound here",
+            Reason::LetPattern => "this pattern",
             Reason::LetBody => "the body of this `let`",
             Reason::TupleElements => "this tuple",
             Reason::Unit => "this unit value",
@@ -210,6 +213,7 @@ impl Reason {
             Reason::ParameterPattern => "expected because of this pattern",
             Reason::DeclarationBody => "expected because of this declaration's body",
             Reason::LetBinding => "expected because of this value",
+            Reason::LetPattern => "expected because of this pattern",
             Reason::LetBody => "expected because of this `let` body",
             Reason::TupleElements => "expected because of this tuple",
             Reason::Unit => "expected because of this unit value",
@@ -245,6 +249,9 @@ impl Reason {
             ),
             Reason::ParameterPattern => {
                 Some("a parameter's pattern must match the type of the argument it takes")
+            }
+            Reason::LetPattern => {
+                Some("a `let` binding's pattern must match the type of the value it destructures")
             }
             Reason::Update => Some("an update has the type of the record it updates"),
             Reason::UpdateField => {
@@ -2441,6 +2448,10 @@ fn canonical_expr_to_term(
             label: label.clone(),
             label_span: *label_span,
         },
+        canonical::ExpressionKind::Let(bindings, body) => TermKind::Let {
+            groups: translate_let(bindings, translation, counter)?,
+            body: Box::new(canonical_expr_to_term(body, translation, counter)?),
+        },
         // Not yet supported: VarKernel
         _ => return None,
     };
@@ -2449,6 +2460,84 @@ fn canonical_expr_to_term(
         span: expr.span,
         kind,
     })
+}
+
+/// The bindings of a `let`, in the groups [`canonical::let_groups`] orders them in.
+///
+/// A value binding is translated as a declaration is ([`value_to_term_and_annotation`]),
+/// and keeps its annotation's type and span. A destructuring binding `pattern = body`
+/// becomes one binding of `body` under the name [`destructured_value`] gives it, then one
+/// group per variable of the pattern, each the [`CaseForm::Destructure`] match `case
+/// $letN of pattern -> variable`. Canonicalization has rejected a destructuring binding in
+/// a cycle, so its group is that binding alone, and the variables' groups go straight
+/// after it, ahead of every group that can name them.
+fn translate_let(
+    bindings: &[canonical::LetBinding],
+    translation: &Translation,
+    counter: &mut u32,
+) -> Option<Vec<Vec<LetTerm>>> {
+    let mut groups = Vec::new();
+
+    for group in canonical::let_groups(bindings) {
+        let mut terms = Vec::new();
+        let mut variables = Vec::new();
+
+        for index in group {
+            match bindings.get(index)? {
+                canonical::LetBinding::Value(value) => {
+                    let name = match value {
+                        canonical::Value::Value { name, .. }
+                        | canonical::Value::TypedValue { name, .. } => name,
+                    };
+                    let (term, annotation) =
+                        value_to_term_and_annotation(value, translation, counter)?;
+                    terms.push(LetTerm {
+                        name: name.as_str().to_string(),
+                        annotation: annotation.map(|a| (a.tpe, a.span)),
+                        value: term,
+                    });
+                }
+                canonical::LetBinding::Destructure { pattern, body, .. } => {
+                    *counter += 1;
+                    let destructured = destructured_value(*counter);
+                    terms.push(LetTerm {
+                        name: destructured.clone(),
+                        annotation: None,
+                        value: canonical_expr_to_term(body, translation, counter)?,
+                    });
+
+                    for variable in canonical::pattern_variables(pattern) {
+                        let span = pattern.span;
+                        let local = |name: &str| Term {
+                            span,
+                            kind: TermKind::Identifier(Reference::local(name)),
+                        };
+                        let translated = translate_pattern(pattern, translation, counter)?;
+                        variables.push(vec![LetTerm {
+                            name: variable.as_str().to_string(),
+                            annotation: None,
+                            value: Term {
+                                span,
+                                kind: TermKind::Case {
+                                    scrutinee: Box::new(local(&destructured)),
+                                    branches: vec![(
+                                        translated,
+                                        Box::new(local(variable.as_str())),
+                                    )],
+                                    form: CaseForm::Destructure,
+                                },
+                            },
+                        }]);
+                    }
+                }
+            }
+        }
+
+        groups.push(terms);
+        groups.extend(variables);
+    }
+
+    Some(groups)
 }
 
 /// The fields of a record or an update, in the order they were written, each with the
@@ -3529,13 +3618,11 @@ pub enum Supplier {
 /// record itself, `f : a -> Int` with body `r.x`, supplies no record type and is
 /// [`ErrorKind::RecordTypeUnknown`].
 ///
-/// That rests on there being no generalisation step. One that generalised a type still
-/// carrying a waiting field constraint — a `let`-bound `get r = r.x` used as `get { x =
-/// 1 }`, once [`LANG-33`](../../docs/tickets/lang-33.md) brings `let` — would copy the
-/// constraint's variable at each use, and the constraint, waiting on the original, would
-/// never be decided: it would fail safe, as a `RecordTypeUnknown`, but not by the rule.
-/// So a generalisation step must read the field constraints first, or refuse to
-/// generalise over a variable one of them is still waiting on.
+/// The one generalisation step, a `let` binding's (`annotate::generalise`), keeps out every
+/// variable a field constraint mentions. Generalising over one — a `let`-bound `get r =
+/// r.x` used as `get { x = 1 }` — would copy the constraint's variable at each use, and the
+/// constraint, waiting on the original, would never be decided. Kept out, the variable is
+/// decided by the uses, inside the declaration that wrote the constraint, as above.
 ///
 /// # A record pattern
 ///
@@ -3795,13 +3882,20 @@ impl Substitution {
                 true_branch: Box::new(self.apply_term(*true_branch)),
                 false_branch: Box::new(self.apply_term(*false_branch)),
             },
-            TypedTermKind::Let {
-                binding,
-                value,
-                body,
-            } => TypedTermKind::Let {
-                binding: self.apply_binder(binding),
-                value: Box::new(self.apply_term(*value)),
+            TypedTermKind::Let { groups, body } => TypedTermKind::Let {
+                groups: groups
+                    .into_iter()
+                    .map(|group| {
+                        group
+                            .into_iter()
+                            .map(|binding| TypedLetTerm {
+                                binder: self.apply_binder(binding.binder),
+                                annotation: binding.annotation,
+                                value: self.apply_term(binding.value),
+                            })
+                            .collect()
+                    })
+                    .collect(),
                 body: Box::new(self.apply_term(*body)),
             },
             TypedTermKind::Tuple(Tuple::Two(a, b)) => {
@@ -4080,9 +4174,12 @@ fn predicate_text(predicate: &Predicate, spellings: &Spellings) -> String {
 ///
 /// Two kinds of name, looked up differently:
 ///
-/// - A **binder** — a parameter, a `case` binding — is introduced by the term being
-///   annotated. Its type is one type: every use of it shares its variables, which is
-///   what lets inference learn a parameter's type from how the body uses it.
+/// - A **binder** — a parameter, a `case` binding, a `let` binding — is introduced by
+///   the term being annotated. Its type is one type: every use of it shares its
+///   variables, which is what lets inference learn a parameter's type from how the body
+///   uses it. The one exception is the variables a `let` binding's type was generalised
+///   over ([`Local::quantified`]): each use gets fresh ones for those, as it does for a
+///   global's.
 /// - A **global** — a declaration of this module or of an imported one, or a
 ///   constructor — comes from `type_check`'s environment. Its type is read as quantified
 ///   over every variable in it, and [`by_name`](Self::by_name) hands each use a copy
@@ -4095,8 +4192,17 @@ fn predicate_text(predicate: &Predicate, spellings: &Spellings) -> String {
 /// global of the same name.
 struct Types {
     counter: u32,
-    env: HashMap<String, Type>,
+    env: HashMap<String, Local>,
     globals: HashMap<String, Scheme>,
+}
+
+/// What the typer's environment holds for a binder: its type, and the variables of it
+/// that a use replaces with fresh ones. Only a `let` binding has any, the ones
+/// `annotate` generalised it over; a parameter's or a pattern's type is one type.
+#[derive(Debug, Clone)]
+pub(super) struct Local {
+    tpe: Type,
+    quantified: Vec<TypeVariable>,
 }
 
 /// What the typer's environment holds for a global: a type, and the context its
@@ -4156,22 +4262,55 @@ impl Types {
 
     /// Bring `binding` into scope, and hand back the type of the binder of the same name
     /// it shadows, if there was one, for [`restore_binder`](Self::restore_binder).
-    fn add_binder(&mut self, binding: TypeBinder) -> Option<Type> {
-        self.env.insert(binding.name, binding.tpe)
+    fn add_binder(&mut self, binding: TypeBinder) -> Option<Local> {
+        self.env.insert(
+            binding.name,
+            Local {
+                tpe: binding.tpe,
+                quantified: Vec::new(),
+            },
+        )
+    }
+
+    /// Bind `name` again, to `tpe` generalised over `quantified`, replacing the binder
+    /// [`add_binder`](Self::add_binder) gave it while its `let` group was inferred.
+    fn generalise_binder(&mut self, name: &str, tpe: Type, quantified: Vec<TypeVariable>) {
+        self.env.insert(name.to_string(), Local { tpe, quantified });
     }
 
     /// End the scope of the binder `name`, which [`add_binder`](Self::add_binder) added
     /// over `shadowed`: the enclosing scope's binder of that name is in reach again, or
     /// the name is bound no more when there was none.
-    fn restore_binder(&mut self, name: &str, shadowed: Option<Type>) {
+    fn restore_binder(&mut self, name: &str, shadowed: Option<Local>) {
         match shadowed {
-            Some(tpe) => {
-                self.env.insert(name.to_string(), tpe);
+            Some(local) => {
+                self.env.insert(name.to_string(), local);
             }
             None => {
                 self.env.remove(name);
             }
         }
+    }
+
+    /// Every variable some binder in scope shares with its uses, read through
+    /// `substitution`: the type of each binder but the names of `except`, with the
+    /// variables it was generalised over left out. A `let` group is generalised over
+    /// none of these, since a use elsewhere can still decide them.
+    fn shared_variables(
+        &self,
+        substitution: &Substitution,
+        except: &[String],
+    ) -> HashSet<TypeVariable> {
+        self.env
+            .iter()
+            .filter(|(name, _)| !except.contains(name))
+            .flat_map(|(_, local)| {
+                free_variables_in_order(&substitution.apply_type(&local.tpe))
+                    .into_iter()
+                    .filter(|variable| !local.quantified.contains(variable))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     }
 
     /// The type of one use of `name` — a binder's own type, or a fresh instance of a
@@ -4181,8 +4320,17 @@ impl Types {
     /// Each constraint is an obligation of the use, which `constraint::collect` turns
     /// into one and `discharge` answers once unification is done.
     fn by_name(&mut self, name: &String) -> Option<(Type, Vec<Predicate>)> {
-        if let Some(tpe) = self.env.get(name) {
-            return Some((tpe.clone(), Vec::new()));
+        if let Some(local) = self.env.get(name) {
+            if local.quantified.is_empty() {
+                return Some((local.tpe.clone(), Vec::new()));
+            }
+
+            let Local { tpe, quantified } = local.clone();
+            let fresh: HashMap<TypeVariable, Type> = quantified
+                .into_iter()
+                .map(|variable| (variable, self.fresh_var()))
+                .collect();
+            return Some((Types::instantiate_only(tpe, &fresh), Vec::new()));
         }
 
         let scheme = self.globals.get(name)?.clone();
@@ -4198,6 +4346,15 @@ impl Types {
             .collect();
 
         Some((tpe, context))
+    }
+
+    /// `tpe` with each variable `fresh` names replaced by its fresh one, and every other
+    /// variable kept: a `let` binding's use, which shares the variables it was not
+    /// generalised over with the binding.
+    fn instantiate_only(tpe: Type, fresh: &HashMap<TypeVariable, Type>) -> Type {
+        fresh.iter().fold(tpe, |tpe, (variable, replacement)| {
+            Substitution::substitute(tpe, variable, replacement)
+        })
     }
 
     /// `tpe` with each of its variables replaced by a fresh one, the same variable by
@@ -4405,8 +4562,11 @@ mod tests {
     }
     fn let_(binding: &str, value: Term, body: Term) -> Term {
         Term::bare(TermKind::Let {
-            binding: binding.to_owned(),
-            value: Box::new(value),
+            groups: vec![vec![LetTerm {
+                name: binding.to_owned(),
+                annotation: None,
+                value,
+            }]],
             body: Box::new(body),
         })
     }

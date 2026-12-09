@@ -3340,3 +3340,100 @@ fn a_module_without_either_keeps_the_order_canonicalization_gave_it() {
     assert_eq!(names, expected);
     assert_eq!(names, vec!["a", "b", "c"]);
 }
+
+// ── `let` ─────────────────────────────────────────────────────────────────────
+
+/// The bindings of `f`'s `let`, group by group, as `(name, type)` pairs, beside its body.
+fn let_groups_of<'a>(
+    declaration: &'a Declaration,
+    name: &str,
+) -> (Vec<Vec<(&'a str, &'a Type)>>, &'a TypedTerm) {
+    match &body(declaration, name).kind {
+        TypedTermKind::Let { groups, body } => (
+            groups
+                .iter()
+                .map(|group| {
+                    group
+                        .iter()
+                        .map(|binding| (binding.binder.name.as_str(), &binding.binder.tpe))
+                        .collect()
+                })
+                .collect(),
+            body,
+        ),
+        other => panic!("expected `{}`'s body to be a `let`, got {:?}", name, other),
+    }
+}
+
+/// A `let` reaches the IR as one group per set of mutually dependent bindings, a group
+/// before every group that mentions it, each binding with the type the typer solved.
+///
+/// Mutation-checked by having `translate_let` put every binding in one group: the
+/// groups assertion goes red.
+#[test]
+fn a_let_reaches_the_ir_as_its_groups_in_dependency_order() {
+    let module = ir_of(indoc! {"
+        module Test exposing (f)
+
+        f : Int -> Int
+        f n =
+          let
+            b = a
+            a = n
+          in
+          b
+    "});
+
+    let (groups, body) = let_groups_of(declaration(&module, "f"), "f");
+    assert_eq!(groups, vec![vec![("a", &int())], vec![("b", &int())]]);
+    assert_eq!(body.tpe, int());
+}
+
+/// A destructuring binding is a hidden binding of the whole value, then one binding per
+/// variable, each a `case` of the hidden one marked [`CaseForm::Destructure`], so a
+/// backend can tell its failure from a `case` expression's.
+///
+/// Mutation-checked by marking the generated `case` `CaseForm::Expression` in
+/// `translate_let`: the form assertion goes red.
+#[test]
+fn a_destructuring_let_binds_a_hidden_value_and_one_case_per_variable() {
+    let module = ir_of(indoc! {"
+        module Test exposing (f)
+
+        f : Int -> Int
+        f n =
+          let
+            (lo, hi) = (n, n)
+          in
+          hi
+    "});
+    let f = declaration(&module, "f");
+
+    let (groups, _) = let_groups_of(f, "f");
+    let names: Vec<Vec<&str>> = groups
+        .iter()
+        .map(|group| group.iter().map(|(name, _)| *name).collect())
+        .collect();
+    match names.as_slice() {
+        [hidden, lo, hi] => {
+            assert!(
+                hidden.len() == 1 && hidden[0].starts_with("$let"),
+                "{:?}",
+                names
+            );
+            assert_eq!((lo.as_slice(), hi.as_slice()), (&["lo"][..], &["hi"][..]));
+        }
+        other => panic!("expected three groups, got {:?}", other),
+    }
+
+    let TypedTermKind::Let { groups, .. } = &body(f, "f").kind else {
+        panic!("expected a `let`");
+    };
+    for binding in groups.iter().skip(1).flatten() {
+        assert_eq!(binding.binder.tpe, int());
+        match &binding.value.kind {
+            TypedTermKind::Case { form, .. } => assert_eq!(*form, CaseForm::Destructure),
+            other => panic!("expected a destructuring `case`, got {:?}", other),
+        }
+    }
+}

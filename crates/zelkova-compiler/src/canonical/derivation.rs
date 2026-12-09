@@ -100,8 +100,8 @@ use super::environment::{Environment, RootEnvironment};
 use super::{
     binding_value, CaseBranch, ClassSignature, Constraint, DeclarationSite, Derivation,
     DerivationBindings, DerivationRole, Error, Expression, ExpressionKind, Field, HeadName,
-    InstanceHead, Member, Pattern, PatternField, PatternKind, Type, TypeConstructor, UnionType,
-    Value,
+    InstanceHead, LetBinding, Member, Pattern, PatternField, PatternKind, Type, TypeConstructor,
+    UnionType, Value,
 };
 use crate::name::{Name, QualName};
 use crate::scalars;
@@ -1366,6 +1366,44 @@ impl<'a> Generated<'a> {
                     })
                     .collect(),
             ),
+            // A `let` binds its names in all of its bindings and in its body at once,
+            // so every name is renamed before any of them is rewritten.
+            ExpressionKind::Let(bindings, body) => {
+                let mut inner = scope.clone();
+                let patterns: Vec<Option<Pattern>> = bindings
+                    .iter()
+                    .map(|binding| match binding {
+                        LetBinding::Value(value) => {
+                            let name = match value {
+                                Value::Value { name, .. } | Value::TypedValue { name, .. } => name,
+                            };
+                            let fresh = self.fresh(name);
+                            inner.rename(name, fresh);
+                            None
+                        }
+                        LetBinding::Destructure { pattern, .. } => {
+                            Some(self.bind_pattern(pattern, &mut inner))
+                        }
+                    })
+                    .collect();
+
+                let bindings = bindings
+                    .iter()
+                    .zip(patterns)
+                    .map(|(binding, pattern)| match (binding, pattern) {
+                        (LetBinding::Destructure { body, .. }, Some(pattern)) => {
+                            LetBinding::Destructure {
+                                pattern,
+                                body: self.rewrite(body, &inner),
+                                span: self.span,
+                            }
+                        }
+                        (binding, _) => self.rewrite_let_value(binding, &inner),
+                    })
+                    .collect();
+
+                ExpressionKind::Let(bindings, Box::new(self.rewrite(body, &inner)))
+            }
             ExpressionKind::Accessor(label, _) => {
                 ExpressionKind::Accessor(label.clone(), self.span)
             }
@@ -1399,6 +1437,56 @@ impl<'a> Generated<'a> {
         };
 
         self.expression(kind)
+    }
+
+    /// A value binding of a `let` as it is placed here, in `scope`, which already renames
+    /// the binding's own name: its parameters are bound around its body as a branch's
+    /// pattern is.
+    fn rewrite_let_value(&self, binding: &LetBinding, scope: &Scope) -> LetBinding {
+        let LetBinding::Value(value) = binding else {
+            return binding.clone();
+        };
+
+        let mut inner = scope.clone();
+        let value = match value {
+            Value::Value {
+                name,
+                patterns,
+                body,
+                ..
+            } => Value::Value {
+                name: scope.renamed(name),
+                patterns: patterns
+                    .iter()
+                    .map(|p| self.bind_pattern(p, &mut inner))
+                    .collect(),
+                body: self.rewrite(body, &inner),
+                span: self.span,
+            },
+            Value::TypedValue {
+                name,
+                patterns,
+                body,
+                tpe,
+                context,
+                marked_unsafe,
+                ..
+            } => Value::TypedValue {
+                name: scope.renamed(name),
+                patterns: patterns
+                    .iter()
+                    .map(|(p, t)| (self.bind_pattern(p, &mut inner), t.clone()))
+                    .collect(),
+                body: self.rewrite(body, &inner),
+                tpe: tpe.clone(),
+                context: context.clone(),
+                marked_unsafe: *marked_unsafe,
+                span: self.span,
+                annotation_span: self.span,
+            },
+        };
+
+        LetBinding::Value(value)
     }
 
     fn rewrite_field(&self, field: &Field, scope: &Scope) -> Field {
