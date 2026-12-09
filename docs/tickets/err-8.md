@@ -29,7 +29,8 @@ made; it is exactly the kind of thing `BUG-1` was.
 **Open question — resolve before starting.** Nothing in the compiler currently wants to emit a
 warning. No phase has a diagnostic it is suppressing for want of a severity, and the checks that
 would produce one (unused imports, unreachable branches) are themselves unwritten — the
-exhaustiveness checker is still a stub. This ticket may be premature: building the severity
+exhaustiveness checker reports a `case` that misses a value as an error, and does not look
+for a branch that can never be reached. This ticket may be premature: building the severity
 channel before there is a single caller risks guessing wrong about what the callers need, and
 the invariant rewrite above is not free.
 

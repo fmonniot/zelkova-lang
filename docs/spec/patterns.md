@@ -112,9 +112,11 @@ compiler parses them and then reports that a name declared over more than one bi
 supported, so today a declaration has exactly one clause and any pattern that can fail has to
 go in a `case`. [`docs/tickets/lang-20.md`](../tickets/lang-20.md) is the ticket.
 
-Coverage is checked rather than assumed:
+Coverage is checked rather than assumed. A `case` with no branch for some value of the type
+it matches is rejected, because that value would reach no branch and the `case` would have
+nothing to produce:
 
-```zel expect=ok
+```zel expect=fragment
 module Example exposing (Flag, ignore)
 
 type Flag
@@ -128,10 +130,11 @@ ignore flag =
       Off
 ```
 
-**Known gap:** that block should be rejected — the `case` has no branch for `Off`, so
-`ignore Off` has no value to produce. Nothing checks coverage today: the exhaustiveness phase
-inspects nothing and accepts every module.
-[`docs/tickets/lang-19.md`](../tickets/lang-19.md) is the ticket.
+`ignore Off` has no value, so the block above is rejected and the error names `Off`. A
+wildcard or a variable branch covers whatever the branches before it leave, and a branch for
+each constructor covers the type without one. A literal covers only itself, as
+[below](#literal-patterns) says, and a tuple or a record is covered when the product of its
+elements or its entries is.
 
 ## The wildcard
 

@@ -64,5 +64,7 @@ cover clause order, per-clause scoping, and a clause whose pattern count disagre
 annotation; a test in `crates/zelkova-compiler/tests/typer.rs` covers two clauses whose bodies have different types.
 `cargo run -- compile std/core` still prints `parsed 8 modules` and lists all eight as checked.
 
-**Note for `LANG-19`:** exhaustiveness over clauses becomes checkable only once this lands —
-`LANG-19` says so, and can be done for `case` alone before it.
+**Note on exhaustiveness:** `exhaustiveness::check` reads `case` expressions only, and does not
+read a declaration's head, so a clause whose patterns can fail is accepted today. Holding the
+clauses of a declaration to the rule that they cover the type between them is this ticket's:
+the checker's rows are branches now and become clauses then.

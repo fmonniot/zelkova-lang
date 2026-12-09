@@ -31,7 +31,9 @@
 //!   unannotated declaration. So a green
 //!   `expect=ok` block may still hold an annotation its body contradicts —
 //!   `docs/spec/conventions.md`'s row carries the same caveat for chapter authors.
-//!   Exhaustiveness is not run at all — it is a stub that accepts every module.
+//!   Exhaustiveness is not run at all: this harness stops after the type checker, so an
+//!   `expect=ok` block may hold a `case` that does not cover its type, and no tag
+//!   expresses that a block is rejected for it.
 //!   In a `package=` group a block that imports from a failing block of the group does
 //!   not pass either, even with no error of its own: the errors it would raise against
 //!   the failing block's names are dropped as restatements, which leaves it unchecked
@@ -243,9 +245,9 @@ fn stdlib_interfaces(declared: &[Name]) -> HashMap<Name, Interface> {
 /// would have to be recovered from it by matching on the variant anyway. Calling the
 /// phases directly means this file knows the pipeline's shape — canonicalize, then type
 /// check — which is the price of keeping the two tags apart.
-/// Exhaustiveness is deliberately not run: it is a stub that accepts every module, so
-/// running it would only let a future chapter tag a block against a phase that inspects
-/// nothing.
+/// Exhaustiveness is deliberately not run: no tag names it, and running it would turn
+/// every example whose `case` does not cover its type red, which is a reading of each
+/// chapter's examples that has not been done.
 ///
 /// `interfaces` is what the module was canonicalized against, which is what the typer
 /// reads every imported value and union from.

@@ -3,8 +3,7 @@
 //! These tests exercise `check_module` — the full canonicalize → type_check →
 //! exhaustiveness pipeline — on known inputs, including real modules under
 //! `std/core/src/`. A failure here can implicate canonicalization or
-//! `typer::type_check`. `exhaustiveness::check` is still a stub returning
-//! `Ok(())`, so a pipeline test cannot fail for exhaustiveness reasons yet.
+//! `typer::type_check` or `exhaustiveness::check`.
 //!
 //! The last section goes one level up and drives `compile_package`, the
 //! whole-package entry point, over the fixture packages in `tests/fixtures/`.

@@ -5757,3 +5757,655 @@ fn derived_instances_on_a_union_a_recursive_type_and_a_tuple_check() {
         range_within(&plain, "eq (Cons Plain Nil) Nil", "eq")
     );
 }
+
+// ── A `case` has to cover its type (`LANG-19`) ────────────────────────────────
+
+/// The exhaustiveness errors `source` produced, insisting that they *are* those and that
+/// the module has no other: a `case` that fails to canonicalize or to type check would
+/// otherwise stand in for one, and `check_module` hands back the first error only.
+fn coverage_errors(source: &str) -> Vec<zelkova_compiler::exhaustiveness::Error> {
+    let parsed = parse_source(source);
+    let interfaces = HashMap::from([basics_interface(), char_interface(), maybe_interface()]);
+    let zelkova_compiler::dependencies::Outcome::Module(_, errors) =
+        zelkova_compiler::check_module_recovering(&test_package(), &interfaces, &parsed)
+    else {
+        panic!("the module should come back");
+    };
+
+    let mut found = Vec::new();
+    for error in errors {
+        match error {
+            CompilationError::Exhaustiveness(errors, _) => found.extend(errors),
+            other => panic!("expected only exhaustiveness errors, got {:?}", other),
+        }
+    }
+    found
+}
+
+/// What the one uncovered `case` of `source` was reported as: the value it sits in, the
+/// range it covers, and what no branch matches.
+fn one_uncovered_case(source: &str) -> (String, Range<usize>, Vec<String>) {
+    let mut errors = coverage_errors(source);
+    assert_eq!(errors.len(), 1, "expected one error, got {:?}", errors);
+    let error = errors.remove(0);
+
+    let zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch {
+        value,
+        span,
+        missing,
+    } = &error;
+    let range = span
+        .span()
+        .unwrap_or_else(|| panic!("the error should have a span, got {:?}", error))
+        .to_range();
+    (value.to_string(), range, missing.clone())
+}
+
+/// `prelude`, which ends at the `of` of a `case` written two columns in, then `branches`
+/// indented to sit under it.
+fn with_branches(prelude: &str, branches: &str) -> String {
+    let indented: String = branches
+        .lines()
+        .map(|line| {
+            if line.is_empty() {
+                "\n".to_string()
+            } else {
+                format!("    {}\n", line)
+            }
+        })
+        .collect();
+    format!("{}{}", prelude, indented)
+}
+
+/// A `case` is covered by its branches, and a branch the source does not have is a value
+/// that reaches none: `Off` here. The caret is under the whole `case`, from its keyword
+/// to the end of its last branch, and the error names the missing constructor.
+///
+/// Mutation-checked by making `exhaustiveness::check` return `Ok(())` before it walks
+/// anything, which is the stub it replaced: `coverage_errors` is empty and the length
+/// assertion goes red.
+#[test]
+fn a_case_missing_a_variant_is_not_exhaustive() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, ignore)
+
+        type Flag
+          = On
+          | Off
+
+        ignore : Flag -> Flag
+        ignore flag =
+          case flag of
+            On ->
+              Off
+    "#};
+
+    let (value, range, missing) = one_uncovered_case(source);
+
+    assert_eq!(value, "ignore");
+    // From the `case` keyword to the end of its last branch, which is the end of the file.
+    assert_eq!(
+        range,
+        source.find("case flag of").unwrap()..source.trim_end().len()
+    );
+    assert_eq!(missing, vec!["Off".to_string()]);
+
+    let error = &coverage_errors(source)[0];
+    assert_eq!(
+        error.message(),
+        "the `case` expression in `ignore` does not cover every value of the type it matches"
+    );
+    assert_eq!(error.notes()[0], "no branch matches: Off");
+    assert_eq!(ranges(&error.labels()), vec![range]);
+}
+
+/// Every missing constructor is named, not just the first.
+///
+/// Mutation-checked by having the incomplete-signature arm answer for `absent[0]` alone:
+/// the `missing` list loses `Triangle` and the assertion goes red.
+#[test]
+fn every_missing_variant_is_named() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Shape, area)
+
+        type Shape
+          = Dot
+          | Square
+          | Triangle
+
+        area : Shape -> Int
+        area shape =
+          case shape of
+            Dot ->
+              0
+    "#};
+
+    let (_, _, missing) = one_uncovered_case(source);
+
+    assert_eq!(missing, vec!["Square".to_string(), "Triangle".to_string()]);
+}
+
+/// A branch for each variant covers the type, in any order, and so does a wildcard or a
+/// variable, which matches whatever is left.
+///
+/// Mutation-checked by reading every variant as one no row names, in `Checker::uncovered`:
+/// all four declarations are reported and the assertion goes red.
+#[test]
+fn a_case_that_covers_its_type_is_accepted() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, both, wildcard, variable, reversed)
+
+        type Flag
+          = On
+          | Off
+
+        both : Flag -> Flag
+        both flag =
+          case flag of
+            On ->
+              Off
+
+            Off ->
+              On
+
+        reversed : Flag -> Flag
+        reversed flag =
+          case flag of
+            Off ->
+              On
+
+            On ->
+              Off
+
+        wildcard : Flag -> Flag
+        wildcard flag =
+          case flag of
+            On ->
+              Off
+
+            _ ->
+              On
+
+        variable : Flag -> Flag
+        variable flag =
+          case flag of
+            On ->
+              Off
+
+            other ->
+              other
+    "#};
+
+    assert_eq!(coverage_errors(source), vec![]);
+}
+
+/// A literal covers only itself, so a `case` over a type of literals needs a variable or a
+/// wildcard however many it lists; what no branch matches is every other value, which
+/// can only be written `_`.
+///
+/// Mutation-checked by letting a literal row count with the wildcard rows in
+/// `without_first_column`: the first source is accepted and the assertion goes red.
+#[test]
+fn a_case_over_literals_needs_a_catch_all() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, isZero)
+
+        type Flag
+          = On
+          | Off
+
+        isZero : Int -> Flag
+        isZero n =
+          case n of
+            0 ->
+              On
+
+            1 ->
+              Off
+    "#};
+
+    let (value, _, missing) = one_uncovered_case(source);
+    assert_eq!(value, "isZero");
+    assert_eq!(missing, vec!["_".to_string()]);
+
+    for catch_all in ["_", "other"] {
+        let covered = format!("{}\n    {} ->\n      Off\n", source, catch_all);
+        assert_eq!(coverage_errors(&covered), vec![], "with `{}`", catch_all);
+    }
+}
+
+/// A character and a string are literals the same way, though both types are finite or
+/// nearly so.
+#[test]
+fn a_case_over_characters_needs_a_catch_all() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, isVowel)
+
+        type Flag
+          = On
+          | Off
+
+        isVowel : Char -> Flag
+        isVowel c =
+          case c of
+            'a' ->
+              On
+
+            'e' ->
+              On
+    "#};
+
+    let (_, _, missing) = one_uncovered_case(source);
+    assert_eq!(missing, vec!["_".to_string()]);
+}
+
+/// A constructor nested in another is a column of its own once the outer one is
+/// specialised, so covering `Wrapper` is not covering what is inside it: `Wrapper Dot`
+/// is what no branch matches here, and is named whole.
+///
+/// Mutation-checked two ways. Specialising a constructor's rows to wildcards in place of
+/// its arguments — the nested `Circle` is never looked at — accepts the first source and
+/// goes red on it. Dropping a wildcard row from the rows a constructor is specialised
+/// over reports `Wrapper (Circle Many)` for the last source, and goes red there.
+#[test]
+fn a_nested_constructor_is_covered_all_the_way_down() {
+    let declarations = indoc::indoc! {r#"
+        module Test exposing (Count, Shape, Wrapper, inner)
+
+        type Count
+          = One
+          | Many
+
+        type Shape
+          = Dot
+          | Circle Count
+
+        type Wrapper
+          = Wrapper Shape
+
+        inner : Wrapper -> Count
+        inner w =
+          case w of
+    "#};
+
+    let missing_dot = with_branches(
+        declarations,
+        indoc::indoc! {r#"
+            Wrapper (Circle n) ->
+              n
+        "#},
+    );
+    let (_, _, missing) = one_uncovered_case(&missing_dot);
+    assert_eq!(missing, vec!["Wrapper Dot".to_string()]);
+
+    let missing_many = with_branches(
+        declarations,
+        indoc::indoc! {r#"
+            Wrapper (Circle One) ->
+              One
+
+            Wrapper Dot ->
+              One
+        "#},
+    );
+    let (_, _, missing) = one_uncovered_case(&missing_many);
+    assert_eq!(missing, vec!["Wrapper (Circle Many)".to_string()]);
+
+    let covered = with_branches(
+        declarations,
+        indoc::indoc! {r#"
+            Wrapper (Circle One) ->
+              One
+
+            Wrapper (Circle Many) ->
+              Many
+
+            Wrapper Dot ->
+              One
+        "#},
+    );
+    assert_eq!(coverage_errors(&covered), vec![]);
+
+    let by_wildcard = with_branches(
+        declarations,
+        indoc::indoc! {r#"
+            Wrapper (Circle n) ->
+              n
+
+            Wrapper _ ->
+              One
+        "#},
+    );
+    assert_eq!(coverage_errors(&by_wildcard), vec![]);
+
+    // A wildcard row after every constructor has been named still matches what the
+    // named ones leave, so `Wrapper (Circle Many)` is not missing.
+    let wildcard_row = with_branches(
+        declarations,
+        indoc::indoc! {r#"
+            Wrapper (Circle One) ->
+              One
+
+            Wrapper Dot ->
+              One
+
+            _ ->
+              Many
+        "#},
+    );
+    assert_eq!(coverage_errors(&wildcard_row), vec![]);
+}
+
+/// A tuple is covered when the product of its elements is: `(On, On)` and `(Off, _)`
+/// leave `(On, Off)`, and adding a branch for it covers the pair. A tuple element that is
+/// an applied constructor is not yet something the grammar reads (`LANG-89`), so the
+/// elements here are nullary.
+///
+/// Mutation-checked by specialising a tuple column to its first element only: the first
+/// source is accepted and the assertion goes red.
+#[test]
+fn a_tuple_is_covered_when_the_product_of_its_elements_is() {
+    let declarations = indoc::indoc! {r#"
+        module Test exposing (Flag, both)
+
+        type Flag
+          = On
+          | Off
+
+        both : (Flag, Flag) -> Flag
+        both pair =
+          case pair of
+    "#};
+
+    let source = with_branches(
+        declarations,
+        indoc::indoc! {r#"
+            (On, On) ->
+              On
+
+            (Off, _) ->
+              Off
+        "#},
+    );
+    let (_, _, missing) = one_uncovered_case(&source);
+    assert_eq!(missing, vec!["(On, Off)".to_string()]);
+
+    let covered = with_branches(
+        declarations,
+        indoc::indoc! {r#"
+            (On, On) ->
+              On
+
+            (On, Off) ->
+              On
+
+            (Off, _) ->
+              Off
+        "#},
+    );
+    assert_eq!(coverage_errors(&covered), vec![]);
+
+    let by_variables = with_branches(
+        declarations,
+        indoc::indoc! {r#"
+            (a, _) ->
+              a
+        "#},
+    );
+    assert_eq!(coverage_errors(&by_variables), vec![]);
+}
+
+/// A record pattern is covered when the product of its entries' patterns is, and a field
+/// it does not name is covered. So `{ flag }` covers a record whatever else it holds, and
+/// `{ flag = On }` does not: it is refutable because its one entry is, which is the
+/// reading nothing may skip for the pattern being a record.
+///
+/// Mutation-checked by treating a record pattern as irrefutable in `Cell::shape` — as
+/// `Shape::Wild` — which accepts the second source and goes red on the assertion over
+/// it.
+#[test]
+fn a_record_pattern_is_refutable_exactly_when_one_of_its_entries_is() {
+    let declarations = indoc::indoc! {r#"
+        module Test exposing (Flag, Count, pick)
+
+        type Flag
+          = On
+          | Off
+
+        type Count
+          = One
+          | Many
+
+        pick : { flag : Flag, count : Count } -> Flag
+        pick r =
+          case r of
+    "#};
+
+    let shorthand = with_branches(
+        declarations,
+        indoc::indoc! {r#"
+            { flag } ->
+              flag
+        "#},
+    );
+    assert_eq!(coverage_errors(&shorthand), vec![]);
+
+    let refutable = with_branches(
+        declarations,
+        indoc::indoc! {r#"
+            { flag = On } ->
+              On
+        "#},
+    );
+    let (_, _, missing) = one_uncovered_case(&refutable);
+    assert_eq!(missing, vec!["{ flag = Off }".to_string()]);
+
+    // Two fields are two columns, and a field a branch does not name is covered by it.
+    let uncovered_pair = with_branches(
+        declarations,
+        indoc::indoc! {r#"
+            { flag = On, count = One } ->
+              On
+
+            { flag = Off } ->
+              Off
+        "#},
+    );
+    let (_, _, missing) = one_uncovered_case(&uncovered_pair);
+    assert_eq!(missing, vec!["{ flag = On, count = Many }".to_string()]);
+
+    let covered_pair = with_branches(
+        declarations,
+        indoc::indoc! {r#"
+            { flag = On, count = One } ->
+              On
+
+            { flag = Off } ->
+              Off
+
+            { count = Many } ->
+              Off
+        "#},
+    );
+    assert_eq!(coverage_errors(&covered_pair), vec![]);
+}
+
+/// A union an import declares is read from the import's interface: `Nothing` is the
+/// variant of `Maybe` that no branch matches.
+///
+/// Mutation-checked by leaving the interfaces' unions out of `exhaustiveness::check`'s
+/// map: the union is then not in reach, the `case` is declined, and the length assertion
+/// goes red.
+#[test]
+fn a_union_an_import_declares_is_covered_too() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (orZero)
+
+        import Maybe exposing (Maybe(..))
+
+        orZero : Maybe Int -> Int
+        orZero m =
+          case m of
+            Just n ->
+              n
+    "#};
+
+    let (_, _, missing) = one_uncovered_case(source);
+    assert_eq!(missing, vec!["Nothing".to_string()]);
+}
+
+/// Every `case` is reported, a nested one and one in another declaration included; the
+/// first does not hide the next.
+///
+/// Mutation-checked by having `check` stop after the first declaration that reported
+/// anything: the second declaration's error is missing and the assertion goes red.
+#[test]
+fn every_uncovered_case_is_reported() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, first, second)
+
+        type Flag
+          = On
+          | Off
+
+        first : Flag -> Flag -> Flag
+        first a b =
+          case a of
+            On ->
+              case b of
+                On ->
+                  On
+
+            Off ->
+              Off
+
+        second : Flag -> Flag
+        second a =
+          case a of
+            Off ->
+              On
+    "#};
+
+    let errors = coverage_errors(source);
+    let found: Vec<(String, Vec<String>)> = errors
+        .iter()
+        .map(|error| {
+            let zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch {
+                value, missing, ..
+            } = error;
+            (value.to_string(), missing.clone())
+        })
+        .collect();
+
+    assert_eq!(
+        found,
+        vec![
+            ("first".to_string(), vec!["Off".to_string()]),
+            ("second".to_string(), vec!["On".to_string()]),
+        ]
+    );
+}
+
+/// A constructor pattern whose argument count is not the one its constructor was
+/// declared with is not something the checker can read — which argument is the missing
+/// one? — so it says nothing about the `case`, and does not index past either list. Which
+/// phase rejects such a pattern is `LANG-17`'s; the hand-built tree here is what a
+/// canonicalization that has not been taught to count hands over, and is what keeps this
+/// test from going stale the day it is.
+///
+/// Mutation-checked by deleting the argument-count guard in `pattern_is_readable` and
+/// the one in `Checker::uncovered`: the short pattern is specialised with the arguments
+/// it has, and the first assertion goes red (or indexing fails).
+#[test]
+fn a_constructor_pattern_of_the_wrong_arity_is_not_guessed_at() {
+    use zelkova_compiler::canonical::{ExpressionKind, PatternKind, Value};
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (Count, Shape, width)
+
+        type Count
+          = One
+          | Many
+
+        type Shape
+          = Dot
+          | Rect Count Count
+
+        width : Shape -> Count
+        width shape =
+          case shape of
+            Rect w h ->
+              w
+    "#};
+    let interfaces = HashMap::from([basics_interface(), char_interface()]);
+    let mut module = canonicalize_with_interfaces(source, &interfaces).expect("canonicalizes");
+
+    // As written, `Dot` is missing, and the checker says so.
+    let errors = zelkova_compiler::exhaustiveness::check(&module, &interfaces)
+        .expect_err("`Dot` is missing from the `case`");
+    assert_eq!(errors.len(), 1);
+
+    let shorten = |module: &mut zelkova_compiler::canonical::Module, keep: usize| {
+        let Some(Value::TypedValue { body, .. }) = module.values.get_mut(&Name::new("width"))
+        else {
+            panic!("`width` should be a typed value");
+        };
+        let ExpressionKind::Case(_, branches) = &mut body.kind else {
+            panic!("`width` should be a `case`");
+        };
+        let PatternKind::Constructor { args, .. } = &mut branches[0].pattern.kind else {
+            panic!("the branch should be a constructor pattern");
+        };
+        args.truncate(keep);
+    };
+
+    shorten(&mut module, 1);
+    assert_eq!(
+        zelkova_compiler::exhaustiveness::check(&module, &interfaces),
+        Ok(()),
+        "a pattern of one argument for a constructor of two"
+    );
+}
+
+/// A constructor that does not resolve is a hole whose own error has been reported, so
+/// the `case` holding it gets no second, speculative one about what its branches cover:
+/// here `Off` has no branch, unless `Onn` was meant to be it, which nothing can say.
+///
+/// Mutation-checked by having `check_case` drop an unreadable branch from the matrix in
+/// place of declining the whole `case`: `Off` is then reported beside the canonical
+/// error, and the assertion that only the canonical error came back goes red.
+#[test]
+fn a_constructor_that_did_not_resolve_is_not_a_second_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, f)
+
+        type Flag
+          = On
+          | Off
+
+        f : Flag -> Flag
+        f flag =
+          case flag of
+            On ->
+              Off
+
+            Onn ->
+              On
+    "#};
+    let parsed = parse_source(source);
+    let interfaces = HashMap::from([basics_interface(), char_interface()]);
+    let zelkova_compiler::dependencies::Outcome::Module(_, errors) =
+        zelkova_compiler::check_module_recovering(&test_package(), &interfaces, &parsed)
+    else {
+        panic!("the module should come back");
+    };
+
+    assert!(
+        errors
+            .iter()
+            .all(|error| matches!(error, CompilationError::Canonical(_, _))),
+        "expected only the canonical error, got {:?}",
+        errors
+    );
+    assert!(!errors.is_empty());
+}

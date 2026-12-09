@@ -24,10 +24,9 @@ cleanly today with no signal at all.
 
 This is deliberately scoped to *unused imports*, not unreachable `case` branches. The other
 candidate mentioned when this ticket was proposed — warning instead of erroring on a
-non-exhaustive match — is not available: `exhaustiveness::check` (`exhaustiveness.rs`) is
-still a stub that inspects nothing, and `Error::NonExhaustiveMatch` there is meant to be a hard
-error, not a warning, per its own doc comment. Building a warning on top of a checker that
-does not exist yet is a second, larger, unrelated project.
+non-exhaustive match — is not available: `Error::NonExhaustiveMatch`
+(`exhaustiveness.rs`) is a hard error, not a warning, because a `case` that misses a value has
+nothing to produce for it. Making that one a warning is a second, larger, unrelated project.
 
 **Approach — open design question, resolve before implementing:**
 

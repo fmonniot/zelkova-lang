@@ -679,8 +679,8 @@ pub enum CompilationError {
     Canonical(Vec<canonical::Error>, Name),
     /// Type checking failed for the named module.
     Type(Vec<typer::Error>, Name),
-    /// Exhaustiveness checking failed for the named module. Unreachable while
-    /// `exhaustiveness::check` is a stub, but rendered like any other phase.
+    /// Exhaustiveness checking failed for the named module: a `case` whose branches do
+    /// not cover the type it matches.
     Exhaustiveness(Vec<exhaustiveness::Error>, Name),
     /// The named module is its package's `main`, checked, and is not fit to be a
     /// program's entry point ([`program`]).
@@ -2127,8 +2127,8 @@ pub fn check_module_recovering(
         errors.push(CompilationError::Type(type_errors, source.name.clone()));
     }
 
-    // verify in pattern matching branches that all variants are covered
-    if let Err(exhaustiveness_errors) = exhaustiveness::check(&canonical) {
+    // verify that the branches of each `case` cover the type it matches
+    if let Err(exhaustiveness_errors) = exhaustiveness::check(&canonical, interfaces) {
         errors.push(CompilationError::Exhaustiveness(
             exhaustiveness_errors,
             source.name.clone(),
@@ -2331,17 +2331,17 @@ mod tests {
     /// conversion could not fire only because the error could not be built; the
     /// first error the real checker reported would have panicked the compiler.
     ///
-    /// Nothing constructs this variant on a non-test path yet, so this test is what
-    /// establishes the phase can report at all. Mutation-checked by collapsing
-    /// `exhaustiveness::Error::message` to a constant string, which drops both names
-    /// out of the headline and turns the message assertion red.
+    /// This builds the error by hand, so it pins the rendering alone; the checker
+    /// producing one is `crates/zelkova-compiler/tests/typer.rs`'s. Mutation-checked by
+    /// collapsing `exhaustiveness::Error::message` to a constant string, which drops the
+    /// value's name out of the headline and turns the message assertion red.
     #[test]
     fn exhaustiveness_errors_render_as_errors() {
         let error = CompilationError::Exhaustiveness(
             vec![exhaustiveness::Error::NonExhaustiveMatch {
                 value: "describe".into(),
-                tpe: "Shape".into(),
-                missing: vec!["Square".into(), "Triangle".into()],
+                span: zelkova_syntax::position::NodeSpan::none(),
+                missing: vec!["Square".into(), "Triangle _".into()],
             }],
             "Test".into(),
         );
@@ -2351,11 +2351,11 @@ mod tests {
         assert_eq!(diagnostic.severity, Severity::Error);
         assert_eq!(
             diagnostic.message,
-            "[Test] the `case` expression in `describe` does not cover every variant of `Shape`"
+            "[Test] the `case` expression in `describe` does not cover every value of the type it matches"
         );
         assert_eq!(
-            diagnostic.notes,
-            vec!["no branch matches: Square, Triangle".to_string()]
+            diagnostic.notes[0],
+            "no branch matches: Square, Triangle _".to_string()
         );
     }
 
