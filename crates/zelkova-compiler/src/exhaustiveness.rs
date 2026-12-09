@@ -60,14 +60,10 @@
 //! are of different kinds, and a constructor pattern whose argument count is not the
 //! count its constructor was declared with. The last is `LANG-17`'s to reject; until it
 //! does, the checker must not guess which constructor's arguments a short or long
-//! pattern stands for, and neither index past a list nor invent a wildcard. A `case`
-//! with an error already reported against it is better left to that error than given a
-//! second, speculative one.
-//!
-//! `Error::NonExhaustiveMatch` has been in this module since before the checker was
-//! written, so that the phase could report before it had anything to say: an uninhabited
-//! `enum Error {}` made [`check`] unable to fail, which in turn made the conversion into
-//! a `CompilationError` a `todo!()` that nothing could reach and nobody had to justify.
+//! pattern stands for, and neither index past a list nor invent a wildcard. [`check`]
+//! does not know what the typer said: the caller drops a finding in a declaration the
+//! typer rejected, so that an ill-typed `case` is left to that error
+//! (`check_module_recovering`).
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -181,11 +177,13 @@ pub fn check(module: &Module, interfaces: &HashMap<Name, Interface>) -> Result<(
             }
         }
     }
-    // A map's order is not the source's. Positioned declarations come first, in the order
-    // written, and a name settles a tie.
+    // A map's order is not the source's. Declarations come in the order written, one with
+    // no position after those that have one, and a name settles a tie.
     values.sort_by_key(|value| {
+        let start = value.span().span().map(|span| span.start.0);
         (
-            value.span().span().map(|span| span.start.0),
+            start.is_none(),
+            start,
             value_name(value).as_str().to_owned(),
         )
     });
@@ -293,16 +291,17 @@ impl<'a> Checker<'a> {
             return;
         };
 
-        let mut missing: Vec<String> = Vec::new();
-        for witness in uncovered {
-            let shown = witness
-                .first()
-                .map(ToString::to_string)
-                .unwrap_or_else(|| "_".to_owned());
-            if !missing.contains(&shown) {
-                missing.push(shown);
-            }
-        }
+        // The witnesses of one matrix are pairwise distinct, so there is nothing to
+        // deduplicate: one per absent constructor at the first incomplete column, and
+        // every step that wraps or prefixes them keeps two apart.
+        let missing: Vec<String> = uncovered
+            .into_iter()
+            .map(|witness| {
+                witness
+                    .first()
+                    .map_or_else(|| "_".to_owned(), ToString::to_string)
+            })
+            .collect();
 
         self.errors.push(Error::NonExhaustiveMatch {
             value: value.clone(),

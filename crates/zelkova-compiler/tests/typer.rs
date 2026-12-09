@@ -6409,3 +6409,428 @@ fn a_constructor_that_did_not_resolve_is_not_a_second_error() {
     );
     assert!(!errors.is_empty());
 }
+
+/// A `case` the typer found ill-typed is left to the type error: the module reports it, and
+/// no second error tells the user to add a `Nothing` branch to a `case` whose scrutinee is a
+/// `Flag`. A `case` in another declaration of the same module is still held to the rule.
+///
+/// Mutation-checked by dropping the `rejected` filter in `check_module_recovering`: the
+/// exhaustiveness error for `ill` comes back beside the type error and the assertion that
+/// only `other` has one goes red.
+#[test]
+fn a_case_the_typer_rejected_is_not_a_second_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, ill, other)
+
+        import Maybe exposing (Maybe(..))
+
+        type Flag
+          = On
+          | Off
+
+        ill : Flag -> Flag
+        ill m =
+          case m of
+            Just f ->
+              On
+
+        other : Flag -> Flag
+        other flag =
+          case flag of
+            On ->
+              Off
+    "#};
+    let parsed = parse_source(source);
+    let interfaces = HashMap::from([basics_interface(), char_interface(), maybe_interface()]);
+    let zelkova_compiler::dependencies::Outcome::Module(_, errors) =
+        zelkova_compiler::check_module_recovering(&test_package(), &interfaces, &parsed)
+    else {
+        panic!("the module should come back");
+    };
+
+    let mut type_declarations = Vec::new();
+    let mut coverage_values = Vec::new();
+    for error in &errors {
+        match error {
+            CompilationError::Type(errors, _) => {
+                type_declarations.extend(errors.iter().map(|e| e.declaration.to_string()))
+            }
+            CompilationError::Exhaustiveness(errors, _) => {
+                for zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch { value, .. } in
+                    errors
+                {
+                    coverage_values.push(value.to_string());
+                }
+            }
+            other => panic!("unexpected error {:?}", other),
+        }
+    }
+
+    assert_eq!(type_declarations, vec!["ill".to_string()]);
+    assert_eq!(coverage_values, vec!["other".to_string()]);
+}
+
+/// What `exhaustiveness::check` says of `Test.f`, a `case` with no branch for `Off`, once
+/// `wrap` has put that `case` in the position under test. The wrapped tree is built by
+/// hand: a `case` is usable in a few positions today (a whole declaration body, a whole `if`
+/// arm, a whole branch body — `LANG-21`), and the checker reads every position an
+/// expression has.
+fn check_with_case_wrapped(
+    wrap: impl FnOnce(
+        zelkova_compiler::canonical::Expression,
+    ) -> zelkova_compiler::canonical::ExpressionKind,
+) -> Result<(), Vec<zelkova_compiler::exhaustiveness::Error>> {
+    use zelkova_compiler::canonical::{Expression, ExpressionKind, Value};
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, f)
+
+        type Flag
+          = On
+          | Off
+
+        f : Flag -> Flag
+        f flag =
+          case flag of
+            On ->
+              Off
+    "#};
+    let interfaces = HashMap::from([basics_interface(), char_interface()]);
+    let mut module = canonicalize_with_interfaces(source, &interfaces).expect("canonicalizes");
+
+    let Some(Value::TypedValue { body, .. }) = module.values.get_mut(&Name::new("f")) else {
+        panic!("`f` should be a typed value");
+    };
+    let case = std::mem::replace(body, Expression::bare(ExpressionKind::Unit));
+    *body = Expression::bare(wrap(case));
+
+    zelkova_compiler::exhaustiveness::check(&module, &interfaces)
+}
+
+/// Every position an expression has is read for a `case`: a condition and both arms of an
+/// `if`, either side of an application, an element of a tuple, a `case`'s scrutinee, a
+/// field access, and the fields of a record and of an update. Each is checked by wrapping the
+/// same uncovered `case` there and expecting the one error.
+///
+/// Mutation-checked one arm at a time, by deleting the walk of that position in
+/// `Checker::walk`: the position's line below reports `Ok(())` and goes red.
+#[test]
+fn a_case_is_found_in_every_position_an_expression_has() {
+    use zelkova_compiler::canonical::{
+        CaseBranch, Expression, ExpressionKind, Field, Pattern, PatternKind,
+    };
+    use zelkova_syntax::position::NodeSpan;
+    use zelkova_syntax::tuple::Tuple;
+
+    let unit = || Expression::bare(ExpressionKind::Unit);
+    let boxed = |e: Expression| Box::new(e);
+
+    type Wrap = Box<dyn Fn(Expression) -> ExpressionKind>;
+    let positions: Vec<(&str, Wrap)> = vec![
+        ("the body itself", Box::new(|case| case.kind)),
+        (
+            "an `if` condition",
+            Box::new(move |case| ExpressionKind::If(boxed(case), boxed(unit()), boxed(unit()))),
+        ),
+        (
+            "an `if` then arm",
+            Box::new(move |case| ExpressionKind::If(boxed(unit()), boxed(case), boxed(unit()))),
+        ),
+        (
+            "an `if` else arm",
+            Box::new(move |case| ExpressionKind::If(boxed(unit()), boxed(unit()), boxed(case))),
+        ),
+        (
+            "the function of an application",
+            Box::new(move |case| ExpressionKind::Apply(boxed(case), boxed(unit()))),
+        ),
+        (
+            "the argument of an application",
+            Box::new(move |case| ExpressionKind::Apply(boxed(unit()), boxed(case))),
+        ),
+        (
+            "the first element of a tuple",
+            Box::new(move |case| ExpressionKind::Tuple(Tuple::two(case, unit()))),
+        ),
+        (
+            "the second element of a tuple",
+            Box::new(move |case| ExpressionKind::Tuple(Tuple::two(unit(), case))),
+        ),
+        (
+            "a `case`'s scrutinee",
+            Box::new(move |case| {
+                ExpressionKind::Case(
+                    boxed(case),
+                    vec![CaseBranch {
+                        pattern: Pattern {
+                            span: NodeSpan::none(),
+                            kind: PatternKind::Anything,
+                        },
+                        expression: unit(),
+                        span: NodeSpan::none(),
+                    }],
+                )
+            }),
+        ),
+        (
+            "a field access",
+            Box::new(move |case| {
+                ExpressionKind::Access(boxed(case), Name::new("x"), NodeSpan::none())
+            }),
+        ),
+        (
+            "a record field",
+            Box::new(move |case| {
+                ExpressionKind::Record(vec![Field {
+                    label: Name::new("x"),
+                    label_span: NodeSpan::none(),
+                    value: case,
+                }])
+            }),
+        ),
+        (
+            "the record of an update",
+            Box::new(move |case| ExpressionKind::Update(boxed(case), vec![])),
+        ),
+        (
+            "a field of an update",
+            Box::new(move |case| {
+                ExpressionKind::Update(
+                    boxed(unit()),
+                    vec![Field {
+                        label: Name::new("x"),
+                        label_span: NodeSpan::none(),
+                        value: case,
+                    }],
+                )
+            }),
+        ),
+    ];
+
+    for (position, wrap) in positions {
+        let errors = check_with_case_wrapped(wrap)
+            .expect_err(&format!("a `case` in {} should be found", position));
+        assert_eq!(errors.len(), 1, "{}: {:?}", position, errors);
+        let zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch { missing, .. } =
+            &errors[0];
+        assert_eq!(missing, &vec!["Off".to_string()], "{}", position);
+    }
+}
+
+/// An uncovered `case` is found in either arm of an `if` as the source writes it, which is
+/// the one wrapped position besides a declaration's body and a branch's that the grammar
+/// admits.
+///
+/// Mutation-checked by deleting the `then` walk, then the `otherwise` walk, of
+/// `ExpressionKind::If` in `Checker::walk`: each leaves one declaration unreported and the
+/// assertion goes red.
+#[test]
+fn a_case_in_an_if_arm_is_reported() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, inThen, inElse)
+
+        type Flag
+          = On
+          | Off
+
+        inThen : Bool -> Flag -> Flag
+        inThen b flag =
+          if b then
+            case flag of
+              On ->
+                Off
+          else
+            On
+
+        inElse : Bool -> Flag -> Flag
+        inElse b flag =
+          if b then
+            On
+          else
+            case flag of
+              On ->
+                Off
+    "#};
+
+    let found: Vec<String> = coverage_errors(source)
+        .iter()
+        .map(|error| {
+            let zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch { value, .. } = error;
+            value.to_string()
+        })
+        .collect();
+
+    assert_eq!(found, vec!["inThen".to_string(), "inElse".to_string()]);
+}
+
+/// The bindings of a written instance are read: its `case` is uncovered, and the error is
+/// found in the member the binding defines.
+///
+/// Mutation-checked by deleting the `values.extend(&instance.bindings)` line in
+/// `exhaustiveness::check`: the instance's `case` goes unreported and the assertion goes red.
+#[test]
+fn a_written_instances_bindings_are_checked() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        type Flag
+          = On
+          | Off
+
+        class Eq a where
+          eq : a -> a -> Bool
+
+        instance Eq Flag where
+          eq a b =
+            case a of
+              On ->
+                True
+    "#};
+
+    let (value, _, missing) = one_uncovered_case(source);
+
+    assert_eq!(value, "eq");
+    assert_eq!(missing, vec!["Off".to_string()]);
+}
+
+/// The bindings a class writes for a derivation are read, in each of the five places one can
+/// be written: `matched`, `differed` and `combine` of a derivation over two values, and
+/// `atConstructor` and `combine` of one over a single value. A derived instance's own
+/// generated bindings are not read a second time, so each is reported once.
+///
+/// Mutation-checked by deleting each element of the two `values.extend([..])` lists of
+/// `exhaustiveness::check` in turn: that binding's source below reports nothing and its
+/// assertion goes red.
+#[test]
+fn a_derivations_bindings_are_checked() {
+    let pair = |binding: &str| {
+        let matched = if binding == "matched" {
+            "matched =\n      case True of\n        True ->\n          True"
+        } else {
+            "matched = True"
+        };
+        let differed = if binding == "differed" {
+            "differed _ _ =\n      case True of\n        True ->\n          False"
+        } else {
+            "differed _ _ = False"
+        };
+        let combine = if binding == "combine" {
+            "combine x y =\n      case x of\n        True ->\n          y"
+        } else {
+            "combine x y = y"
+        };
+        format!(
+            "module Test exposing (..)\n\ntype Flag\n  = On\n  | Off\n\n\
+             class Eq a where\n  eq : a -> a -> Bool\n\n  derived eq\n    {}\n    {}\n    {}\n\n\
+             instance Eq Flag where\n  derived\n",
+            matched, differed, combine
+        )
+    };
+    let single = |binding: &str| {
+        let at_constructor = if binding == "atConstructor" {
+            "atConstructor p =\n      case True of\n        True ->\n          0"
+        } else {
+            "atConstructor p = 0"
+        };
+        let combine = if binding == "combine" {
+            "combine x y =\n      case True of\n        True ->\n          x"
+        } else {
+            "combine x y = x"
+        };
+        format!(
+            "module Test exposing (..)\n\ntype Flag\n  = On\n  | Off\n\n\
+             class Hashable a where\n  hash : a -> Int\n\n  derived hash\n    {}\n    {}\n\n\
+             instance Hashable Flag where\n  derived\n",
+            at_constructor, combine
+        )
+    };
+
+    let sources = [
+        ("matched", pair("matched")),
+        ("differed", pair("differed")),
+        ("combine", pair("combine")),
+        ("atConstructor", single("atConstructor")),
+        ("combine", single("combine")),
+    ];
+    for (binding, source) in sources {
+        let errors = coverage_errors(&source);
+        assert_eq!(errors.len(), 1, "{}: {:?}", binding, errors);
+        let zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch { value, missing, .. } =
+            &errors[0];
+        assert_eq!(value.to_string(), binding, "{}", source);
+        assert_eq!(missing, &vec!["False".to_string()], "{}", binding);
+    }
+}
+
+/// The unit pattern is a column of one shape: a `case` over `((), Flag)` that names `On`
+/// alone misses `((), Off)`, and one that covers both is accepted.
+///
+/// Mutation-checked by having the `Shape::Unit` arm of `Checker::uncovered` return
+/// `Err(Uninterpretable)`: the `case` is declined, the error is missing and the first
+/// assertion goes red, and so does the second, which then reads a `case` it should accept
+/// as one nothing covers.
+#[test]
+fn a_unit_pattern_is_read() {
+    let uncovered = indoc::indoc! {r#"
+        module Test exposing (Flag, f)
+
+        type Flag
+          = On
+          | Off
+
+        f : ((), Flag) -> Int
+        f p =
+          case p of
+            ((), On) ->
+              1
+    "#};
+    let (_, _, missing) = one_uncovered_case(uncovered);
+    assert_eq!(missing, vec!["((), Off)".to_string()]);
+
+    let covered = indoc::indoc! {r#"
+        module Test exposing (Flag, f)
+
+        type Flag
+          = On
+          | Off
+
+        f : ((), Flag) -> Int
+        f p =
+          case p of
+            ((), On) ->
+              1
+
+            ((), Off) ->
+              2
+    "#};
+    assert_eq!(coverage_errors(covered), vec![]);
+}
+
+/// Errors come back in the order the declarations were written, not in the order of the
+/// map they are held in or the order of their names. Six declarations written in no
+/// alphabetical order leave a chance of matching by accident of one in 720 per run, where
+/// two declarations left a coin flip.
+///
+/// Mutation-checked by replacing the sort key in `exhaustiveness::check` with a constant,
+/// and then by keying it on the name alone: the order then differs from the source's and the
+/// assertion goes red, in each of six runs.
+#[test]
+fn errors_come_back_in_the_order_the_declarations_were_written() {
+    let mut source = String::from("module Test exposing (..)\n\ntype Flag\n  = On\n  | Off\n");
+    let names = ["mu", "zeta", "beta", "omega", "alpha", "kappa"];
+    for name in names {
+        source.push_str(&format!(
+            "\n{name} : Flag -> Flag\n{name} flag =\n  case flag of\n    On ->\n      Off\n"
+        ));
+    }
+
+    let found: Vec<String> = coverage_errors(&source)
+        .iter()
+        .map(|error| {
+            let zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch { value, .. } = error;
+            value.to_string()
+        })
+        .collect();
+
+    assert_eq!(found, names.map(String::from).to_vec());
+}

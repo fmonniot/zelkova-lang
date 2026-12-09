@@ -2123,16 +2123,34 @@ pub fn check_module_recovering(
             class.signature.derivations_rejected = true;
         }
     }
+    // The declarations the typer rejected, by the name each error was found in.
+    let rejected: HashSet<Name> = type_errors
+        .iter()
+        .map(|error| error.declaration.clone())
+        .collect();
     if !type_errors.is_empty() {
         errors.push(CompilationError::Type(type_errors, source.name.clone()));
     }
 
-    // verify that the branches of each `case` cover the type it matches
-    if let Err(exhaustiveness_errors) = exhaustiveness::check(&canonical, interfaces) {
-        errors.push(CompilationError::Exhaustiveness(
-            exhaustiveness_errors,
-            source.name.clone(),
-        ));
+    // verify that the branches of each `case` cover the type it matches.
+    //
+    // A `case` in a declaration the typer rejected is left to that error: what its
+    // branches cover is a question about the type of its scrutinee, and the typer has just
+    // said that type was never settled. Asked anyway, it would tell the user to add a
+    // branch to a `case` that is ill-typed. A binding of an instance or of a derivation is
+    // known by the member it defines, so a rejected binding also drops what is found in a
+    // declaration of the same name; the typer's error is beside it either way.
+    if let Err(mut exhaustiveness_errors) = exhaustiveness::check(&canonical, interfaces) {
+        exhaustiveness_errors.retain(|error| {
+            let exhaustiveness::Error::NonExhaustiveMatch { value, .. } = error;
+            !rejected.contains(value)
+        });
+        if !exhaustiveness_errors.is_empty() {
+            errors.push(CompilationError::Exhaustiveness(
+                exhaustiveness_errors,
+                source.name.clone(),
+            ));
+        }
     }
 
     // - the shape a backend reads. Built here because this is the last frame holding
