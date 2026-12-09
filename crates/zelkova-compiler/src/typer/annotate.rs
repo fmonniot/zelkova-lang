@@ -279,7 +279,11 @@ fn annotate_let(
 ///   would escape it. A constraint is never inferred
 ///   (`docs/spec/type-classes.md`, *A constraint is never inferred*), and a variable a
 ///   class is required of is decided by the uses of the binding instead.
-/// - it is rigid: an annotation's variable is not the binding's to generalise.
+///
+/// A rigid variable is also left alone, as a guard and not as a case that decides anything:
+/// the group is solved without the enclosing annotation's equation, so a rigid variable
+/// reaches a group's type only through a parameter binder, and `shared_variables` keeps that
+/// binder's variable already. No test can tell the filter is there.
 ///
 /// An annotated binding is not generalised at all: its annotation names no variable.
 fn generalise(group: &[TypedLetTerm], types: &mut Types) -> Result<(), ErrorKind> {

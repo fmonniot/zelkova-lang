@@ -106,7 +106,9 @@ is generalised over the variables left free in its type, except:
 - a variable a field constraint, a class obligation or a typed hole of the group mentions,
   since those are only answered once the whole declaration is solved, and a use at a fresh copy
   would escape them;
-- a rigid variable, which belongs to the enclosing annotation.
+- a rigid variable, which belongs to the enclosing annotation. A parameter binder already
+  shares every one that can reach a group, so this states an intent and decides nothing the
+  first exception does not.
 
 The second exception is what keeps [*A constraint is never
 inferred*](../spec/type-classes.md#a-constraint-is-never-inferred) true inside a `let`: a
