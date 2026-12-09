@@ -2409,6 +2409,55 @@ fn specs(modules: &[zelkova_compiler::CheckedModule], name: &str) -> Vec<String>
         .collect()
 }
 
+/// A `let` in a derivation's body is placed with the rest of the body: the references in its
+/// bindings and in its own body to `combine`'s parameters are the ones the walk supplies. The instance the derivation gives `Box` is then one `ir::specialise` can resolve a
+/// use to.
+///
+/// Mutation-checked twice, in `rewrite`'s `Let` arm of `canonical/derivation.rs`: placing the
+/// `let`'s body unrewritten (`body.clone()` for `self.rewrite(body, &inner)`), and placing the
+/// destructuring binding's expression unrewritten. The use of `same` at `Box` is then not
+/// resolved and `specialised_package` panics.
+#[test]
+fn a_let_in_a_derivation_is_placed_with_the_body() {
+    let source = indoc! {r#"
+        module Main exposing (..)
+
+        type Box
+          = Box Int Int
+
+        class Same a where
+          same : a -> a -> Bool
+
+          derived same
+            matched = True
+            differed _ _ = False
+            combine x y =
+              let
+                (flag, _) = (x, y)
+                keep b = b
+              in
+              case flag of
+                True ->
+                  keep y
+
+                False ->
+                  False
+
+        instance Same Int where
+          same a b =
+            True
+
+        instance Same Box where
+          derived
+
+        t : Bool
+        t =
+          same (Box 1 2) (Box 1 2)
+    "#};
+
+    specialised_package(&[source]);
+}
+
 /// A constrained function used at two types in one module is two specialisations of that
 /// module, and one used twice at one type is one. The copies carry the ground type, not a
 /// variable, and nothing but the constrained variable is in the key.
