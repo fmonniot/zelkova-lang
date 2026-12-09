@@ -116,7 +116,7 @@ Coverage is checked rather than assumed. A `case` with no branch for some value 
 it matches is rejected, because that value would reach no branch and the `case` would have
 nothing to produce:
 
-```zel expect=fragment
+```zel expect=exhaustiveness-error
 module Example exposing (Flag, ignore)
 
 type Flag
@@ -130,11 +130,8 @@ ignore flag =
       Off
 ```
 
-`ignore Off` has no value, so the block above is rejected and the error names `Off`. A
-wildcard or a variable branch covers whatever the branches before it leave, and a branch for
-each constructor covers the type without one. A literal covers only itself, as
-[below](#literal-patterns) says, and a tuple or a record is covered when the product of its
-elements or its entries is.
+`ignore Off` has no value, so the block above is rejected. A wildcard or a variable branch covers
+whatever the branches before it leave. [A literal](#literal-patterns) covers only itself.
 
 ## The wildcard
 
