@@ -9679,6 +9679,61 @@ fn a_name_bound_twice_in_one_let_is_rejected() {
     );
 }
 
+/// An annotation of a variable a destructuring pattern binds is rejected for what it is, and
+/// not as an annotation with no body; one with no binding at all still is the latter. An
+/// annotation that sits apart from its binding, or beside a function binding, is untouched.
+///
+/// Neutralised by dropping the `LetAnnotationOfPatternVariable` push in `canonicalize_let`: the
+/// first source is then `NoBindings` again.
+#[test]
+fn a_let_annotation_of_a_pattern_variable_is_rejected_as_such() {
+    let errors = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f p =
+          let
+            x : Int
+            (x, y) = p
+          in
+          x
+    "})
+    .expect_err("`x` is bound by a pattern");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::LetAnnotationOfPatternVariable(name, _, _)] if name.as_str() == "x"),
+        "{:?}",
+        errors
+    );
+
+    let errors = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f p =
+          let
+            z : Int
+          in
+          p
+    "})
+    .expect_err("`z` is bound by nothing");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::NoBindings(_)]),
+        "{:?}",
+        errors
+    );
+
+    canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f p =
+          let
+            k : Int
+            z = 2
+            k = 3
+          in
+          k
+    "})
+    .expect("an annotation need not be beside its binding");
+}
+
 /// An annotation on a `let` binding is folded into its value; one naming a type variable
 /// is rejected.
 ///

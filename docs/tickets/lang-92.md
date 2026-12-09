@@ -10,8 +10,8 @@ returns `Error::LetAnnotationVariable` when an annotation has a context or
 `classes::written_variables` finds a variable in it. `crates/zelkova-compiler/src/typer/annotate.rs`
 — the `Let` arm and `generalise`, which bind an annotated binding at its annotation's type
 and generalise only unannotated ones. [`docs/spec/expressions.md`](../spec/expressions.md) —
-*`let … in`*, its **Known gap:** paragraph and the `expect=canonical-error:LetAnnotationVariable`
-block it describes.
+*`let … in`*, its **Known gap:** paragraph, the `expect=canonical-error:LetAnnotationVariable`
+block it describes, and the chapter's **Open questions** entry for the same question.
 
 **Found while:** implementing [`LANG-33`](README.md) (closed). An annotation's type variable
 is universally quantified over "the declaration it appears in"

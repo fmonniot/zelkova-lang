@@ -629,8 +629,8 @@ f n =
 A `let` binding takes any form a module's declarations take — a
 [type annotation](types.md#type-annotations), a value binding, and a function binding with
 parameters — and one more, a [destructuring pattern](patterns.md#where-a-pattern-may-appear)
-on the left of the `=`. An annotation is written beside the binding it describes, on the
-same column. Two bindings of one name that stand together are clauses of one binding, read as
+on the left of the `=`. An annotation describes the binding of its name, and stands on the
+same column; as at the top level, it need not be the line before the binding. Two bindings of one name that stand together are clauses of one binding, read as
 a [declaration's clauses](declarations.md#the-clauses-stand-together) are. Apart from that, no
 name is bound twice by one `let`, whether by two patterns or by a pattern and a binding:
 
@@ -641,6 +641,20 @@ f n =
   let
     x = n
     (x, y) = (n, n)
+  in
+  x
+```
+
+A variable a destructuring pattern binds has no binding of its own for an annotation to
+describe, and annotating one is an error:
+
+```zel expect=canonical-error:LetAnnotationOfPatternVariable
+module Example exposing ()
+
+f p =
+  let
+    x : Int
+    (x, y) = p
   in
   x
 ```
@@ -747,8 +761,9 @@ f n b =
   y
 ```
 
-**Known gap:** an annotation on a `let` binding may not name a type variable or a context, and
-is rejected when it does:
+**Known gap:** an annotation on a `let` binding that names a type variable or a context
+should be accepted, and is rejected ([`LANG-92`](../tickets/lang-92.md)); what such a variable
+names is [an open question](#open-questions).
 
 ```zel expect=canonical-error:LetAnnotationVariable
 module Example exposing ()
@@ -761,10 +776,6 @@ f n =
   in
   same n
 ```
-
-The language has not yet said whether such a variable is the same variable as one the
-enclosing declaration's annotation names, or one of its own;
-[`LANG-92`](../tickets/lang-92.md) tracks the answer.
 
 ## Lambdas
 
@@ -819,3 +830,10 @@ f r =
   r.name
 ```
 
+## Open questions
+
+- **What a type variable in a `let` binding's annotation names.** Whether the `a` of
+  `same : a -> a`, written inside a declaration, is a variable of the binding's own or the
+  enclosing declaration's `a` when that declaration's annotation names one is unsettled, and a
+  context on such an annotation raises the same question. The [Known gap](#let--in) above is
+  the compiler's side of it.

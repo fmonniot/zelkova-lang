@@ -1686,7 +1686,9 @@ struct LetName<'a> {
 ///
 /// A `let` binds each name once ([`Error::LetNameRepeated`]); an annotation needs a
 /// binding ([`Error::NoBindings`]) and a function one binding
-/// ([`Error::MultipleBindingsUnsupported`], as at the top level); `unsafe` is a facade's
+/// ([`Error::MultipleBindingsUnsupported`], as at the top level); an annotation of a name a
+/// destructuring pattern binds has no binding of its own to describe
+/// ([`Error::LetAnnotationOfPatternVariable`]); `unsafe` is a facade's
 /// word ([`Error::UnsafeOutsideFacade`]); a destructuring pattern cannot fail
 /// ([`Error::RefutableLetPattern`]); and a cycle among the bindings is an error when it
 /// holds a parameterless one ([`Error::SelfDependency`]). An annotation that names a type
@@ -1704,6 +1706,8 @@ fn canonicalize_let(
 
     // Where each name was first bound, for the error about the second.
     let mut first_bound: HashMap<Name, NodeSpan> = HashMap::new();
+    // The names destructuring patterns bind, and the pattern that binds each.
+    let mut pattern_bound: HashMap<Name, NodeSpan> = HashMap::new();
     let mut bind =
         |name: &Name, span: NodeSpan, errors: &mut Vec<Error>| match first_bound.get(name) {
             Some(first) => errors.push(Error::LetNameRepeated(name.clone(), span, *first)),
@@ -1765,6 +1769,7 @@ fn canonicalize_let(
                 };
                 for name in pattern_variables(&pattern) {
                     bind(&name, pattern.span, &mut errors);
+                    pattern_bound.entry(name).or_insert(pattern.span);
                 }
                 if let Some(refutable) = refutable_part(&pattern, env) {
                     errors.push(Error::RefutableLetPattern(refutable));
@@ -1786,6 +1791,21 @@ fn canonicalize_let(
     let mut canonical = Vec::new();
 
     for entry in &named {
+        // An annotation with no binding of its own, of a name a pattern binds: not the
+        // missing body `let_value` would say.
+        if let (true, Some(annotation), Some(pattern)) = (
+            entry.bindings.is_empty(),
+            entry.annotation,
+            pattern_bound.get(entry.name),
+        ) {
+            errors.push(Error::LetAnnotationOfPatternVariable(
+                entry.name.clone(),
+                annotation.span,
+                *pattern,
+            ));
+            continue;
+        }
+
         match let_value(entry, &scope, unresolved) {
             Ok(value) => canonical.push((entry.order, LetBinding::Value(value))),
             Err(error) => errors.push(error),
@@ -2573,6 +2593,10 @@ pub enum Error {
     /// and where it was written. Whether such a variable is the enclosing declaration's
     /// or the binding's own is not decided, so neither reading is accepted.
     LetAnnotationVariable(Name, NodeSpan),
+    /// An annotation on a `let` binding, of a name that a destructuring pattern of the same
+    /// `let` binds and no value or function binding does, with where the annotation was
+    /// written and where the pattern was. A pattern's variables are not annotated one by one.
+    LetAnnotationOfPatternVariable(Name, NodeSpan, NodeSpan),
 
     // Utility error
     Many(Vec<Error>),
@@ -3146,6 +3170,10 @@ impl PhaseError for Error {
                 "the annotation of `{}` names a type variable, which a `let` binding's annotation cannot do yet",
                 name
             ),
+            Error::LetAnnotationOfPatternVariable(name, _, _) => format!(
+                "`{}` is bound by a pattern, and a `let` binding's annotation cannot describe a variable of one",
+                name
+            ),
             Error::Many(errors) => match errors.as_slice() {
                 [only] => only.message(),
                 many => format!("{} errors while canonicalizing this module", many.len()),
@@ -3581,6 +3609,16 @@ impl PhaseError for Error {
                 "this part of the pattern does not match every value of its type",
             ),
             Error::LetAnnotationVariable(_, span) => primary(span, "annotated here"),
+            Error::LetAnnotationOfPatternVariable(name, annotation, pattern) => {
+                let mut labels = primary(annotation, "annotated here");
+                labels.extend(pattern.span().map(|s| SpanLabel {
+                    span: s,
+                    message: format!("`{}` is bound by this pattern", name),
+                    primary: false,
+                    file: None,
+                }));
+                labels
+            }
             // A group has no position of its own; the errors it swallowed do.
             Error::EnvironmentErrors(errors) => errors.iter().flat_map(|e| e.labels()).collect(),
             Error::Many(errors) => errors.iter().flat_map(|e| e.labels()).collect(),
@@ -3630,6 +3668,10 @@ impl PhaseError for Error {
             ],
             Error::LetAnnotationVariable(..) => vec![
                 "annotate it with types that name no variable, or leave the annotation out and let its type be inferred"
+                    .to_owned(),
+            ],
+            Error::LetAnnotationOfPatternVariable(..) => vec![
+                "leave the annotation out and let the pattern decide the type, or bind the variable with a binding of its own and annotate that"
                     .to_owned(),
             ],
             // A group renders as a summary, so every message it swallowed becomes a
