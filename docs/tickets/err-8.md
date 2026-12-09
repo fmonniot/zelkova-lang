@@ -40,7 +40,8 @@ requirements are concrete. If it is still empty-handed when someone reaches for 
 unbuilt is a legitimate outcome.
 
 Resolved by filing [ERR-10](err-10.md): unused-import detection in canonicalization, chosen
-over an exhaustiveness-based warning because the exhaustiveness checker is itself unwritten.
+over an exhaustiveness-based warning because the exhaustiveness checker did not exist when
+this was decided.
 Do not start this ticket until ERR-10 has landed a concrete diagnostic to carry.
 
 **Acceptance:** a phase emits a warning; it renders with warning severity; `compile_package`
