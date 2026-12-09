@@ -1,4 +1,4 @@
-# LANG-92 · A declaration's head patterns are never checked for coverage
+# LANG-93 · A declaration's head patterns are never checked for coverage
 
 **Sizing:** small-to-medium. The matrix is the one `exhaustiveness::check` already builds, with
 a column per parameter in place of one; what has to be decided is the error's shape.

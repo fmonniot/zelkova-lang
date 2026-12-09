@@ -129,7 +129,7 @@ ignoreHead On =
 
 **Known gap:** that block should be rejected — `ignoreHead Off` has no value to produce. Nothing
 checks a declaration's head for coverage, so the block is accepted and the value that matches no
-pattern reaches a runtime abort. [`docs/tickets/lang-92.md`](../tickets/lang-92.md) is the ticket.
+pattern reaches a runtime abort. [`docs/tickets/lang-93.md`](../tickets/lang-93.md) is the ticket.
 
 Coverage is checked rather than assumed. A `case` with no branch for some value of the type
 it matches is rejected, because that value would reach no branch and the `case` would have

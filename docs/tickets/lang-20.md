@@ -65,6 +65,6 @@ annotation; a test in `crates/zelkova-compiler/tests/typer.rs` covers two clause
 `cargo run -- compile std/core` still prints `parsed 8 modules` and lists all eight as checked.
 
 **Note on exhaustiveness:** whether a declaration's clauses cover the type between them is
-[LANG-92](lang-92.md)'s, for one clause and for several; this ticket does not carry it. Until
+[LANG-93](lang-93.md)'s, for one clause and for several; this ticket does not carry it. Until
 that lands, `exhaustiveness::check` reads `case` expressions only, and a clause whose patterns
 can fail is accepted.
