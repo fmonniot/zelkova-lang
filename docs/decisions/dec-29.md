@@ -2,7 +2,8 @@
 
 **Settled:** 2026-12-09, on [`LANG-33`](../tickets/README.md), which left these questions to
 whoever implemented it; recorded for the language owner's review of that change.
-**Status:** live.
+**Status:** live. Decision 2 was revised on 2026-12-09, in review and before the change merged;
+the rule it first stated is kept in that decision, with what overturned it.
 **Where the rule lives:** [Layout — `let … in`](../spec/layout.md#let--in) for decisions 1 and
 2, [Expressions — `let … in`](../spec/expressions.md#let--in) for decisions 3 to 5, with the
 left-hand side's row in
@@ -34,18 +35,37 @@ Letting the first binding sit beside `let` keeps `let x = 1 in x` writable on on
 `case` has no equivalent need for but costs nothing: the column is wherever the first binding
 is, so `let y = x` followed by `    z = y` under the `y` is the same block.
 
-## 2 — `in` sits on its `let`'s line, or first on a line at its `let`'s column
+## 2 — `in` sits on its `let`'s line, or first on a line right of the enclosing block and no further right than its `let`
 
-Anywhere else — deeper, shallower, or at the end of the last binding's line when that line is
-not the `let`'s — is `LayoutError::MisplacedIn`.
+The enclosing block is the one the `let` is part of: the declaration, the `case` branch whose
+body holds it, or the binding of another `let`. Anywhere else — deeper than the `let`, level
+with or left of the enclosing block, or at the end of the last binding's line when that line
+is not the `let`'s — is `LayoutError::MisplacedIn`.
 
 Elm accepts `in` anywhere that closes the block, and formats it at the `let`'s column. Taking
-the formatted shape as the rule costs nothing a program needs: every `let` can be written in
-one of the two accepted places. What it buys is that `in` cannot hide. A trailing `in` at the
-end of a long binding reads as part of the binding, and an `in` indented under the bindings
-reads as one; both are the shape a misplaced line takes after an edit, and making them errors
-means the column of a `let`'s body is always visible from the `let`. A rule this strict can be
-relaxed later without breaking a program; a loose one cannot be tightened.
+a range around the formatted shape as the rule costs nothing a program needs, and what it buys
+is that `in` cannot hide. A trailing `in` at the end of a long binding reads as part of the
+binding, and an `in` indented under the bindings reads as one; both are the shape a misplaced
+line takes after an edit, and making them errors means the column of a `let`'s body is always
+visible from the `let`. A rule this strict can be relaxed later without breaking a program; a
+loose one cannot be tightened.
+
+**Revised 2026-12-09.** The rule first said *at its `let`'s column*, and nothing wider. Review
+showed that cannot be met when the keyword stands on an odd number of spaces, as it does after
+`ab n = `: the two-space rule rejects an odd number of leading spaces, so the only column the
+rule allowed was one no line can start on, and no multi-line `let` there could be closed. The
+entry's claim that every `let` could be written in an accepted place was false as stated. The
+`in` is now allowed anywhere from the enclosing block's column, exclusive, up to the `let`'s,
+inclusive. A line on the enclosing block's own column would end that block, so it cannot be
+inclusive; `in` deeper than the `let` stays an error for the reason above. Every `let` can now
+be closed, and `in` still cannot be mistaken for part of a binding.
+
+The first binding beside the keyword has a related consequence this revision does not change.
+The binding column is the one the first binding is on, four past the keyword, so it has the
+keyword's parity, and a second binding on a line of its own is then an odd number of spaces.
+That `let` is written with its first binding on a line of its own instead, whose column can be
+chosen. Decision 1 stands: loosening the two-space rule for one construct was the other way
+out, and nothing in this entry argues for it.
 
 ## 3 — A binding is a declaration in everything but position, plus a pattern
 

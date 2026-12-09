@@ -210,30 +210,101 @@ fn a_first_binding_level_with_let_is_rejected() {
     );
 }
 
-/// `in` on a line of its own has to sit on the `let`'s column, whether it is deeper or
-/// shallower.
+/// `in` on a line of its own may sit anywhere from right of the block the `let` is in up
+/// to the `let`'s own column, and nowhere else. A `let` whose keyword stands on an odd
+/// number of spaces cannot put it on its own column, which is the reason for the range.
 ///
-/// Neutralised by making `placed` always true in `let_step`: both sources then parse.
+/// Neutralised by restoring the old rule (`start.column == let_column` for `placed` in
+/// `let_step`): the odd-column `let` and the shallower `in` are then rejected.
 #[test]
-fn an_in_off_the_let_column_is_rejected() {
+fn an_in_between_the_enclosing_block_and_the_let_is_accepted() {
     for source in [
+        // The `let` at an odd number of spaces: its own column is not one an `in` can have.
+        indoc::indoc! {"
+            module Example exposing (f)
+
+            f n = let
+                    x = n
+                  in
+              x
+        "},
+        // The `let` on a column of its own, and an `in` left of it.
+        indoc::indoc! {"
+            module Example exposing (f)
+
+            f n =
+                let
+                  x = n
+              in
+              x
+        "},
+        // The `let` on its own column and the `in` on it.
         indoc::indoc! {"
             module Example exposing (f)
 
             f n =
               let
                 x = n
-                in
-              x
-        "},
-        indoc::indoc! {"
-            module Example exposing (f)
-
-            f n = let
-                    x = n
               in
               x
         "},
+    ] {
+        let (bindings, _) = let_parts(body_of(source));
+
+        assert_eq!(function_name(&bindings[0]), "x", "{}", source);
+    }
+}
+
+/// `in` on a line of its own is misplaced when it is deeper than the `let`, or when it is
+/// level with the block the `let` sits in or left of it. The error carries the column it has
+/// to be right of.
+///
+/// Neutralised by dropping either bound from `placed` in `let_step`, or the `- 1` that
+/// turns a branch's `indent` into its pattern's column in `enclosing_block_column`.
+#[test]
+fn an_in_outside_the_range_is_rejected() {
+    for (source, enclosing) in [
+        // Deeper than the `let`.
+        (
+            indoc::indoc! {"
+                module Example exposing (f)
+
+                f n =
+                  let
+                    x = n
+                    in
+                  x
+            "},
+            1,
+        ),
+        // On the column of the declaration, which would start another one.
+        (
+            indoc::indoc! {"
+                module Example exposing (f)
+
+                f n =
+                  let
+                    x = n
+                in
+                  x
+            "},
+            1,
+        ),
+        // Level with the pattern of the `case` branch the `let` is the body of.
+        (
+            indoc::indoc! {"
+                module Example exposing (f)
+
+                f n =
+                  case n of
+                    _ ->
+                      let
+                        x = n
+                    in
+                      x
+            "},
+            5,
+        ),
     ] {
         let (error, range) = layout_error(source);
 
@@ -241,6 +312,7 @@ fn an_in_off_the_let_column_is_rejected() {
             token,
             let_column,
             let_line,
+            enclosing_column,
         } = error
         else {
             panic!("expected a misplaced `in`, got {:?}", error);
@@ -253,9 +325,44 @@ fn an_in_off_the_let_column_is_rejected() {
             .unwrap();
         assert_eq!(let_line, index + 1);
         assert_eq!(let_column, line.find("let").unwrap() + 1);
-        let at = source.find("in\n").unwrap();
+        assert_eq!(enclosing_column, enclosing, "{}", source);
+        let at = source.rfind("in\n").unwrap();
         assert_eq!(range, at..at + 2);
     }
+}
+
+/// An `in` on the `let`'s line closes the `case` still open inside the last binding, as
+/// one on a later line does.
+///
+/// Neutralised by deleting the `CaseBranch | CaseBlock` arm of `let_step`: the `in` is then
+/// an unexpected token.
+#[test]
+fn an_in_on_the_let_line_closes_an_open_case() {
+    let (bindings, body) = let_parts(body_of(indoc::indoc! {"
+        module Example exposing (f)
+
+        f n =
+          let x = case n of _ -> 1 in x
+    "}));
+
+    assert_eq!(function_name(&bindings[0]), "x");
+    assert!(matches!(body.kind, ExpressionKind::Variable(ref v) if v == &name("x")));
+}
+
+/// Several `case` blocks, one inside another, are all closed by the one `in`; and an `in` of
+/// an inner `let` inside a branch ends the inner `let` only.
+///
+/// Neutralised like `an_in_on_the_let_line_closes_an_open_case`.
+#[test]
+fn an_in_closes_nested_cases_and_only_its_own_let() {
+    let (bindings, _) = let_parts(body_of(indoc::indoc! {"
+        module Example exposing (f)
+
+        f n =
+          let a = case n of _ -> case n of _ -> let b = n in b in a
+    "}));
+
+    assert_eq!(function_name(&bindings[0]), "a");
 }
 
 /// `in` at the end of a binding's line, on a line other than the `let`'s, is the same

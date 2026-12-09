@@ -395,7 +395,9 @@ The bindings of a `let` form a block with the same column discipline as the bran
 `case … of`: the first token after `let` fixes the column every binding starts on, a line
 that starts on that column begins the next binding, and a line deeper than it continues the
 binding above. The first binding may sit on the `let`'s own line; on a later line it must
-be strictly deeper than the `let`.
+be strictly deeper than the `let`. The column the first binding fixes is an ordinary
+indentation, so it is subject to the two-space rule: [*Where `in` goes*](#where-in-goes)
+has the consequence for a first binding beside the keyword.
 
 ```zel expect=ok
 module Example exposing ()
@@ -462,11 +464,18 @@ f x =
   y
 ```
 
-### `in` lines up with its `let`
+### Where `in` goes
 
 `in` closes the block of bindings. It is written either on the line of its `let`, or first
-on its own line at the `let`'s column. The expression after it may follow on the same line
-or on the next ones, at any column the enclosing block allows.
+on a line of its own, in a column right of the block the `let` is part of and no further
+right than the `let` keyword. The block the `let` is part of is the top-level declaration,
+the branch of a `case … of`, or the binding of another `let` that the `let` sits in; a line
+that starts on that block's column, or left of it, would end the block instead. Leading
+whitespace is an even number of spaces, so the columns an `in` can take are every other one,
+and the `let`'s own column is not among them when the keyword stands on an odd number of
+spaces, as it does after `ab n = `. The range is what keeps that `let` writable. The
+expression after `in` may follow it on the same line or begin the next lines, at any column
+the enclosing block allows, deeper than the `in` or not.
 
 The whole `let` on one line:
 
@@ -476,7 +485,58 @@ module Example exposing ()
 f x = let y = x in y
 ```
 
-An `in` anywhere else is an error, whether it is deeper than its `let`:
+`in` level with the `let`, which is where Elm's formatter puts it:
+
+```zel expect=ok
+module Example exposing ()
+
+f x =
+  let
+    y = x
+  in
+  y
+```
+
+Left of the `let`, so long as it stays right of the declaration. Here the keyword follows
+`ab n = `, which puts it on a column an `in` cannot have:
+
+```zel expect=ok
+module Example exposing ()
+
+ab n = let
+        x = n
+      in
+  x
+```
+
+The body may sit deeper than `in`:
+
+```zel expect=ok
+module Example exposing ()
+
+f x =
+  let
+    y = x
+  in
+    y
+```
+
+In a branch of a `case … of` the block the `let` is part of is the branch, whose column is
+its pattern's, so an `in` has to be right of the pattern:
+
+```zel expect=ok
+module Example exposing ()
+
+f x =
+  case x of
+    _ ->
+        let
+          y = x
+      in
+      y
+```
+
+An `in` anywhere else is an error. It may not be deeper than its `let`:
 
 ```zel expect=parse-error:LayoutError
 module Example exposing ()
@@ -488,7 +548,7 @@ f x =
   y
 ```
 
-or at the end of the last binding's line, when that line is not the `let`'s:
+It may not be at the end of the last binding's line, when that line is not the `let`'s:
 
 ```zel expect=parse-error:LayoutError
 module Example exposing ()
@@ -496,5 +556,51 @@ module Example exposing ()
 f x =
   let
     y = x in
+  y
+```
+
+And it may not be level with the block the `let` is part of, which here is the declaration:
+
+```zel expect=parse-error:LayoutError
+module Example exposing ()
+
+f x =
+  let
+    y = x
+in
+  y
+```
+
+An `in` on the line of its `let` also ends a `case … of` still open in the last binding:
+
+```zel expect=ok
+module Example exposing ()
+
+f n = let x = case n of _ -> 1 in x
+```
+
+A `let` whose first binding is beside the keyword puts every binding on the column after
+`let `. That column has the parity of the keyword's, so when the keyword stands on an odd
+number of spaces, a second binding on a line of its own is an odd number of spaces and is
+rejected:
+
+```zel expect=parse-error:IndentationError
+module Example exposing ()
+
+ab n = let x = n
+           y = x
+  in y
+```
+
+The first binding on a line of its own has a column of its own to choose, and is the way to
+write such a `let` with more than one binding:
+
+```zel expect=ok
+module Example exposing ()
+
+ab n = let
+        x = n
+        y = x
+      in
   y
 ```

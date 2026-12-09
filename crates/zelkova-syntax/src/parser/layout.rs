@@ -38,12 +38,17 @@ pub enum LayoutError {
     MemberOnOpeningLine { token: Spanned<Position, Token> },
     /// The `where` of a class or instance head is the first token of its line.
     WhereOnItsOwnLine { token: Spanned<Position, Token> },
-    /// An `in` that is neither on the line of its `let` nor the first token of a line on
-    /// the `let`'s column. `docs/spec/layout.md`, *`let … in`*, has the rule.
+    /// An `in` that is neither on the line of its `let` nor the first token of a line
+    /// right of the block the `let` sits in and no further right than the `let` itself.
+    /// `docs/spec/layout.md`, *`let … in`*, has the rule.
     MisplacedIn {
         token: Spanned<Position, Token>,
         let_column: usize,
         let_line: usize,
+        /// The column of the block the `let` sits in, which an `in` of its own line has
+        /// to be right of: the declaration's, the `case` branch's pattern's, or the
+        /// enclosing `let` binding's.
+        enclosing_column: usize,
     },
     /// A line indented past its declaration that sits left of the column the members of
     /// the body above it start on, so it is neither one of them nor the end of the body.
@@ -90,7 +95,7 @@ pub fn layout<I: Iterator<Item = Result<Spanned<Position, Token>, Error>>>(
 /// Elm has surprisingly few indentation rules:
 /// - `case <> of` must be followed by branches on indent + 1 level, and the content of each branch must be indent + 1 if on a next line
 /// - `let <> in`: the first block must be indent + 1 compared to the let keyword, and the in expression must be on indent + 1 of the _parent_ block
-///   Zelkova keeps the first rule and makes `in` sit on its `let`'s line or at its column (`DEC-29`).
+///   Zelkova keeps the first rule and makes `in` sit on its `let`'s line, or on a line of its own right of the enclosing block and no further right than the `let` (`DEC-29`).
 /// - top level declaration body must either be one liner or be in an opened block at indent + 1 (this apply to function, custom types or type alias)
 /// - function application have no rules on where they should be. Meaning the let/in and case/of rules apply.
 ///
@@ -138,9 +143,9 @@ pub enum Context {
     /// Context for a branch in a case/of expression.
     CaseBranch,
 
-    /// Context for a `let`, carrying the column of the `let` keyword itself, which is
-    /// where an `in` that begins its own line has to sit. The context's `indent` is one
-    /// past that column: the first binding has to clear the keyword. It stays on the
+    /// Context for a `let`, carrying the column of the `let` keyword itself, which is the
+    /// furthest right an `in` that begins its own line may sit. The context's `indent` is
+    /// one past that column: the first binding has to clear the keyword. It stays on the
     /// stack under [`Context::LetBindings`] until its `in` is read.
     Let(usize),
 
@@ -530,7 +535,10 @@ where
     /// emit for it, with `token` set aside to be read again, or `token` handed back for the
     /// rest of `handle_next_token` to read. Only the innermost context is looked at, as in
     /// [`members_step`](Self::members_step), so a `case` still open inside a binding is
-    /// closed by the ordinary rules before the binding is.
+    /// closed by the ordinary rules before the binding is, with one exception: an `in`
+    /// closes the `case` blocks open inside the binding it ends wherever it stands, since
+    /// `let x = case n of _ -> 1 in x` has no later line for the ordinary rules to close
+    /// them on.
     ///
     /// The rules are `docs/spec/layout.md`'s, *`let … in`*:
     ///
@@ -541,8 +549,11 @@ where
     ///   an indentation error, which the generic check reports against the
     ///   [`Context::LetBinding`] it breaks; one right of it continues the binding.
     /// - `in` ends the bindings wherever they stand. It is then on the line of its `let`,
-    ///   or it is the first token of its line and on the `let`'s column
-    ///   ([`LayoutError::MisplacedIn`] otherwise).
+    ///   or it is the first token of its line and in a column right of the block the `let`
+    ///   sits in and no further right than the `let` itself
+    ///   ([`LayoutError::MisplacedIn`] otherwise). The two-space rule makes the `let`'s own
+    ///   column unavailable to an `in` whenever the keyword stands on an odd number of
+    ///   spaces, which is why the rule is a range.
     fn let_step(&mut self, token: Spanned<Position, Token>) -> Result<MembersStep, Error> {
         // The block tokens this pass set aside are its own, and are never a binding.
         if matches!(token.value, Token::OpenBlock | Token::CloseBlock) {
@@ -567,17 +578,29 @@ where
                     self.contexts.pop();
                     continue;
                 }
+                (Context::CaseBranch | Context::CaseBlock(_), Token::In)
+                    if self.let_awaits_in_beyond_cases() =>
+                {
+                    self.contexts.pop();
+                    self.reprocess_tokens.push(token);
+
+                    return Ok(MembersStep::Emit(spanned(start, start, Token::CloseBlock)));
+                }
                 (Context::Let(let_column), Token::In) => {
                     let first_on_line =
                         self.line_start.map(|first| first.absolute) == Some(start.absolute);
-                    let placed =
-                        start.line == top.line || (first_on_line && start.column == let_column);
+                    let enclosing_column = self.enclosing_block_column();
+                    let placed = start.line == top.line
+                        || (first_on_line
+                            && start.column > enclosing_column
+                            && start.column <= let_column);
 
                     if !placed {
                         return Err(LayoutError::MisplacedIn {
                             token,
                             let_column,
                             let_line: top.line,
+                            enclosing_column,
                         }
                         .into());
                     }
@@ -631,6 +654,42 @@ where
                 _ => return Ok(MembersStep::Pass(token)),
             }
         }
+    }
+
+    /// Whether the contexts under the innermost one are `case` blocks all the way down to
+    /// a `let`'s: an `in` read now ends that `let`, and the `case` blocks are what is
+    /// still open inside its last binding.
+    fn let_awaits_in_beyond_cases(&self) -> bool {
+        self.contexts
+            .stack
+            .iter()
+            .rev()
+            .find(|offside| !matches!(offside.context, Context::CaseBranch | Context::CaseBlock(_)))
+            .is_some_and(|offside| {
+                matches!(
+                    offside.context,
+                    Context::LetBinding | Context::LetBindings | Context::Let(_)
+                )
+            })
+    }
+
+    /// The column of the block the innermost [`Context::Let`] sits in: the context
+    /// beneath it. A line that starts on it, or left of it, ends or restarts that block,
+    /// so an `in` of its own line has to be right of it.
+    ///
+    /// For a `case` branch that is the column of its pattern, one left of the context's
+    /// `indent`; for the rest, `indent` is the column itself.
+    fn enclosing_block_column(&self) -> usize {
+        let stack = &self.contexts.stack;
+
+        stack
+            .len()
+            .checked_sub(2)
+            .and_then(|below| stack.get(below))
+            .map_or(0, |offside| match offside.context {
+                Context::CaseBranch => offside.indent.saturating_sub(1),
+                _ => offside.indent,
+            })
     }
 
     /// A simple function which manage the internal lookahead structure

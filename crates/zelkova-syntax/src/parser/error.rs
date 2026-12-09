@@ -247,16 +247,18 @@ impl Error {
                 token,
                 let_column,
                 let_line,
+                enclosing_column,
             }) => Diagnostic::error()
-                .with_message("this `in` is not lined up with its `let`")
+                .with_message("this `in` is not placed where its `let` allows")
                 .with_labels(vec![Label::primary(name, non_empty(token_range(token)))
                     .with_message(format!(
                         "this `in` closes the `let` on line {}, which starts at column {}",
                         let_line, let_column
                     ))])
-                .with_notes(vec![
-                    "`in` goes on the line of its `let`, or at the start of a line on the `let`'s column".to_owned()
-                ]),
+                .with_notes(vec![format!(
+                    "`in` goes on the line of its `let`, or at the start of a line right of column {} and no further right than the `let`'s column, {}",
+                    enclosing_column, let_column
+                )]),
 
             Error::InvalidToken(position) => Diagnostic::error()
                 .with_message("the parser could not read this token")
