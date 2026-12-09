@@ -683,6 +683,40 @@ fn a_pattern_variable_shadowing_an_outer_name_restores_it_when_its_branch_ends()
     );
 }
 
+/// A pattern that binds one name twice (`LANG-18` is the open ticket) shadows the outer name
+/// twice, and the outer name is restored from the first shadowing last: put back in the order
+/// it was added, the inner `x` would be the one left behind and `False`'s `x` would be a
+/// `Bool`, not the parameter's `Int`.
+///
+/// Mutation-checked by removing the `.rev()` on the restore in `annotate`'s `Case` arm: `g` is
+/// then a type error and `solved` does not return.
+#[test]
+fn a_pattern_that_binds_a_name_twice_restores_what_it_shadowed() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        type Pair = Pair Bool Bool
+
+        g : Bool -> Pair -> Int -> Int
+        g b n x =
+          case b of
+            True ->
+              case n of
+                Pair x x ->
+                  1
+
+            False ->
+              x
+    "#};
+    let solved = solved(source);
+
+    assert!(
+        matches!(solved.get(&Name::new("g")), Some(Solved::Typed { .. })),
+        "{:?}",
+        solved.get(&Name::new("g"))
+    );
+}
+
 // ── If expression ─────────────────────────────────────────────────────────────
 
 /// `if` condition must be `Bool` and both branches must have matching types.
