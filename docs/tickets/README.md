@@ -152,6 +152,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-49 | bug | medium | closed 2026-12-09 | A pattern variable that shadows an outer name drops the outer binder when its branch ends, so a valid declaration is left unchecked |
 | [BUG-50](bug-50.md) | bug | low | open | A cycle of parameterless bindings that runs through an instance member is accepted and fails when the module loads |
 | [BUG-51](bug-51.md) | bug | medium | open | `do_exports` accepts an exposed operator that resolves only through an import |
+| [BUG-52](bug-52.md) | bug | low | open | A class derivation binding the typer answers `UnboundName` for is accepted unchecked, with nothing recorded |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |
