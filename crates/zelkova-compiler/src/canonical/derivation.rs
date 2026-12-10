@@ -1272,12 +1272,10 @@ impl<'a> Generated<'a> {
     ///
     /// A body is placed once for every part the walk meets, and a part's body is placed
     /// inside the one before it, so copies of one body would each bind the same spelling
-    /// inside the others' scope. No generated binder is ever in the scope of another binding
-    /// of the same name, so generated code does not depend on how a later phase scopes a name
-    /// that is bound again, which matters while the typer drops a shadowed outer binder when
-    /// an inner scope ends (`BUG-49`). The same name is bound in more than one place all the same, since
-    /// the rest of the walk is copied at each mention of `combine`'s second parameter; those
-    /// are sibling scopes.
+    /// inside the others' scope. A name of its own for every binder means no generated binder
+    /// is ever in the scope of another binding of the same name. The same name is bound in more
+    /// than one place all the same, since the rest of the walk is copied at each mention of
+    /// `combine`'s second parameter; those are sibling scopes.
     fn fresh(&self, original: &Name) -> Name {
         let serial = self.serial.get();
         self.serial.set(serial + 1);
