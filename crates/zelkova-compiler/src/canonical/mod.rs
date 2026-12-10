@@ -823,6 +823,14 @@ fn expression_holds_hole(expr: &Expression) -> bool {
                     pattern_holds_hole(&branch.pattern) || expression_holds_hole(&branch.expression)
                 })
         }
+        ExpressionKind::Let(bindings, body) => {
+            bindings.iter().any(|binding| match binding {
+                LetBinding::Value(value) => value.holds_hole(),
+                LetBinding::Destructure { pattern, body, .. } => {
+                    pattern_holds_hole(pattern) || expression_holds_hole(body)
+                }
+            }) || expression_holds_hole(body)
+        }
         ExpressionKind::Tuple(tuple) => tuple.iter().any(expression_holds_hole),
         ExpressionKind::Record(fields) => fields
             .iter()
@@ -1082,9 +1090,14 @@ pub enum ExpressionKind {
     // Lambda
     Apply(Box<Expression>, Box<Expression>),
     If(Box<Expression>, Box<Expression>, Box<Expression>),
-    // Let
-    // LetRec
-    // LetDestruct (eg. `(a,b) = someTuple`)
+    /// [`let bindings in expression`](../../docs/spec/expressions.md#let--in): the
+    /// bindings, in the order the source wrote them, and the expression after `in`.
+    ///
+    /// The bindings are mutually recursive, so the order here is only the source's:
+    /// [`let_groups`] is the order they depend on each other in. Every name one of them
+    /// binds is a [`VarLocal`](ExpressionKind::VarLocal) in every binding's body and in
+    /// the expression, and nowhere outside the `let`.
+    Let(Vec<LetBinding>, Box<Expression>),
     Case(Box<Expression>, Vec<CaseBranch>),
     /// An [accessor](../../docs/spec/records.md#the-accessor), `.name`, the function
     /// reading that field: the label, and where the label alone was written.
@@ -1161,6 +1174,250 @@ impl Field {
         repeated_labels(fields, form)?;
 
         Ok(canonical)
+    }
+}
+
+/// One binding of a [`let`](ExpressionKind::Let).
+///
+/// A binding written with a name is the [`Value`] a module's declaration of the same
+/// text canonicalizes to, its annotation folded in as a module's is: a binding takes
+/// [any form a declaration takes](../../docs/spec/expressions.md#let--in), and reusing the
+/// declaration's shape is what keeps the two from drifting. A destructuring binding has
+/// no top-level counterpart and is its own case.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LetBinding {
+    /// `name patterns = body`, with its annotation when it has one. A `TypedValue`'s
+    /// context is always empty and it is never `marked_unsafe`: `Expression::from_parser`
+    /// rejects both in a `let`.
+    Value(Value),
+    /// `pattern = body`. The pattern cannot fail: `Expression::from_parser` rejects one
+    /// that can with [`Error::RefutableLetPattern`].
+    Destructure {
+        pattern: Pattern,
+        body: Expression,
+        /// The pattern through the end of the body.
+        span: NodeSpan,
+    },
+}
+
+impl LetBinding {
+    /// Every name the binding puts in scope: a value's own name, or each variable of a
+    /// destructuring pattern, in the order written.
+    pub fn bound_names(&self) -> Vec<Name> {
+        match self {
+            LetBinding::Value(Value::Value { name, .. })
+            | LetBinding::Value(Value::TypedValue { name, .. }) => vec![name.clone()],
+            LetBinding::Destructure { pattern, .. } => pattern_variables(pattern),
+        }
+    }
+
+    /// Where the binding was written, its annotation included.
+    pub fn span(&self) -> NodeSpan {
+        match self {
+            LetBinding::Value(value) => value.span(),
+            LetBinding::Destructure { span, .. } => *span,
+        }
+    }
+
+    /// Whether the binding names no parameter: a destructuring binding, or a value
+    /// binding with no pattern before its `=`.
+    fn is_parameterless(&self) -> bool {
+        match self {
+            LetBinding::Value(value) => is_parameterless(value),
+            LetBinding::Destructure { .. } => true,
+        }
+    }
+
+    /// The expression the binding's value is computed from, and the names its own
+    /// parameters bind around it.
+    fn body_and_parameters(&self) -> (&Expression, Vec<Name>) {
+        match self {
+            LetBinding::Value(Value::Value { patterns, body, .. }) => {
+                (body, patterns.iter().flat_map(pattern_variables).collect())
+            }
+            LetBinding::Value(Value::TypedValue { patterns, body, .. }) => (
+                body,
+                patterns
+                    .iter()
+                    .flat_map(|(pattern, _)| pattern_variables(pattern))
+                    .collect(),
+            ),
+            LetBinding::Destructure { body, .. } => (body, Vec::new()),
+        }
+    }
+}
+
+/// Every variable `pattern` binds, at any depth, in the order written.
+pub fn pattern_variables(pattern: &Pattern) -> Vec<Name> {
+    fn walk(pattern: &Pattern, into: &mut Vec<Name>) {
+        match &pattern.kind {
+            PatternKind::Variable(name) => into.push(name.clone()),
+            PatternKind::Tuple(tuple) => tuple.iter().for_each(|p| walk(p, into)),
+            PatternKind::Constructor { args, .. } | PatternKind::Hole(args) => {
+                args.iter().for_each(|p| walk(p, into))
+            }
+            PatternKind::Record(fields) => fields.iter().for_each(|f| walk(&f.pattern, into)),
+            PatternKind::Anything
+            | PatternKind::Int(_)
+            | PatternKind::Float(_)
+            | PatternKind::Char(_)
+            | PatternKind::String(_)
+            | PatternKind::Unit => {}
+        }
+    }
+
+    let mut names = Vec::new();
+    walk(pattern, &mut names);
+    names
+}
+
+/// The bindings of one `let`, grouped and ordered the way they depend on each other: one
+/// group per strongly-connected component of the graph that has an edge from a binding to
+/// each binding of the same `let` its body names, every group after the groups it
+/// depends on. A group is one binding unless bindings name each other in a cycle.
+///
+/// A name is read the way `local_references` reads it, so a parameter or a pattern of
+/// the body that shadows a binding's name is no edge. The order is fixed by the source:
+/// among groups with no path between them the one whose first binding was written first
+/// comes first, and a group lists its bindings in the order written.
+///
+/// The type checker generalises one group at a time in this order, and
+/// `Expression::from_parser` rejects a cyclic group that holds a parameterless
+/// binding (`docs/spec/evaluation-semantics.md`, *`let` follows the same rule*).
+pub fn let_groups(bindings: &[LetBinding]) -> Vec<Vec<usize>> {
+    let mut owner: HashMap<Name, usize> = HashMap::new();
+    for (index, binding) in bindings.iter().enumerate() {
+        for name in binding.bound_names() {
+            owner.entry(name).or_insert(index);
+        }
+    }
+    let names: HashSet<Name> = owner.keys().cloned().collect();
+
+    let mut graph: DiGraph<usize, ()> = DiGraph::new();
+    let nodes: Vec<NodeIndex> = (0..bindings.len()).map(|i| graph.add_node(i)).collect();
+
+    for (index, binding) in bindings.iter().enumerate() {
+        let (body, parameters) = binding.body_and_parameters();
+        let mut in_scope = names.clone();
+        for parameter in &parameters {
+            in_scope.remove(parameter);
+        }
+
+        let mut referenced = HashSet::new();
+        local_references(body, &in_scope, &mut referenced);
+
+        let mut targets: Vec<usize> = referenced
+            .iter()
+            .filter_map(|n| owner.get(n).copied())
+            .collect();
+        targets.sort_unstable();
+        for target in targets {
+            graph.update_edge(nodes[index], nodes[target], ());
+        }
+    }
+
+    // `make_acyclic` drops the edges inside a component, so the condensation is a DAG,
+    // and its nodes keep the bindings each component holds.
+    let condensed = petgraph::algo::condensation(graph, true);
+
+    let mut unsatisfied: Vec<usize> = condensed
+        .node_indices()
+        .map(|idx| condensed.edges_directed(idx, Direction::Outgoing).count())
+        .collect();
+    let first = |idx: NodeIndex| condensed[idx].iter().copied().min().unwrap_or_default();
+    let mut ready: BinaryHeap<Reverse<(usize, NodeIndex)>> = condensed
+        .node_indices()
+        .filter(|idx| unsatisfied[idx.index()] == 0)
+        .map(|idx| Reverse((first(idx), idx)))
+        .collect();
+
+    let mut groups = Vec::new();
+    while let Some(Reverse((_, idx))) = ready.pop() {
+        let mut group = condensed[idx].clone();
+        group.sort_unstable();
+        groups.push(group);
+
+        for dependent in condensed.neighbors_directed(idx, Direction::Incoming) {
+            let count = &mut unsatisfied[dependent.index()];
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                ready.push(Reverse((first(dependent), dependent)));
+            }
+        }
+    }
+
+    groups
+}
+
+/// Every name of `names` that `expr` refers to as a local, skipping the places an inner
+/// binding position shadows it: a `case` branch's pattern, and an inner `let`'s
+/// bindings and their parameters.
+fn local_references(expr: &Expression, names: &HashSet<Name>, out: &mut HashSet<Name>) {
+    let without = |shadowing: &[Name]| -> HashSet<Name> {
+        let mut inner = names.clone();
+        for name in shadowing {
+            inner.remove(name);
+        }
+        inner
+    };
+
+    match &expr.kind {
+        ExpressionKind::VarLocal(name) => {
+            if names.contains(name) {
+                out.insert(name.clone());
+            }
+        }
+        ExpressionKind::VarTopLevel(_)
+        | ExpressionKind::VarKernel(_)
+        | ExpressionKind::VarForeign(_, _, _)
+        | ExpressionKind::VarConstructor(_, _)
+        | ExpressionKind::Char(_)
+        | ExpressionKind::String(_)
+        | ExpressionKind::Int(_)
+        | ExpressionKind::Float(_)
+        | ExpressionKind::Unit
+        | ExpressionKind::Accessor(_, _)
+        | ExpressionKind::Hole => {}
+        ExpressionKind::Access(record, _, _) => local_references(record, names, out),
+        ExpressionKind::Apply(a, b) => {
+            local_references(a, names, out);
+            local_references(b, names, out);
+        }
+        ExpressionKind::If(cond, then, els) => {
+            local_references(cond, names, out);
+            local_references(then, names, out);
+            local_references(els, names, out);
+        }
+        ExpressionKind::Case(scrutinee, branches) => {
+            local_references(scrutinee, names, out);
+            for branch in branches {
+                let inner = without(&pattern_variables(&branch.pattern));
+                local_references(&branch.expression, &inner, out);
+            }
+        }
+        ExpressionKind::Let(bindings, body) => {
+            let bound: Vec<Name> = bindings.iter().flat_map(LetBinding::bound_names).collect();
+            let inner = without(&bound);
+            for binding in bindings {
+                let (value, parameters) = binding.body_and_parameters();
+                let mut scope = inner.clone();
+                for parameter in &parameters {
+                    scope.remove(parameter);
+                }
+                local_references(value, &scope, out);
+            }
+            local_references(body, &inner, out);
+        }
+        ExpressionKind::Tuple(tuple) => tuple.iter().for_each(|e| local_references(e, names, out)),
+        ExpressionKind::Record(fields) => fields
+            .iter()
+            .for_each(|field| local_references(&field.value, names, out)),
+        ExpressionKind::Update(record, fields) => {
+            local_references(record, names, out);
+            fields
+                .iter()
+                .for_each(|field| local_references(&field.value, names, out));
+        }
     }
 }
 
@@ -1399,10 +1656,360 @@ impl Expression {
             parser::ExpressionKind::Accessor(label, label_span) => {
                 ExpressionKind::Accessor(label.clone(), *label_span)
             }
+            parser::ExpressionKind::Let(bindings, body) => {
+                canonicalize_let(bindings, body, env, unresolved)?
+            }
         };
 
         Ok(Expression::new(e.span, kind))
     }
+}
+
+/// The name-bound bindings of one `let`, gathered by name as `Module::from_declarations`
+/// gathers a module's: the annotation, when there is one, and every binding of the name.
+struct LetName<'a> {
+    /// The position in the `let` of the first binding or annotation of the name.
+    order: usize,
+    name: &'a Name,
+    annotation: Option<&'a parser::FunType>,
+    bindings: Vec<&'a parser::FunBinding>,
+}
+
+/// The canonical form of `let bindings in body`, or every error that kept it from
+/// having one, as [`Error::Many`] when there are several.
+///
+/// The bindings are mutually recursive (`docs/spec/expressions.md`, *`let … in`*), so
+/// this is two passes, as [`do_values`] is for a module's top level: every name the
+/// bindings bind goes into one scope first, and every body — and the expression after
+/// `in` — is then read in that scope. An annotation is gathered with the binding of its
+/// name wherever the two stand in the `let`.
+///
+/// A `let` binds each name once ([`Error::LetNameRepeated`]); an annotation needs a
+/// binding ([`Error::NoBindings`]) and a function one binding
+/// ([`Error::MultipleBindingsUnsupported`], as at the top level); an annotation of a name a
+/// destructuring pattern binds has no binding of its own to describe
+/// ([`Error::LetAnnotationOfPatternVariable`]); `unsafe` is a facade's
+/// word ([`Error::UnsafeOutsideFacade`]); a destructuring pattern cannot fail
+/// ([`Error::RefutableLetPattern`]); and a cycle among the bindings is an error when it
+/// holds a parameterless one ([`Error::SelfDependency`]). An annotation that names a type
+/// variable or writes a context is [`Error::LetAnnotationVariable`]: what such a
+/// variable means inside the declaration around the `let` is not settled.
+fn canonicalize_let(
+    bindings: &[parser::LetBinding],
+    body: &parser::Expression,
+    env: &dyn Environment,
+    unresolved: &mut Vec<Error>,
+) -> Result<ExpressionKind, Error> {
+    let mut errors = Vec::new();
+    let mut named: Vec<LetName> = Vec::new();
+    let mut destructures = Vec::new();
+
+    // Where each name was first bound, for the error about the second.
+    let mut first_bound: HashMap<Name, NodeSpan> = HashMap::new();
+    // The names destructuring patterns bind, and the pattern that binds each.
+    let mut pattern_bound: HashMap<Name, NodeSpan> = HashMap::new();
+    let mut bind =
+        |name: &Name, span: NodeSpan, errors: &mut Vec<Error>| match first_bound.get(name) {
+            Some(first) => errors.push(Error::LetNameRepeated(name.clone(), span, *first)),
+            None => {
+                first_bound.insert(name.clone(), span);
+            }
+        };
+
+    for (order, binding) in bindings.iter().enumerate() {
+        match binding {
+            parser::LetBinding::Annotation(annotation) => {
+                match named.iter_mut().find(|n| n.name == &annotation.name) {
+                    Some(entry) => match entry.annotation {
+                        Some(first) => errors.push(Error::LetNameRepeated(
+                            annotation.name.clone(),
+                            annotation.span,
+                            first.span,
+                        )),
+                        None => entry.annotation = Some(annotation),
+                    },
+                    None => named.push(LetName {
+                        order,
+                        name: &annotation.name,
+                        annotation: Some(annotation),
+                        bindings: Vec::new(),
+                    }),
+                }
+            }
+            parser::LetBinding::Function(function) => {
+                match named.iter_mut().find(|n| n.name == &function.name) {
+                    Some(entry) => {
+                        if entry.bindings.is_empty() {
+                            bind(&function.name, function.span, &mut errors);
+                        }
+                        entry.bindings.push(function);
+                    }
+                    None => {
+                        bind(&function.name, function.span, &mut errors);
+                        named.push(LetName {
+                            order,
+                            name: &function.name,
+                            annotation: None,
+                            bindings: vec![function],
+                        });
+                    }
+                }
+            }
+            parser::LetBinding::Destructure {
+                pattern,
+                body,
+                span,
+            } => {
+                let pattern = match Pattern::from_parser(pattern, env, unresolved) {
+                    Ok(pattern) => pattern,
+                    Err(error) => {
+                        errors.push(error);
+                        continue;
+                    }
+                };
+                for name in pattern_variables(&pattern) {
+                    bind(&name, pattern.span, &mut errors);
+                    pattern_bound.entry(name).or_insert(pattern.span);
+                }
+                if let Some(refutable) = refutable_part(&pattern, env) {
+                    errors.push(Error::RefutableLetPattern(refutable));
+                }
+                destructures.push((order, pattern, body, *span));
+            }
+        }
+    }
+
+    // Every name is in scope in every body, its own included.
+    let mut scope = env.new_scope();
+    for entry in &named {
+        scope.insert_local_value(entry.name);
+    }
+    for (_, pattern, _, _) in &destructures {
+        scope.expose_pattern(pattern);
+    }
+
+    let mut canonical = Vec::new();
+
+    for entry in &named {
+        // An annotation with no binding of its own, of a name a pattern binds: not the
+        // missing body `let_value` would say.
+        if let (true, Some(annotation), Some(pattern)) = (
+            entry.bindings.is_empty(),
+            entry.annotation,
+            pattern_bound.get(entry.name),
+        ) {
+            errors.push(Error::LetAnnotationOfPatternVariable(
+                entry.name.clone(),
+                annotation.span,
+                *pattern,
+            ));
+            continue;
+        }
+
+        match let_value(entry, &scope, unresolved) {
+            Ok(value) => canonical.push((entry.order, LetBinding::Value(value))),
+            Err(error) => errors.push(error),
+        }
+    }
+
+    for (order, pattern, body, span) in destructures {
+        match Expression::from_parser(body, &scope, unresolved) {
+            Ok(body) => canonical.push((
+                order,
+                LetBinding::Destructure {
+                    pattern,
+                    body,
+                    span,
+                },
+            )),
+            Err(error) => errors.push(error),
+        }
+    }
+
+    let body = Expression::from_parser(body, &scope, unresolved);
+
+    // Back in the order written, which is the order the source shows a reader.
+    canonical.sort_by_key(|(order, _)| *order);
+    let canonical: Vec<LetBinding> = canonical.into_iter().map(|(_, binding)| binding).collect();
+
+    errors.extend(let_cycles(&canonical));
+
+    match (errors.len(), body) {
+        (0, Ok(body)) => Ok(ExpressionKind::Let(canonical, Box::new(body))),
+        (_, body) => {
+            errors.extend(body.err());
+            if errors.len() == 1 {
+                Err(errors.remove(0))
+            } else {
+                Err(Error::Many(errors))
+            }
+        }
+    }
+}
+
+/// The value one name of a `let` binds, its annotation folded in, read in `scope`.
+fn let_value(
+    entry: &LetName,
+    scope: &dyn Environment,
+    unresolved: &mut Vec<Error>,
+) -> Result<Value, Error> {
+    let span = entry.bindings.iter().fold(
+        entry
+            .annotation
+            .map(|a| a.span)
+            .unwrap_or_else(NodeSpan::none),
+        |acc, b| acc.merge(b.span),
+    );
+
+    let binding = match entry.bindings.as_slice() {
+        [] => {
+            let at = entry.annotation.map(|a| a.span).unwrap_or(span);
+            return Err(Error::NoBindings(at));
+        }
+        [only] => only,
+        _ => return Err(Error::MultipleBindingsUnsupported(entry.name.clone(), span)),
+    };
+
+    let annotation = match entry.annotation {
+        None => None,
+        Some(annotation) if annotation.marked_unsafe => {
+            return Err(Error::UnsafeOutsideFacade(
+                entry.name.clone(),
+                annotation.span,
+            ))
+        }
+        Some(annotation)
+            if annotation.context.is_some()
+                || !classes::written_variables(&annotation.tpe).is_empty() =>
+        {
+            return Err(Error::LetAnnotationVariable(
+                entry.name.clone(),
+                annotation.span,
+            ))
+        }
+        Some(annotation) => Some((
+            Type::from_parser_type(scope, &annotation.tpe)?,
+            annotation.span,
+        )),
+    };
+
+    let (patterns, body) = match_body(scope, &binding.pattern, unresolved)?;
+
+    Ok(match annotation {
+        None => Value::Value {
+            name: entry.name.clone(),
+            patterns,
+            body,
+            span,
+        },
+        Some((tpe, annotation_span)) => {
+            let linear = Type::to_linear_types(&tpe);
+            if !patterns.is_empty() && linear.len() - 1 != patterns.len() {
+                return Err(Error::BindingPatternsInvalidLen(span));
+            }
+
+            Value::TypedValue {
+                name: entry.name.clone(),
+                patterns: patterns.into_iter().zip(linear).collect(),
+                body,
+                tpe,
+                context: Vec::new(),
+                marked_unsafe: false,
+                span,
+                annotation_span,
+            }
+        }
+    })
+}
+
+/// The part of `pattern` that can fail to match, when there is one: a literal, or a
+/// constructor of a union with more than one constructor in scope. `None` when the
+/// pattern matches every value of its type, which is what a destructuring `let`
+/// binding has to do (`docs/spec/patterns.md`, *A pattern that can fail, and one that
+/// cannot*).
+///
+/// A constructor is counted against the constructors `env` can name with the same type,
+/// each name once. A union whose other constructors are out of scope cannot be named in
+/// a pattern either: its constructors are exposed all together or not at all.
+fn refutable_part(pattern: &Pattern, env: &dyn Environment) -> Option<NodeSpan> {
+    match &pattern.kind {
+        PatternKind::Anything | PatternKind::Variable(_) | PatternKind::Unit => None,
+        // A constructor that did not resolve has had its error reported, and nothing is
+        // known about how many siblings it has.
+        PatternKind::Hole(args) => args.iter().find_map(|p| refutable_part(p, env)),
+        PatternKind::Int(_)
+        | PatternKind::Float(_)
+        | PatternKind::Char(_)
+        | PatternKind::String(_) => Some(pattern.span),
+        PatternKind::Tuple(tuple) => tuple.iter().find_map(|p| refutable_part(p, env)),
+        PatternKind::Record(fields) => fields.iter().find_map(|f| refutable_part(&f.pattern, env)),
+        PatternKind::Constructor { ctor, args } => {
+            let siblings: HashSet<Name> = env
+                .type_constructor_names()
+                .iter()
+                .filter_map(|name| env.find_type_constructor(name))
+                .filter(|other| other.tpe == ctor.tpe)
+                .map(|other| other.name.clone())
+                .collect();
+
+            if siblings.len() > 1 {
+                Some(pattern.span)
+            } else {
+                args.iter().find_map(|p| refutable_part(p, env))
+            }
+        }
+    }
+}
+
+/// One [`Error::SelfDependency`] per group of [`let_groups`] that is a cycle and holds a
+/// parameterless binding, its members ordered as [`check_self_dependency`] orders a
+/// module's. A destructuring binding is named by the first variable it binds.
+fn let_cycles(bindings: &[LetBinding]) -> Vec<Error> {
+    let mut errors = Vec::new();
+
+    for group in let_groups(bindings) {
+        let cyclic = match group.as_slice() {
+            [only] => {
+                let binding = &bindings[*only];
+                let names: HashSet<Name> = binding.bound_names().into_iter().collect();
+                let (body, parameters) = binding.body_and_parameters();
+                let mut in_scope = names;
+                for parameter in &parameters {
+                    in_scope.remove(parameter);
+                }
+                let mut referenced = HashSet::new();
+                local_references(body, &in_scope, &mut referenced);
+                !referenced.is_empty()
+            }
+            _ => true,
+        };
+        let holds_binding = group.iter().any(|&i| bindings[i].is_parameterless());
+
+        if !(cyclic && holds_binding) {
+            continue;
+        }
+
+        let mut members: Vec<CycleMember> = group
+            .iter()
+            .filter_map(|&i| {
+                let binding = &bindings[i];
+                Some(CycleMember {
+                    name: binding.bound_names().into_iter().next()?,
+                    span: binding.span(),
+                    function: !binding.is_parameterless(),
+                })
+            })
+            .collect();
+        members.sort_by(|l, r| {
+            l.function
+                .cmp(&r.function)
+                .then_with(|| l.name.as_str().cmp(r.name.as_str()))
+        });
+
+        errors.push(Error::SelfDependency(members));
+    }
+
+    errors
 }
 
 /// One operator of an `ExpressionKind::InfixChain`, resolved against the infix
@@ -1974,6 +2581,22 @@ pub enum Error {
     /// body runs, so `f n = f n` and mutual recursion between two functions are untouched
     /// by this check.
     SelfDependency(Vec<CycleMember>),
+    /// A name one `let` binds twice — by two bindings, by two variables of its
+    /// destructuring patterns, or by two annotations — with where the second and the
+    /// first were written.
+    LetNameRepeated(Name, NodeSpan, NodeSpan),
+    /// A destructuring `let` binding whose pattern can fail to match, and where the part
+    /// of it that can fail was written: a literal, or a constructor of a union with other
+    /// constructors.
+    RefutableLetPattern(NodeSpan),
+    /// An annotation on a `let` binding that names a type variable or writes a context,
+    /// and where it was written. Whether such a variable is the enclosing declaration's
+    /// or the binding's own is not decided, so neither reading is accepted.
+    LetAnnotationVariable(Name, NodeSpan),
+    /// An annotation on a `let` binding, of a name that a destructuring pattern of the same
+    /// `let` binds and no value or function binding does, with where the annotation was
+    /// written and where the pattern was. A pattern's variables are not annotated one by one.
+    LetAnnotationOfPatternVariable(Name, NodeSpan, NodeSpan),
 
     // Utility error
     Many(Vec<Error>),
@@ -2537,6 +3160,20 @@ impl PhaseError for Error {
                 }
                 [] => "a parameterless binding depends on itself".to_owned(),
             },
+            Error::LetNameRepeated(name, _, _) => {
+                format!("`{}` is bound twice in one `let`", name)
+            }
+            Error::RefutableLetPattern(_) => {
+                "the pattern of this `let` binding can fail to match".to_owned()
+            }
+            Error::LetAnnotationVariable(name, _) => format!(
+                "the annotation of `{}` names a type variable, which a `let` binding's annotation cannot do yet",
+                name
+            ),
+            Error::LetAnnotationOfPatternVariable(name, _, _) => format!(
+                "`{}` is bound by a pattern, and a `let` binding's annotation cannot describe a variable of one",
+                name
+            ),
             Error::Many(errors) => match errors.as_slice() {
                 [only] => only.message(),
                 many => format!("{} errors while canonicalizing this module", many.len()),
@@ -2957,6 +3594,31 @@ impl PhaseError for Error {
                     })
                 })
                 .collect(),
+            Error::LetNameRepeated(name, second, first) => {
+                let mut labels = primary(second, &format!("`{}` is bound again here", name));
+                labels.extend(first.span().map(|s| SpanLabel {
+                    span: s,
+                    message: format!("`{}` is first bound here", name),
+                    primary: false,
+                    file: None,
+                }));
+                labels
+            }
+            Error::RefutableLetPattern(span) => primary(
+                span,
+                "this part of the pattern does not match every value of its type",
+            ),
+            Error::LetAnnotationVariable(_, span) => primary(span, "annotated here"),
+            Error::LetAnnotationOfPatternVariable(name, annotation, pattern) => {
+                let mut labels = primary(annotation, "annotated here");
+                labels.extend(pattern.span().map(|s| SpanLabel {
+                    span: s,
+                    message: format!("`{}` is bound by this pattern", name),
+                    primary: false,
+                    file: None,
+                }));
+                labels
+            }
             // A group has no position of its own; the errors it swallowed do.
             Error::EnvironmentErrors(errors) => errors.iter().flat_map(|e| e.labels()).collect(),
             Error::Many(errors) => errors.iter().flat_map(|e| e.labels()).collect(),
@@ -3000,6 +3662,18 @@ impl PhaseError for Error {
             ],
             Error::AmbiguousVariables(_, candidates, _)
             | Error::AmbiguousVariants(_, candidates, _) => vec![ambiguous_note(candidates)],
+            Error::RefutableLetPattern(..) => vec![
+                "a `let` has nowhere to go when its pattern does not match, so match on the value with `case … of` instead"
+                    .to_owned(),
+            ],
+            Error::LetAnnotationVariable(..) => vec![
+                "annotate it with types that name no variable, or leave the annotation out and let its type be inferred"
+                    .to_owned(),
+            ],
+            Error::LetAnnotationOfPatternVariable(..) => vec![
+                "leave the annotation out and let the pattern decide the type, or bind the variable with a binding of its own and annotate that"
+                    .to_owned(),
+            ],
             // A group renders as a summary, so every message it swallowed becomes a
             // note. A group of one is rendered by its own message and adds nothing.
             Error::EnvironmentErrors(errors) => match errors.as_slice() {
@@ -4024,6 +4698,14 @@ fn collect_top_level_refs(expr: &Expression, out: &mut Vec<Name>) {
                 collect_top_level_refs(&branch.expression, out);
             }
         }
+        // A `let`'s bindings run when the `let` is reached, so a reference inside one is
+        // a reference of the body around it, as one in a `case` branch is.
+        ExpressionKind::Let(bindings, body) => {
+            for binding in bindings {
+                collect_top_level_refs(binding.body_and_parameters().0, out);
+            }
+            collect_top_level_refs(body, out);
+        }
         ExpressionKind::Tuple(tuple) => {
             for e in tuple.iter() {
                 collect_top_level_refs(e, out);
@@ -4520,7 +5202,7 @@ fn value_body(
 /// the first error that kept them from canonicalizing. Every name they could not resolve
 /// is a hole, with its error pushed onto `unresolved`.
 fn match_body(
-    env: &RootEnvironment,
+    env: &dyn Environment,
     binding: &parser::Match,
     unresolved: &mut Vec<Error>,
 ) -> Result<(Vec<Pattern>, Expression), Error> {

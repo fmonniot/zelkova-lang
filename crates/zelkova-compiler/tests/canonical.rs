@@ -9408,3 +9408,372 @@ fn a_derived_instance_of_a_class_with_no_derivation_is_reported_in_an_incomplete
         errors
     );
 }
+
+// ── `let … in` ───────────────────────────────────────────────────────────────
+//
+// `docs/spec/expressions.md`, *`let … in`*: a `let`'s bindings are mutually
+// recursive, every one in scope in every other's body and in the expression after
+// `in`, and nothing it binds is in scope outside it.
+
+/// The body of `f`, which every `let` test below declares.
+fn body_of_f(module: &canonical::Module) -> &canonical::Expression {
+    match module.values.get(&zelkova_compiler::name::Name::new("f")) {
+        Some(canonical::Value::Value { body, .. })
+        | Some(canonical::Value::TypedValue { body, .. }) => body,
+        None => panic!("`f` should canonicalize, got {:?}", module.values.keys()),
+    }
+}
+
+/// The bindings and the expression of a `let`.
+fn let_of(expr: &canonical::Expression) -> (&[canonical::LetBinding], &canonical::Expression) {
+    match &expr.kind {
+        canonical::ExpressionKind::Let(bindings, body) => (bindings, body),
+        other => panic!("expected a `let`, got {:?}", other),
+    }
+}
+
+/// Two bindings that call each other, the first naming the second before it is written:
+/// both names resolve as locals in both bodies, and `let_groups` puts them in one group.
+///
+/// Neutralised by not putting the names in the `let`'s scope before the bodies are read
+/// (the loop over `named` in `canonicalize_let` removed): `isEven`'s mention of `isOdd`
+/// is then a `VariableNotFound`, and the module does not canonicalize.
+#[test]
+fn let_bindings_are_mutually_recursive() {
+    let module = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f n =
+          let
+            isEven m =
+              isOdd m
+
+            isOdd m =
+              isEven m
+          in
+          isEven n
+    "})
+    .expect("mutually recursive functions canonicalize");
+
+    let (bindings, body) = let_of(body_of_f(&module));
+    let names: Vec<Vec<String>> = bindings
+        .iter()
+        .map(|b| {
+            b.bound_names()
+                .iter()
+                .map(|n| n.as_str().to_string())
+                .collect()
+        })
+        .collect();
+    assert_eq!(names, vec![vec!["isEven"], vec!["isOdd"]]);
+
+    let canonical::LetBinding::Value(canonical::Value::Value { body: even, .. }) = &bindings[0]
+    else {
+        panic!("expected a value binding, got {:?}", bindings[0]);
+    };
+    assert!(
+        matches!(&even.kind, canonical::ExpressionKind::Apply(callee, _)
+            if matches!(&callee.kind, canonical::ExpressionKind::VarLocal(n) if n.as_str() == "isOdd")),
+        "{:?}",
+        even
+    );
+    assert!(matches!(&body.kind, canonical::ExpressionKind::Apply(_, _)));
+    assert_eq!(canonical::let_groups(bindings), vec![vec![0, 1]]);
+}
+
+/// A binding that depends on a later one is ordered after it, and an independent
+/// binding keeps its place.
+///
+/// Neutralised by adding no dependency edge in `let_groups`: the bindings then come back
+/// in the order written, `[[0], [1], [2]]`, and the comparison fails.
+#[test]
+fn let_groups_put_a_dependency_first() {
+    let module = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f n =
+          let
+            a = b
+            b = n
+            c = n
+          in
+          a
+    "})
+    .expect("canonicalizes");
+
+    let (bindings, _) = let_of(body_of_f(&module));
+    assert_eq!(
+        canonical::let_groups(bindings),
+        vec![vec![1], vec![0], vec![2]]
+    );
+}
+
+/// A `let` binding shadows a top-level declaration of the same name, in the `let` and
+/// in nothing outside it.
+///
+/// Neutralised by resolving a `let`'s names in the scope it was written in rather than
+/// a new one (`scope` replaced by `env` in `canonicalize_let`'s body read): `x` after
+/// `in` then resolves to the top-level declaration.
+#[test]
+fn a_let_binding_shadows_a_top_level_name_inside_the_let_only() {
+    let module = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        x = 1
+
+        f n =
+          (let x = n in x, x)
+    "})
+    .expect("canonicalizes");
+
+    let canonical::ExpressionKind::Tuple(Tuple::Two(inner, outer)) = &body_of_f(&module).kind
+    else {
+        panic!("expected a tuple, got {:?}", body_of_f(&module));
+    };
+    let (_, after_in) = let_of(inner);
+    assert!(
+        matches!(&after_in.kind, canonical::ExpressionKind::VarLocal(n) if n.as_str() == "x"),
+        "{:?}",
+        after_in
+    );
+    assert!(
+        matches!(&outer.kind, canonical::ExpressionKind::VarTopLevel(q) if q == &test_qual("Test.x")),
+        "{:?}",
+        outer
+    );
+}
+
+/// A name a `let` binds is out of scope once the `let` has ended.
+///
+/// The `let`'s names live in a scope `canonicalize_let` opens over its environment and
+/// drops, so leaking one needs a scope its siblings share. Neutralised by reading the
+/// tuple's elements in one such scope holding `y` (`Expression::from_parser`'s `Tuple`
+/// arm): the second `y` then resolves.
+#[test]
+fn a_let_binding_is_out_of_scope_after_the_let() {
+    let errors = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f n =
+          (let y = n in y, y)
+    "})
+    .expect_err("`y` is not in scope outside its `let`");
+
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::VariableNotFound(name, _, _)] if name.unqualified_name().as_str() == "y"),
+        "{:?}",
+        errors
+    );
+}
+
+/// A destructuring binding binds its pattern's variables, and a pattern that can fail is
+/// rejected at the part of it that can.
+///
+/// Neutralised by making `refutable_part` answer `None` for a constructor: the `Just`
+/// pattern is then accepted.
+#[test]
+fn a_destructuring_binding_must_be_irrefutable() {
+    let mut interfaces = scalar_interfaces();
+    let (name, interface) = maybe_interface();
+    interfaces.insert(name, interface);
+
+    let module = canonicalize_with_interfaces(
+        indoc::indoc! {"
+            module Test exposing ()
+
+            import Maybe exposing (Maybe(..))
+
+            f n =
+              let
+                (a, b) = n
+              in
+              a
+        "},
+        &interfaces,
+    )
+    .expect("a tuple pattern cannot fail");
+    let (bindings, _) = let_of(body_of_f(&module));
+    assert_eq!(
+        bindings[0]
+            .bound_names()
+            .iter()
+            .map(|n| n.as_str())
+            .collect::<Vec<_>>(),
+        vec!["a", "b"]
+    );
+
+    let source = indoc::indoc! {"
+        module Test exposing ()
+
+        import Maybe exposing (Maybe(..))
+
+        f n =
+          let
+            ((Just a), b) = n
+          in
+          a
+    "};
+    let errors = canonicalize_with_interfaces(source, &interfaces).expect_err("`Just a` can fail");
+    let [canonical::Error::RefutableLetPattern(span)] = errors.as_slice() else {
+        panic!("expected RefutableLetPattern, got {:?}", errors);
+    };
+    let at = source.find("(Just a)").unwrap();
+    assert_eq!(
+        span.span().map(|s| s.to_range()),
+        Some(at..at + "(Just a)".len())
+    );
+}
+
+/// A parameterless binding in a cycle among a `let`'s bindings is an error, as it is at
+/// the top level; two functions calling each other are not (see the first test above).
+///
+/// Neutralised by making `let_cycles` return no error: the module then canonicalizes.
+#[test]
+fn a_cycle_through_a_parameterless_let_binding_is_rejected() {
+    let errors = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f n =
+          let
+            a = g n
+            g m = a
+          in
+          a
+    "})
+    .expect_err("`a` depends on itself through `g`");
+
+    let [canonical::Error::SelfDependency(members)] = errors.as_slice() else {
+        panic!("expected SelfDependency, got {:?}", errors);
+    };
+    assert_eq!(
+        members
+            .iter()
+            .map(|m| (m.name.as_str(), m.function))
+            .collect::<Vec<_>>(),
+        vec![("a", false), ("g", true)]
+    );
+}
+
+/// A name bound twice in one `let` is an error that points at both.
+///
+/// Neutralised by dropping the `LetNameRepeated` push in `canonicalize_let`'s `bind`:
+/// the module then canonicalizes, the destructured `x` shadowing nothing.
+#[test]
+fn a_name_bound_twice_in_one_let_is_rejected() {
+    let errors = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f n =
+          let
+            x = n
+            (x, y) = n
+          in
+          x
+    "})
+    .expect_err("`x` is bound twice");
+
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::LetNameRepeated(name, _, _)] if name.as_str() == "x"),
+        "{:?}",
+        errors
+    );
+}
+
+/// An annotation of a variable a destructuring pattern binds is rejected for what it is, and
+/// not as an annotation with no body; one with no binding at all still is the latter. An
+/// annotation that sits apart from its binding, or beside a function binding, is untouched.
+///
+/// Neutralised by dropping the `LetAnnotationOfPatternVariable` push in `canonicalize_let`: the
+/// first source is then `NoBindings` again.
+#[test]
+fn a_let_annotation_of_a_pattern_variable_is_rejected_as_such() {
+    let errors = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f p =
+          let
+            x : Int
+            (x, y) = p
+          in
+          x
+    "})
+    .expect_err("`x` is bound by a pattern");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::LetAnnotationOfPatternVariable(name, _, _)] if name.as_str() == "x"),
+        "{:?}",
+        errors
+    );
+
+    let errors = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f p =
+          let
+            z : Int
+          in
+          p
+    "})
+    .expect_err("`z` is bound by nothing");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::NoBindings(_)]),
+        "{:?}",
+        errors
+    );
+
+    canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f p =
+          let
+            k : Int
+            z = 2
+            k = 3
+          in
+          k
+    "})
+    .expect("an annotation need not be beside its binding");
+}
+
+/// An annotation on a `let` binding is folded into its value; one naming a type variable
+/// is rejected.
+///
+/// Neutralised by dropping the `written_variables` test in `let_value`: the second source
+/// then canonicalizes.
+#[test]
+fn a_let_annotation_is_read_with_its_binding() {
+    let module = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f n =
+          let
+            g : Int -> Int
+            g m = m
+          in
+          g n
+    "})
+    .expect("canonicalizes");
+    let (bindings, _) = let_of(body_of_f(&module));
+    assert!(
+        matches!(bindings, [canonical::LetBinding::Value(canonical::Value::TypedValue { tpe, .. })]
+            if *tpe == canonical::Type::Arrow(Box::new(int_t()), Box::new(int_t()))),
+        "{:?}",
+        bindings
+    );
+
+    let errors = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f n =
+          let
+            g : a -> a
+            g m = m
+          in
+          g n
+    "})
+    .expect_err("a let annotation may not name a type variable");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::LetAnnotationVariable(name, _)] if name.as_str() == "g"),
+        "{:?}",
+        errors
+    );
+}

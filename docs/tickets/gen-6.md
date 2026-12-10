@@ -39,9 +39,9 @@ and it is saturated (`ir::Declaration::arity` and `ir::Saturation` carry both fa
 position is not a jump: it produces a function value rather than re-entering, so it is a call
 like any other.
 
-There is no `let` in the language yet ([`LANG-33`](lang-33.md)), so the fourth rule has nothing
-to apply to. Write it anyway if the IR has a `Let` node — the typer's term already did — and
-say in the doc comment that the case is unreachable from source today.
+A `let` ([`LANG-33`](README.md), closed) parses, checks and reaches the IR as
+`TypedTermKind::Let`, but the backend refuses it until [`GEN-27`](gen-27.md) emits it. Write
+the fourth rule against that node all the same.
 
 **Not in this ticket:** emitting the loop, which is [`GEN-11`](gen-11.md). This ticket produces
 a mark nothing reads yet, which is what makes it separately testable: the assertions are about

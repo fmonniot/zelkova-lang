@@ -94,9 +94,10 @@ look anything up in.
 A name is resolved in the scopes enclosing the place it is written, innermost first. There are
 two kinds, and no more:
 
-1. **A binding position** — a declaration's parameters, or a `case` branch's pattern. Each
-   binds the [variables of its patterns](patterns.md#variable-patterns) for the extent of one
-   body, and these nest: a `case` inside a `case` branch is inside that branch's scope.
+1. **A binding position** — a declaration's parameters, a `case` branch's pattern, or the
+   bindings of a [`let … in`](expressions.md#let--in). Each binds its names for the extent of
+   one body — a `let` binds its own for its bindings and the expression after `in` — and these
+   nest: a `case` inside a `case` branch is inside that branch's scope.
 2. **The module's top level** — everything the module declares, plus every name its imports
    bring in unqualified.
 
@@ -105,11 +106,9 @@ imports it, and being declared in a neighbouring module — or in a dependency �
 scope. The [default imports](modules.md#the-default-imports) are the one thing a module gets
 without writing anything, and they are imports like any other.
 
-**Not implemented:** [`let … in`](expressions.md#let--in)
-([`docs/tickets/lang-33.md`](../tickets/lang-33.md)) and [lambdas](expressions.md#lambdas)
-([`docs/tickets/lang-34.md`](../tickets/lang-34.md)) each add a binding position of the same
-kind as the two above: bindings visible in one body, invisible outside it. Neither construct
-exists yet.
+**Not implemented:** [lambdas](expressions.md#lambdas)
+([`docs/tickets/lang-34.md`](../tickets/lang-34.md)) add a binding position of the same kind:
+parameters visible in one body, invisible outside it. The construct does not exist yet.
 
 An inner binding **shadows** an outer name of the same spelling — [Patterns](patterns.md#variable-patterns)
 carries that rule and its consequences — and it applies to imported names exactly as it does to
@@ -136,6 +135,26 @@ f label =
   case label of
     Small ->
       Widget.label
+```
+
+A `let` binding shadows a top-level name for the bindings of its `let` and the expression
+after `in`, and nowhere else. Here the first element of the pair is the local `size`, and the
+second is the top-level one again:
+
+```zel expect=ok
+module Example exposing (f)
+
+type Size
+  = Small
+  | Large
+
+size : Size
+size =
+  Small
+
+f : (Size, Size)
+f =
+  (let size = Large in size, size)
 ```
 
 ### A qualified name cannot be shadowed

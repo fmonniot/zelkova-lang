@@ -38,6 +38,18 @@ pub enum LayoutError {
     MemberOnOpeningLine { token: Spanned<Position, Token> },
     /// The `where` of a class or instance head is the first token of its line.
     WhereOnItsOwnLine { token: Spanned<Position, Token> },
+    /// An `in` that is neither on the line of its `let` nor the first token of a line
+    /// right of the block the `let` sits in and no further right than the `let` itself.
+    /// `docs/spec/layout.md`, *`let … in`*, has the rule.
+    MisplacedIn {
+        token: Spanned<Position, Token>,
+        let_column: usize,
+        let_line: usize,
+        /// The column of the block the `let` sits in, which an `in` of its own line has
+        /// to be right of: the declaration's, the `case` branch's pattern's, or the
+        /// enclosing `let` binding's.
+        enclosing_column: usize,
+    },
     /// A line indented past its declaration that sits left of the column the members of
     /// the body above it start on, so it is neither one of them nor the end of the body.
     /// `member_column` is the column the members start on.
@@ -83,7 +95,7 @@ pub fn layout<I: Iterator<Item = Result<Spanned<Position, Token>, Error>>>(
 /// Elm has surprisingly few indentation rules:
 /// - `case <> of` must be followed by branches on indent + 1 level, and the content of each branch must be indent + 1 if on a next line
 /// - `let <> in`: the first block must be indent + 1 compared to the let keyword, and the in expression must be on indent + 1 of the _parent_ block
-///   Note that I'll probably change the in rule to be at the same level.
+///   Zelkova keeps the first rule and makes `in` sit on its `let`'s line, or on a line of its own right of the enclosing block and no further right than the `let` (`DEC-29`).
 /// - top level declaration body must either be one liner or be in an opened block at indent + 1 (this apply to function, custom types or type alias)
 /// - function application have no rules on where they should be. Meaning the let/in and case/of rules apply.
 ///
@@ -131,8 +143,21 @@ pub enum Context {
     /// Context for a branch in a case/of expression.
     CaseBranch,
 
-    /// Context for a let expression
-    Let,
+    /// Context for a `let`, carrying the column of the `let` keyword itself, which is the
+    /// furthest right an `in` that begins its own line may sit. The context's `indent` is
+    /// one past that column: the first binding has to clear the keyword. It stays on the
+    /// stack under [`Context::LetBindings`] until its `in` is read.
+    Let(usize),
+
+    /// Context for the bindings of a `let`, once the first of them has fixed the column
+    /// they all start on: it is the context's `indent`. Like [`Context::Members`] it emits
+    /// nothing itself, and each token on its column opens a [`Context::LetBinding`].
+    LetBindings,
+
+    /// Context for one binding of a `let`, from its first token to the first token of a
+    /// later line on the bindings' column, or to the `in`. Its `OpenBlock` and `CloseBlock`
+    /// are what tell one binding from the next.
+    LetBinding,
 
     /// Context for a top level declaration.
     /// Those can be module, custom type, type alias or functions (type annotation/value).
@@ -173,7 +198,8 @@ impl Context {
             Context::CaseExpression(_) => "the expression of a `case … of`",
             Context::CaseBlock(_) => "the branches of a `case … of`",
             Context::CaseBranch => "the body of a `case … of` branch",
-            Context::Let => "a `let` block",
+            Context::Let(_) | Context::LetBindings => "the bindings of a `let`",
+            Context::LetBinding => "a binding of a `let`",
             Context::TopLevelDeclaration => "a top level declaration",
             Context::FirstMember | Context::Members => "the members of a `class` or `instance`",
             Context::Member => "a member of a `class` or `instance`",
@@ -505,6 +531,167 @@ where
         }
     }
 
+    /// What the bindings of a `let` do with `token`, if anything: the block token they
+    /// emit for it, with `token` set aside to be read again, or `token` handed back for the
+    /// rest of `handle_next_token` to read. Only the innermost context is looked at, as in
+    /// [`members_step`](Self::members_step), so a `case` still open inside a binding is
+    /// closed by the ordinary rules before the binding is, with one exception: an `in`
+    /// closes the `case` blocks open inside the binding it ends wherever it stands, since
+    /// `let x = case n of _ -> 1 in x` has no later line for the ordinary rules to close
+    /// them on.
+    ///
+    /// The rules are `docs/spec/layout.md`'s, *`let … in`*:
+    ///
+    /// - The first token after `let` starts the first binding and fixes the column every
+    ///   binding starts on. It may share the line of the `let`; on a later line it has to
+    ///   sit right of the `let` keyword.
+    /// - A token on a later line on that column starts the next binding. One left of it is
+    ///   an indentation error, which the generic check reports against the
+    ///   [`Context::LetBinding`] it breaks; one right of it continues the binding.
+    /// - `in` ends the bindings wherever they stand. It is then on the line of its `let`,
+    ///   or it is the first token of its line and in a column right of the block the `let`
+    ///   sits in and no further right than the `let` itself
+    ///   ([`LayoutError::MisplacedIn`] otherwise). The two-space rule makes the `let`'s own
+    ///   column unavailable to an `in` whenever the keyword stands on an odd number of
+    ///   spaces, which is why the rule is a range.
+    fn let_step(&mut self, token: Spanned<Position, Token>) -> Result<MembersStep, Error> {
+        // The block tokens this pass set aside are its own, and are never a binding.
+        if matches!(token.value, Token::OpenBlock | Token::CloseBlock) {
+            return Ok(MembersStep::Pass(token));
+        }
+
+        let start = token.span.start;
+
+        loop {
+            let Some(top) = self.contexts.last().copied() else {
+                return Ok(MembersStep::Pass(token));
+            };
+
+            match (top.context, &token.value) {
+                (Context::LetBinding, Token::In) => {
+                    self.contexts.pop();
+                    self.reprocess_tokens.push(token);
+
+                    return Ok(MembersStep::Emit(spanned(start, start, Token::CloseBlock)));
+                }
+                (Context::LetBindings, Token::In) => {
+                    self.contexts.pop();
+                    continue;
+                }
+                (Context::CaseBranch | Context::CaseBlock(_), Token::In)
+                    if self.let_awaits_in_beyond_cases() =>
+                {
+                    self.contexts.pop();
+                    self.reprocess_tokens.push(token);
+
+                    return Ok(MembersStep::Emit(spanned(start, start, Token::CloseBlock)));
+                }
+                (Context::Let(let_column), Token::In) => {
+                    let first_on_line =
+                        self.line_start.map(|first| first.absolute) == Some(start.absolute);
+                    let enclosing_column = self.enclosing_block_column();
+                    let placed = start.line == top.line
+                        || (first_on_line
+                            && start.column > enclosing_column
+                            && start.column <= let_column);
+
+                    if !placed {
+                        return Err(LayoutError::MisplacedIn {
+                            token,
+                            let_column,
+                            let_line: top.line,
+                            enclosing_column,
+                        }
+                        .into());
+                    }
+
+                    self.contexts.pop();
+                    return Ok(MembersStep::Pass(token));
+                }
+                (Context::Let(_), _) => {
+                    if start.line > top.line && start.column < top.indent {
+                        return Err(LayoutError::LayoutError {
+                            offside: top,
+                            token,
+                        }
+                        .into());
+                    }
+
+                    self.contexts.push(Offside {
+                        context: Context::LetBindings,
+                        indent: start.column,
+                        line: start.line,
+                    });
+                    self.contexts.push(Offside {
+                        context: Context::LetBinding,
+                        indent: start.column,
+                        line: start.line,
+                    });
+                    self.reprocess_tokens.push(token);
+
+                    return Ok(MembersStep::Emit(spanned(start, start, Token::OpenBlock)));
+                }
+                (Context::LetBinding, _) => {
+                    if start.line > top.line && start.column == top.indent {
+                        self.contexts.pop();
+                        self.reprocess_tokens.push(token);
+
+                        return Ok(MembersStep::Emit(spanned(start, start, Token::CloseBlock)));
+                    }
+
+                    return Ok(MembersStep::Pass(token));
+                }
+                (Context::LetBindings, _) if start.column == top.indent => {
+                    self.contexts.push(Offside {
+                        context: Context::LetBinding,
+                        indent: start.column,
+                        line: start.line,
+                    });
+                    self.reprocess_tokens.push(token);
+
+                    return Ok(MembersStep::Emit(spanned(start, start, Token::OpenBlock)));
+                }
+                _ => return Ok(MembersStep::Pass(token)),
+            }
+        }
+    }
+
+    /// Whether the contexts under the innermost one are `case` blocks all the way down to
+    /// a `let`'s: an `in` read now ends that `let`, and the `case` blocks are what is
+    /// still open inside its last binding.
+    fn let_awaits_in_beyond_cases(&self) -> bool {
+        self.contexts
+            .stack
+            .iter()
+            .rev()
+            .find(|offside| !matches!(offside.context, Context::CaseBranch | Context::CaseBlock(_)))
+            .is_some_and(|offside| {
+                matches!(
+                    offside.context,
+                    Context::LetBinding | Context::LetBindings | Context::Let(_)
+                )
+            })
+    }
+
+    /// The column of the block the innermost [`Context::Let`] sits in: the context
+    /// beneath it. A line that starts on it, or left of it, ends or restarts that block,
+    /// so an `in` of its own line has to be right of it.
+    ///
+    /// For a `case` branch that is the column of its pattern, one left of the context's
+    /// `indent`; for the rest, `indent` is the column itself.
+    fn enclosing_block_column(&self) -> usize {
+        let stack = &self.contexts.stack;
+
+        stack
+            .len()
+            .checked_sub(2)
+            .and_then(|below| stack.get(below))
+            .map_or(0, |offside| match offside.context {
+                Context::CaseBranch => offside.indent.saturating_sub(1),
+                _ => offside.indent,
+            })
+    }
+
     /// A simple function which manage the internal lookahead structure
     /// in tandem with the source iterator.
     ///
@@ -548,10 +735,15 @@ where
 
             // A list of members has no closing token of its own: its last member's
             // block is the last thing in it.
+            // The same holds of a `let`'s bindings, and the `let` itself is closed by
+            // its `in`, which the grammar reports missing.
             while matches!(
                 self.contexts.last(),
                 Some(Offside {
-                    context: Context::FirstMember | Context::Members,
+                    context: Context::FirstMember
+                        | Context::Members
+                        | Context::Let(_)
+                        | Context::LetBindings,
                     ..
                 })
             ) {
@@ -570,6 +762,12 @@ where
         // The members of a class or instance are handled before anything else, since
         // what they do with a token depends only on its column.
         let token = match self.members_step(token)? {
+            MembersStep::Emit(emitted) => return Ok(emitted),
+            MembersStep::Pass(token) => token,
+        };
+
+        // So are the bindings of a `let`, for the same reason.
+        let token = match self.let_step(token)? {
             MembersStep::Emit(emitted) => return Ok(emitted),
             MembersStep::Pass(token) => token,
         };
@@ -700,14 +898,6 @@ where
                 self.contexts.pop();
                 self.reprocess_tokens.push(token);
                 return Ok(spanned(start, end, Token::CloseBlock));
-            }
-            (Token::In, Context::Let) => {
-                // TODO akin to of/case above, we might have to create a let/in block
-                // to let the parser know when the let part ended. Not sure yet.
-                // TODO We might need to check for the `in` indentation here, needs to be
-                // same as `let`.
-                self.contexts.pop();
-                return Ok(token);
             }
             (Token::CloseBlock, Context::TopLevelDeclaration) => {
                 self.contexts.pop();
@@ -881,7 +1071,7 @@ where
                     .push(spanned(*token.end(), *token.end(), Token::OpenBlock));
             }
             (Token::Let, _) => self.contexts.push(Offside {
-                context: Context::Let,
+                context: Context::Let(token.start().column),
                 indent: token.start().column + 1,
                 line: token.start().line,
             }),

@@ -73,4 +73,5 @@ would have been which ticket noticed first.
 A `let` binding's left-hand side and a lambda's parameter are positions the language does not
 have yet. A lambda's parameters are separated by juxtaposition, as a declaration's are, so the
 rule as written covers them. Whether a `let` binding's left-hand side takes an applied
-constructor bare is a question for whoever specifies `let`.
+constructor bare is a question for whoever specifies `let`. [DEC-29 decision 3](dec-29.md#3--a-binding-is-a-declaration-in-everything-but-position-plus-a-pattern)
+answers it: bare, since the `=` ends the pattern.

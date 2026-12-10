@@ -62,6 +62,8 @@ extern {
         "infix"    => Token::Infix,
         "class"    => Token::Class,
         "instance" => Token::Instance,
+        "let"      => Token::Let,
+        "in"       => Token::In,
 
         // soft keywords (authorized as identifier)
         "left"  => Token::Left,
@@ -430,12 +432,19 @@ InfixExpr = {
 // commas separate tuple elements, so `(Just x, y)` has one reading and is rejected only
 // because the tuple alternatives below take their elements from this same production.
 // A nullary constructor is not parenthesised, since there is nothing for juxtaposition
-// to be ambiguous about. `CasePattern` below is the one position that also takes the
-// applied form bare.
+// to be ambiguous about. `CasePattern` and `LetPattern` below are the positions that
+// also take the applied form bare.
 Pattern: Pattern = {
-    <l:@L> "_" <r:@R> => Pattern::new(NodeSpan::new(l, r), PatternKind::Anything),
-
     <l:@L> <n: VarIdent> <r:@R> => Pattern::new(NodeSpan::new(l, r), PatternKind::Variable(n)),
+
+    NonVariablePattern,
+}
+
+// Every whole pattern but a lone variable. Split out of `Pattern` for `LetPattern`: a
+// `let` binding whose left-hand side is a lone name is a `FunBinding`, and admitting the
+// variable here too would give `x = e` two parses.
+NonVariablePattern: Pattern = {
+    <l:@L> "_" <r:@R> => Pattern::new(NodeSpan::new(l, r), PatternKind::Anything),
 
     <l:@L> <lit: Lit> <r:@R> => Pattern::new(NodeSpan::new(l, r), PatternKind::Literal(lit)),
 
@@ -503,6 +512,31 @@ CasePattern: Pattern = {
         Pattern::new(NodeSpan::new(l, r), PatternKind::Constructor(n, p)),
 }
 
+// The left-hand side of a destructuring `let` binding: any pattern but a lone variable,
+// and an applied constructor bare as `CasePattern` takes it — the `=` after it ends the
+// pattern as a branch's `->` does, so juxtaposition has nothing to be ambiguous about.
+// Whether the pattern can fail is canonicalization's question, not the grammar's.
+LetPattern: Pattern = {
+    NonVariablePattern,
+
+    <l:@L> <n:QualTypeIdent> <p:Pattern+> <r:@R> =>
+        Pattern::new(NodeSpan::new(l, r), PatternKind::Constructor(n, p)),
+}
+
+// One binding of a `let`: the two productions a module's value declarations are read
+// with, and a destructuring pattern. The layout pass wraps each in a block of its own,
+// which is what tells one binding from the next. A destructuring binding ends where its
+// expression does, for the reason `FunBinding` gives.
+LetBinding: LetBinding = {
+    <FunType> => LetBinding::Annotation(<>),
+    <FunBinding> => LetBinding::Function(<>),
+    <l:@L> <pattern: LetPattern> "=" <body: Expr> => {
+        let span = NodeSpan::to_end_of(l, body.span);
+
+        LetBinding::Destructure { pattern, body, span }
+    },
+}
+
 // The branch ends where its expression ends. That is read off `expression` rather
 // than from an `@R`, for two reasons at once: the trailing "close block" is emitted
 // by the layout pass at the point the block ends, which is on the following line,
@@ -535,8 +569,14 @@ Expr = {
             ExpressionKind::If(Box::new(pred), Box::new(if_true), Box::new(if_false)),
         ),
 
-    // TODO let binding: type  (FunType)
-    // TODO let binding: value (FunBinding)
+    // `let`, its bindings one block each, `in`, and the expression the whole is the
+    // value of. The layout pass emits the blocks and leaves `in` in place, so `in` is
+    // what ends the bindings. The end comes from `body`, for the reason `if` gives.
+    <l:@L> "let" <bindings: ("open block" <LetBinding> "close block")+> "in" <body: Expr> =>
+        Expression::new(
+            NodeSpan::to_end_of(l, body.span),
+            ExpressionKind::Let(bindings, Box::new(body)),
+        ),
 
     // The end comes from the branches, not from an `@R` after them. Each
     // `CaseBranch` consumes its own trailing "close block", so an `@R` taken past

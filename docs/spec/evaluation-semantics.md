@@ -290,26 +290,46 @@ isOdd n =
 
 ### `let` follows the same rule
 
-```zel expect=unimplemented
+A `let`'s bindings are evaluated when the `let` is reached, in dependency order, once each —
+`doubled` below is computed once and used twice:
+
+```zel expect=ok
 module Example exposing (f)
 
+f : Int -> Int
 f n =
   let
-    doubled =
-      add n n
-
     quadrupled =
       add doubled doubled
+
+    doubled =
+      add n n
   in
   quadrupled
 ```
 
-**Not implemented:** there is no `let` production
-([`LANG-33`](../tickets/lang-33.md)). Its bindings are evaluated when the `let` is reached, in
-dependency order, once each — `doubled` above is computed once and used twice. The bindings of
-one `let` are [mutually recursive](expressions.md#let--in), and the same restriction applies
-one level down: a cycle among one `let`'s bindings is an error when it holds a binding without
-parameters.
+The bindings of one `let` are [mutually recursive](expressions.md#let--in), and the same
+restriction applies one level down: a cycle among one `let`'s bindings is an error when it
+holds a binding without parameters.
+
+```zel expect=canonical-error:SelfDependency
+module Example exposing (f)
+
+f : Int -> Int
+f n =
+  let
+    a =
+      add b n
+
+    b =
+      add a n
+  in
+  a
+```
+
+**Not implemented:** the JavaScript backend refuses a module that holds a `let`, with an error
+naming the construct, so nothing yet evaluates one.
+[`GEN-27`](../tickets/gen-27.md) is the ticket.
 
 ## Function values
 

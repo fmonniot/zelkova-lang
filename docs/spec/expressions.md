@@ -604,11 +604,17 @@ f c v =
 ## `let … in`
 
 `let bindings in expression` introduces names visible in the bindings themselves and in the
-expression after `in`. The value of the whole is the value of that expression.
+expression after `in`. The value of the whole is the value of that expression. Where the
+bindings and the `in` sit on the page is [Layout](layout.md#let--in)'s subject.
 
-```zel expect=unimplemented
+```zel expect=ok
 module Example exposing (f)
 
+bounds : Int -> (Int, Int)
+bounds n =
+  (n, n)
+
+f : Int -> Int
 f n =
   let
     double x =
@@ -620,18 +626,156 @@ f n =
   double (add lo hi)
 ```
 
-**Not implemented:** `let` and `in` are reserved words with no production behind them, and
-everything below is design intent. Where the bindings sit on the page is
-[Layout](layout.md#let--in)'s subject, with two open questions of its own. A `let` binding
-takes any form a module's declarations take — a [type annotation](types.md#type-annotations),
-a value binding, a function binding with parameters, and a
-[destructuring pattern](patterns.md#where-a-pattern-may-appear), which must be irrefutable
-since there is nowhere for a failed match to go. The bindings of one `let` are **mutually
-recursive**: every one of them is in scope in every other's body, and in the expression after
-`in`, so the order they are written in does not matter and two functions may call each other.
+A `let` binding takes any form a module's declarations take — a
+[type annotation](types.md#type-annotations), a value binding, and a function binding with
+parameters — and one more, a [destructuring pattern](patterns.md#where-a-pattern-may-appear)
+on the left of the `=`. An annotation describes the binding of its name, and stands on the
+same column; as at the top level, it need not be the line before the binding. Two bindings of one name that stand together are clauses of one binding, read as
+a [declaration's clauses](declarations.md#the-clauses-stand-together) are. Apart from that, no
+name is bound twice by one `let`, whether by two patterns or by a pattern and a binding:
+
+```zel expect=canonical-error:LetNameRepeated
+module Example exposing ()
+
+f n =
+  let
+    x = n
+    (x, y) = (n, n)
+  in
+  x
+```
+
+A variable a destructuring pattern binds has no binding of its own for an annotation to
+describe, and annotating one is an error:
+
+```zel expect=canonical-error:LetAnnotationOfPatternVariable
+module Example exposing ()
+
+f p =
+  let
+    x : Int
+    (x, y) = p
+  in
+  x
+```
+
+A destructuring pattern must be
+[irrefutable](patterns.md#a-pattern-that-can-fail-and-one-that-cannot), since there is
+nowhere for a failed match to go:
+
+```zel expect=canonical-error:RefutableLetPattern
+module Example exposing ()
+
+type Maybe a
+  = Just a
+  | Nothing
+
+f n =
+  let
+    ((Just a), b) = (Just n, n)
+  in
+  b
+```
+
+The bindings of one `let` are **mutually recursive**: every one of them is in scope in every
+other's body, and in the expression after `in`, so the order they are written in does not
+matter and two functions may call each other.
+
+```zel expect=ok
+module Example exposing ()
+
+type Parity
+  = Even
+  | Odd
+
+f n =
+  let
+    even x =
+      odd x
+
+    odd x =
+      case x of
+        Even -> Even
+        Odd -> even Even
+  in
+  even n
+```
+
+A value with no parameters is evaluated once, before the expression that uses it, so one that
+depends on itself, directly or through the other bindings, has nothing to start from and is an
+error, as it is at the top level:
+
+```zel expect=canonical-error:SelfDependency
+module Example exposing ()
+
+f n =
+  let
+    a = b
+    b = a
+  in
+  a
+```
 
 A `let` binds nothing outside itself. It is the only construct that introduces a name that is
-not a declaration or a pattern.
+not a declaration or a pattern, and the name is out of scope once the expression after `in`
+ends:
+
+```zel expect=canonical-error:VariableNotFound
+module Example exposing ()
+
+f n =
+  (let y = n in y, y)
+```
+
+A binding written without an annotation is as general as its body allows, so one function a
+`let` binds may be used at two types in the same expression. A binding's type is never more
+general than the names it uses from outside the `let`: a binding that uses a parameter of the
+enclosing function has that parameter's type, whatever it turns out to be. Nor does a binding
+gain a constraint: a type variable a [class](type-classes.md) constrains is decided by the
+binding's uses, not left open.
+
+```zel expect=ok
+module Example exposing ()
+
+f : Int -> Bool -> (Int, Bool)
+f n b =
+  let
+    same x =
+      x
+  in
+  (same n, same b)
+```
+
+A binding with an annotation has exactly the annotation's type, and a body that contradicts it
+is an error:
+
+```zel expect=type-error:UnificationFailed
+module Example exposing ()
+
+f : Int -> Bool -> Int
+f n b =
+  let
+    y : Int
+    y = b
+  in
+  y
+```
+
+**Known gap:** an annotation on a `let` binding that names a type variable or a context
+should be accepted, and is rejected ([`LANG-92`](../tickets/lang-92.md)); what such a variable
+names is [an open question](#open-questions).
+
+```zel expect=canonical-error:LetAnnotationVariable
+module Example exposing ()
+
+f n =
+  let
+    same : a -> a
+    same x =
+      x
+  in
+  same n
+```
 
 ## Lambdas
 
@@ -686,3 +830,10 @@ f r =
   r.name
 ```
 
+## Open questions
+
+- **What a type variable in a `let` binding's annotation names.** Whether the `a` of
+  `same : a -> a`, written inside a declaration, is a variable of the binding's own or the
+  enclosing declaration's `a` when that declaration's annotation names one is unsettled, and a
+  context on such an annotation raises the same question. The [Known gap](#let--in) above is
+  the compiler's side of it.
