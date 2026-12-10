@@ -16,7 +16,7 @@ currently gets consumed.
 **Problem:** nothing in the compiler currently produces a warning, which is why ERR-8 flagged
 itself as premature. `Environment` (`environment.rs`) is built once per module from its
 `parser::Import` list and then only ever *read* — `find_value`, `find_type`,
-`find_type_constructor`, `local_infix_exists` — there is no bookkeeping anywhere for whether a
+`find_type_constructor`, `find_infix` — there is no bookkeeping anywhere for whether a
 given import, or a given name an import exposed, was ever actually looked up while
 canonicalizing the rest of the module. An import that exposes names nothing in the module
 references — `import Widget exposing (map)` where `map` is never written — canonicalizes

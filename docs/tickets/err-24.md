@@ -46,5 +46,5 @@ type entry and an entry satisfied by an open import are each covered. `cargo tes
 prints `parsed 10 modules` and exits 0.
 
 **Related:** raised in review of the `BUG-31` PR, which specified the variant and not the
-wording. [`BUG-51`](bug-51.md) is the same arm's operator counterpart, which would report through
+wording. `BUG-51` (closed) was the same arm's operator counterpart, which reports through
 whatever this ticket settles.

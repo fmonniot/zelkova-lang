@@ -5446,13 +5446,10 @@ fn do_infixes(
     collect_partial(iter)
 }
 
-// The `Lower` and `Upper` arms below check that the name they name is one this module
-// declares: such a name in a module's own `exposing (...)` header that nothing declares, or
-// that only an import brought into scope, is `Error::ExportNotFound`
-// (`docs/spec/modules.md#everything-exposed-must-be-declared-here`). The `Operator` arm
-// checks only that an `infix` of that name is in scope (`local_infix_exists`, which asks
-// whether the environment's `infixes` map has the key, and an import fills that map), so an
-// operator only an import brought in is accepted; `BUG-51` is the ticket. `Upper`'s two arms
+// The `Lower`, `Upper` and `Operator` arms below check that the name they name is one this
+// module declares: such a name in a module's own `exposing (...)` header that nothing
+// declares, or that only an import brought into scope, is `Error::ExportNotFound`
+// (`docs/spec/modules.md#everything-exposed-must-be-declared-here`). `Upper`'s two arms
 // differ only in which `ExportType` they report on success: `Privacy` governs whether the
 // type's constructors are exposed, not whether the type itself exists, so both check
 // existence the same way.
@@ -5461,7 +5458,9 @@ fn do_infixes(
 // already records. A value is `ValueType::Local`/`TopLevel` when this module declares it
 // and `Foreign`/`Foreigns` when an import brought it in. A type and a class carry the
 // qualified name of their declaration, and `declaring_module` of it is this module only
-// for a declaration of its own (`declares_type`, `classes::declaring_module`).
+// for a declaration of its own (`declares_type`, `classes::declaring_module`). An operator's
+// entry records how its backing function was resolved, and that is `InfixFunction::Local`
+// only for an `infix` this module declares (`declares_infix`).
 //
 // A declaration and an unqualified import of one name do not reach this check as two
 // candidates: the declaration replaces the import's entry in `env` before any export is
@@ -5609,7 +5608,7 @@ fn do_exports(
                         }
                     }
                     parser::ExposedKind::Operator(name) => {
-                        if env.local_infix_exists(name) {
+                        if declares_infix(env, name) {
                             Ok((name.clone(), ExportType::Infix))
                         } else {
                             Err(Error::ExportNotFound(
@@ -5635,6 +5634,14 @@ fn do_exports(
 fn declares_type(env: &RootEnvironment, name: &Name) -> bool {
     env.find_type(name)
         .is_some_and(|declared| classes::declaring_module(&declared.name) == *env.module_name())
+}
+
+/// Whether `name` is an operator this module declares an `infix` for, as opposed to one an
+/// import brought into scope: `insert_local_infix` is the one place that writes
+/// [`InfixFunction::Local`], and an import's entry is `Imported` or `ImportedUntyped`.
+fn declares_infix(env: &RootEnvironment, name: &Name) -> bool {
+    env.find_infix(name)
+        .is_some_and(|entry| matches!(entry.function, InfixFunction::Local))
 }
 
 #[cfg(test)]
