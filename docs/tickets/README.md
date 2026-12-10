@@ -234,7 +234,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-16 | task | — | closed 2026-10-02 | A constructor pattern may not nest, and may not be parenthesised in a `case` branch |
 | [LANG-17](lang-17.md) | task | — | open | A constructor pattern's arity is never checked |
 | [LANG-18](lang-18.md) | task | — | open | A pattern may bind the same name more than once |
-| [LANG-19](lang-19.md) | task | — | open | Nothing checks that a `case` covers its type |
+| LANG-19 | task | — | closed 2026-12-09 | Nothing checks that a `case` covers its type |
 | [LANG-20](lang-20.md) | task | — | open | A declaration may have only one clause |
 | [LANG-21](lang-21.md) | task | — | open | A `case … of` cannot be parenthesised, so it is not an expression |
 | [LANG-22](lang-22.md) | task | — | open | An operator's right operand may not be an `if`, a `case`, or a negation |
@@ -308,6 +308,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-90 | task | — | closed 2026-10-06 | A context written on a `derived` instance is rejected, where the chapter makes it the instance's context |
 | [LANG-91](lang-91.md) | task | — | open | A lone surrogate passes the `Char` and `String` boundary checks, and `Comparable` misorders it |
 | [LANG-92](lang-92.md) | task | — | open | A `let` binding's annotation may not name a type variable or a context |
+| [LANG-93](lang-93.md) | task | — | open | A declaration's head patterns are never checked for coverage |
 | SITE-1 | task | — | closed 2026-09-11 | Publish a landing page and the rendered spec alongside the rustdoc on GitHub Pages |
 | [SITE-2](site-2.md) | task | — | open | An image reference in a chapter is not rewritten, and has nowhere to land |
 | [SITE-3](site-3.md) | task | — | open | A doc comment's link into `docs/` resolves nowhere, and nothing checks it |

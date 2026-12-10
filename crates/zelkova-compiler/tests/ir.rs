@@ -1080,7 +1080,8 @@ fn a_tuple_pattern_is_a_leaf_that_binds_each_named_element_by_position() {
 /// unlike a literal, may bind names too: one per argument the pattern names, each at
 /// the occurrence its position in the constructor gives it. A nullary constructor
 /// (`Nothing`) is the same `Test`, whose leaf binds nothing. The two branches cover
-/// `Box`, but coverage is not checked (`LANG-19`), so the last `default` is `Fail`.
+/// `Box`, and the last `default` is still `Fail`: the tree is built one branch at a time
+/// and does not know that the branches before it covered the type.
 ///
 /// Mutation-checked by having `translate_pattern` record every constructor's `index` as
 /// `0`: `Nothing`'s outcome then names the wrong case of `Box`, and the assertion goes
@@ -1132,7 +1133,7 @@ fn a_constructor_pattern_binds_its_arguments_by_position() {
 /// Two branches naming the same constructor keep source order: `Cons a _ -> a` is tried
 /// before `Cons _ b -> b`, so its `Test` is the outer one and the second's sits in its
 /// `default`. That second `Test` is dead — any `Cons` value takes the first — but it is
-/// still built; telling that it is dead is coverage checking's question (`LANG-19`).
+/// still built; telling that it is dead is not this pass's question, and no phase asks it.
 ///
 /// The second branch's name is bound at argument `1` rather than `0`, so a lowering that
 /// mixed up which argument a name reads from cannot pass by accident the way it could if
@@ -1247,10 +1248,14 @@ fn a_nested_constructor_is_a_test_below_the_root() {
     );
 }
 
-/// A `case` missing a branch for some value of its type — accepted today only because
-/// coverage is not checked yet (`LANG-19`) — lowers to a tree whose last `default` is
-/// an explicit `Fail` leaf rather than running off the end of the branches with nothing
-/// to evaluate.
+/// A `case` missing a branch for some value of its type lowers to a tree whose last
+/// `default` is an explicit `Fail` leaf rather than running off the end of the branches
+/// with nothing to evaluate.
+///
+/// The module does not check: `exhaustiveness::check` reports the `case`, and the IR is
+/// built beside that error, as it is beside any other. That is the only way to reach the
+/// lowering of one, so this goes through `check_module_recovering` and asserts the one
+/// error it must have.
 ///
 /// The declaration the leaf names is the one `case_tree` handed `decision_tree`: the
 /// tree does not find it, and this does not pretend to check that it does. What it
@@ -1263,7 +1268,7 @@ fn a_nested_constructor_is_a_test_below_the_root() {
 /// red.
 #[test]
 fn a_case_missing_a_branch_has_a_fall_through_leaf() {
-    let module = ir_of(indoc! {r#"
+    let source = indoc! {r#"
         module Test exposing (Flag, ignore)
 
         type Flag
@@ -1275,7 +1280,22 @@ fn a_case_missing_a_branch_has_a_fall_through_leaf() {
           case flag of
             On ->
               Off
-    "#});
+    "#};
+    let interfaces = HashMap::from([basics_interface(), char_interface(), maybe_interface()]);
+    let zelkova_compiler::dependencies::Outcome::Module(checked, errors) =
+        check_module_recovering(&test_package(), &interfaces, &parse_source(source))
+    else {
+        panic!("the module should come back");
+    };
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [zelkova_compiler::CompilationError::Exhaustiveness(_, _)]
+        ),
+        "the `case` is the one thing wrong with the module, got {:?}",
+        errors
+    );
+    let module = checked.ir;
 
     let (tree, bodies) = case_tree(declaration(&module, "ignore"), "ignore");
 
@@ -1291,8 +1311,9 @@ fn a_case_missing_a_branch_has_a_fall_through_leaf() {
 
 /// `Basics`' `True` and `False` constructors are tested by value, as an `Int` or a
 /// `Char` literal is, so a backend never has to recognise `Basics.Bool` among
-/// constructors. Two branches cover `Bool`, but coverage is not checked (`LANG-19`),
-/// so the `False` branch's `Test` still has a `default`: the `Fail` leaf.
+/// constructors. Two branches cover `Bool`, and the `False` branch's `Test` still has a
+/// `default`: the `Fail` leaf, which the tree builds whether or not a branch before it
+/// covered the type.
 ///
 /// Mutation-checked by deleting `translate_pattern`'s `True`/`False` arm, so `True`
 /// goes through the general constructor path: the first `Test`'s outcome comes out as

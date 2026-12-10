@@ -28,10 +28,6 @@ somewhere earlier or somewhere else:
 | A lookup, a parse, a conversion that can fail | The type: `Maybe a`, `Result e a` |
 | A companion that throws, or returns a value of the wrong shape | The `Task`'s payload: [`Result Failure a`](#an-effect-that-can-fail) |
 
-**Known gap:** coverage is not checked — the exhaustiveness phase inspects nothing and accepts
-every module — so a `case` missing a branch compiles today and would have no value to produce.
-[`LANG-19`](../tickets/lang-19.md) is the ticket.
-
 That is a claim about evaluating an expression. A whole program has one more outcome, because a
 program has a boundary and an expression does not: see [When a program
 aborts](#when-a-program-aborts).

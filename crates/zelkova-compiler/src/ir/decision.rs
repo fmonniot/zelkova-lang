@@ -23,7 +23,7 @@
 //! Two branches naming the same constructor, `Cons a _ -> a` then `Cons _ b -> b`, each
 //! get a `Test` of their own, the second in the first's `default`. The second is dead —
 //! any `Cons` value takes the first — but it is still built: telling that it is dead is
-//! coverage checking's question (`LANG-19`), not this pass's.
+//! not this pass's question, and no phase asks it.
 //!
 //! # Recursive over a pattern's sub-patterns
 //!
@@ -149,15 +149,15 @@ pub enum Decision<'a> {
     },
     /// No branch matches.
     ///
-    /// [Coverage is checked, so no such `case`
-    /// compiles](../../../docs/spec/evaluation-semantics.md#two-outcomes) — but nothing
-    /// checks it yet (`LANG-19`), so a `case` missing a branch compiles today and
-    /// reaches this leaf at runtime. It is not deleted the day `LANG-19` lands: an
-    /// unreachable leaf still has to
+    /// [Coverage is checked, so no `case` that can reach this leaf
+    /// compiles](../../../docs/spec/evaluation-semantics.md#two-outcomes): a `case` with
+    /// no branch for some value is `exhaustiveness::Error::NonExhaustiveMatch`. The leaf
+    /// is still built, after the last test of a `case` that does cover its type, because
+    /// the tree is a chain of tests and has no way to know that the last one cannot fail;
+    /// an unreachable leaf still has to
     /// [abort](../../../docs/spec/evaluation-semantics.md#when-a-program-aborts) rather
-    /// than fall through to whatever follows it, and this is that leaf — merely one
-    /// exhaustiveness will have made unreachable, rather than one still worth reaching
-    /// for.
+    /// than fall through to whatever follows it, and this is that leaf. A refutable
+    /// pattern in a function's head is not checked, so a call can reach it there.
     Fail {
         /// The declaration the `case` was written in: what the description `$abort`
         /// takes (`runtime/js/zelkova.mjs`, added by `GEN-8`) is built from.

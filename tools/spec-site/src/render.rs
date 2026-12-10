@@ -147,6 +147,7 @@ fn expect_family(expect: &Expect) -> &'static str {
         Expect::ParseError(_)
         | Expect::CanonicalError(_)
         | Expect::TypeError(_)
+        | Expect::ExhaustivenessError
         | Expect::DependencyError => "expect-rejected",
         Expect::Unimplemented => "expect-pending",
         Expect::Fragment => "expect-unchecked",
@@ -165,6 +166,7 @@ fn expect_badge_text(expect: &Expect) -> String {
         Expect::CanonicalError(variant) => format!("expect=canonical-error:{}", variant),
         Expect::TypeError(None) => "expect=type-error".to_string(),
         Expect::TypeError(Some(kind)) => format!("expect=type-error:{}", kind),
+        Expect::ExhaustivenessError => "expect=exhaustiveness-error".to_string(),
         Expect::Unimplemented => "expect=unimplemented".to_string(),
         Expect::DependencyError => "expect=dependency-error".to_string(),
         Expect::Fragment => "expect=fragment".to_string(),

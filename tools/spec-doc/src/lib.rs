@@ -28,6 +28,10 @@ pub enum Expect {
     /// The bare form is for a chapter that claims only "this is a type error"; pin the
     /// kind when the prose names the diagnostic the reader will see.
     TypeError(Option<String>),
+    /// The block parses, canonicalizes and type checks, and the exhaustiveness check
+    /// (`exhaustiveness::check`) then rejects it: some `case` does not cover the type it
+    /// matches. No kind is pinned, because that check has only the one error.
+    ExhaustivenessError,
     Unimplemented,
     /// The group this block belongs to has no valid module order — its imports form
     /// a cycle — so nothing in it is canonicalized at all. Group-wide by nature:
@@ -107,6 +111,7 @@ pub fn parse_expect(value: &str) -> Result<Expect, String> {
         "ok" => Ok(Expect::Ok),
         "parse-error" => Ok(Expect::ParseError(None)),
         "type-error" => Ok(Expect::TypeError(None)),
+        "exhaustiveness-error" => Ok(Expect::ExhaustivenessError),
         "unimplemented" => Ok(Expect::Unimplemented),
         "dependency-error" => Ok(Expect::DependencyError),
         "fragment" => Ok(Expect::Fragment),

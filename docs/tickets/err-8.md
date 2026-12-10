@@ -29,7 +29,8 @@ made; it is exactly the kind of thing `BUG-1` was.
 **Open question — resolve before starting.** Nothing in the compiler currently wants to emit a
 warning. No phase has a diagnostic it is suppressing for want of a severity, and the checks that
 would produce one (unused imports, unreachable branches) are themselves unwritten — the
-exhaustiveness checker is still a stub. This ticket may be premature: building the severity
+exhaustiveness checker reports a `case` that misses a value as an error, and does not look
+for a branch that can never be reached. This ticket may be premature: building the severity
 channel before there is a single caller risks guessing wrong about what the callers need, and
 the invariant rewrite above is not free.
 
@@ -39,7 +40,8 @@ requirements are concrete. If it is still empty-handed when someone reaches for 
 unbuilt is a legitimate outcome.
 
 Resolved by filing [ERR-10](err-10.md): unused-import detection in canonicalization, chosen
-over an exhaustiveness-based warning because the exhaustiveness checker is itself unwritten.
+over an exhaustiveness-based warning because the exhaustiveness checker did not exist when
+this was decided.
 Do not start this ticket until ERR-10 has landed a concrete diagnostic to carry.
 
 **Acceptance:** a phase emits a warning; it renders with warning severity; `compile_package`

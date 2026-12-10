@@ -798,9 +798,9 @@ fn a_reserved_word_is_mangled_and_a_name_containing_one_is_not() {
 /// `if`/`else` nested one per constructor tested — in source order, since [Conditional
 /// evaluation](../docs/spec/evaluation-semantics.md#conditional-evaluation) tries a
 /// `case`'s branches in the order written — inside an immediately invoked function, so
-/// the whole thing is still one expression. Coverage is not checked yet (`LANG-19`), so
-/// even a `case` naming every constructor gets a `Fail` leaf after the last test, which
-/// calls the runtime's `$abort` naming the declaration.
+/// the whole thing is still one expression. A `case` naming every constructor gets a
+/// `Fail` leaf after the last test all the same, since the chain does not know that the
+/// last test cannot fail, and it calls the runtime's `$abort` naming the declaration.
 ///
 /// This pins the whole shape with one `assert!(text.contains(..))` against the full
 /// nested block, plus a separate `starts_with` on the import — not an `assert_eq!` on
@@ -1281,9 +1281,9 @@ fn a_tuple_pattern_binds_its_elements_by_index() {
 
 /// A constructor pattern is tested by its `$` tag and binds its arguments by field —
 /// `a`, `b`, … in declaration order, the same names [`tagged`] builds an object under.
-/// `Box` has two constructors and the `case` names both, but coverage is not checked
-/// yet (`LANG-19`), so the last one's `default` still reaches a `Fail` leaf, which
-/// calls `$abort` naming the declaration rather than falling through to `undefined`.
+/// `Box` has two constructors and the `case` names both, and the last one's `default`
+/// still reaches a `Fail` leaf, which calls `$abort` naming the declaration rather than
+/// falling through to `undefined`.
 ///
 /// Mutation-checked two ways: having `test_condition`'s `Constructor` arm read `.b`
 /// instead of `.$`, and having `Emitter::decision`'s `Fail` arm return `undefined`

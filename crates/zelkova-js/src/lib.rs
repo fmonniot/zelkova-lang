@@ -2416,10 +2416,11 @@ fn occurrence_expr(root: &str, occurrence: &Occurrence) -> String {
 }
 
 /// The description a [`Decision::Fail`]'s `$abort` call carries: which declaration's
-/// `case` — or, for [`CaseForm::Parameter`], parameter pattern — matched no branch. That
-/// leaf exists only because [coverage is not checked
-/// yet](../docs/spec/evaluation-semantics.md#two-outcomes) (`LANG-19`) — reaching
-/// it aborts rather than falling through to `undefined`. `form` keeps the message in the
+/// `case` — or, for [`CaseForm::Parameter`], parameter pattern — matched no branch.
+/// [Coverage is checked](../docs/spec/evaluation-semantics.md#two-outcomes) for a `case`
+/// and not for a parameter pattern, so only the second can reach that leaf; it is emitted
+/// after the last test of any `case` all the same, and reaching it aborts rather than
+/// falling through to `undefined`. `form` keeps the message in the
 /// vocabulary the source actually used: a parameter written as a pattern has no `case`
 /// for the message to name.
 fn abort_description(declaration: &Name, form: CaseForm) -> String {

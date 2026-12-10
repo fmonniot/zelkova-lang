@@ -12,7 +12,8 @@
 //! authors — keep the two in step. Chapters are written against it independently of
 //! this file:
 //!
-//! - `zel expect=ok` — parses, canonicalizes and type checks with no errors. The typer
+//! - `zel expect=ok` — parses, canonicalizes, type checks and passes the exhaustiveness
+//!   check with no errors. The typer
 //!   is part of it deliberately (`TEST-2`): a block that canonicalizes and then
 //!   contradicts its own annotation is not an example of anything the language allows,
 //!   and leaving it green meant a chapter's **Known gap:** about the type checker had
@@ -31,7 +32,9 @@
 //!   unannotated declaration. So a green
 //!   `expect=ok` block may still hold an annotation its body contradicts —
 //!   `docs/spec/conventions.md`'s row carries the same caveat for chapter authors.
-//!   Exhaustiveness is not run at all — it is a stub that accepts every module.
+//!   [`exhaustiveness::check`] is run, on a block the typer accepted, so an `expect=ok`
+//!   block cannot hold a `case` that does not cover its type; `expect=exhaustiveness-error`
+//!   is the tag for one that does.
 //!   In a `package=` group a block that imports from a failing block of the group does
 //!   not pass either, even with no error of its own: the errors it would raise against
 //!   the failing block's names are dropped as restatements, which leaves it unchecked
@@ -56,13 +59,19 @@
 //!   A block whose *earlier* phases reject it fails either tag rather than satisfying
 //!   it: the point of a separate tag is that the chapter names the phase that decides
 //!   the rule it is claiming.
+//! - `zel expect=exhaustiveness-error` — parses, canonicalizes and type checks with no
+//!   errors, and then [`exhaustiveness::check`] returns at least one: a `case` has no
+//!   branch for some value of the type it matches. A block an earlier phase rejects fails
+//!   the tag rather than satisfying it, as with `type-error`. No variant is pinned, because
+//!   that phase has the one error.
 //! - `zel expect=unimplemented` — must fail somewhere in parse-or-canonicalize, but
 //!   deliberately does not pin which error: pinning would wire tokenizer/grammar
 //!   internals into a prose document, and the tag's whole job is to go red the day
 //!   the feature lands. On an expected failure the harness prints the actual error
 //!   observed, so a human reviewing a chapter can eyeball that it failed for the
-//!   intended reason. The typer counts as somewhere, for the reason `expect=ok`
-//!   includes it: a block no phase rejects is the one thing this tag rules out.
+//!   intended reason. The typer and the exhaustiveness check count as somewhere, for the
+//!   reason `expect=ok` includes them: a block no phase rejects is the one thing this tag
+//!   rules out.
 //! - `zel expect=dependency-error` — the block's *group* (see below) fails before any
 //!   module is canonicalized, because its imports have no valid order: a cycle. It is
 //!   the one expectation that belongs to a group rather than to a module, so every
@@ -137,6 +146,7 @@ use codespan_reporting::files::SimpleFile;
 use spec_doc::{extract_zel_blocks, header_anchors, prose_lines, slugify, Block, Expect};
 use zelkova_compiler::canonical;
 use zelkova_compiler::dependencies::{ModuleWalker, Outcome};
+use zelkova_compiler::exhaustiveness;
 use zelkova_compiler::name::Name;
 use zelkova_compiler::typer;
 use zelkova_compiler::{Interface, PackageName};
@@ -242,10 +252,10 @@ fn stdlib_interfaces(declared: &[Name]) -> HashMap<Name, Interface> {
 /// `expect=canonical-error:` / `expect=type-error:` distinction the tags exist to draw
 /// would have to be recovered from it by matching on the variant anyway. Calling the
 /// phases directly means this file knows the pipeline's shape — canonicalize, then type
-/// check — which is the price of keeping the two tags apart.
-/// Exhaustiveness is deliberately not run: it is a stub that accepts every module, so
-/// running it would only let a future chapter tag a block against a phase that inspects
-/// nothing.
+/// check — which is the price of keeping the two tags apart. Exhaustiveness is the
+/// phase after it, and is run only on a module [`type_check`] accepted: a `case` in a
+/// declaration the typer rejected is better left to that error, and `expect=type-error`
+/// blocks are judged by the typer alone.
 ///
 /// `interfaces` is what the module was canonicalized against, which is what the typer
 /// reads every imported value and union from.
@@ -257,6 +267,34 @@ fn type_check(
     // accepts or rejects a block, and none of them is about what a declaration's type
     // came out as.
     typer::type_check(module, interfaces).map(|_| ())
+}
+
+/// Judge one `expect=exhaustiveness-error` block, given what the typer and then the
+/// exhaustiveness check said of it.
+///
+/// Shared by [`evaluate`] and [`evaluate_group`] so the tag means the same thing inside a
+/// `package=` group as outside one. A block the typer rejected fails it: the tag names the
+/// phase that decides the rule being claimed, and the check is only run on a module the
+/// typer accepted.
+fn judge_exhaustiveness_error(
+    type_errors: &[typer::Error],
+    cover_errors: &[exhaustiveness::Error],
+) -> Verdict {
+    if !type_errors.is_empty() {
+        return Verdict::Fail(format!(
+            "expected `expect=exhaustiveness-error`, but the typer rejected the module \
+             before the exhaustiveness check ran: {:?}",
+            type_errors
+        ));
+    }
+    if cover_errors.is_empty() {
+        return Verdict::Fail(
+            "expected `expect=exhaustiveness-error`, but every `case` of the module covers \
+             the type it matches"
+                .to_string(),
+        );
+    }
+    Verdict::Pass
 }
 
 /// The `typer::ErrorKind` names present in `errors`.
@@ -536,7 +574,13 @@ fn evaluate(block: &Block) -> Verdict {
                             "expected `ok`, but type checking failed: {:?}",
                             errors
                         )),
-                        Ok(()) => Verdict::Pass,
+                        Ok(()) => match exhaustiveness::check(&canonical, &interfaces) {
+                            Err(errors) => Verdict::Fail(format!(
+                                "expected `ok`, but the exhaustiveness check failed: {:?}",
+                                errors
+                            )),
+                            Ok(()) => Verdict::Pass,
+                        },
                     },
                 }
             }
@@ -562,6 +606,32 @@ fn evaluate(block: &Block) -> Verdict {
                             .err()
                             .unwrap_or_default(),
                     ),
+                }
+            }
+        },
+        Expect::ExhaustivenessError => match parse(&block.source) {
+            Err(e) => Verdict::Fail(format!(
+                "expected `expect=exhaustiveness-error`, but the parser rejected it before \
+                 the exhaustiveness check ran: {:?}",
+                e
+            )),
+            Ok(module) => {
+                let interfaces = block_interfaces(&module);
+                match canonicalize(&module, &interfaces) {
+                    Err(errors) => Verdict::Fail(format!(
+                        "expected `expect=exhaustiveness-error`, but canonicalization \
+                         rejected it before the exhaustiveness check ran: {:?}",
+                        errors
+                    )),
+                    Ok(canonical) => match type_check(&canonical, &interfaces) {
+                        Err(errors) => judge_exhaustiveness_error(&errors, &[]),
+                        Ok(()) => judge_exhaustiveness_error(
+                            &[],
+                            &exhaustiveness::check(&canonical, &interfaces)
+                                .err()
+                                .unwrap_or_default(),
+                        ),
+                    },
                 }
             }
         },
@@ -637,11 +707,21 @@ fn evaluate(block: &Block) -> Verdict {
                             );
                             Verdict::Pass
                         }
-                        Ok(()) => Verdict::Fail(
-                            "expected `unimplemented`, but the block compiled cleanly — this \
-                             feature looks implemented now; update the chapter"
-                                .to_string(),
-                        ),
+                        Ok(()) => match exhaustiveness::check(&canonical, &interfaces) {
+                            Err(errors) => {
+                                println!(
+                                    "{}:{} (expect=unimplemented) failed in the exhaustiveness \
+                                     check, as expected: {:?}",
+                                    block.file, block.line, errors
+                                );
+                                Verdict::Pass
+                            }
+                            Ok(()) => Verdict::Fail(
+                                "expected `unimplemented`, but the block compiled cleanly — \
+                                 this feature looks implemented now; update the chapter"
+                                    .to_string(),
+                            ),
+                        },
                     },
                 }
             }
@@ -843,6 +923,17 @@ fn evaluate_group(blocks: &[&Block]) -> Vec<Verdict> {
                 .map(|errors| (m.name.name().clone(), errors))
         })
         .collect();
+    // The exhaustiveness check runs over the modules the typer accepted, for the reason
+    // `type_check` is said above to run before it.
+    let cover_failures: HashMap<Name, Vec<exhaustiveness::Error>> = checked
+        .iter()
+        .filter(|m| !type_failures.contains_key(m.name.name()))
+        .filter_map(|m| {
+            exhaustiveness::check(m, &interfaces)
+                .err()
+                .map(|errors| (m.name.name().clone(), errors))
+        })
+        .collect();
 
     blocks
         .iter()
@@ -854,11 +945,23 @@ fn evaluate_group(blocks: &[&Block]) -> Vec<Verdict> {
                 .get(&module.name)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
+            let cover_errors = cover_failures
+                .get(&module.name)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
             match (expect, errors) {
                 (Expect::Ok, None)
-                    if type_errors.is_empty() && !incomplete.contains(&module.name) =>
+                    if type_errors.is_empty()
+                        && cover_errors.is_empty()
+                        && !incomplete.contains(&module.name) =>
                 {
                     Verdict::Pass
+                }
+                (Expect::Ok, None) if type_errors.is_empty() && !cover_errors.is_empty() => {
+                    Verdict::Fail(format!(
+                        "expected `ok`, but the exhaustiveness check failed: {:?}",
+                        cover_errors
+                    ))
                 }
                 (Expect::Ok, None) if type_errors.is_empty() => Verdict::Fail(
                     "expected `ok`, but the block did not check whole: it imports from a \
@@ -879,6 +982,14 @@ fn evaluate_group(blocks: &[&Block]) -> Vec<Verdict> {
                     "expected `{}`, but canonicalization rejected it before the typer \
                      ran: {:?}",
                     type_error_label(wanted),
+                    errors
+                )),
+                (Expect::ExhaustivenessError, None) => {
+                    judge_exhaustiveness_error(type_errors, cover_errors)
+                }
+                (Expect::ExhaustivenessError, Some(errors)) => Verdict::Fail(format!(
+                    "expected `expect=exhaustiveness-error`, but canonicalization rejected \
+                     it before the exhaustiveness check ran: {:?}",
                     errors
                 )),
                 (Expect::CanonicalError(wanted), None) => Verdict::Fail(format!(
@@ -912,6 +1023,14 @@ fn evaluate_group(blocks: &[&Block]) -> Vec<Verdict> {
                     );
                     Verdict::Pass
                 }
+                (Expect::Unimplemented, None) if !cover_errors.is_empty() => {
+                    println!(
+                        "{}:{} (expect=unimplemented) failed in the exhaustiveness check, as \
+                         expected: {:?}",
+                        block.file, block.line, cover_errors
+                    );
+                    Verdict::Pass
+                }
                 (Expect::Unimplemented, None) => Verdict::Fail(
                     "expected `unimplemented`, but the block compiled cleanly — this \
                      feature looks implemented now; update the chapter"
@@ -936,6 +1055,7 @@ fn expect_label(block: &Block) -> String {
         Ok(Expect::ParseError(Some(r))) => format!("expect=parse-error:{}", r),
         Ok(Expect::CanonicalError(v)) => format!("expect=canonical-error:{}", v),
         Ok(Expect::TypeError(wanted)) => type_error_label(wanted),
+        Ok(Expect::ExhaustivenessError) => "expect=exhaustiveness-error".to_string(),
         Ok(Expect::Unimplemented) => "expect=unimplemented".to_string(),
         Ok(Expect::DependencyError) => "expect=dependency-error".to_string(),
         Ok(Expect::Fragment) => "expect=fragment".to_string(),
@@ -1820,6 +1940,142 @@ fn ok_block_that_fails_the_typer_is_a_failure() {
         ),
         _ => panic!("an `expect=ok` block that fails the typer must fail"),
     }
+}
+
+/// `expect=exhaustiveness-error` passes on a block whose only fault is a `case` that does
+/// not cover its type, and `expect=ok` on the same block is a failure: the harness runs
+/// the exhaustiveness check, and it runs it for both tags.
+///
+/// Pins: `tests/fixtures/spec/exhaustiveness_error.md`, which has no branch for `Off`.
+/// Neutralised two ways, each turning one half red on its own: making `evaluate`'s
+/// `Expect::ExhaustivenessError` arm skip the `exhaustiveness::check` call and judge
+/// against no errors (the first half goes red), and dropping the `exhaustiveness::check`
+/// call from `evaluate`'s `Expect::Ok` arm (the second half goes red). Restored
+/// afterwards.
+#[test]
+fn exhaustiveness_error_passes_and_ok_does_not() {
+    let block = only_block("exhaustiveness_error.md");
+    assert_eq!(block.expect, Ok(Expect::ExhaustivenessError));
+    assert!(
+        matches!(evaluate(&block), Verdict::Pass),
+        "a `case` with no branch for `Off` satisfies `expect=exhaustiveness-error`"
+    );
+
+    let mut ok = only_block("exhaustiveness_error.md");
+    ok.expect = Ok(Expect::Ok);
+    match evaluate(&ok) {
+        Verdict::Fail(reason) => assert!(
+            reason.contains("exhaustiveness check failed"),
+            "the failure should say which phase rejected it, got {:?}",
+            reason
+        ),
+        _ => panic!("an `expect=ok` block holding a non-covering `case` must fail"),
+    }
+}
+
+/// `expect=exhaustiveness-error` names the exhaustiveness check as the phase that fails,
+/// so a block that covers its type fails it, and so does one an earlier phase rejects —
+/// the tag must not be satisfiable by a module that check never saw.
+///
+/// Pins: `unimplemented_block_that_compiles.md`, which has no `case`;
+/// `type_error_unification.md`, which fails the typer; and `ok_block_fails_to_compile.md`,
+/// which fails canonicalization. Neutralised by having `evaluate`'s
+/// `Expect::ExhaustivenessError` arm treat a typer rejection as the expected outcome (for
+/// instance by passing on any `Err` from `type_check`): the second assertion goes red.
+/// Restored afterwards.
+#[test]
+fn exhaustiveness_error_needs_that_check_to_be_the_phase_that_failed() {
+    let mut covered = only_block("unimplemented_block_that_compiles.md");
+    covered.expect = Ok(Expect::ExhaustivenessError);
+    match evaluate(&covered) {
+        Verdict::Fail(reason) => assert!(
+            reason.contains("covers the type it matches"),
+            "the failure should say every `case` is covered, got {:?}",
+            reason
+        ),
+        _ => panic!("`exhaustiveness-error` on a module with nothing to reject must fail"),
+    }
+
+    let mut ill_typed = only_block("type_error_unification.md");
+    ill_typed.expect = Ok(Expect::ExhaustivenessError);
+    match evaluate(&ill_typed) {
+        Verdict::Fail(reason) => assert!(
+            reason.contains("typer rejected"),
+            "the failure should say the typer rejected it, got {:?}",
+            reason
+        ),
+        _ => panic!("`exhaustiveness-error` on a module the typer rejects must fail"),
+    }
+
+    let mut early = only_block("ok_block_fails_to_compile.md");
+    early.expect = Ok(Expect::ExhaustivenessError);
+    match evaluate(&early) {
+        Verdict::Fail(reason) => assert!(
+            reason.contains("canonicalization rejected"),
+            "the failure should say canonicalization rejected it, got {:?}",
+            reason
+        ),
+        _ => panic!("`exhaustiveness-error` on a module canonicalization rejects must fail"),
+    }
+}
+
+/// The same inside a `package=` group, where `evaluate_group` reads the check's verdict
+/// from its own `cover_failures` map: the module with the uncovered `case` passes its
+/// tag, its importer stays green, and the same module tagged `expect=ok` or
+/// `expect=unimplemented` is judged by the same errors.
+///
+/// Pins: `tests/fixtures/spec/package_group_exhaustiveness_error.md`. Neutralised by
+/// emptying `cover_failures` (so the group never runs the check): `Widget`'s own verdict
+/// goes red, and so does the `expect=ok` half, which then passes. Restored afterwards.
+#[test]
+fn exhaustiveness_error_inside_a_group() {
+    let content = read_fixture("package_group_exhaustiveness_error.md");
+    let mut blocks = extract_zel_blocks(&content, "package_group_exhaustiveness_error.md");
+    assert_eq!(blocks.len(), 2, "fixture should hold two zel blocks");
+
+    let group: Vec<&Block> = blocks.iter().collect();
+    let verdicts = evaluate_group(&group);
+    for (index, verdict) in verdicts.iter().enumerate() {
+        match verdict {
+            Verdict::Pass => {}
+            Verdict::Fail(reason) => panic!("block {} should pass, got {:?}", index, reason),
+            Verdict::Fragment => panic!("neither block is a fragment"),
+        }
+    }
+
+    blocks[0].expect = Ok(Expect::Ok);
+    let group: Vec<&Block> = blocks.iter().collect();
+    match &evaluate_group(&group)[0] {
+        Verdict::Fail(reason) => assert!(
+            reason.contains("exhaustiveness check failed"),
+            "the failure should say which phase rejected it, got {:?}",
+            reason
+        ),
+        _ => panic!("an `expect=ok` group member holding a non-covering `case` must fail"),
+    }
+
+    blocks[0].expect = Ok(Expect::Unimplemented);
+    let group: Vec<&Block> = blocks.iter().collect();
+    assert!(
+        matches!(&evaluate_group(&group)[0], Verdict::Pass),
+        "a group member only the exhaustiveness check rejects satisfies `expect=unimplemented`"
+    );
+}
+
+/// A lone block only the exhaustiveness check rejects satisfies `expect=unimplemented`,
+/// as one only the typer rejects does.
+///
+/// Neutralised by deleting the `exhaustiveness::check` call from `evaluate`'s
+/// `Expect::Unimplemented` arm, which then reports the block as compiled cleanly.
+/// Restored afterwards.
+#[test]
+fn unimplemented_block_may_fail_the_exhaustiveness_check() {
+    let mut block = only_block("exhaustiveness_error.md");
+    block.expect = Ok(Expect::Unimplemented);
+    assert!(
+        matches!(evaluate(&block), Verdict::Pass),
+        "a block only the exhaustiveness check rejects must satisfy `expect=unimplemented`"
+    );
 }
 
 /// A module that fails the type checker still publishes its `Interface` to the rest of
