@@ -7694,6 +7694,30 @@ fn an_infix_may_name_a_member_of_a_class_of_its_module() {
     assert_eq!(module.infixes[&"===".into()].function_name.as_str(), "same");
 }
 
+/// An exposed operator over a member of an exposed class is not held to the annotation rule
+/// `do_exports` applies to a function: the member is not among the module's `values`, so
+/// the module canonicalizes, and the interface carries the class (where an importer finds
+/// the member's type) and the operator, with no `infix_functions` entry.
+///
+/// Mutation-checked by making `unannotated_declaration` answer `Some` for a name that is
+/// not among `values`: the module is then an `ExportedValueNotAnnotated` error.
+#[test]
+fn an_exposed_operator_over_a_class_member_is_not_an_annotation_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Cls, (+++))
+
+        class Cls a where
+          add : a -> a -> a
+
+        infix left 6 (+++) = add
+    "#};
+    let module = canonicalize_standalone(source).expect("the module canonicalizes");
+    let interface = module.to_interface(None);
+    assert!(interface.classes.contains_key(&"Cls".into()));
+    assert!(interface.infixes.contains_key(&"+++".into()));
+    assert!(interface.infix_functions.is_empty());
+}
+
 /// A facade holds signatures only, so a class and an instance in one are each an error
 /// under its head line.
 ///
