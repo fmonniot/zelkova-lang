@@ -243,7 +243,7 @@ module Facade exposing (label)
 import Widget exposing (label)
 ```
 
-An operator is a name like any other: one `Widget` declares is one `Facade` may not expose.
+An operator `Widget` declares is one `Gateway` may not expose.
 
 ```zel expect=canonical-error:ExportNotFound package=reexport
 module Gateway exposing ((+++))
