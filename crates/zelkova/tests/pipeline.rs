@@ -621,7 +621,7 @@ fn a_dependent_of_std_core_can_annotate_string_with_no_import() {
 /// for an `Infix` on each entry — checked against the real `std/core`, whose `Basics`
 /// is what the default import fills the infixes from.
 ///
-/// Mutation-checked by making `declares_infix` answer `find_infix(name).is_some()`: the
+/// Mutation-checked by making `declared_infix` answer `find_infix(name)` unfiltered: the
 /// module then checks clean and `check_module` comes back `Ok`.
 #[test]
 fn exposing_an_operator_of_the_default_basics_import_is_an_error() {

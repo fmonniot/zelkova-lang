@@ -267,8 +267,12 @@ impl Module {
     /// give a use of it. [`Interface::infix_functions`] carries exactly that,
     /// kept out of `values` itself so `add` stays unreachable under its own
     /// name. `add` has to carry an annotation for that, which `do_exports` holds an
-    /// exposed operator to as it holds an exposed value, so every operator it let
-    /// through finds its function's signature here.
+    /// exposed operator to as it holds an exposed value, so an operator over an
+    /// annotated function of this module finds that signature here. An operator over a
+    /// function whose annotation did not canonicalize publishes none (that
+    /// declaration's own error is the one reported), and neither does one over a class
+    /// member, which an importer finds through [`Interface::classes`] when the header
+    /// exposes the class.
     pub fn to_interface(&self, file: Option<SourceFileId>) -> super::Interface {
         let values: HashMap<Name, ValueSignature> = self
             .values
