@@ -147,6 +147,7 @@ label = Label
 
 infix left 6 (+) = add
 
+add : Label -> Label -> Label
 add a b =
   a
 ```

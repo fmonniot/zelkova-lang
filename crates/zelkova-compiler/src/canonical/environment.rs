@@ -88,9 +88,11 @@ pub(crate) enum InfixFunction {
     /// [`Interface::infix_functions`] when it exposes only the operator.
     Imported(ModuleName, Type),
     /// Exported by a module whose [`Interface`] carries no type for the backing
-    /// function, which happens when that declaration was never annotated. There is
-    /// nothing to type a use of the operator against, so `resolve_infix_operator`
-    /// reports the function as the unresolved name.
+    /// function. A module exposing an operator over an unannotated function is
+    /// rejected where it is written, so this is an interface left without the signature
+    /// some other way: the function's annotation did not canonicalize, or the interface
+    /// was built by hand. There is nothing to type a use of the operator against, so
+    /// `resolve_infix_operator` reports the function as the unresolved name.
     ImportedUntyped(ModuleName),
 }
 

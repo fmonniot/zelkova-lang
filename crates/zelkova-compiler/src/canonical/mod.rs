@@ -48,7 +48,8 @@ pub use environment::ImportOrigin;
 /// re-exported alongside the error rather than left behind a private module.
 pub use environment::InfixDeclaration;
 use environment::{
-    new_environment, suggest_name, EnvError, Environment, InfixFunction, RootEnvironment, ValueType,
+    new_environment, suggest_name, EnvError, Environment, InfixEntry, InfixFunction,
+    RootEnvironment, ValueType,
 };
 
 // Some elements which are common to both AST
@@ -265,7 +266,9 @@ impl Module {
     /// reachable, or an importer that brings `(+)` into scope has no type to
     /// give a use of it. [`Interface::infix_functions`] carries exactly that,
     /// kept out of `values` itself so `add` stays unreachable under its own
-    /// name.
+    /// name. `add` has to carry an annotation for that, which `do_exports` holds an
+    /// exposed operator to as it holds an exposed value, so every operator it let
+    /// through finds its function's signature here.
     pub fn to_interface(&self, file: Option<SourceFileId>) -> super::Interface {
         let values: HashMap<Name, ValueSignature> = self
             .values
@@ -2070,8 +2073,10 @@ fn resolve_infix_operator(
             module.package().clone(),
             tpe.clone(),
         ),
-        // The exporting module declared the backing function without an
-        // annotation, so its interface carries no type for it. The name that
+        // The exporting module's interface carries no type for the backing
+        // function (one that exposes an operator over an unannotated function
+        // is rejected where it is written, so this is an interface missing the
+        // signature some other way). The name that
         // failed to resolve is the function's, and that is what is reported —
         // the operator is in scope, and saying otherwise would send the reader
         // to check their own `import` line.
@@ -5460,7 +5465,13 @@ fn do_infixes(
 // qualified name of their declaration, and `declaring_module` of it is this module only
 // for a declaration of its own (`declares_type`, `classes::declaring_module`). An operator's
 // entry records how its backing function was resolved, and that is `InfixFunction::Local`
-// only for an `infix` this module declares (`declares_infix`).
+// only for an `infix` this module declares (`declared_infix`).
+//
+// An exposed operator publishes its backing function's type (`Interface::infix_functions`),
+// so the `Operator` arm holds that function to the annotation rule the `Lower` arm holds
+// an exposed value to, through the same `unannotated_declaration`: the error names the
+// function and underlines the operator in the `exposing` list. `exposing (..)` reaches that
+// function through `values`, which the `Open` arm below already checks.
 //
 // A declaration and an unqualified import of one name do not reach this check as two
 // candidates: the declaration replaces the import's entry in `env` before any export is
@@ -5517,108 +5528,106 @@ fn do_exports(
             (Exports::Everything, errors)
         }
         parser::Exposing::Explicit(exposed) => {
-            let specifics =
-                exposed.iter().map(|exposed| match &exposed.kind {
-                    parser::ExposedKind::Lower(name) => {
-                        if let Some(class) = member_classes.get(name) {
-                            return Err(Error::MemberExposedAlone(
-                                name.clone(),
-                                (*class).clone(),
-                                exposed.span,
-                            ));
-                        }
-
-                        // Only a declaration of this module is exposed by it: a name an
-                        // `import ... exposing (...)` brought in is `Foreign`/`Foreigns`,
-                        // and is as much `ExportNotFound` as one nothing declares.
-                        if !matches!(
-                            env.find_value(name),
-                            Some(ValueType::Local | ValueType::TopLevel)
-                        ) {
-                            return Err(Error::ExportNotFound(
-                                name.clone(),
-                                ExportType::Value,
-                                exposed.span,
-                            ));
-                        }
-
-                        if let Some(span) = unannotated_broken.get(name) {
-                            return Err(Error::ExportedValueNotAnnotated(
-                                name.clone(),
-                                exposed.span,
-                                *span,
-                            ));
-                        }
-
-                        match values.get(name) {
-                            Some(Value::Value { span, .. }) => Err(
-                                Error::ExportedValueNotAnnotated(name.clone(), exposed.span, *span),
-                            ),
-                            // `Some(TypedValue)` is declared locally and annotated;
-                            // `None` is a local declaration that is not in `values`
-                            // (one whose annotation was rejected, say), whose own error
-                            // is already reported.
-                            Some(Value::TypedValue { .. }) | None => {
-                                Ok((name.clone(), ExportType::Value))
-                            }
-                        }
+            let specifics = exposed.iter().map(|exposed| match &exposed.kind {
+                parser::ExposedKind::Lower(name) => {
+                    if let Some(class) = member_classes.get(name) {
+                        return Err(Error::MemberExposedAlone(
+                            name.clone(),
+                            (*class).clone(),
+                            exposed.span,
+                        ));
                     }
-                    // Privacy governs whether the type's constructors are exposed,
-                    // not whether the type itself exists — both arms check
-                    // existence the same way, and only the `ExportType` they
-                    // report on success differs.
-                    parser::ExposedKind::Upper(name, parser::Privacy::Public) => {
-                        if declares_type(env, name) {
-                            Ok((name.clone(), ExportType::UnionPublic))
-                        } else if env.find_class(name).is_some() {
-                            Err(Error::ClassExposedWithConstructors(
-                                name.clone(),
-                                exposed.span,
-                            ))
+
+                    // Only a declaration of this module is exposed by it: a name an
+                    // `import ... exposing (...)` brought in is `Foreign`/`Foreigns`,
+                    // and is as much `ExportNotFound` as one nothing declares.
+                    if !matches!(
+                        env.find_value(name),
+                        Some(ValueType::Local | ValueType::TopLevel)
+                    ) {
+                        return Err(Error::ExportNotFound(
+                            name.clone(),
+                            ExportType::Value,
+                            exposed.span,
+                        ));
+                    }
+
+                    match unannotated_declaration(name, values, unannotated_broken) {
+                        Some(span) => Err(Error::ExportedValueNotAnnotated(
+                            name.clone(),
+                            exposed.span,
+                            span,
+                        )),
+                        None => Ok((name.clone(), ExportType::Value)),
+                    }
+                }
+                // Privacy governs whether the type's constructors are exposed,
+                // not whether the type itself exists — both arms check
+                // existence the same way, and only the `ExportType` they
+                // report on success differs.
+                parser::ExposedKind::Upper(name, parser::Privacy::Public) => {
+                    if declares_type(env, name) {
+                        Ok((name.clone(), ExportType::UnionPublic))
+                    } else if env.find_class(name).is_some() {
+                        Err(Error::ClassExposedWithConstructors(
+                            name.clone(),
+                            exposed.span,
+                        ))
+                    } else {
+                        Err(Error::ExportNotFound(
+                            name.clone(),
+                            ExportType::UnionPublic,
+                            exposed.span,
+                        ))
+                    }
+                }
+                parser::ExposedKind::Upper(name, parser::Privacy::Private) => {
+                    if declares_type(env, name) {
+                        Ok((name.clone(), ExportType::UnionPrivate))
+                    } else if let Some(class) = env.find_class(name) {
+                        // A class an import brought into scope is one this module
+                        // may not re-export
+                        // (docs/spec/modules.md#everything-exposed-must-be-declared-here).
+                        if classes::declaring_module(class) == *env.module_name() {
+                            Ok((name.clone(), ExportType::Class))
                         } else {
                             Err(Error::ExportNotFound(
                                 name.clone(),
-                                ExportType::UnionPublic,
+                                ExportType::Class,
                                 exposed.span,
                             ))
                         }
+                    } else {
+                        Err(Error::ExportNotFound(
+                            name.clone(),
+                            ExportType::UnionPrivate,
+                            exposed.span,
+                        ))
                     }
-                    parser::ExposedKind::Upper(name, parser::Privacy::Private) => {
-                        if declares_type(env, name) {
-                            Ok((name.clone(), ExportType::UnionPrivate))
-                        } else if let Some(class) = env.find_class(name) {
-                            // A class an import brought into scope is one this module
-                            // may not re-export
-                            // (docs/spec/modules.md#everything-exposed-must-be-declared-here).
-                            if classes::declaring_module(class) == *env.module_name() {
-                                Ok((name.clone(), ExportType::Class))
-                            } else {
-                                Err(Error::ExportNotFound(
-                                    name.clone(),
-                                    ExportType::Class,
-                                    exposed.span,
-                                ))
-                            }
-                        } else {
-                            Err(Error::ExportNotFound(
-                                name.clone(),
-                                ExportType::UnionPrivate,
-                                exposed.span,
-                            ))
-                        }
+                }
+                parser::ExposedKind::Operator(name) => {
+                    let Some(entry) = declared_infix(env, name) else {
+                        return Err(Error::ExportNotFound(
+                            name.clone(),
+                            ExportType::Infix,
+                            exposed.span,
+                        ));
+                    };
+
+                    // The interface carries the backing function's type beside the
+                    // operator (`Interface::infix_functions`), so a function with no
+                    // annotation is refused here as it is when named in the list.
+                    let function = &entry.infix.function_name;
+                    match unannotated_declaration(function, values, unannotated_broken) {
+                        Some(span) => Err(Error::ExportedValueNotAnnotated(
+                            function.clone(),
+                            exposed.span,
+                            span,
+                        )),
+                        None => Ok((name.clone(), ExportType::Infix)),
                     }
-                    parser::ExposedKind::Operator(name) => {
-                        if declares_infix(env, name) {
-                            Ok((name.clone(), ExportType::Infix))
-                        } else {
-                            Err(Error::ExportNotFound(
-                                name.clone(),
-                                ExportType::Infix,
-                                exposed.span,
-                            ))
-                        }
-                    }
-                });
+                }
+            });
 
             let (specifics, errors) = collect_partial(specifics);
 
@@ -5636,12 +5645,31 @@ fn declares_type(env: &RootEnvironment, name: &Name) -> bool {
         .is_some_and(|declared| classes::declaring_module(&declared.name) == *env.module_name())
 }
 
-/// Whether `name` is an operator this module declares an `infix` for, as opposed to one an
-/// import brought into scope: `insert_local_infix` is the one place that writes
-/// [`InfixFunction::Local`], and an import's entry is `Imported` or `ImportedUntyped`.
-fn declares_infix(env: &RootEnvironment, name: &Name) -> bool {
+/// The entry of `name` when it is an operator this module declares an `infix` for, as
+/// opposed to one an import brought into scope: `insert_local_infix` is the one place that
+/// writes [`InfixFunction::Local`], and an import's entry is `Imported` or
+/// `ImportedUntyped`.
+fn declared_infix<'a>(env: &'a RootEnvironment, name: &Name) -> Option<&'a InfixEntry> {
     env.find_infix(name)
-        .is_some_and(|entry| matches!(entry.function, InfixFunction::Local))
+        .filter(|entry| matches!(entry.function, InfixFunction::Local))
+}
+
+/// Where this module declared `name` with no type annotation, if it did: a sound
+/// `Value::Value`, or a broken declaration written without one (`unannotated_broken`).
+/// `None` for an annotated declaration and for a name that is not among `values` at all
+/// (one whose annotation was rejected, say), whose own error is already reported.
+fn unannotated_declaration(
+    name: &Name,
+    values: &HashMap<Name, Value>,
+    unannotated_broken: &HashMap<Name, NodeSpan>,
+) -> Option<NodeSpan> {
+    if let Some(span) = unannotated_broken.get(name) {
+        return Some(*span);
+    }
+    match values.get(name) {
+        Some(Value::Value { span, .. }) => Some(*span),
+        Some(Value::TypedValue { .. }) | None => None,
+    }
 }
 
 #[cfg(test)]
