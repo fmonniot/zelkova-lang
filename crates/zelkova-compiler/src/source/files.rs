@@ -208,7 +208,7 @@ impl PhaseError for SourceFileError {
     fn notes(&self) -> Vec<String> {
         match &self.error {
             SourceFileErrorType::InvalidPathPrefix => vec![],
-            SourceFileErrorType::Io(err) => vec![format!("detailled error: {:?}", err)],
+            SourceFileErrorType::Io(err) => vec![format!("detailed error: {}", err)],
             SourceFileErrorType::NonUtf8Module(rel_path) => {
                 // Maybe we should add some details as to where the incorrect characters are ?
                 vec![format!("relative path: {}", rel_path.display())]
@@ -222,7 +222,7 @@ impl PhaseError for SourceFileError {
                     ));
                 }
                 if let Some(io_err) = err.io_error() {
-                    notes.push(format!("detailled error: {:?}", io_err));
+                    notes.push(format!("detailed error: {}", io_err));
                 }
                 notes
             }
@@ -349,5 +349,44 @@ mod tests {
             &Overlay::new(),
         );
         println!("{:?}", res);
+    }
+
+    /// A note is read by the person whose file failed to load, so it carries the
+    /// `Display` text of the I/O error (`permission denied`), not the `Debug` dump of
+    /// Rust's struct (`Os { code: 13, kind: PermissionDenied, .. }`).
+    fn assert_reads_as_prose(notes: &[String], expected: &str) {
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        let note = &notes[0];
+        assert_eq!(note, &format!("detailed error: {expected}"));
+        assert!(
+            !note.contains("Os {") && !note.contains("kind:"),
+            "{}",
+            note
+        );
+    }
+
+    #[test]
+    fn io_note_renders_the_display_form() {
+        let io = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied");
+        let expected = io.to_string();
+        let err = SourceFileError {
+            error: SourceFileErrorType::Io(io),
+            abs_path: PathBuf::from("/pkg/src/Model.zel"),
+        };
+
+        assert_reads_as_prose(&err.notes(), &expected);
+    }
+
+    #[test]
+    fn walk_note_renders_the_display_form() {
+        let root = Path::new("/zelkova-test-no-such-directory/src");
+        let walk_err = walkdir::WalkDir::new(root)
+            .into_iter()
+            .find_map(Result::err)
+            .unwrap();
+        let expected = walk_err.io_error().unwrap().to_string();
+        let err = SourceFileError::from_walk_error(root, walk_err);
+
+        assert_reads_as_prose(&err.notes(), &expected);
     }
 }
