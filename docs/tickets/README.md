@@ -149,9 +149,10 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-46 | bug | low | closed 2026-10-05 | `Js.Utils.compareInt` and `compareFloat` declare an `Int` result their companion returns as a number |
 | [BUG-47](bug-47.md) | bug | low | open | A qualified name an imported module does not expose is reported as under the importing module |
 | BUG-48 | bug | medium | closed 2026-10-05 | `Js.Utils`'s structural equality throws a `ReferenceError` on a value nested more than a hundred deep |
-| [BUG-49](bug-49.md) | bug | medium | open | A pattern variable that shadows an outer name drops the outer binder when its branch ends, so a valid declaration is left unchecked |
+| BUG-49 | bug | medium | closed 2026-12-09 | A pattern variable that shadows an outer name drops the outer binder when its branch ends, so a valid declaration is left unchecked |
 | [BUG-50](bug-50.md) | bug | low | open | A cycle of parameterless bindings that runs through an instance member is accepted and fails when the module loads |
 | [BUG-51](bug-51.md) | bug | medium | open | `do_exports` accepts an exposed operator that resolves only through an import |
+| [BUG-52](bug-52.md) | bug | low | open | A class derivation binding the typer answers `UnboundName` for is accepted unchecked, with nothing recorded |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |
@@ -247,7 +248,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [LANG-30](lang-30.md) | task | — | open | Ambiguity is detected for values only; a type, constructor or operator is taken from the last import |
 | [LANG-31](lang-31.md) | task | — | open | A variant may use a type variable its declaration does not bind |
 | [LANG-32](lang-32.md) | task | — | open | A module may declare one type twice, and the second silently replaces the first |
-| [LANG-33](lang-33.md) | task | — | open | There is no `let … in` production, so a local binding cannot be written |
+| LANG-33 | task | — | closed 2026-12-09 | There is no `let … in` production, so a local binding cannot be written |
 | [LANG-34](lang-34.md) | task | — | open | There is no lambda production, so `\x -> x` is read as an operator |
 | LANG-35 | task | — | closed 2026-09-20 | A parameterless binding may depend on itself, and nothing notices |
 | [LANG-36](lang-36.md) | task | — | open | `std/core`'s `Basics` documents three semantics the language does not have |
@@ -306,6 +307,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [LANG-89](lang-89.md) | task | — | open | A tuple pattern's element and a record pattern's entry reject a bare applied constructor |
 | LANG-90 | task | — | closed 2026-10-06 | A context written on a `derived` instance is rejected, where the chapter makes it the instance's context |
 | [LANG-91](lang-91.md) | task | — | open | A lone surrogate passes the `Char` and `String` boundary checks, and `Comparable` misorders it |
+| [LANG-92](lang-92.md) | task | — | open | A `let` binding's annotation may not name a type variable or a context |
 | [LANG-93](lang-93.md) | task | — | open | A declaration's head patterns are never checked for coverage |
 | SITE-1 | task | — | closed 2026-09-11 | Publish a landing page and the rendered spec alongside the rustdoc on GitHub Pages |
 | [SITE-2](site-2.md) | task | — | open | An image reference in a chapter is not rewritten, and has nowhere to land |
@@ -336,6 +338,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | GEN-24 | task | — | closed 2026-10-04 | A class member, an instance and a constrained function are not emitted |
 | GEN-25 | task | — | closed 2026-10-02 | A record, a field access, an update, an accessor and a record pattern are not emitted |
 | [GEN-26](gen-26.md) | task | — | open | A `case` over a tuple of constructors emits code exponential in its number of branches |
+| [GEN-27](gen-27.md) | task | — | open | A `let` expression is not emitted |
 | AST-1 | task | — | closed 2026-08-25 | Remove `Box<Vec<_>>` from the parser AST |
 | AST-2 | task | — | closed 2026-08-26 | Unify the tuple representation across the parser and canonical ASTs |
 | AST-3 | task | — | closed 2026-08-26 | Unify the typer's tuple representation with `Tuple<T>` |

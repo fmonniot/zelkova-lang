@@ -70,8 +70,8 @@ use std::fmt;
 use zelkova_syntax::position::NodeSpan;
 
 use super::canonical::{
-    CaseBranch, DerivationBindings, Expression, ExpressionKind, Module, Pattern, PatternField,
-    PatternKind, TypeConstructor, UnionType, Value,
+    CaseBranch, DerivationBindings, Expression, ExpressionKind, LetBinding, Module, Pattern,
+    PatternField, PatternKind, TypeConstructor, UnionType, Value,
 };
 use super::name::{Name, QualName};
 use super::{Interface, PhaseError, SpanLabel};
@@ -240,6 +240,15 @@ impl<'a> Checker<'a> {
                 self.walk(value, condition);
                 self.walk(value, then);
                 self.walk(value, otherwise);
+            }
+            ExpressionKind::Let(bindings, body) => {
+                for binding in bindings {
+                    match binding {
+                        LetBinding::Value(bound) => self.walk(value, value_body(bound)),
+                        LetBinding::Destructure { body, .. } => self.walk(value, body),
+                    }
+                }
+                self.walk(value, body);
             }
             ExpressionKind::Access(record, _, _) => self.walk(value, record),
             ExpressionKind::Tuple(tuple) => {

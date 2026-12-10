@@ -389,8 +389,9 @@ pub enum Error {
 /// The expression forms [`Error::Unsupported`] names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Construct {
-    /// A `let` expression. The front end does not accept one yet, so the IR never holds
-    /// one; it is named so that meeting one is an error rather than a panic.
+    /// A `let` expression, an [`ir::TypedTermKind::Let`]. The front end checks one and
+    /// the IR holds it, but this backend does not emit it yet, so a module holding one is
+    /// refused rather than emitted without it.
     Let,
     /// A function nested inside a declaration's body. The language has no lambda and
     /// [`ir::build`] takes every parameter off the body, so the IR never holds one either.
@@ -2429,6 +2430,11 @@ fn abort_description(declaration: &Name, form: CaseForm) -> String {
         }
         CaseForm::Parameter => format!(
             "\"`{}`'s parameter pattern matched no branch\"",
+            declaration.as_str()
+        ),
+        // Only a `let` builds one, and a `let` is refused before its body is emitted.
+        CaseForm::Destructure => format!(
+            "\"`{}`'s `let` pattern matched no value\"",
             declaration.as_str()
         ),
     }

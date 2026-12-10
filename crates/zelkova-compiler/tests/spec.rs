@@ -499,6 +499,10 @@ fn variant_names(errors: &[canonical::Error]) -> Vec<&'static str> {
             InvalidConstraint(..) => vec!["InvalidConstraint"],
             RepeatedLabel(..) => vec!["RepeatedLabel"],
             SelfDependency(..) => vec!["SelfDependency"],
+            LetNameRepeated(..) => vec!["LetNameRepeated"],
+            RefutableLetPattern(..) => vec!["RefutableLetPattern"],
+            LetAnnotationVariable(..) => vec!["LetAnnotationVariable"],
+            LetAnnotationOfPatternVariable(..) => vec!["LetAnnotationOfPatternVariable"],
         }
     }
     errors.iter().flat_map(one).collect()

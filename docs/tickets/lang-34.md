@@ -56,11 +56,13 @@ does not.
 3. **Irrefutability.** Only irrefutable patterns may be parameters, which is the rule a
    function declaration's parameters already need and which nothing enforces —
    [`docs/spec/patterns.md`](../spec/patterns.md)'s *a pattern that can fail, and one that
-   cannot* is where it is written down. Enforcing it for lambdas alone would put the check in
-   two places.
+   cannot* is where it is written down. A `let` binding's destructuring pattern is already
+   held to it, by `refutable_part` in `crates/zelkova-compiler/src/canonical/mod.rs`
+   (`Error::RefutableLetPattern`); a lambda's parameters should reuse that check rather than
+   write a second one.
 
-[LANG-33](lang-33.md) is the sibling gap — the other expression form that introduces a
-scope — and the two are independent.
+[LANG-33](README.md) (closed) was the sibling gap — the other expression form that introduces
+a scope. Its `canonicalize_let` is the model for opening a scope of local names.
 
 **Acceptance:** both `expect=unimplemented` blocks in
 [`docs/spec/expressions.md`](../spec/expressions.md)'s *Lambdas* section — `\x y -> add x y`

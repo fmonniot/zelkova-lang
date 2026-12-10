@@ -648,6 +648,75 @@ fn case_branches_type_mismatch() {
     );
 }
 
+/// A pattern variable that shadows an outer name ends with its branch, and the outer name is
+/// bound again in the branches after it: `False`'s `n` is the parameter, not the `n` the
+/// `True` branch's inner `case` bound.
+///
+/// Mutation-checked by making `Types::restore_binder` remove the name whatever it shadowed:
+/// `g` is then `Solved::UnboundName` and the `Solved::Typed` match fails.
+#[test]
+fn a_pattern_variable_shadowing_an_outer_name_restores_it_when_its_branch_ends() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        type Pair = Pair Int
+
+        g : Bool -> Pair -> Int
+        g b n =
+          case b of
+            True ->
+              case n of
+                Pair n ->
+                  n
+
+            False ->
+              case n of
+                Pair m ->
+                  m
+    "#};
+    let solved = solved(source);
+
+    assert!(
+        matches!(solved.get(&Name::new("g")), Some(Solved::Typed { .. })),
+        "{:?}",
+        solved.get(&Name::new("g"))
+    );
+}
+
+/// A pattern that binds one name twice (`LANG-18` is the open ticket) shadows the outer name
+/// twice, and the outer name is restored from the first shadowing last: put back in the order
+/// it was added, the inner `x` would be the one left behind and `False`'s `x` would be a
+/// `Bool`, not the parameter's `Int`.
+///
+/// Mutation-checked by removing the `.rev()` on the restore in `annotate`'s `Case` arm: `g` is
+/// then a type error and `solved` does not return.
+#[test]
+fn a_pattern_that_binds_a_name_twice_restores_what_it_shadowed() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        type Pair = Pair Bool Bool
+
+        g : Bool -> Pair -> Int -> Int
+        g b n x =
+          case b of
+            True ->
+              case n of
+                Pair x x ->
+                  1
+
+            False ->
+              x
+    "#};
+    let solved = solved(source);
+
+    assert!(
+        matches!(solved.get(&Name::new("g")), Some(Solved::Typed { .. })),
+        "{:?}",
+        solved.get(&Name::new("g"))
+    );
+}
+
 // ── If expression ─────────────────────────────────────────────────────────────
 
 /// `if` condition must be `Bool` and both branches must have matching types.
@@ -5428,6 +5497,44 @@ fn a_derivation_that_needs_a_class_of_a_variable_it_is_not_given_is_missing_a_co
     );
 }
 
+/// A derivation whose pattern variable shadows another is checked all the same: the `1` is
+/// a `Bool` where the class wants one, and the `y` of the `False` branch is the parameter the
+/// inner `case`'s `y` shadowed only inside its own branch.
+///
+/// Mutation-checked by making `Types::restore_binder` remove the name whatever it shadowed:
+/// the `y` is unbound, `DerivationCheck::binding` drops that answer, the class checks and
+/// `one_type_error` panics.
+#[test]
+fn a_derivation_that_shadows_a_binder_is_still_checked() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        class Eq a where
+          eq : a -> a -> Bool
+
+          derived eq
+            matched = True
+            differed _ _ = False
+            combine x y =
+              case x of
+                True ->
+                  case y of
+                    y ->
+                      1
+
+                False ->
+                  y
+    "#};
+    let error = one_type_error(source);
+
+    assert!(
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "{:?}",
+        error.kind
+    );
+    assert_eq!(ranges(&error.labels())[0], range_of(source, "1"),);
+}
+
 /// A variable the member's signature binds beyond the class's is in the answer type `R` too,
 /// and a derivation's binding is held to every type it may stand for: `Just 0` is not a
 /// `Maybe b` for every `b`. The error is at the class, under the use that needs the `Int`, and
@@ -6663,6 +6770,68 @@ fn a_case_in_an_if_arm_is_reported() {
     assert_eq!(found, vec!["inThen".to_string(), "inElse".to_string()]);
 }
 
+/// An uncovered `case` is found in a `let` binding's body, in a destructuring binding's body,
+/// and in the `let`'s own body.
+///
+/// Mutation-checked by deleting each of the three walks of `ExpressionKind::Let` in
+/// `Checker::walk`: each leaves one declaration unreported and the assertion goes red.
+#[test]
+fn a_case_in_a_let_is_reported() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, inBinding, inDestructure, inBody)
+
+        type Flag
+          = On
+          | Off
+
+        inBinding : Flag -> Flag
+        inBinding flag =
+          let
+            x =
+              case flag of
+                On ->
+                  Off
+          in
+          x
+
+        inDestructure : Flag -> Flag
+        inDestructure flag =
+          let
+            (x, y) =
+              case flag of
+                On ->
+                  (Off, Off)
+          in
+          x
+
+        inBody : Flag -> Flag
+        inBody flag =
+          let
+            x = flag
+          in
+          case x of
+            On ->
+              Off
+    "#};
+
+    let found: Vec<String> = coverage_errors(source)
+        .iter()
+        .map(|error| {
+            let zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch { value, .. } = error;
+            value.to_string()
+        })
+        .collect();
+
+    assert_eq!(
+        found,
+        vec![
+            "inBinding".to_string(),
+            "inDestructure".to_string(),
+            "inBody".to_string()
+        ]
+    );
+}
+
 /// The bindings of a written instance are read: its `case` is uncovered, and the error is
 /// found in the member the binding defines.
 ///
@@ -6833,4 +7002,227 @@ fn errors_come_back_in_the_order_the_declarations_were_written() {
         .collect();
 
     assert_eq!(found, names.map(String::from).to_vec());
+}
+
+// ── `let … in` ────────────────────────────────────────────────────────────────
+//
+// A `let` group is solved before the body is annotated and generalised over every
+// variable nothing outside it can still decide (`typer/annotate.rs`, `generalise`).
+
+/// The generalisation question itself: a `let`-bound identity used at `Int` and at `Char`
+/// in one body checks, because each use is at a fresh instance of `a -> a`.
+///
+/// Mutation-checked by making `generalise` quantify over nothing: both uses then share
+/// one variable, `Int` meets `Char`, and the declaration is rejected.
+#[test]
+fn a_let_bound_identity_is_used_at_two_types() {
+    let solved = solved(indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : Int -> (Int, Char)
+        f n =
+          let
+            identity x =
+              x
+          in
+          (identity n, identity 'c')
+    "#});
+
+    assert!(
+        matches!(solved.get(&Name::new("f")), Some(Solved::Typed { .. })),
+        "{:?}",
+        solved.get(&Name::new("f"))
+    );
+}
+
+/// A binding whose type shares a variable with a parameter of the enclosing function is
+/// not generalised over it: `y` is `x`, so its two uses decide one type, and `Char`
+/// against `Int` is an error.
+///
+/// Mutation-checked by making `Types::shared_variables` return no variable: `y` is then
+/// generalised over `x`'s type, each use gets its own, and the module checks.
+#[test]
+fn a_let_binding_is_not_generalised_over_a_parameter_s_type() {
+    let error = one_type_error(indoc::indoc! {r#"
+        module Test exposing ()
+
+        f x =
+          let
+            y = x
+
+            a =
+              case y of
+                'c' -> 1
+                _ -> 2
+
+            b =
+              case y of
+                1 -> 1
+                _ -> 2
+          in
+          a
+    "#});
+
+    assert!(
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "{:?}",
+        error
+    );
+}
+
+/// A variable a class is required of is not generalised: the constraint is never inferred,
+/// and the use of the binding decides the type the class is required of.
+///
+/// Mutation-checked by dropping the obligations from `generalise`'s `undecided`: `same` is
+/// then generalised over its argument type, the obligation stays on a variable nothing
+/// decides, and the declaration is rejected.
+#[test]
+fn a_let_binding_s_class_variable_is_decided_by_its_use() {
+    let source = with_eq(indoc::indoc! {r#"
+        f : Colour -> Bool
+        f c =
+          let
+            same x y =
+              eq x y
+          in
+          same c Red
+    "#});
+
+    assert!(run(&source).is_ok(), "{:?}", run(&source).err());
+}
+
+/// A variable a field constraint waits on is not generalised: `get`'s record type is
+/// decided by its use on `{ x = 1 }`, inside the declaration that wrote the constraint,
+/// as *A use does not decide a record's type* allows.
+///
+/// Mutation-checked by dropping the field constraints from `generalise`'s `undecided`:
+/// `get` is then generalised over its record type, the use decides a copy, and the
+/// constraint, waiting on the original, is never decided.
+#[test]
+fn a_let_binding_s_field_constraint_is_decided_by_its_use() {
+    let solved = solved(indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : Int
+        f =
+          let
+            get r =
+              r.x
+          in
+          get { x = 1 }
+    "#});
+
+    assert!(
+        matches!(solved.get(&Name::new("f")), Some(Solved::Typed { .. })),
+        "{:?}",
+        solved.get(&Name::new("f"))
+    );
+}
+
+/// A `let` that binds a name an enclosing scope binds ends with the `let`, and the outer
+/// binder is in scope again: the second `n` is the `Int` parameter, not the `Char` the
+/// `let` bound.
+///
+/// Mutation-checked by dropping the `restore_binder` loop in `annotate`'s `Let` arm: the
+/// second `n` is then the `let`'s `Char`, and the annotation rejects it.
+#[test]
+fn a_let_shadowing_an_outer_name_restores_it_when_the_let_ends() {
+    let solved = solved(indoc::indoc! {r#"
+        module Test exposing (..)
+
+        g : Int -> Char -> (Char, Int)
+        g n c =
+          (let n = c in n, n)
+    "#});
+
+    assert!(
+        matches!(solved.get(&Name::new("g")), Some(Solved::Typed { .. })),
+        "{:?}",
+        solved.get(&Name::new("g"))
+    );
+}
+
+/// The parameter of a `let`-bound function ends with that function's body: after the
+/// binding, `n` is the enclosing function's `Int` again, not `h`'s `Char`.
+///
+/// Mutation-checked by dropping the `restore_binder` in `annotate`'s `Fun` arm: the body's
+/// `n` then reads `h`'s parameter, and `Char` meets the annotation's `Int`.
+#[test]
+fn a_let_bound_function_s_parameter_ends_with_its_body() {
+    let solved = solved(indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : Int -> Int
+        f n =
+          let
+            h n =
+              case n of
+                'c' -> 1
+                _ -> 2
+          in
+          n
+    "#});
+
+    assert!(
+        matches!(solved.get(&Name::new("f")), Some(Solved::Typed { .. })),
+        "{:?}",
+        solved.get(&Name::new("f"))
+    );
+}
+
+/// A destructuring binding binds each variable of its pattern at the type its position
+/// carries.
+///
+/// Mutation-checked by giving every variable's `Case` in `translate_let` the first
+/// variable as its body: `b` is then the `Int`, and the annotation rejects it.
+#[test]
+fn a_destructuring_let_binds_each_variable_at_its_position_s_type() {
+    let solved = solved(indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : (Int, Char) -> Char
+        f p =
+          let
+            (a, b) = p
+          in
+          b
+    "#});
+
+    assert!(
+        matches!(solved.get(&Name::new("f")), Some(Solved::Typed { .. })),
+        "{:?}",
+        solved.get(&Name::new("f"))
+    );
+}
+
+/// A `let` binding's annotation is what its value is held to, and the error says so: the
+/// secondary label is the annotation.
+///
+/// Mutation-checked by giving an annotated binding a fresh variable as its binder in
+/// `annotate_let`: the module then checks.
+#[test]
+fn a_let_annotation_its_value_contradicts_is_an_error_at_the_annotation() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : Int -> Int
+        f n =
+          let
+            c : Char
+            c = n
+          in
+          1
+    "#};
+    let error = one_type_error(source);
+
+    assert!(
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "{:?}",
+        error
+    );
+    assert!(
+        ranges(&error.labels()).contains(&range_of(source, "c : Char")),
+        "{:?}",
+        error.labels()
+    );
 }

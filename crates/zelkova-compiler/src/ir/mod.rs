@@ -615,9 +615,17 @@ pub enum TermKind {
         true_branch: Box<Term>,
         false_branch: Box<Term>,
     },
+    /// A [`let`](../../docs/spec/expressions.md#let--in): its bindings in the groups
+    /// [`canonical::let_groups`] orders them in, every
+    /// group after the ones it names, and the expression after `in`. A group is one
+    /// binding, or bindings that name each other in a cycle; inference generalises one
+    /// group at a time, in this order.
+    ///
+    /// Every binding binds one name. A destructuring binding is several: the value under
+    /// a name `destructured_value` gives it, then each variable of the pattern as a
+    /// [`CaseForm::Destructure`] match on that name.
     Let {
-        binding: String,
-        value: Box<Term>,
+        groups: Vec<Vec<LetTerm>>,
         body: Box<Term>,
     },
     Tuple(Tuple<Term>),
@@ -692,6 +700,20 @@ pub enum CaseForm {
     /// A parameter the declaration wrote as a pattern. The `Case` has exactly one
     /// branch, and its scrutinee is the local reference `pattern_parameter` names.
     Parameter,
+    /// One variable of a destructuring `let` binding. The `Case` has exactly one branch,
+    /// the binding's pattern, whose body is the variable; its scrutinee is the local
+    /// reference `destructured_value` names.
+    Destructure,
+}
+
+/// The name the value of a destructuring `let` binding is bound under, numbered by
+/// `serial`: `$let` and the number.
+///
+/// Like [`pattern_parameter`]'s, it cannot meet a name the source wrote, since a Zelkova
+/// identifier never contains a `$`. `serial` is the translation's counter, so no two
+/// destructuring bindings of one declaration share one.
+pub(crate) fn destructured_value(serial: u32) -> String {
+    format!("$let{}", serial)
 }
 
 /// The name a parameter written as a pattern is bound under: `$` and the parameter's
@@ -854,6 +876,26 @@ pub enum LiteralValue {
     String(String),
 }
 
+/// One binding of a [`TermKind::Let`]: the name, its annotation when the source wrote
+/// one, and the value.
+#[derive(Debug, Clone)]
+pub struct LetTerm {
+    pub name: String,
+    /// The annotation's type and where the annotation was written. The type names no
+    /// variable: canonicalization rejects one that does in a `let`.
+    pub annotation: Option<(Type, NodeSpan)>,
+    pub value: Term,
+}
+
+/// One binding of a [`TypedTermKind::Let`]: its binder and its value, and where its
+/// annotation was written when it has one, which a mismatch between the two is blamed on.
+#[derive(Debug)]
+pub struct TypedLetTerm {
+    pub binder: TypeBinder,
+    pub annotation: Option<NodeSpan>,
+    pub value: TypedTerm,
+}
+
 #[derive(Debug, Clone)]
 /// Bind a name and a type together.
 /// Used in function and let expression
@@ -915,9 +957,11 @@ pub enum TypedTermKind {
         true_branch: Box<TypedTerm>,
         false_branch: Box<TypedTerm>,
     },
+    /// See [`TermKind::Let`]. A binding's binder carries the type its value was
+    /// solved to, with every variable inference generalised still in it: a use of the
+    /// name in the body is at an instance of that type, and is typed as the instance.
     Let {
-        binding: TypeBinder,
-        value: Box<TypedTerm>,
+        groups: Vec<Vec<TypedLetTerm>>,
         body: Box<TypedTerm>,
     },
     Tuple(Tuple<TypedTerm>),

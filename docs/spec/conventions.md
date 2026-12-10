@@ -137,8 +137,7 @@ says the *example* doesn't compile yet, but prose right next to it can still des
 intent — a rule the language will have once the feature exists — in a way that reads as
 settled fact. That prose gets its own lead-in, **Not implemented:**, for the same reason:
 `grep -r "Not implemented:" docs/spec/` finds every place a chapter is describing a feature
-ahead of the compiler rather than behind it. The `let … in` section of `layout.md` is the
-first example of both lead-ins living in one section.
+ahead of the compiler rather than behind it.
 
 The third lead-in, **Provisional:**, belongs to the appendix and a chapter never carries
 it. It is what the `expect=` tags buy a chapter, done in prose: an appendix cannot be held

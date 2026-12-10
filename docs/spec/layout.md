@@ -389,25 +389,218 @@ both a b =
 
 ## `let … in`
 
-`let … in` is part of the language as designed and is not implemented. A `let` in a source
-file is rejected today:
+### The bindings form a block
 
-```zel expect=unimplemented
-module Example exposing (f)
+The bindings of a `let` form a block with the same column discipline as the branches of a
+`case … of`: the first token after `let` fixes the column every binding starts on, a line
+that starts on that column begins the next binding, and a line deeper than it continues the
+binding above. The first binding may sit on the `let`'s own line; on a later line it must
+be strictly deeper than the `let`. The column the first binding fixes is an ordinary
+indentation, so it is subject to the two-space rule: [*Where `in` goes*](#where-in-goes)
+has the consequence for a first binding beside the keyword.
+
+```zel expect=ok
+module Example exposing ()
 
 f x =
   let
-    y = 1
+    y = x
+    z = y
+  in
+  z
+```
+
+The same `let` with its first binding beside the keyword, which puts the column after
+`let `:
+
+```zel expect=ok
+module Example exposing ()
+
+f x =
+  let y = x
+      z = y
+  in
+  z
+```
+
+A binding may continue on deeper lines, and an annotation is a binding of its own on the
+same column as the one it describes:
+
+```zel expect=ok
+module Example exposing ()
+
+f : Int -> Int
+f x =
+  let
+    double : Int -> Int
+    double n =
+      n
+  in
+  double x
+```
+
+A binding that starts **left** of the column the first one fixed is an error:
+
+```zel expect=parse-error:LayoutError
+module Example exposing ()
+
+f x =
+  let
+      y = x
+    z = y
+  in
+  z
+```
+
+So is a first binding on a later line that is not deeper than the `let`:
+
+```zel expect=parse-error:LayoutError
+module Example exposing ()
+
+f x =
+  let
+  y = x
+  in
+  y
+```
+
+### Where `in` goes
+
+`in` closes the block of bindings. It is written either on the line of its `let`, or first
+on a line of its own, in a column right of the block the `let` is part of and no further
+right than the `let` keyword. The block the `let` is part of is the top-level declaration,
+the branch of a `case … of`, or the binding of another `let` that the `let` sits in; a line
+that starts on that block's column, or left of it, would end the block instead. Leading
+whitespace is an even number of spaces, so the columns an `in` can take are every other one,
+and the `let`'s own column is not among them when the keyword stands on an odd number of
+spaces, as it does after `ab n = `. The range is what keeps that `let` writable. The
+expression after `in` may follow it on the same line or begin the next lines, at any column
+the enclosing block allows, deeper than the `in` or not.
+
+The whole `let` on one line:
+
+```zel expect=ok
+module Example exposing ()
+
+f x = let y = x in y
+```
+
+`in` level with the `let`, which is where Elm's formatter puts it:
+
+```zel expect=ok
+module Example exposing ()
+
+f x =
+  let
+    y = x
+  in
+  y
+```
+
+Left of the `let`, so long as it stays right of the declaration. Here the keyword follows
+`ab n = `, which puts it on a column an `in` cannot have:
+
+```zel expect=ok
+module Example exposing ()
+
+ab n = let
+        x = n
+      in
+  x
+```
+
+The body may sit deeper than `in`:
+
+```zel expect=ok
+module Example exposing ()
+
+f x =
+  let
+    y = x
   in
     y
 ```
 
-**Not implemented:** that example is tagged `expect=unimplemented`; it will go red the day
-`let` is implemented.
+In a branch of a `case … of` the block the `let` is part of is the branch, whose column is
+its pattern's, so an `in` has to be right of the pattern:
 
-**Not implemented:** the layout rules below are design intent, not something the compiler
-has ever checked. The bindings sit deeper than the `let`, and `in` closes the block. Two
-questions are **open** — whether the bindings of a `let` form a block with the same column
-discipline as `case … of` branches, so that the first binding fixes the column for all of
-them; and whether `in` must align with its `let`. [`LANG-33`](../tickets/lang-33.md)
-answers both, as the first step of implementing `let … in`.
+```zel expect=ok
+module Example exposing ()
+
+f x =
+  case x of
+    _ ->
+        let
+          y = x
+      in
+      y
+```
+
+An `in` anywhere else is an error. It may not be deeper than its `let`:
+
+```zel expect=parse-error:LayoutError
+module Example exposing ()
+
+f x =
+  let
+    y = x
+    in
+  y
+```
+
+It may not be at the end of the last binding's line, when that line is not the `let`'s:
+
+```zel expect=parse-error:LayoutError
+module Example exposing ()
+
+f x =
+  let
+    y = x in
+  y
+```
+
+And it may not be level with the block the `let` is part of, which here is the declaration:
+
+```zel expect=parse-error:LayoutError
+module Example exposing ()
+
+f x =
+  let
+    y = x
+in
+  y
+```
+
+An `in` on the line of its `let` also ends a `case … of` still open in the last binding:
+
+```zel expect=ok
+module Example exposing ()
+
+f n = let x = case n of _ -> 1 in x
+```
+
+A `let` whose first binding is beside the keyword puts every binding on the column after
+`let `. That column has the parity of the keyword's, so when the keyword stands on an odd
+number of spaces, a second binding on a line of its own is an odd number of spaces and is
+rejected:
+
+```zel expect=parse-error:IndentationError
+module Example exposing ()
+
+ab n = let x = n
+           y = x
+  in y
+```
+
+The first binding on a line of its own has a column of its own to choose, and is the way to
+write such a `let` with more than one binding:
+
+```zel expect=ok
+module Example exposing ()
+
+ab n = let
+        x = n
+        y = x
+      in
+  y
+```
