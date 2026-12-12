@@ -353,7 +353,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | TIDY-4 | task | — | closed 2026-08-25 | Test-module doc comments still describe the type checker as a stub |
 | TIDY-5 | task | — | closed 2026-08-25 | Fix all outstanding `cargo clippy` warnings |
 | TIDY-6 | task | — | closed 2026-08-26 | Stale doc comment on `canonical_type_to_typer_type` |
-| [TIDY-7](tidy-7.md) | task | — | open | Four label/diagnostic messages in `Error::Tokenizer`'s match are still capitalized |
+| TIDY-7 | task | — | closed 2026-12-12 | Four label/diagnostic messages in `Error::Tokenizer`'s match are still capitalized |
 | [TIDY-8](tidy-8.md) | task | — | open | Two tokenizer comments describe the `Int` width as unsettled and cite a closed ticket |
 | [TIDY-9](tidy-9.md) | task | — | open | `Module::from_declarations` has a `panic!` on a declaration kind its own bucketing rules out |
 | [TIDY-10](tidy-10.md) | task | — | open | `Interface::arities` is a parallel map, and a miss silently reads as arity 0 |

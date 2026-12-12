@@ -76,7 +76,7 @@ impl Error {
                         diag.with_message("char sequence opened but never closed")
                             .with_labels(vec![
                                 Label::primary(name, err.error.span.to_range())
-                                    .with_message("The char is declared here but not closed")
+                                    .with_message("the char is declared here but not closed")
                             ])
                     }
                     TokenizerErrorType::CharNotClosedError(Some(_)) => {
@@ -121,7 +121,7 @@ impl Error {
                             "a unicode escape is `\\u{`, one to six hexadecimal digits naming a Unicode scalar value, and `}`".to_owned()
                         ]),
                     TokenizerErrorType::IndentationError => {
-                        diag.with_message("Invalid indentation level")
+                        diag.with_message("invalid indentation level")
                             .with_labels(vec![
                                 Label::primary(name, err.error.span.to_range())
                             ])
@@ -130,7 +130,7 @@ impl Error {
                             ])
                     }
                     TokenizerErrorType::TabError => {
-                        diag.with_message("Tab found")
+                        diag.with_message("tab found")
                         .with_labels(vec![
                             Label::primary(name, err.error.span.to_range())
                         ])
@@ -138,9 +138,9 @@ impl Error {
                     }
                     TokenizerErrorType::UnrecognizedToken { tok } => {
                         Diagnostic::error()
-                        .with_message("Unexpected token found")
+                        .with_message("unexpected token found")
                         .with_labels(vec![Label::primary(name, err.error.span.to_range())
-                            .with_message(format!("Unrecognized token {} found", tok))])
+                            .with_message(format!("unrecognized token {} found", tok))])
                     }
                     TokenizerErrorType::IntegerOverflow => diag
                         .with_message("this integer is too large")
