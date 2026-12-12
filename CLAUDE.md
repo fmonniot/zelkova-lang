@@ -46,8 +46,8 @@ companion*](docs/spec/interop.md#testing-a-companion); each file's header says w
 What the *compiler* emits is checked by running it under `node --test 'tests/js/**/*.mjs'`: each
 file there compiles a fixture under `tests/fixtures/` itself, with `cargo run`, and loads the
 output or runs its tests. The hand-written runtime, `runtime/js/zelkova.mjs`, has its own checks,
-run with `node --test 'runtime/js/tests/**/*.mjs'`. CI's `javascript` job runs all three, in that
-order: the Zelkova tests, the compiler checks, the runtime checks.
+run with `node --test 'runtime/js/tests/**/*.mjs'`. CI's `javascript` job runs all of these; the
+workflow owns the step list.
 
 `cargo run -- test std/core` currently reports **`151 tests: 151 passed, 0 failed, 0 errored`
 and exits 0**. Any error, failure, or a different count is a regression you introduced.
