@@ -102,10 +102,10 @@ infix right 9 (>>) = composeR
     0xFF   -- 255 in hexadecimal
     0x000A --  10 in hexadecimal
 
-**Note:** An `Int` is a 64-bit signed two's-complement integer, from `-2^63` to
-`2^63 - 1`. Arithmetic that leaves that range wraps around, as [integer
-overflow][io] does, and the range and the wrapping are the same on every
-compilation target. See *Numbers* in `docs/spec/evaluation-semantics.md`.
+**Note:** An `Int` is a 64-bit signed two's-complement integer. Arithmetic that
+leaves its range wraps around, as [integer overflow][io] does, and the range and
+the wrapping are the same on every compilation target. See *Numbers* in
+`docs/spec/evaluation-semantics.md`.
 
 **Historical Note:** The name `Int` comes from the term [integer][]. It appears
 that the `int` abbreviation was introduced in [ALGOL 68][68], shortening it
