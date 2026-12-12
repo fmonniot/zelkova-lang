@@ -231,8 +231,6 @@ pub(crate) trait Environment<'parent>: std::fmt::Debug {
     /// environment's `constructors` and never carries duplicates.
     fn type_constructor_names(&self) -> Vec<Name>;
 
-    fn local_infix_exists(&self, name: &Name) -> bool;
-
     /// The [`InfixEntry`] an operator resolves to from this scope — its declared
     /// precedence and associativity, which module declared it and where, and the
     /// backing function it names — or `None` when no `infix` declaration for it
@@ -1213,10 +1211,6 @@ impl<'p> Environment<'p> for RootEnvironment {
         self.constructors.keys().cloned().collect()
     }
 
-    fn local_infix_exists(&self, name: &Name) -> bool {
-        self.infixes.contains_key(name)
-    }
-
     fn find_infix(&self, name: &Name) -> Option<&InfixEntry> {
         self.infixes.get(name)
     }
@@ -1280,10 +1274,6 @@ impl<'root, 'parent> Environment<'parent> for ScopedEnvironment<'root, 'parent> 
         // A scope never binds its own constructors — only patterns bind
         // values (`expose_pattern`) — so this always delegates.
         self.parent.type_constructor_names()
-    }
-
-    fn local_infix_exists(&self, name: &Name) -> bool {
-        self.parent.local_infix_exists(name)
     }
 
     fn find_infix(&self, name: &Name) -> Option<&InfixEntry> {

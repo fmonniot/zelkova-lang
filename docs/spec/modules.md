@@ -222,19 +222,32 @@ label = 1
 ```
 
 ```zel expect=ok package=reexport
-module Widget exposing (Size, label)
+module Widget exposing (Size, label, (+++))
 
 type Size
   = Small
 
 label : Size
 label = Small
+
+join : Size -> Size -> Size
+join a _ = a
+
+infix left 5 (+++) = join
 ```
 
 ```zel expect=canonical-error:ExportNotFound package=reexport
 module Facade exposing (label)
 
 import Widget exposing (label)
+```
+
+An operator `Widget` declares is one `Gateway` may not expose.
+
+```zel expect=canonical-error:ExportNotFound package=reexport
+module Gateway exposing ((+++))
+
+import Widget exposing ((+++))
 ```
 
 ### Exposing is what other modules can see

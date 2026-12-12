@@ -616,6 +616,49 @@ fn a_dependent_of_std_core_can_annotate_string_with_no_import() {
     assert!(result.is_ok(), "expected Ok, got {:?}", result);
 }
 
+/// `BUG-51`: an operator that reaches a module only through the default `Basics` import is
+/// not one the module declares, so `module Facade exposing ((+), (|>))` is `ExportNotFound`
+/// for an `Infix` on each entry — checked against the real `std/core`, whose `Basics`
+/// is what the default import fills the infixes from.
+///
+/// Mutation-checked by making `declares_infix` answer `find_infix(name).is_some()`: the
+/// module then checks clean and `check_module` comes back `Ok`.
+#[test]
+fn exposing_an_operator_of_the_default_basics_import_is_an_error() {
+    let interfaces: HashMap<Name, Interface> = check_std_core()
+        .iter()
+        .map(|module| {
+            (
+                module.canonical.name.name().clone(),
+                module.to_interface(None),
+            )
+        })
+        .collect();
+
+    let source = "module Facade exposing ((+), (|>))\n";
+    let error = match check_module(&test_package(), &interfaces, &parse_source(source)) {
+        Ok(_) => panic!("expected `ExportNotFound`, but the module checked clean"),
+        Err(error) => error,
+    };
+    let CompilationError::Canonical(errors, _) = error else {
+        panic!("expected a Canonical error, got {:?}", error);
+    };
+
+    let refused: Vec<&str> = errors
+        .iter()
+        .map(|error| match error {
+            canonical::Error::ExportNotFound(name, canonical::ExportType::Infix, _) => {
+                name.as_str()
+            }
+            other => panic!(
+                "expected only `ExportNotFound` for an operator, got {:?}",
+                other
+            ),
+        })
+        .collect();
+    assert_eq!(refused, vec!["+", "|>"]);
+}
+
 /// `LANG-63`: `std/test`, the `zelkova-test` package, compiles on its own — the same
 /// shape [`stdlib_package_compiles`] pins for `std/core`, and for the same reason: an
 /// *existing* but empty `std/test/src` would still yield zero modules and a green

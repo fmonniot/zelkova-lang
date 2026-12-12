@@ -625,6 +625,96 @@ fn exposing_a_name_declared_and_also_imported_exposes_the_declaration() {
     assert!(interface.values.contains_key(&"label".into()));
 }
 
+/// The interfaces a module importing an operator from `Widget` is checked against: a
+/// `Widget` that declares `(+++)` and exposes only the operator.
+fn interfaces_with_infix_widget() -> HashMap<zelkova_compiler::name::Name, Interface> {
+    let mut interfaces = scalar_interfaces();
+    publish(
+        indoc::indoc! {r#"
+            module Widget exposing ((+++))
+
+            join : Int -> Int -> Int
+            join a _ = a
+
+            infix left 5 (+++) = join
+        "#},
+        &mut interfaces,
+    );
+    interfaces
+}
+
+/// An operator an import brought in is not one the importing module declares, whether the
+/// import names it (`exposing ((+++))`) or opens the module (`exposing (..)`): exposing
+/// it is `ExportNotFound` for an `Infix`, underlined at the entry, and it is not in the
+/// module's interface.
+///
+/// Mutation-checked by making `declares_infix` answer `find_infix(name).is_some()` (the
+/// check `do_exports`' `Operator` arm made before this): both modules canonicalize
+/// without an error and this goes red.
+#[test]
+fn exposing_an_imported_operator_is_an_error() {
+    let interfaces = interfaces_with_infix_widget();
+
+    for import in ["exposing ((+++))", "exposing (..)"] {
+        let source = format!(
+            "module Facade exposing ((+++))\n\nimport Widget {}\n",
+            import
+        );
+        let canonical::Canonicalized { module, errors } =
+            canonicalize_recovering_with_interfaces(&source, &interfaces);
+
+        let [error @ canonical::Error::ExportNotFound(name, canonical::ExportType::Infix, _)] =
+            errors.as_slice()
+        else {
+            panic!(
+                "`import Widget {}`: expected one ExportNotFound for an operator, got {:?}",
+                import, errors
+            );
+        };
+        assert_eq!(name.as_str(), "+++");
+        assert_eq!(sole_label(error), nth_range(&source, "(+++)", 0));
+        assert!(!module
+            .to_interface(None)
+            .infixes
+            .contains_key(&"+++".into()));
+    }
+}
+
+/// An operator the module declares itself, beside an import of another, is still exposed,
+/// and is the one in the interface.
+///
+/// Mutation-checked by making `declares_infix` answer `false`: the declared operator
+/// becomes `ExportNotFound` and this goes red.
+#[test]
+fn exposing_a_declared_operator_is_still_accepted() {
+    let source = indoc::indoc! {r#"
+        module Facade exposing ((+++), (<+>))
+
+        import Widget exposing ((+++))
+
+        join : Int -> Int -> Int
+        join a _ = a
+
+        infix left 5 (<+>) = join
+    "#};
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_infix_widget());
+
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::ExportNotFound(name, canonical::ExportType::Infix, _)]
+                if name.as_str() == "+++"
+        ),
+        "only the imported operator is refused, got {:?}",
+        errors
+    );
+    assert!(module
+        .to_interface(None)
+        .infixes
+        .contains_key(&"<+>".into()));
+}
+
 // ── Scenario 7b: an exposed value with no annotation (`BUG-14`) ─────────────
 
 /// `SPEC-5`: a value named in the `exposing` list must carry a type
