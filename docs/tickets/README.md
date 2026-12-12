@@ -223,7 +223,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [SPEC-42](spec-42.md) | task | — | open | The spec's tagged blocks are used as a test suite, and no convention says when a chapter needs one |
 | LANG-1 | task | — | closed 2026-10-01 | Remove the `true`/`false` keywords; booleans are ordinary constructors |
 | LANG-2 | task | — | closed 2026-09-13 | `javascript` is reserved outright, unlike the other three soft keywords — subsumed by LANG-54 |
-| [LANG-3](lang-3.md) | task | — | open | The tokenizer accepts a titlecase-initial identifier and a float with no digit after the point |
+| LANG-3 | task | — | closed 2026-12-12 | The tokenizer accepts a titlecase-initial identifier and a float with no digit after the point |
 | [LANG-4](lang-4.md) | task | — | open | Prefix `-` is desugared to `0 - e`, so negating a `Float` mixes it with an `Int` literal |
 | [LANG-5](lang-5.md) | task | — | open | An `import` is accepted anywhere among the declarations |
 | [LANG-6](lang-6.md) | task | — | open | A module's declared name is unrelated to the file it lives in |
