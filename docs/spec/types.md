@@ -484,6 +484,9 @@ count = Small
 importer's side: an exposed value that fails this check is left out of its module's interface,
 so an importer naming it finds nothing to resolve.
 
+The rule reaches one declaration the list does not name: the function behind an [exposed
+operator](modules.md#an-exposed-operators-function-must-be-annotated).
+
 ### An annotation is a promise
 
 An annotation is not a hint and not a starting point for inference. It is what callers rely
