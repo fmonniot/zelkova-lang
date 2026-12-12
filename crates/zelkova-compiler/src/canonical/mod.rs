@@ -3358,7 +3358,7 @@ impl PhaseError for Error {
             // The four that name an identifier: the caret sits under the name the
             // user wrote, which is the whole point of spanning expressions and
             // patterns rather than only declarations. `VariableNotFound` and
-            // `VariantNotFound` append their suggestion, when they have one, as does `TypeNotFound`, to
+            // `VariantNotFound` append their suggestion, when they have one, to
             // this same label rather than a free-floating note, so the caret and
             // the suggestion agree about which name is meant (`ERR-7`).
             Error::VariableNotFound(_, span, suggestion) => primary(

@@ -1820,6 +1820,97 @@ fn an_unresolved_type_with_no_near_miss_has_no_suggestion() {
     assert_eq!(labels[0].message, "no type of this name is in scope");
 }
 
+/// A `let` binding's annotation is read through a `ScopedEnvironment`, so its misspelt type
+/// reaches `type_names` on the scope rather than on the root, and the suggestion has to
+/// survive the delegation.
+///
+/// Mutation-checked by replacing the body of `ScopedEnvironment::type_names` with
+/// `Vec::new()`: `suggestion` becomes `None` and the assertion goes red.
+#[test]
+fn an_unresolved_type_in_a_let_annotation_suggests_a_near_miss() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+        type Widget = Widget
+        f n =
+          let
+            w : Widgt
+            w = Widget
+          in
+          w
+    "#};
+
+    let errors = canonicalize_with_scalars(source).expect_err("`Widgt` is declared nowhere");
+
+    match errors.as_slice() {
+        [canonical::Error::TypeNotFound(name, _, suggestion)] => {
+            assert_eq!(name.as_str(), "Widgt");
+            assert_eq!(suggestion.as_ref().map(|n| n.as_str()), Some("Widget"));
+        }
+        other => panic!("expected one TypeNotFound, got {:?}", other),
+    }
+}
+
+/// A qualified spelling is suggested in its own qualifier: `W.Sizee` under
+/// `import Widget as W` is one edit from `W.Size`, and the suggestion keeps the alias.
+///
+/// Mutation-checked by making `RootEnvironment::type_names` return only the keys with no
+/// `.` in them: `suggestion` becomes `None` and the assertion goes red.
+#[test]
+fn an_unresolved_qualified_type_suggests_a_near_miss_under_its_own_prefix() {
+    let widget = canonicalize_standalone(indoc::indoc! {r#"
+        module Widget exposing (Size(..))
+        type Size = Size
+    "#})
+    .expect("Widget should canonicalize");
+    let mut interfaces = scalar_interfaces();
+    interfaces.insert(widget.name.name().clone(), widget.to_interface(None));
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        import Widget as W
+        f : W.Sizee -> Int
+        f x = 1
+    "#};
+
+    let errors = canonicalize_with_interfaces(source, &interfaces)
+        .expect_err("`W.Sizee` names no declaration");
+
+    match errors.as_slice() {
+        [canonical::Error::TypeNotFound(name, _, suggestion)] => {
+            assert_eq!(name.as_str(), "W.Sizee");
+            assert_eq!(suggestion.as_ref().map(|n| n.as_str()), Some("W.Size"));
+        }
+        other => panic!("expected one TypeNotFound, got {:?}", other),
+    }
+}
+
+/// The inverse: a qualified spelling is never corrected to a bare name. With only `Size`
+/// in scope unqualified, `W.Sizee` is not suggested `Size`, because that would send the
+/// reader to a different module's type than the one the `W.` says they meant.
+///
+/// Mutation-checked by dropping the `rsplit_once('.')` split in `suggest_name` so that
+/// every target is measured over the bare candidates: `Size` is suggested and the
+/// assertion goes red.
+#[test]
+fn an_unresolved_qualified_type_is_not_suggested_a_bare_name() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        type Size = Size
+        f : W.Sizee -> Int
+        f x = 1
+    "#};
+
+    let errors = canonicalize_with_scalars(source).expect_err("`W.Sizee` names no declaration");
+
+    match errors.as_slice() {
+        [canonical::Error::TypeNotFound(name, _, suggestion)] => {
+            assert_eq!(name.as_str(), "W.Sizee");
+            assert_eq!(suggestion, &None);
+        }
+        other => panic!("expected one TypeNotFound, got {:?}", other),
+    }
+}
+
 /// The head of an `instance` goes through the same lookup, so a misspelt type there
 /// carries the suggestion too.
 ///
