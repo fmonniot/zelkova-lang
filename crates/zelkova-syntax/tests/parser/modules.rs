@@ -367,6 +367,32 @@ fn infix_precedence_outside_0_to_9_is_an_error() {
     }
 }
 
+/// The diagnostic for an out-of-range precedence names the range in its label and its
+/// note, and its caret is under the literal and nothing else (`LANG-24`: "report the
+/// range in the message").
+///
+/// Verified to fail by changing `MAX_INFIX_PRECEDENCE` to `8` in `parser/mod.rs` (the
+/// `9`s here are then `8`s) and, separately, by rewording the label in
+/// `Error::InfixPrecedenceOutOfRange`'s `as_diagnostic` arm.
+#[test]
+fn infix_precedence_out_of_range_diagnostic_names_the_range() {
+    use codespan_reporting::files::SimpleFile;
+
+    let source = "module Maybe exposing (..)\n\ninfix left 10 (<|) = apL\n";
+    let file = SimpleFile::new("infix_precedence".to_owned(), source.to_owned());
+    let error = parser::parse(&file).expect_err("a precedence of 10 is out of range");
+    let diagnostic = error.diagnostic(());
+
+    let start = source.find("10").expect("the literal is in the source");
+    assert_eq!(diagnostic.labels.len(), 1);
+    assert_eq!(diagnostic.labels[0].range, start..start + 2);
+    assert_eq!(diagnostic.labels[0].message, "10 is not between 0 and 9");
+    assert_eq!(
+        diagnostic.notes,
+        vec!["a precedence is a number from 0 to 9: 0 binds loosest and 9 tightest".to_string()]
+    );
+}
+
 /// `=>` separates a constraint context from a type, so it is a token of the
 /// language and no longer an operator name: `infix left 5 (=>) = f` compiled
 /// before `LANG-37` and is deliberately a parse error now

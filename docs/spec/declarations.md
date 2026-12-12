@@ -310,11 +310,11 @@ What each associativity does to an expression is
 
 ### Precedence is 0 through 9
 
-A precedence is a single decimal digit: `0` binds loosest, `9` tightest. Ten levels is enough
-to place every operator a program declares against the ones it imports.
+A precedence is an [integer literal](lexical-structure.md#integers) whose value is from `0` to
+`9`: `0` binds loosest, `9` tightest. Ten levels is enough to place every operator a program
+declares against the ones it imports.
 
-A precedence outside that range is a syntax error, `10` as much as `300`. The error names the
-range, since a reader who wrote `10` needs to know the ceiling:
+A precedence outside that range is a syntax error. `10` is the first value past the ceiling:
 
 ```zel expect=parse-error:InfixPrecedenceOutOfRange
 module Example exposing ((^), pow)
@@ -324,6 +324,8 @@ infix left 10 (^) = pow
 pow a b =
   a
 ```
+
+`300` is rejected the same way:
 
 ```zel expect=parse-error:InfixPrecedenceOutOfRange
 module Example exposing ((^), pow)

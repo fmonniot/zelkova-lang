@@ -26,7 +26,7 @@ pub enum Error {
         token: Spanned<BytePos, Token>,
     },
     /// An `infix` declaration's precedence is not between `0` and
-    /// [`MAX_INFIX_PRECEDENCE`] — `infix left 10
+    /// `MAX_INFIX_PRECEDENCE` — `infix left 10
     /// (op) = f`, or `infix left 300 (op) = f`. The grammar's `Infix` production
     /// parses the precedence as the tokenizer's `"integer"` (an `i64`) and checks its
     /// range, so this is a distinct variant from every `TokenizerErrorType`: the
@@ -291,8 +291,8 @@ impl Error {
                         precedence.value, MAX_INFIX_PRECEDENCE
                     ))])
                 .with_notes(vec![format!(
-                    "a precedence is a single digit: 0 binds loosest and {} tightest",
-                    MAX_INFIX_PRECEDENCE
+                    "a precedence is a number from 0 to {max}: 0 binds loosest and {max} tightest",
+                    max = MAX_INFIX_PRECEDENCE
                 )]),
 
             Error::SpacedDot {
