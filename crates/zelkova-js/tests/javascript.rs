@@ -489,8 +489,9 @@ fn an_exported_function_is_called_directly_by_an_importer() {
 /// that function's arity, even when `Lib`'s header exposes only the operator — the arity
 /// then travels with the function's type in the interface's `infix_functions`.
 ///
-/// Mutation-checked by recording arities for `values` alone in
-/// `canonical::Module::to_interface`: `n +++ n` then reads `test_project$Lib$plus(n)(n)`.
+/// Mutation-checked by zeroing the arity of each `infix_functions` entry
+/// `canonical::Module::to_interface` builds: `n +++ n` then reads
+/// `test_project$Lib$plus(n)(n)`.
 #[test]
 fn an_imported_operator_is_a_direct_call_of_its_function() {
     let (_, test) = emitted_across(

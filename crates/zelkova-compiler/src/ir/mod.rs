@@ -506,7 +506,7 @@ pub enum ReferenceKind {
     /// and the package says which package's directory holds that file.
     ///
     /// The `usize` is the declaration's arity, read from the same interface
-    /// ([`Interface::arities`](crate::Interface::arities)): the count a call has
+    /// ([`ValueSignature::arity`](crate::canonical::ValueSignature::arity)): the count a call has
     /// to supply to be a direct call, exactly as [`Declaration::arity`] is for a
     /// [`TopLevel`](Self::TopLevel) name. A module exports each declaration as the
     /// plain n-ary function it emitted, so an importer needs the arity to call it.

@@ -273,8 +273,9 @@ pub struct SourceSpan {
 #[derive(Debug, Clone)]
 pub struct Interface {
     pub module_name: ModuleName,
-    /// Each value's type and the context its annotation wrote, with where its
-    /// declaration was written: a [`canonical::ValueSignature`].
+    /// Each value's type, the context its annotation wrote, where its declaration was
+    /// written and how many parameters it is emitted with: a
+    /// [`canonical::ValueSignature`].
     pub values: HashMap<Name, canonical::ValueSignature>,
     /// Every union type the module exposes, opaquely or not. An opaque one — see
     /// [`opaque_unions`](Self::opaque_unions) — is here with its `variants` emptied.
@@ -317,24 +318,6 @@ pub struct Interface {
     /// exposed operator is importable by name only when the header says so too
     /// (`BUG-9`), and then it is [`values`](Self::values) that carries it.
     pub infix_functions: HashMap<Name, canonical::ValueSignature>,
-    /// How many parameters each value in [`values`](Self::values) and
-    /// [`infix_functions`](Self::infix_functions) is emitted with, keyed the same way:
-    /// [`canonical::Module::emitted_arity`].
-    ///
-    /// An importer reads it for the same reason the module declaring the value reads its
-    /// own declarations' arities: a call supplying that many arguments is a direct call,
-    /// and a partial application, or a use as a value of one taking two or more, goes
-    /// through the runtime's `$curry`
-    /// ([`DEC-18` decision
-    /// 3](../docs/decisions/dec-18.md#3--a-function-emits-as-a-plain-n-ary-function-and-currying-is-a-runtime-helper)).
-    /// The typer's translation is where it is read, into [`ir::ReferenceKind::Foreign`].
-    ///
-    /// [`canonical::Module::to_interface`] records one for every value either map holds,
-    /// except a value its module recorded in [`canonical::Module::broken`], whose
-    /// parameters are unknown. A value missing from it — a broken one, or one a hand-built
-    /// interface in a test leaves out — is read as arity 0, the arity of a parameterless
-    /// binding.
-    pub arities: HashMap<Name, usize>,
     /// Every class the module declares and exposes, by name, with its members and the
     /// derivations it carries, which are what an importer writes a `derived` instance's
     /// members out of. A member is not in [`values`](Self::values): an importer reaches it
@@ -398,7 +381,6 @@ impl Interface {
             opaque_unions: HashSet::new(),
             infixes: HashMap::new(),
             infix_functions: HashMap::new(),
-            arities: HashMap::new(),
             classes: HashMap::new(),
             instances: Vec::new(),
             file: Some(file),

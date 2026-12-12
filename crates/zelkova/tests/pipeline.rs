@@ -1981,6 +1981,7 @@ fn helper_interface() -> (Name, Interface) {
                 Box::new(canonical::Type::Variable("a".into())),
                 Box::new(canonical::Type::Variable("a".into())),
             ),
+            0,
         ),
     );
 
@@ -1994,7 +1995,6 @@ fn helper_interface() -> (Name, Interface) {
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
-        arities: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -3361,7 +3361,7 @@ fn basics_interface_with_plus() -> (Name, Interface) {
     let mut values = HashMap::new();
     values.insert(
         "add".into(),
-        canonical::ValueSignature::unconstrained(NodeSpan::none(), add_type),
+        canonical::ValueSignature::unconstrained(NodeSpan::none(), add_type, 0),
     );
 
     let mut unions = HashMap::new();
@@ -3399,7 +3399,6 @@ fn basics_interface_with_plus() -> (Name, Interface) {
         opaque_unions: Default::default(),
         infixes,
         infix_functions: HashMap::new(),
-        arities: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -5473,9 +5472,9 @@ fn a_test_dependency_does_not_reach_the_src_root() {
 /// uses, and that the emitted `PickTest.mjs` calls `Lib.pick` directly with both
 /// arguments — the cross-module call BUG-43 fixed.
 ///
-/// Mutation-checked by reverting `canonical::Module::to_interface` to record no arities
-/// at all (an empty map in place of the one built from `emitted_arity`): the emitted call
-/// goes back to `pick(true)(false)` and this assertion goes red.
+/// Mutation-checked by giving every value `canonical::Module::declared_signature` builds
+/// `arity: 0` in place of `emitted_arity`: the emitted call goes back to
+/// `pick(true)(false)` and this assertion goes red.
 #[test]
 fn cross_module_arity_fixture_compiles_and_calls_directly() {
     let build_dir = fresh_build_dir("cross_module_arity_fixture_compiles_and_calls_directly");

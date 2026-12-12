@@ -132,6 +132,7 @@ pub fn maybe_interface() -> (Name, Interface) {
                     type_hk("Maybe.Maybe", vec![type_var("b")]),
                 ),
             ),
+            0,
         ),
     );
     // map : (a -> b) -> Maybe a -> Maybe b
@@ -146,6 +147,7 @@ pub fn maybe_interface() -> (Name, Interface) {
                     type_hk("Maybe.Maybe", vec![type_var("b")]),
                 ),
             ),
+            0,
         ),
     );
     // withDefault : a -> Maybe a -> a
@@ -157,6 +159,7 @@ pub fn maybe_interface() -> (Name, Interface) {
                 type_var("a"),
                 type_fun(type_hk("Maybe.Maybe", vec![type_var("a")]), type_var("a")),
             ),
+            0,
         ),
     );
 
@@ -189,7 +192,6 @@ pub fn maybe_interface() -> (Name, Interface) {
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
-        arities: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -249,7 +251,6 @@ pub fn basics_interface() -> (Name, Interface) {
         ]),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
-        arities: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -281,7 +282,6 @@ pub fn char_interface() -> (Name, Interface) {
         opaque_unions: std::collections::HashSet::from(["Char".into()]),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
-        arities: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -312,7 +312,6 @@ pub fn string_interface() -> (Name, Interface) {
         opaque_unions: std::collections::HashSet::from(["String".into()]),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
-        arities: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -357,7 +356,6 @@ pub fn result_interface() -> (Name, Interface) {
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
-        arities: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -421,7 +419,6 @@ pub fn task_interface() -> (Name, Interface) {
         opaque_unions: std::collections::HashSet::from(["Task".into()]),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
-        arities: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,

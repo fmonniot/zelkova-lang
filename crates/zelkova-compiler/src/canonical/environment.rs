@@ -1412,6 +1412,7 @@ mod tests {
                         type_hk("Maybe", vec![type_var("b")]),
                     ),
                 ),
+                0,
             ),
         );
         // map : (a -> b) -> Maybe a -> Maybe b
@@ -1426,6 +1427,7 @@ mod tests {
                         type_hk("Maybe", vec![type_var("b")]),
                     ),
                 ),
+                0,
             ),
         );
         // withDefault : a -> Maybe a -> a
@@ -1437,6 +1439,7 @@ mod tests {
                     type_var("a"),
                     type_fun(type_hk("Maybe", vec![type_var("a")]), type_var("a")),
                 ),
+                0,
             ),
         );
 
@@ -1468,7 +1471,6 @@ mod tests {
             opaque_unions: Default::default(),
             infixes: HashMap::new(),
             infix_functions: HashMap::new(),
-            arities: HashMap::new(),
             classes: HashMap::new(),
             instances: Vec::new(),
             file: None,
@@ -1573,6 +1575,7 @@ mod tests {
                         QualName::parse(PackageName::core(), "Basics.Int").unwrap(),
                         vec![],
                     ),
+                    0,
                 ),
             );
 
@@ -1588,7 +1591,6 @@ mod tests {
                     opaque_unions: Default::default(),
                     infixes: HashMap::new(),
                     infix_functions: HashMap::new(),
-                    arities: HashMap::new(),
                     classes: HashMap::new(),
                     instances: Vec::new(),
                     file: None,
@@ -2088,7 +2090,6 @@ mod tests {
             opaque_unions: Default::default(),
             infixes,
             infix_functions: HashMap::new(),
-            arities: HashMap::new(),
             classes: HashMap::new(),
             instances: Vec::new(),
             file: None,
