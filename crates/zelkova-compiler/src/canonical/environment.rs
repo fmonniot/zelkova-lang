@@ -8,7 +8,7 @@ use crate::scalars;
 use crate::utils::{collect_accumulate, suggest};
 use crate::{PhaseError, SourceSpan, SpanLabel};
 use log::trace;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use zelkova_syntax::position::NodeSpan;
 
 #[derive(Debug)]
@@ -248,6 +248,12 @@ pub(crate) trait Environment<'parent>: std::fmt::Debug {
     /// `true` for, in no particular order. Read to suggest a module for a misspelt prefix.
     fn import_prefixes(&self) -> Vec<Name>;
 
+    /// The alias an import gave `module`, when one did and the module's own name is no
+    /// qualifier of this scope. With several aliases for one module, the first in name
+    /// order. Read to tell a qualifier written by the module's real name from one that
+    /// names no import at all.
+    fn imported_as(&self, module: &str) -> Option<Name>;
+
     /// The [`InfixEntry`] an operator resolves to from this scope — its declared
     /// precedence and associativity, which module declared it and where, and the
     /// backing function it names — or `None` when no `infix` declaration for it
@@ -326,28 +332,47 @@ pub(crate) fn suggest_name(target: &Name, candidates: impl Iterator<Item = Name>
     }
 }
 
-/// Whether `name`, a qualified name that did not resolve, failed because its *module* is
-/// not imported, rather than because that module has no such member.
+/// Why a qualified name's prefix is no import's qualifier, which decides what a report
+/// can tell the user to do about it. See [`unimported_prefix`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrefixMiss {
+    /// The prefix names no import and no module this one could mean by it. Carries the
+    /// nearest qualifier in scope when one is close enough to be a typo of it.
+    NotImported(Option<Name>),
+    /// The prefix is the name of the module being checked. A module does not import
+    /// itself, so there is no import to add: its own names are written unqualified.
+    OwnModule,
+    /// The prefix is the real name of a module this one imports under the carried alias,
+    /// and an alias replaces the module's own name as the qualifier.
+    ImportedAs(Name),
+}
+
+/// Whether `name`, a qualified name that did not resolve, failed because its prefix is
+/// no import's qualifier, rather than because the module it names has no such member.
 ///
-/// `Some((prefix, suggestion))` when `name` is qualified and its prefix (everything before
-/// the last `.`, since a module name may itself contain dots) is no import's qualifier;
-/// `suggestion` is then the nearest qualifier that is in scope, when one is close enough,
-/// measured over the whole prefix the way `process_import` measures a bad `import` line.
+/// `Some((prefix, miss))` when `name` is qualified and its prefix (everything before the
+/// last `.`, since a module name may itself contain dots) qualifies no import; `miss` says
+/// which of the three ways that happens ([`PrefixMiss`]). A near-miss suggestion is
+/// measured over the whole prefix the way `process_import` measures a bad `import` line,
+/// and only for a prefix that is [`NotImported`](PrefixMiss::NotImported).
 /// `None` for an unqualified name, and for a qualified one whose prefix is live — the
 /// member is what is missing there, and [`suggest_name`] is the one to ask for a
 /// near-miss over that module's other names.
-pub(crate) fn unimported_prefix(
-    name: &Name,
-    env: &dyn Environment,
-) -> Option<(Name, Option<Name>)> {
+pub(crate) fn unimported_prefix(name: &Name, env: &dyn Environment) -> Option<(Name, PrefixMiss)> {
     let (prefix, _) = name.as_str().rsplit_once('.')?;
     if env.has_import_prefix(prefix) {
         return None;
     }
 
-    let prefixes = env.import_prefixes();
-    let suggestion = suggest(prefix, prefixes.iter().map(Name::as_str)).map(Name::new);
-    Some((Name::new(prefix), suggestion))
+    let miss = if env.module_name().name().as_str() == prefix {
+        PrefixMiss::OwnModule
+    } else if let Some(alias) = env.imported_as(prefix) {
+        PrefixMiss::ImportedAs(alias)
+    } else {
+        let prefixes = env.import_prefixes();
+        PrefixMiss::NotImported(suggest(prefix, prefixes.iter().map(Name::as_str)).map(Name::new))
+    };
+    Some((Name::new(prefix), miss))
 }
 
 /// Build a module's scope out of the imports it wrote and the ones it did not have
@@ -402,7 +427,7 @@ pub(crate) fn new_environment(
         class_signatures: HashMap::new(),
         unions: HashMap::new(),
         instances: Vec::new(),
-        import_prefixes: HashSet::new(),
+        import_prefixes: HashMap::new(),
         incomplete: false,
     };
     let mut errors = vec![];
@@ -526,7 +551,8 @@ fn process_import(
 
     // First we insert all values/types from the module, prefixed with the module name or its alias
     let prefix = alias.as_ref().unwrap_or(imported_module_name);
-    env.import_prefixes.insert(prefix.clone());
+    env.import_prefixes
+        .insert(prefix.clone(), imported_module_name.clone());
 
     // A class and its members are reachable qualified whatever the import exposes, as
     // a value and a type are.
@@ -1100,8 +1126,9 @@ pub(crate) struct RootEnvironment {
     /// reached it.
     instances: Vec<PublishedInstance>,
     /// The qualifier each import registered — its alias, or its module's name when it
-    /// wrote none. See [`has_import_prefix`](Environment::has_import_prefix).
-    import_prefixes: HashSet<Name>,
+    /// wrote none — and the name of the module it qualifies. See
+    /// [`has_import_prefix`](Environment::has_import_prefix).
+    import_prefixes: HashMap<Name, Name>,
     /// Whether a name could be missing from this scope for a reason already reported.
     /// See [`is_incomplete`](Self::is_incomplete).
     incomplete: bool,
@@ -1258,11 +1285,20 @@ impl<'p> Environment<'p> for RootEnvironment {
     }
 
     fn has_import_prefix(&self, prefix: &str) -> bool {
-        self.import_prefixes.iter().any(|p| p.as_str() == prefix)
+        self.import_prefixes.keys().any(|p| p.as_str() == prefix)
     }
 
     fn import_prefixes(&self) -> Vec<Name> {
-        self.import_prefixes.iter().cloned().collect()
+        self.import_prefixes.keys().cloned().collect()
+    }
+
+    fn imported_as(&self, module: &str) -> Option<Name> {
+        self.import_prefixes
+            .iter()
+            .filter(|(_, imported)| imported.as_str() == module)
+            .map(|(alias, _)| alias)
+            .min()
+            .cloned()
     }
 
     fn find_infix(&self, name: &Name) -> Option<&InfixEntry> {
@@ -1336,6 +1372,10 @@ impl<'root, 'parent> Environment<'parent> for ScopedEnvironment<'root, 'parent> 
 
     fn import_prefixes(&self) -> Vec<Name> {
         self.parent.import_prefixes()
+    }
+
+    fn imported_as(&self, module: &str) -> Option<Name> {
+        self.parent.imported_as(module)
     }
 
     fn find_infix(&self, name: &Name) -> Option<&InfixEntry> {

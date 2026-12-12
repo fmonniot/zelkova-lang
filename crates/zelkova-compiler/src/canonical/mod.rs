@@ -47,6 +47,7 @@ pub use environment::ImportOrigin;
 /// Part of [`Error::AmbiguousOperatorPrecedence`]'s public shape, so it is
 /// re-exported alongside the error rather than left behind a private module.
 pub use environment::InfixDeclaration;
+pub use environment::PrefixMiss;
 use environment::{
     new_environment, suggest_name, unimported_prefix, EnvError, Environment, InfixEntry,
     InfixFunction, RootEnvironment, ValueType,
@@ -997,8 +998,8 @@ impl Pattern {
                 let ctor = match env.find_type_constructor(name) {
                     Some(ctor) => Some(ctor.clone()),
                     None => {
-                        if let Some((module, suggestion)) = unimported_prefix(name, env) {
-                            unresolved.push(Error::ModuleNotImported(module, p.span, suggestion));
+                        if let Some((module, miss)) = unimported_prefix(name, env) {
+                            unresolved.push(Error::ModuleNotImported(module, p.span, miss));
                         } else {
                             let suggestion =
                                 suggest_name(name, env.type_constructor_names().into_iter());
@@ -1529,8 +1530,8 @@ impl Expression {
             }
             parser::ExpressionKind::Variable(name) => {
                 let Some(found) = env.find_value(name) else {
-                    if let Some((module, suggestion)) = unimported_prefix(name, env) {
-                        unresolved.push(Error::ModuleNotImported(module, e.span, suggestion));
+                    if let Some((module, miss)) = unimported_prefix(name, env) {
+                        unresolved.push(Error::ModuleNotImported(module, e.span, miss));
                         return Ok(Expression::new(e.span, ExpressionKind::Hole));
                     }
                     let suggestion = suggest_name(name, env.value_names().into_iter());
@@ -1570,8 +1571,8 @@ impl Expression {
             }
             parser::ExpressionKind::TypeConstructor(name) => {
                 let Some(ctor) = env.find_type_constructor(name) else {
-                    if let Some((module, suggestion)) = unimported_prefix(name, env) {
-                        unresolved.push(Error::ModuleNotImported(module, e.span, suggestion));
+                    if let Some((module, miss)) = unimported_prefix(name, env) {
+                        unresolved.push(Error::ModuleNotImported(module, e.span, miss));
                         return Ok(Expression::new(e.span, ExpressionKind::Hole));
                     }
                     let suggestion = suggest_name(name, env.type_constructor_names().into_iter());
@@ -2307,16 +2308,18 @@ pub enum Error {
     /// suggestion for what was meant (`ERR-7`).
     VariableNotFound(QualName, NodeSpan, Option<Name>),
     /// A qualified name, of a value or of a constructor, whose prefix is no import's
-    /// qualifier: the module it names is not imported (or is imported under an alias
-    /// and written by its own name). Carries the prefix as written, where the whole
-    /// qualified name was written — the caret goes under all of it, since the prefix
-    /// alone has no span of its own — and, when one qualifier in scope is a close enough
-    /// typo-distance match, a suggestion for the module that was meant.
+    /// qualifier: the module it names is not imported, is imported under an alias and
+    /// written by its own name, or is the module being checked, which does not import
+    /// itself. Carries the prefix as written, where the whole qualified name was written
+    /// — the caret goes under all of it, since the prefix alone has no span of its own —
+    /// and which of those three it is ([`PrefixMiss`]), with a suggestion for the module
+    /// that was meant when it is the first and one qualifier in scope is a close enough
+    /// typo-distance match.
     ///
     /// The prefix is what failed, so this is what is reported instead of
     /// [`Error::VariableNotFound`] or [`Error::VariantNotFound`]; those two stay for a
     /// qualified name whose prefix does resolve and whose module exposes no such member.
-    ModuleNotImported(Name, NodeSpan, Option<Name>),
+    ModuleNotImported(Name, NodeSpan, PrefixMiss),
     /// A name exposed unqualified by more than one imported module, and where it
     /// was used. Each candidate module is paired with where the name is declared
     /// there — `Some` when that module's `Interface` knows both its file and the
@@ -2827,8 +2830,14 @@ impl PhaseError for Error {
             Error::VariableNotFound(name, _, _) => {
                 format!("cannot find a value named `{}`", name.to_name())
             }
-            Error::ModuleNotImported(module, _, _) => {
+            Error::ModuleNotImported(module, _, PrefixMiss::NotImported(_)) => {
                 format!("no module named `{}` is imported", module)
+            }
+            Error::ModuleNotImported(module, _, PrefixMiss::OwnModule) => {
+                format!("`{}` is the name of this module, which does not import itself", module)
+            }
+            Error::ModuleNotImported(module, _, PrefixMiss::ImportedAs(alias)) => {
+                format!("`{}` is imported as `{}`, not as `{}`", module, alias, module)
             }
             Error::AmbiguousVariables(name, _, _) => {
                 format!("`{}` is exposed by several imported modules", name)
@@ -3348,13 +3357,21 @@ impl PhaseError for Error {
                     suggestion_suffix(suggestion)
                 ),
             ),
-            Error::ModuleNotImported(module, span, suggestion) => primary(
+            Error::ModuleNotImported(module, span, PrefixMiss::NotImported(suggestion)) => primary(
                 span,
                 &format!(
                     "the module `{}` is not imported{}",
                     module,
                     suggestion_suffix(suggestion)
                 ),
+            ),
+            Error::ModuleNotImported(module, span, PrefixMiss::OwnModule) => primary(
+                span,
+                &format!("`{}` does not qualify this module's own names", module),
+            ),
+            Error::ModuleNotImported(module, span, PrefixMiss::ImportedAs(alias)) => primary(
+                span,
+                &format!("write `{}` where `{}` is written", alias, module),
             ),
             Error::AmbiguousVariables(_, candidates, span) => {
                 let mut labels = primary(span, "this name is ambiguous");
@@ -3717,9 +3734,17 @@ impl PhaseError for Error {
                 "where neither the class nor the type is declared in this module, a type of this module's own that wraps the one wanted can be given the instance"
                     .to_owned(),
             ],
-            Error::ModuleNotImported(module, _, _) => vec![format!(
+            Error::ModuleNotImported(module, _, PrefixMiss::NotImported(_)) => vec![format!(
                 "a qualified name starts with the name of an import: add `import {}` to this module, or write the name the module is imported as",
                 module
+            )],
+            Error::ModuleNotImported(module, _, PrefixMiss::OwnModule) => vec![format!(
+                "a module's own names are in scope unqualified: write the name without `{}.`",
+                module
+            )],
+            Error::ModuleNotImported(module, _, PrefixMiss::ImportedAs(alias)) => vec![format!(
+                "an alias replaces the module's own name as the qualifier: write `{}.` where `{}.` is written",
+                alias, module
             )],
             Error::AmbiguousVariables(_, candidates, _)
             | Error::AmbiguousVariants(_, candidates, _) => vec![ambiguous_note(candidates)],

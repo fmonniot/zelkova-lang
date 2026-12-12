@@ -305,9 +305,7 @@ x =
 ```
 
 A qualified name resolves only if its prefix names an import *and* that module exposes the
-name. A prefix that names no import is a missing import, reported against the whole qualified
-name, and is not a hint to go looking for the module. When one of the module's imports is a
-near miss for the prefix, the report suggests it.
+name. A prefix that names no import is an error about the import, not about the name.
 
 ```zel expect=canonical-error:ModuleNotImported
 module Example exposing (Size, x)
@@ -345,7 +343,7 @@ x =
 ```
 
 A prefix that does name an import, whose module exposes nothing of that name, is a missing
-value. The "did you mean" suggestion draws only on that module's other names:
+value:
 
 ```zel expect=ok package=missingmember
 module Widget exposing (Size, label)

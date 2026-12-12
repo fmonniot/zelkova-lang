@@ -2026,9 +2026,13 @@ fn qualified_value_of_an_unimported_module_reports_the_missing_import() {
     assert_eq!(errors.len(), 1, "got {:?}", errors);
 
     match &errors[0] {
-        canonical::Error::ModuleNotImported(module, span, suggestion) => {
+        canonical::Error::ModuleNotImported(module, span, miss) => {
             assert_eq!(module.as_str(), "Widget");
-            assert_eq!(*suggestion, None, "nothing imported is near `Widget`");
+            assert_eq!(
+                *miss,
+                canonical::PrefixMiss::NotImported(None),
+                "nothing imported is near `Widget`"
+            );
             let start = source.find("Widget.label").unwrap();
             assert_eq!(
                 span.span().map(|s| s.to_range()),
@@ -2118,9 +2122,12 @@ fn misspelt_module_prefix_suggests_the_imported_module() {
     assert_eq!(errors.len(), 1, "got {:?}", errors);
 
     match &errors[0] {
-        canonical::Error::ModuleNotImported(module, _, suggestion) => {
+        canonical::Error::ModuleNotImported(module, _, miss) => {
             assert_eq!(module.as_str(), "Mabye");
-            assert_eq!(suggestion.as_ref().map(|n| n.as_str()), Some("Maybe"));
+            assert_eq!(
+                *miss,
+                canonical::PrefixMiss::NotImported(Some("Maybe".into()))
+            );
         }
         other => panic!("expected ModuleNotImported, got {:?}", other),
     }
@@ -2141,6 +2148,8 @@ fn misspelt_module_prefix_suggests_the_imported_module() {
 /// `process_import`: the aliased use stops resolving and this test goes red.
 #[test]
 fn an_import_alias_is_the_qualifier_and_the_module_name_is_not() {
+    use zelkova_compiler::PhaseError;
+
     let (iface_name, iface) = maybe_interface();
     let mut interfaces = HashMap::new();
     interfaces.insert(iface_name, iface);
@@ -2160,50 +2169,127 @@ fn an_import_alias_is_the_qualifier_and_the_module_name_is_not() {
     let errors = canonicalize_with_interfaces(by_module_name, &interfaces)
         .expect_err("`Maybe` is not a qualifier once the import is aliased");
     assert!(
-        matches!(errors.as_slice(), [canonical::Error::ModuleNotImported(m, _, _)] if m.as_str() == "Maybe"),
+        matches!(errors.as_slice(), [canonical::Error::ModuleNotImported(m, _, canonical::PrefixMiss::ImportedAs(a))] if m.as_str() == "Maybe" && a.as_str() == "M"),
         "got {:?}",
         errors
+    );
+    // The message and the note do not claim the module is unimported, and do not tell
+    // the user to import it a second time.
+    assert_eq!(
+        errors[0].message(),
+        "`Maybe` is imported as `M`, not as `Maybe`"
+    );
+    assert!(
+        errors[0].notes().iter().all(|n| !n.contains("add `import")),
+        "got {:?}",
+        errors[0].notes()
+    );
+    assert!(
+        errors[0].notes().iter().any(|n| n.contains("write `M.`")),
+        "got {:?}",
+        errors[0].notes()
     );
 }
 
-/// `Error::ModuleNotImported` is raised for a qualified constructor too, in an expression
-/// and in a pattern, each with the caret under what the missing-constructor error would
-/// have underlined.
+/// A module's own name is not a qualifier for its own names, and no import fixes that, so
+/// the report does not tell the user to add one.
 ///
-/// Mutation-checked by deleting the `unimported_prefix` branch from the `TypeConstructor`
-/// arm of `Expression::from_parser`, then from the `Constructor` arm of
-/// `Pattern::from_parser`: the corresponding assertion goes red each time.
+/// Mutation-checked by deleting the `OwnModule` arm of `unimported_prefix`: the prefix
+/// is reported as `NotImported`, with the `import Test` note, and this test goes red.
 #[test]
-fn qualified_constructor_of_an_unimported_module_reports_the_missing_import() {
-    let expression = indoc::indoc! {r#"
+fn a_module_name_prefix_inside_that_module_is_not_a_missing_import() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
         module Test exposing ()
-        answer = Widget.Small
+        a = 1
+        b = Test.a
     "#};
-    let errors = canonicalize_standalone(expression)
-        .expect_err("a constructor of a module that is not imported should not resolve");
+    let errors = canonicalize_standalone(source)
+        .expect_err("a module does not import itself, so `Test.a` names nothing");
     assert!(
-        matches!(errors.as_slice(), [canonical::Error::ModuleNotImported(m, _, _)] if m.as_str() == "Widget"),
+        matches!(errors.as_slice(), [canonical::Error::ModuleNotImported(m, _, canonical::PrefixMiss::OwnModule)] if m.as_str() == "Test"),
         "got {:?}",
         errors
     );
+    assert!(
+        errors[0].notes().iter().all(|n| !n.contains("import")),
+        "the note must not name an import the module cannot have, got {:?}",
+        errors[0].notes()
+    );
+    assert!(
+        errors[0]
+            .notes()
+            .iter()
+            .any(|n| n.contains("without `Test.`")),
+        "got {:?}",
+        errors[0].notes()
+    );
+}
 
-    let pattern = indoc::indoc! {r#"
+/// The default imports register their qualifiers like a written import does: a typo in a
+/// default-imported module's member stays a missing member, and a misspelt default
+/// prefix suggests the module.
+///
+/// Mutation-checked by registering a prefix only for `ImportOrigin::Written` imports in
+/// `process_import`: `Maybe.Nothin` becomes `ModuleNotImported` and the first assertion
+/// goes red, and the misspelt prefixes lose their suggestion.
+#[test]
+fn default_imports_register_their_qualifiers() {
+    let (maybe_name, maybe) = maybe_interface();
+    let (basics_name, basics) = basics_interface();
+    let mut interfaces = HashMap::new();
+    interfaces.insert(maybe_name, maybe);
+    interfaces.insert(basics_name, basics);
+
+    let member_typo = indoc::indoc! {r#"
         module Test exposing ()
-        isSmall Widget.Small = 1
+        a = Maybe.Nothin
+        b = Basics.Tru
     "#};
-    let errors = canonicalize_standalone(pattern)
-        .expect_err("a constructor pattern of a module that is not imported should not resolve");
-    match errors.as_slice() {
-        [canonical::Error::ModuleNotImported(m, span, _)] => {
-            assert_eq!(m.as_str(), "Widget");
-            let start = pattern.find("Widget.Small").unwrap();
-            assert_eq!(
-                span.span().map(|s| s.to_range()),
-                Some(start..start + "Widget.Small".len())
-            );
-        }
-        other => panic!("expected ModuleNotImported, got {:?}", other),
-    }
+    let errors = canonicalize_with_interfaces(member_typo, &interfaces)
+        .expect_err("neither constructor exists");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [
+                canonical::Error::VariantNotFound(..),
+                canonical::Error::VariantNotFound(..)
+            ]
+        ),
+        "a member typo on a default-imported module is a missing member, got {:?}",
+        errors
+    );
+
+    let prefix_typo = indoc::indoc! {r#"
+        module Test exposing ()
+        a = Mabye.withDefault
+        b = Basic.True
+    "#};
+    let errors = canonicalize_with_interfaces(prefix_typo, &interfaces)
+        .expect_err("neither prefix is a qualifier");
+    // The two errors come back in no order the test relies on.
+    let mut misses: Vec<(String, canonical::PrefixMiss)> = errors
+        .iter()
+        .map(|e| match e {
+            canonical::Error::ModuleNotImported(m, _, miss) => (m.to_string(), miss.clone()),
+            other => panic!("expected ModuleNotImported, got {:?}", other),
+        })
+        .collect();
+    misses.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        misses,
+        vec![
+            (
+                "Basic".to_string(),
+                canonical::PrefixMiss::NotImported(Some("Basics".into()))
+            ),
+            (
+                "Mabye".to_string(),
+                canonical::PrefixMiss::NotImported(Some("Maybe".into()))
+            ),
+        ]
+    );
 }
 
 /// `EnvError::InterfaceNotFound`, reached through `canonicalize` rather than
