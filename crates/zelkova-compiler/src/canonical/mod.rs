@@ -4620,8 +4620,15 @@ pub fn canonicalize_recovering(
         // `type Never = JustOneMore Never` — naming a type nothing has heard of.
         // The name and its arity are all a use site needs; `insert_union_type`
         // below fills the constructors in once the bodies are built.
+        //
+        // Only a name's first declaration is registered, the one `do_types` keeps: a
+        // repeat's arity would otherwise replace the first's, and the first's own
+        // correct use of itself would be reported against the repeat's arity.
+        let mut registered: HashSet<&Name> = HashSet::new();
         for tpe in source.types.iter() {
-            env.insert_declared_type(&tpe.name, tpe.type_arguments.clone());
+            if registered.insert(&tpe.name) {
+                env.insert_declared_type(&tpe.name, tpe.type_arguments.clone());
+            }
         }
 
         let incomplete = env.is_incomplete();
