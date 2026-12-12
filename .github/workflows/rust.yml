@@ -56,6 +56,15 @@ jobs:
           # and `grep .` fails the step when that list is empty.
           find tests/js -name '*.mjs' | grep .
           node --test 'tests/js/**/*.mjs'
+      # The hand-written runtime every emitted module imports, checked on its own
+      # (runtime/js/tests/): `$curry`, `$abort` and the `Task` loop. Needs no compiler. A step of
+      # its own, so a break in the runtime reads as that and not as one more compiler check.
+      - name: Runtime checks
+        if: ${{ !cancelled() }}
+        run: |
+          # The same guard as above: `node --test` passes on a glob that matches no file.
+          find runtime/js/tests -name '*.mjs' | grep .
+          node --test 'runtime/js/tests/**/*.mjs'
 
   site:
     name: Build the site
