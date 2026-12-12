@@ -17,7 +17,7 @@ entries are only inserted afterwards, by `insert_top_level_value` and the scoped
 inserts. So at every call the table holds only foreign entries, and the arm guards a state its
 callers have already ruled out.
 
-That is the shape worth fixing, the one [TIDY-9](tidy-9.md) describes for the parser. A `todo!()`
+That is the shape worth fixing, the one [TIDY-9](README.md) describes for the parser. A `todo!()`
 that cannot fire is invisible until someone calls `insert_foreign_value` from a place that runs
 after the module's own declarations are registered, and then the compiler crashes on a user's file
 instead of reporting a clash. `ERR-1` removed the reachable ones; this one survived because it is
