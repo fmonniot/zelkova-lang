@@ -237,7 +237,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-15 | task | — | closed 2026-09-20 | A package has no test root, and nothing runs a package's tests |
 | LANG-16 | task | — | closed 2026-10-02 | A constructor pattern may not nest, and may not be parenthesised in a `case` branch |
 | LANG-17 | task | — | closed 2026-12-12 | A constructor pattern's arity is never checked |
-| [LANG-18](lang-18.md) | task | — | open | A pattern may bind the same name more than once |
+| LANG-18 | task | — | closed 2026-12-12 | A pattern may bind the same name more than once |
 | LANG-19 | task | — | closed 2026-12-09 | Nothing checks that a `case` covers its type |
 | [LANG-20](lang-20.md) | task | — | open | A declaration may have only one clause |
 | [LANG-21](lang-21.md) | task | — | open | A `case … of` cannot be parenthesised, so it is not an expression |

@@ -49,8 +49,9 @@ Three rules the desugaring has to preserve, each of which has a home already:
   comparison against the annotation's linear length still only has to be made once.
 - **A clause's bindings are visible in that clause's body and no further** — the same scoping
   a `case` branch has, which is what the desugaring gives it for free.
-- **Each clause is one binding position**, so `LANG-18`'s duplicate-name rule applies across a
-  clause's parameters. Sequence this after `LANG-18` or the two arms are written twice.
+- **Each clause is one binding position**, so the duplicate-name rule
+  (`Error::PatternNameRepeated`, found by `repeated_binders` in `canonical/mod.rs`) applies
+  across a clause's parameters: each clause's patterns go to it together, one clause at a time.
 
 Fresh parameter names must not be able to collide with a name the source wrote. `Name` is
 built from source text, so pick a spelling the tokenizer cannot produce.
