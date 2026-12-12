@@ -324,31 +324,46 @@ test_parse_ok!(
     }
 );
 
-/// `infix`'s precedence is stored in a `u8`, so a value above 255 does not fit. The
-/// grammar reports `parser::Error::InfixPrecedenceOutOfRange` rather than panicking
-/// inside the `Infix` production's `u8::try_from(p).unwrap()` (`BUG-12`).
+/// An `infix` precedence is `0` through `9` (`docs/spec/declarations.md`, *Precedence is
+/// 0 through 9*). The grammar reports `parser::Error::InfixPrecedenceOutOfRange` for
+/// anything else, carrying the literal as written: `10` just past the ceiling, `255` the
+/// edge of a `u8`, and `300` and `9223372036854775807` beyond it (`BUG-12`, `LANG-24`).
+/// `0` and `9` are the accepted ends.
 ///
-/// Verified to fail — a panic, not a red assertion — by reverting the `Infix`
-/// production in `grammar.lalrpop` to that unwrap.
+/// Verified to fail by dropping the `.filter(..)` from the `Infix` production in
+/// `grammar.lalrpop`: `10` and `255` are then accepted.
 #[test]
-fn infix_precedence_over_255_is_an_error() {
+fn infix_precedence_outside_0_to_9_is_an_error() {
     use codespan_reporting::files::SimpleFile;
 
-    let source = indoc::indoc! {r#"
-    module Maybe exposing (..)
+    fn parse(precedence: &str) -> Result<parser::Module, parser::Error> {
+        let source = format!("module Maybe exposing (..)\n\ninfix left {precedence} (<|) = apL\n");
+        let file = SimpleFile::new("infix_precedence".to_owned(), source);
+        parser::parse(&file)
+    }
 
-    infix left 300 (<|) = apL
-    "#}
-    .to_string();
-    let file = SimpleFile::new("infix_precedence_over_255_is_an_error".to_owned(), source);
+    for accepted in ["0", "9"] {
+        let module = parse(accepted)
+            .unwrap_or_else(|e| panic!("a precedence of {} should parse, got {:?}", accepted, e));
+        assert_eq!(module.infixes[0].precedence.to_string(), accepted);
+    }
 
-    let error = parser::parse(&file).expect_err("a precedence of 300 should be rejected");
-
-    match error {
-        parser::Error::InfixPrecedenceOutOfRange { precedence } => {
-            assert_eq!(precedence.value, 300);
+    for (rejected, value) in [
+        ("10", 10),
+        ("255", 255),
+        ("256", 256),
+        ("300", 300),
+        ("9223372036854775807", i64::MAX),
+    ] {
+        match parse(rejected) {
+            Err(parser::Error::InfixPrecedenceOutOfRange { precedence }) => {
+                assert_eq!(precedence.value, value);
+            }
+            other => panic!(
+                "a precedence of {} should be out of range, got {:?}",
+                rejected, other
+            ),
         }
-        other => panic!("expected InfixPrecedenceOutOfRange, got {:?}", other),
     }
 }
 
