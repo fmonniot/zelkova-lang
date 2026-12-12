@@ -2340,6 +2340,13 @@ pub enum Error {
     EnvironmentErrors(Vec<EnvError>),
     /// (infix, function), and where the `infix` declaration was written
     InfixReferenceInvalidValue(Name, Name, NodeSpan),
+    /// A second `infix` declaration of one operator in a module
+    /// ([`docs/spec/declarations.md`'s *An operator has one `infix`
+    /// declaration*](../../docs/spec/declarations.md#an-operator-has-one-infix-declaration)):
+    /// the operator, the second declaration's span and the first's. The first declaration
+    /// is the one the module keeps; the second is not recorded. An operator declared three
+    /// times gives two of these, each naming the first.
+    InfixDeclaredTwice(Name, NodeSpan, NodeSpan),
     /// Infix re-association (`reassociate_infix_chain`) found two adjacent
     /// operators of equal precedence that do not agree how to group: the left
     /// one, the right one, and the ambiguous pair's own span — from the left
@@ -2871,6 +2878,9 @@ impl PhaseError for Error {
                 "the infix operator `{}` is declared as `{}`, which is not a value declared in this module",
                 infix, function
             ),
+            Error::InfixDeclaredTwice(operator, _, _) => {
+                format!("the infix operator `{}` is declared twice in this module", operator)
+            }
             Error::AmbiguousOperatorPrecedence(left, right, _) => {
                 // Three shapes, and the everyday one is the middle: `Basics`
                 // declares six operators `infix non 4`, so `a < b > c` reaches
@@ -3417,6 +3427,17 @@ impl PhaseError for Error {
                 labels
             }
             Error::InfixReferenceInvalidValue(_, _, span) => primary(span, "declared here"),
+            Error::InfixDeclaredTwice(operator, span, first) => {
+                let mut labels = primary(
+                    span,
+                    &format!("`{}` is declared a second time here", operator),
+                );
+                labels.extend(secondary(
+                    first,
+                    format!("`{}` is first declared here", operator),
+                ));
+                labels
+            }
             // The two "declared here" labels go through `InfixDeclaration`, which
             // is what knows whether the declaration is in the module under check
             // or in an imported one. An operator's `infix` declaration is very
@@ -5710,9 +5731,20 @@ fn do_infixes(
     members: &[(&Name, &Name, NodeSpan)],
     unparsed: &HashMap<Name, NodeSpan>,
 ) -> (HashMap<Name, Infix>, Vec<Error>) {
+    // Each operator's first declaration, so a second one can say where the first was.
+    let mut declared: HashMap<Name, NodeSpan> = HashMap::new();
+
     let iter = infixes.iter().map(|infix| {
         let op_name = infix.operator.clone();
         let function_name = infix.function_name.clone();
+
+        // The first declaration of an operator is the one the module keeps: the second
+        // would otherwise replace it in the environment and in the map this returns. It is
+        // recorded whether or not its function exists, so a repeat is reported either way.
+        if let Some(first) = declared.get(&op_name) {
+            return Err(Error::InfixDeclaredTwice(op_name, infix.span, *first));
+        }
+        declared.insert(op_name.clone(), infix.span);
 
         let function_exist = functions.iter().any(|f| f.name == infix.function_name)
             || unparsed.contains_key(&infix.function_name)

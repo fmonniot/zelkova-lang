@@ -500,6 +500,7 @@ fn variant_names(errors: &[canonical::Error]) -> Vec<&'static str> {
             VariantVariableUnbound(..) => vec!["VariantVariableUnbound"],
             InvalidScalarDeclaration(..) => vec!["InvalidScalarDeclaration"],
             TypeDeclaredTwice(..) => vec!["TypeDeclaredTwice"],
+            InfixDeclaredTwice(..) => vec!["InfixDeclaredTwice"],
             InvalidConstraint(..) => vec!["InvalidConstraint"],
             RepeatedLabel(..) => vec!["RepeatedLabel"],
             SelfDependency(..) => vec!["SelfDependency"],

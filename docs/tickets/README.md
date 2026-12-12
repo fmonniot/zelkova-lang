@@ -246,7 +246,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-24 | task | — | closed 2026-12-12 | An `infix` precedence outside 0–9 is accepted |
 | [LANG-25](lang-25.md) | task | — | open | A declaration may not name fewer parameters than its annotation has arrows |
 | [LANG-26](lang-26.md) | task | — | open | A declaration's clauses need not stand together |
-| [LANG-27](lang-27.md) | task | — | open | An operator may carry more than one `infix` declaration, and the last silently wins |
+| LANG-27 | task | — | closed 2026-12-12 | An operator may carry more than one `infix` declaration, and the last silently wins |
 | [LANG-28](lang-28.md) | task | — | open | An `infix` declaration's function is never checked to take two arguments |
 | [LANG-29](lang-29.md) | task | — | open | A top-level declaration silently shadows a name imported unqualified |
 | [LANG-30](lang-30.md) | task | — | open | Ambiguity is detected for values only; a type, constructor or operator is taken from the last import |

@@ -404,9 +404,9 @@ phase rejects the declaration.
 ### An operator has one `infix` declaration
 
 A module declares each operator once. Two declarations for one operator give it two
-precedences and two meanings, and no rule chooses between them:
+precedences and two meanings, and no rule chooses between them, so the second is the error:
 
-```zel expect=ok
+```zel expect=canonical-error:InfixDeclaredTwice
 module Example exposing ()
 
 infix left 6 (+) = add
@@ -419,10 +419,6 @@ add a b =
 mul a b =
   a
 ```
-
-**Known gap:** that block should be rejected. The declarations are collected into a map keyed
-by the operator, so the second silently replaces the first and `+` is `mul`, right-associative
-at 7 ([`docs/tickets/lang-27.md`](../tickets/lang-27.md)).
 
 ## Where a declaration may appear
 

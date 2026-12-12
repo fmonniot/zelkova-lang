@@ -2143,6 +2143,125 @@ fn every_repeated_type_declaration_is_reported() {
     );
 }
 
+/// A second `infix` declaration of one operator is an error under the second declaration,
+/// with the first labelled beside it, and the module keeps the first. The second used to
+/// replace the first in silence.
+///
+/// Mutation-checked by deleting the `declared.get` early return in `do_infixes`: no error is
+/// reported and the `[error]` pattern fails on an empty list.
+#[test]
+fn an_operator_declared_twice_is_an_error_under_the_second_with_the_first_labelled() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        infix left 6 (+) = add
+
+        infix right 7 (+) = mul
+
+        add a b =
+          a
+
+        mul a b =
+          a
+    "#};
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &HashMap::new());
+    let [error @ canonical::Error::InfixDeclaredTwice(operator, second, first)] = errors.as_slice()
+    else {
+        panic!("expected one InfixDeclaredTwice, got {:?}", errors);
+    };
+    assert_eq!(operator.as_str(), "+");
+
+    let first_declaration = range_of(source, "infix left 6 (+) = add");
+    let second_declaration = range_of(source, "infix right 7 (+) = mul");
+    // The spans on the variant itself, not only the ones the labels render.
+    assert_eq!(
+        second.span().map(|span| span.to_range()),
+        Some(second_declaration.clone())
+    );
+    assert_eq!(
+        first.span().map(|span| span.to_range()),
+        Some(first_declaration.clone())
+    );
+    assert_eq!(
+        label_ranges(error),
+        vec![(true, second_declaration), (false, first_declaration)]
+    );
+
+    // The first declaration is the one the module keeps.
+    let kept = module
+        .infixes
+        .get(&zelkova_compiler::name::Name::from("+"))
+        .expect("the first declaration of `+` is kept");
+    assert_eq!(kept.function_name.as_str(), "add");
+    assert_eq!(kept.precedence, 6);
+}
+
+/// Every repeat is reported, each naming the first declaration, and a repeat of one operator
+/// does not hide another's.
+///
+/// Mutation-checked by recording every declaration in `do_infixes`'s `declared` map rather
+/// than only the first of an operator: the third `(+)` then names the second as its first,
+/// and the range assertion goes red.
+#[test]
+fn every_repeated_infix_declaration_is_reported() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        infix left 6 (+) = add
+        infix left 7 (*) = mul
+        infix right 6 (+) = add
+        infix right 7 (*) = mul
+        infix non 6 (+) = add
+
+        add a b =
+          a
+
+        mul a b =
+          a
+    "#};
+
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &HashMap::new());
+    let repeats: Vec<_> = errors
+        .iter()
+        .map(|error| match error {
+            canonical::Error::InfixDeclaredTwice(operator, _, _) => {
+                (operator.as_str().to_owned(), label_ranges(error))
+            }
+            other => panic!("expected only InfixDeclaredTwice, got {:?}", other),
+        })
+        .collect();
+
+    assert_eq!(
+        repeats,
+        vec![
+            (
+                "+".to_owned(),
+                vec![
+                    (true, range_of(source, "infix right 6 (+) = add")),
+                    (false, range_of(source, "infix left 6 (+) = add")),
+                ]
+            ),
+            (
+                "*".to_owned(),
+                vec![
+                    (true, range_of(source, "infix right 7 (*) = mul")),
+                    (false, range_of(source, "infix left 7 (*) = mul")),
+                ]
+            ),
+            (
+                "+".to_owned(),
+                vec![
+                    (true, range_of(source, "infix non 6 (+) = add")),
+                    (false, range_of(source, "infix left 6 (+) = add")),
+                ]
+            ),
+        ]
+    );
+}
+
 // ── Extra: an annotation with no body points at the annotation ───────────────
 
 /// `ERR-3`: `NoBindings` renders a caret under the annotation it is about.
