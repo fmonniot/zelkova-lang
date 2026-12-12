@@ -254,6 +254,9 @@ mod tests {
     /// the process can repeat, keeps two calls with one name apart, the way `tempdir` in
     /// `zelkova-compiler`'s `manifest` tests does, and the clock reading is only there so a
     /// directory a killed run left behind is not reused by a later process with the same pid.
+    ///
+    /// The counter here is defensive: no test calls `fresh_dir` twice with one name, so
+    /// removing it would turn nothing red.
     fn fresh_dir(test: &str) -> TempDir {
         let mut path = std::env::temp_dir();
         let unique = format!(

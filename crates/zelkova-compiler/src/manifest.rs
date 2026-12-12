@@ -724,20 +724,8 @@ mod tests {
 
     /// A directory under `std::env::temp_dir()`, unique per call and cleaned up on drop —
     /// this module's own tests are the only thing in the tree that needs an on-disk
-    /// manifest, so a tiny local helper is enough and avoids a new dev-dependency.
-    ///
-    /// The tests of this module run on parallel threads of one process, so the process id
-    /// is the same for all of them and `tempdir` tells its calls apart by `NEXT_TEMPDIR`,
-    /// which nothing in the process can repeat. The clock reading stays in the name only so
-    /// that a directory a killed run left behind is not reused by a later process that is
-    /// handed the same pid; it cannot be what separates two threads, because a coarse clock
-    /// (1,000 ns steps on macOS) hands two simultaneous callers the same reading and each
-    /// one's `Drop` then removes the other's directory.
-    ///
-    /// What was neutralised to check this: with the counter pinned to a constant and the
-    /// clock coarsened to milliseconds (which reproduces that macOS behaviour on a clock
-    /// with nanosecond steps), `cargo test --lib manifest` failed on nearly every run;
-    /// with the counter restored it passed every run.
+    /// manifest, so a tiny local helper is enough and avoids a new dev-dependency. `tempdir`
+    /// is what makes one; its doc comment is where the naming scheme is explained.
     struct TempDir(PathBuf);
 
     impl TempDir {
@@ -752,8 +740,25 @@ mod tests {
         }
     }
 
+    /// Counts the calls to `tempdir` in this process. Nothing in the process can hand out the
+    /// same value twice, so it is what keeps two calls apart.
     static NEXT_TEMPDIR: AtomicUsize = AtomicUsize::new(0);
 
+    /// A fresh, empty directory whose name no other call of this process, and no
+    /// concurrently running process, shares.
+    ///
+    /// The tests of this module run on parallel threads of one process, so the process id is
+    /// the same for all of them and `NEXT_TEMPDIR` is what tells their calls apart. The clock
+    /// reading stays in the name only so that a directory a killed run left behind is not
+    /// reused by a later process that is handed the same pid; it cannot be what separates two
+    /// threads, because a coarse clock (1,000 ns steps on macOS) hands two simultaneous
+    /// callers the same reading and each one's `Drop` then removes the other's directory.
+    ///
+    /// To see a test go red without the counter: replace `fetch_add(1, Ordering::Relaxed)`
+    /// with `load(Ordering::Relaxed)`, and replace `as_nanos()` with `as_millis()` so that
+    /// the clock is as coarse as the one above — on a host whose clock has nanosecond steps
+    /// the counter change alone is not enough to make two calls collide. Then run
+    /// `cargo test --lib manifest`; a failure is a race, so it may take several runs.
     fn tempdir() -> TempDir {
         let mut path = std::env::temp_dir();
         let unique = format!(
