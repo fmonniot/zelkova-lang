@@ -695,13 +695,6 @@ pub enum CompilationError {
     /// the only place that knows which file a module was parsed from. Nothing else
     /// should build it — an id guessed anywhere else would underline the wrong file.
     InFile(Box<CompilationError>, SourceFileId),
-
-    /// Several errors, rendered as one summary.
-    ///
-    /// Nothing in the compiler builds it: [`check_package`] hands its accumulated errors
-    /// back as [`PackageCheck::errors`], and the driver's own accumulation is
-    /// `zelkova::BuildError::Many`, which holds each of them on its own.
-    Many(Vec<CompilationError>),
 }
 
 impl CompilationError {
@@ -798,22 +791,6 @@ impl CompilationError {
                 .with_message(err.message())
                 .with_labels(spans_to_labels(err.labels(), None))
                 .with_notes(err.notes()),
-            // Nothing in the compiler builds a `Many` (see the variant), so this arm only
-            // fires when one built elsewhere is rendered as a whole. It summarises rather
-            // than flattening its members' labels, for the reason given at
-            // `zelkova::BuildError::Many`, the group a build actually renders.
-            CompilationError::Many(errors) => Diagnostic::error()
-                .with_message(format!(
-                    "compilation failed with {} error{}",
-                    errors.len(),
-                    if errors.len() == 1 { "" } else { "s" }
-                ))
-                .with_notes(
-                    errors
-                        .iter()
-                        .map(|e| e.as_diagnostic_in(file).message)
-                        .collect(),
-                ),
         }
     }
 
