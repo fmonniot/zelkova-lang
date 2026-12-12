@@ -303,6 +303,75 @@ import Widget
 x = Widget.label
 ```
 
+### An exposed operator's function must be annotated
+
+An exposed operator carries the type of the function behind it to every importer, so that
+function must have an annotation when the operator is exposed. The function is not itself an
+entry of the `exposing` list, and the rule reaches it all the same: an unannotated function
+behind an exposed operator is rejected at its declaration.
+
+```zel expect=canonical-error:ExportedValueNotAnnotated
+module Widget exposing (Size, (+++))
+
+type Size
+  = Small
+
+infix left 5 (+++) = join
+
+join a b =
+  a
+```
+
+Annotating `join` makes the same module valid.
+
+```zel expect=ok
+module Widget exposing (Size, (+++))
+
+type Size
+  = Small
+
+infix left 5 (+++) = join
+
+join : Size -> Size -> Size
+join a b =
+  a
+```
+
+`exposing (..)` exposes every operator the module declares, and the function behind each is one
+of the declarations [it requires to be annotated](types.md#an-exposed-declaration-must-be-annotated).
+
+```zel expect=canonical-error:ExportedValueNotAnnotated
+module Widget exposing (..)
+
+type Size
+  = Small
+
+infix left 5 (+++) = join
+
+join a b =
+  a
+```
+
+A member of a class the module declares needs no annotation of its own, because its signature
+belongs to its class and an importer finds the type through the class. An exposed operator over
+such a member is accepted.
+
+```zel expect=ok
+module Widget exposing (Size, Joinable, (+++))
+
+type Size
+  = Small
+
+class Joinable a where
+  join : a -> a -> a
+
+instance Joinable Size where
+  join a b =
+    a
+
+infix left 5 (+++) = join
+```
+
 ## Imports
 
 An `import` declaration names a module and, optionally, an alias for it and a list of

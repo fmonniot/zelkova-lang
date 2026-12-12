@@ -45,7 +45,11 @@ reports at the declaration that made the promise. Its limit is `tpe: None`: only
 so an `infix` may name a private unannotated function, which this check has to let through —
 unless the language additionally requires an annotation on any function an `infix` names,
 which is a spec question the chapter has not answered and should be settled before writing
-the code.
+the code. The *exposed* case is settled: the function behind an exposed operator must be
+annotated ([*An exposed operator's function must be
+annotated*](../spec/modules.md#an-exposed-operators-function-must-be-annotated)), so the
+question left open is the operator that is not exposed, whose function the compiler accepts
+unannotated today.
 
 *From the inferred type, in the typer.* Complete, no annotation needed, but the typer has no
 notion of an infix declaration and does not resolve operator names at all today, so this
