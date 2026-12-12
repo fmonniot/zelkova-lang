@@ -2345,7 +2345,9 @@ pub enum Error {
     /// declaration*](../../docs/spec/declarations.md#an-operator-has-one-infix-declaration)):
     /// the operator, the second declaration's span and the first's. The first declaration
     /// is the one the module keeps; the second is not recorded. An operator declared three
-    /// times gives two of these, each naming the first.
+    /// times gives two of these, each naming the first. A first declaration whose function
+    /// does not exist still counts as the first, so it gives an `InfixReferenceInvalidValue`
+    /// and its repeat an `InfixDeclaredTwice`; the repeat's own function is not checked.
     InfixDeclaredTwice(Name, NodeSpan, NodeSpan),
     /// Infix re-association (`reassociate_infix_chain`) found two adjacent
     /// operators of equal precedence that do not agree how to group: the left
@@ -4627,8 +4629,13 @@ pub fn canonicalize_recovering(
             &members,
             &unparsed,
         );
-        if !infix_errors.is_empty() {
+        if infix_errors
+            .iter()
+            .any(|error| !matches!(error, Error::InfixDeclaredTwice(..)))
+        {
             // The operator the declaration would have named is missing from the scope.
+            // A repeat is no such error: the first declaration of its operator is kept, so
+            // nothing is missing, and setting the flag would drop an unrelated not-found.
             env.set_incomplete();
         }
         errors.extend(without_restated(infix_errors, incomplete));
