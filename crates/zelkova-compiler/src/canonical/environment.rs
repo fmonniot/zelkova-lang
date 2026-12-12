@@ -333,7 +333,7 @@ pub(crate) fn suggest_name(target: &Name, candidates: impl Iterator<Item = Name>
 }
 
 /// Why a qualified name's prefix is no import's qualifier, which decides what a report
-/// can tell the user to do about it. See [`unimported_prefix`].
+/// can tell the user to do about it. Decided by `unimported_prefix`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrefixMiss {
     /// The prefix names no import and no module this one could mean by it. Carries the
