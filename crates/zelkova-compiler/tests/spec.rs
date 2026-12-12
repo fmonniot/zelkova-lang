@@ -494,6 +494,7 @@ fn variant_names(errors: &[canonical::Error]) -> Vec<&'static str> {
             FacadeTaskMisplaced(..) => vec!["FacadeTaskMisplaced"],
             FacadeConstrained(..) => vec!["FacadeConstrained"],
             TypeArityMismatch(..) => vec!["TypeArityMismatch"],
+            ConstructorArityMismatch(..) => vec!["ConstructorArityMismatch"],
             TypeNotFound(..) => vec!["TypeNotFound"],
             InvalidVariant(..) => vec!["InvalidVariant"],
             InvalidScalarDeclaration(..) => vec!["InvalidScalarDeclaration"],

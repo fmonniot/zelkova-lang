@@ -58,8 +58,9 @@
 //! rule needs them: a constructor that did not resolve ([`PatternKind::Hole`], whose
 //! own error has been reported), a union that is not in reach, a column whose patterns
 //! are of different kinds, and a constructor pattern whose argument count is not the
-//! count its constructor was declared with. The last is `LANG-17`'s to reject; until it
-//! does, the checker must not guess which constructor's arguments a short or long
+//! count its constructor was declared with. Canonicalization rejects the last
+//! (`Error::ConstructorArityMismatch`) and hands over a hole, so only a hand-built tree
+//! holds one; the checker must not guess which constructor's arguments a short or long
 //! pattern stands for, and neither index past a list nor invent a wildcard. [`check`]
 //! does not know what the typer said: the caller drops a finding in a declaration the
 //! typer rejected, so that an ill-typed `case` is left to that error

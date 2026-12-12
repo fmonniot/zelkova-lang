@@ -922,8 +922,10 @@ pub enum PatternKind {
         ctor: TypeConstructor,
         args: Vec<Pattern>,
     },
-    /// A constructor pattern whose constructor did not resolve, with the patterns written
-    /// as its arguments. The error saying so has been reported, or dropped in an
+    /// A constructor pattern that cannot be read as one — its constructor did not resolve,
+    /// or it gives a number of arguments other than the one the constructor was declared
+    /// with ([`Error::ConstructorArityMismatch`]) — with the patterns written as its
+    /// arguments. The error saying so has been reported, or dropped in an
     /// [incomplete](Module::incomplete) scope, and the declaration is kept ([`DEC-23`
     /// decision
     /// 6](../../../docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)).
@@ -981,7 +983,9 @@ impl Pattern {
     ///
     /// A constructor that does not resolve is not such an error: its `VariantNotFound` is
     /// pushed onto `unresolved` and the pattern becomes a [`PatternKind::Hole`] holding its
-    /// arguments, canonicalized as a resolved constructor's are.
+    /// arguments, canonicalized as a resolved constructor's are. So is a resolved
+    /// constructor given the wrong number of arguments, with
+    /// [`Error::ConstructorArityMismatch`] pushed instead.
     fn from_parser(
         p: &parser::Pattern,
         env: &dyn Environment,
@@ -1027,6 +1031,20 @@ impl Pattern {
                     .collect::<Result<Vec<_>, Error>>()?;
 
                 match ctor {
+                    // The count is the declaration's, so it is checked here, where the
+                    // resolved constructor is in hand. A pattern that gives another
+                    // number is a hole, as one whose constructor did not resolve is:
+                    // nothing downstream can say which argument a short or long pattern
+                    // stands for, and the names its arguments bind stay in scope.
+                    Some(ctor) if ctor.type_parameters.len() != args.len() => {
+                        unresolved.push(Error::ConstructorArityMismatch(
+                            ctor.tpe.sibling(&ctor.name),
+                            ctor.type_parameters.len(),
+                            args.len(),
+                            p.span,
+                        ));
+                        PatternKind::Hole(args)
+                    }
                     Some(ctor) => PatternKind::Constructor { ctor, args },
                     None => PatternKind::Hole(args),
                 }
@@ -2487,6 +2505,11 @@ pub enum Error {
     /// `tpe.span` — the whole application, so the caret covers every argument
     /// along with the name (`BUG-17`).
     TypeArityMismatch(Name, usize, usize, NodeSpan),
+    /// A constructor pattern that gives a number of argument patterns other than the one
+    /// its `type` declaration gave the constructor: the constructor, the declared count,
+    /// the given count, and the pattern's span, which covers the constructor and its
+    /// arguments.
+    ConstructorArityMismatch(QualName, usize, usize, NodeSpan),
     /// A type name written in a type expression that nothing in scope declares:
     /// the name exactly as it was written, and `tpe.span` — the application, so
     /// the caret covers the name along with whatever it was applied to.
@@ -3090,6 +3113,12 @@ impl PhaseError for Error {
                 type_argument_count(*declared),
                 type_argument_count(*written)
             ),
+            Error::ConstructorArityMismatch(name, declared, given, _) => format!(
+                "`{}` takes {}, but this pattern gives {}",
+                name.unqualified_name(),
+                constructor_argument_count(*declared),
+                given
+            ),
             Error::TypeNotFound(name, _, _) => {
                 format!("cannot find a type named `{}`", name)
             }
@@ -3581,6 +3610,15 @@ impl PhaseError for Error {
                     type_argument_count(*written)
                 ),
             ),
+            Error::ConstructorArityMismatch(name, declared, given, span) => primary(
+                span,
+                &format!(
+                    "`{}` is declared with {}, this pattern has {}",
+                    name.unqualified_name(),
+                    constructor_argument_count(*declared),
+                    given
+                ),
+            ),
             Error::TypeNotFound(_, span, suggestion) => primary(
                 span,
                 &format!(
@@ -3849,6 +3887,16 @@ fn type_argument_count(n: usize) -> String {
         "1 type argument".to_owned()
     } else {
         format!("{} type arguments", n)
+    }
+}
+
+/// "no arguments", "1 argument" or "N arguments": what a constructor was declared with, as
+/// an `Error::ConstructorArityMismatch` message quotes it.
+fn constructor_argument_count(n: usize) -> String {
+    match n {
+        0 => "no arguments".to_owned(),
+        1 => "1 argument".to_owned(),
+        n => format!("{} arguments", n),
     }
 }
 
