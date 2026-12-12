@@ -102,12 +102,10 @@ infix right 9 (>>) = composeR
     0xFF   -- 255 in hexadecimal
     0x000A --  10 in hexadecimal
 
-**Note:** `Int` math is well-defined in the range `-2^31` to `2^31 - 1`. Outside
-of that range, the behavior is determined by the compilation target. When
-generating JavaScript, the safe range expands to `-2^53` to `2^53 - 1` for some
-operations, but if we generate WebAssembly some day, we would do the traditional
-[integer overflow][io]. This quirk is necessary to get good performance on
-quirky compilation targets.
+**Note:** An `Int` is a 64-bit signed two's-complement integer, from `-2^63` to
+`2^63 - 1`. Arithmetic that leaves that range wraps around, as [integer
+overflow][io] does, and the range and the wrapping are the same on every
+compilation target. See *Numbers* in `docs/spec/evaluation-semantics.md`.
 
 **Historical Note:** The name `Int` comes from the term [integer][]. It appears
 that the `int` abbreviation was introduced in [ALGOL 68][68], shortening it
@@ -684,9 +682,10 @@ not =
     False && True  == False
     False && False == False
 
-**Note:** When used in the infix position, like `(left && right)`, the operator
-short-circuits. This means if `left` is `False` we do not bother evaluating `right`
-and just return `False` overall.
+**Note:** `(&&)` does not short-circuit: it is the infix name of `and`, an
+ordinary function, so `left` and `right` are both evaluated before `and` is
+entered. To skip `right`, write an `if`. See *Nothing short-circuits* in
+`docs/spec/evaluation-semantics.md`.
 -}
 and : Bool -> Bool -> Bool
 and =
@@ -700,9 +699,10 @@ and =
     False || True  == True
     False || False == False
 
-**Note:** When used in the infix position, like `(left || right)`, the operator
-short-circuits. This means if `left` is `True` we do not bother evaluating `right`
-and just return `True` overall.
+**Note:** `(||)` does not short-circuit: it is the infix name of `or`, an
+ordinary function, so `left` and `right` are both evaluated before `or` is
+entered. To skip `right`, write an `if`. See *Nothing short-circuits* in
+`docs/spec/evaluation-semantics.md`.
 -}
 or : Bool -> Bool -> Bool
 or =
