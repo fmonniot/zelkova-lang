@@ -170,7 +170,7 @@ without knowing what else is in scope.
 A qualifier names an import, and a module does not import itself. Inside `module Example`,
 `Example.first` names nothing:
 
-```zel expect=canonical-error:VariableNotFound
+```zel expect=canonical-error:ModuleNotImported
 module Example exposing (Size, first, second)
 
 type Size
@@ -305,9 +305,9 @@ x =
 ```
 
 A qualified name resolves only if its prefix names an import *and* that module exposes the
-name. A prefix that names no import is not a hint to go looking for the module.
+name. A prefix that names no import is an error about the import, not about the name.
 
-```zel expect=canonical-error:VariableNotFound
+```zel expect=canonical-error:ModuleNotImported
 module Example exposing (Size, x)
 
 type Size
@@ -317,10 +317,6 @@ x : Size
 x =
   Widget.label
 ```
-
-**Known gap:** the diagnostic there reports a missing *value* called `Widget.label`. What is
-missing is the `import`, and the message never says the word
-([`docs/tickets/err-14.md`](../tickets/err-14.md)).
 
 `Widget` below is compiled alongside `Main`, and `Main` still cannot see it:
 
@@ -335,7 +331,7 @@ label =
   Small
 ```
 
-```zel expect=canonical-error:VariableNotFound package=notimported
+```zel expect=canonical-error:ModuleNotImported package=notimported
 module Main exposing (Size, x)
 
 type Size
@@ -344,6 +340,32 @@ type Size
 x : Size
 x =
   Widget.label
+```
+
+A prefix that does name an import, whose module exposes nothing of that name, is a missing
+value:
+
+```zel expect=ok package=missingmember
+module Widget exposing (Size, label)
+
+type Size
+  = Small
+
+label : Size
+label =
+  Small
+```
+
+```zel expect=canonical-error:VariableNotFound package=missingmember
+module Main exposing (Size, x)
+import Widget
+
+type Size
+  = Small
+
+x : Size
+x =
+  Widget.lable
 ```
 
 ## Ambiguous rather than unresolved

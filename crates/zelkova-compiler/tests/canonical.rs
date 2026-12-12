@@ -2006,6 +2006,292 @@ fn unresolved_constructor_with_no_near_miss_has_no_suggestion() {
     }
 }
 
+/// `Error::ModuleNotImported`: a qualified value whose module the file never imports is
+/// reported as the missing import, with the caret under the whole dotted name, and not as
+/// a missing value called `Widget.label`.
+///
+/// Mutation-checked by deleting the `unimported_prefix` branch from `Expression::from_parser`'s
+/// `Variable` arm: the error comes back as `VariableNotFound` and this test goes red.
+#[test]
+fn qualified_value_of_an_unimported_module_reports_the_missing_import() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+        answer = Widget.label
+    "#};
+
+    let errors = canonicalize_standalone(source)
+        .expect_err("a value of a module that is not imported should not resolve");
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+
+    match &errors[0] {
+        canonical::Error::ModuleNotImported(module, span, miss) => {
+            assert_eq!(module.as_str(), "Widget");
+            assert_eq!(
+                *miss,
+                canonical::PrefixMiss::NotImported(None),
+                "nothing imported is near `Widget`"
+            );
+            let start = source.find("Widget.label").unwrap();
+            assert_eq!(
+                span.span().map(|s| s.to_range()),
+                Some(start..start + "Widget.label".len())
+            );
+        }
+        other => panic!("expected ModuleNotImported, got {:?}", other),
+    }
+
+    assert_eq!(errors[0].message(), "no module named `Widget` is imported");
+    let labels = errors[0].labels();
+    assert_eq!(labels.len(), 1, "got {:?}", labels);
+    assert_eq!(labels[0].message, "the module `Widget` is not imported");
+    assert!(
+        errors[0]
+            .notes()
+            .iter()
+            .any(|n| n.contains("import Widget")),
+        "the note should name the import to add, got {:?}",
+        errors[0].notes()
+    );
+}
+
+/// `Error::VariableNotFound` is what a qualified name gets when its module *is* imported
+/// and exposes nothing of that name, and its suggestion stays inside that module.
+///
+/// Mutation-checked by making `unimported_prefix` return `Some` unconditionally: the error
+/// becomes `ModuleNotImported` and this test goes red.
+#[test]
+fn qualified_value_missing_from_an_imported_module_is_still_a_missing_value() {
+    use zelkova_compiler::PhaseError;
+
+    let (iface_name, iface) = maybe_interface();
+    let mut interfaces = HashMap::new();
+    interfaces.insert(iface_name, iface);
+
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+        import Maybe
+        answer = Maybe.widthDefault
+    "#};
+
+    let errors = canonicalize_with_interfaces(source, &interfaces)
+        .expect_err("a value the imported module lacks should not resolve");
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+
+    match &errors[0] {
+        canonical::Error::VariableNotFound(name, _, suggestion) => {
+            assert_eq!(name.unqualified_name().as_str(), "Maybe.widthDefault");
+            assert_eq!(
+                suggestion.as_ref().map(|n| n.as_str()),
+                Some("Maybe.withDefault")
+            );
+        }
+        other => panic!("expected VariableNotFound, got {:?}", other),
+    }
+    assert!(
+        errors[0].labels()[0]
+            .message
+            .contains("did you mean `Maybe.withDefault`?"),
+        "got {:?}",
+        errors[0].labels()
+    );
+}
+
+/// A misspelt prefix is a near-miss over the qualifiers in scope, so the missing import
+/// is reported with the module that was probably meant.
+///
+/// Mutation-checked by passing an empty candidate set to `suggest` in `unimported_prefix`:
+/// the suggestion becomes `None` and this test goes red.
+#[test]
+fn misspelt_module_prefix_suggests_the_imported_module() {
+    use zelkova_compiler::PhaseError;
+
+    let (iface_name, iface) = maybe_interface();
+    let mut interfaces = HashMap::new();
+    interfaces.insert(iface_name, iface);
+
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+        import Maybe
+        answer = Mabye.withDefault
+    "#};
+
+    let errors = canonicalize_with_interfaces(source, &interfaces)
+        .expect_err("a misspelt module prefix should not resolve");
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+
+    match &errors[0] {
+        canonical::Error::ModuleNotImported(module, _, miss) => {
+            assert_eq!(module.as_str(), "Mabye");
+            assert_eq!(
+                *miss,
+                canonical::PrefixMiss::NotImported(Some("Maybe".into()))
+            );
+        }
+        other => panic!("expected ModuleNotImported, got {:?}", other),
+    }
+    assert!(
+        errors[0].labels()[0]
+            .message
+            .contains("did you mean `Maybe`?"),
+        "got {:?}",
+        errors[0].labels()
+    );
+}
+
+/// An import's alias replaces the module's own name as the qualifier: the alias resolves,
+/// and the module's own name, which the import no longer registers, is the unimported
+/// prefix.
+///
+/// Mutation-checked by registering the module's name rather than `prefix` in
+/// `process_import`: the aliased use stops resolving and this test goes red.
+#[test]
+fn an_import_alias_is_the_qualifier_and_the_module_name_is_not() {
+    use zelkova_compiler::PhaseError;
+
+    let (iface_name, iface) = maybe_interface();
+    let mut interfaces = HashMap::new();
+    interfaces.insert(iface_name, iface);
+
+    let aliased = indoc::indoc! {r#"
+        module Test exposing ()
+        import Maybe as M
+        answer = M.withDefault
+    "#};
+    canonicalize_with_interfaces(aliased, &interfaces).expect("`M` is the qualifier");
+
+    let by_module_name = indoc::indoc! {r#"
+        module Test exposing ()
+        import Maybe as M
+        answer = Maybe.withDefault
+    "#};
+    let errors = canonicalize_with_interfaces(by_module_name, &interfaces)
+        .expect_err("`Maybe` is not a qualifier once the import is aliased");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::ModuleNotImported(m, _, canonical::PrefixMiss::ImportedAs(a))] if m.as_str() == "Maybe" && a.as_str() == "M"),
+        "got {:?}",
+        errors
+    );
+    // The message and the note do not claim the module is unimported, and do not tell
+    // the user to import it a second time.
+    assert_eq!(
+        errors[0].message(),
+        "`Maybe` is imported as `M`, not as `Maybe`"
+    );
+    assert!(
+        errors[0].notes().iter().all(|n| !n.contains("add `import")),
+        "got {:?}",
+        errors[0].notes()
+    );
+    assert!(
+        errors[0].notes().iter().any(|n| n.contains("write `M.`")),
+        "got {:?}",
+        errors[0].notes()
+    );
+}
+
+/// A module's own name is not a qualifier for its own names, and no import fixes that, so
+/// the report does not tell the user to add one.
+///
+/// Mutation-checked by deleting the `OwnModule` arm of `unimported_prefix`: the prefix
+/// is reported as `NotImported`, with the `import Test` note, and this test goes red.
+#[test]
+fn a_module_name_prefix_inside_that_module_is_not_a_missing_import() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+        a = 1
+        b = Test.a
+    "#};
+    let errors = canonicalize_standalone(source)
+        .expect_err("a module does not import itself, so `Test.a` names nothing");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::ModuleNotImported(m, _, canonical::PrefixMiss::OwnModule)] if m.as_str() == "Test"),
+        "got {:?}",
+        errors
+    );
+    assert!(
+        errors[0].notes().iter().all(|n| !n.contains("import")),
+        "the note must not name an import the module cannot have, got {:?}",
+        errors[0].notes()
+    );
+    assert!(
+        errors[0]
+            .notes()
+            .iter()
+            .any(|n| n.contains("without `Test.`")),
+        "got {:?}",
+        errors[0].notes()
+    );
+}
+
+/// The default imports register their qualifiers like a written import does: a typo in a
+/// default-imported module's member stays a missing member, and a misspelt default
+/// prefix suggests the module.
+///
+/// Mutation-checked by registering a prefix only for `ImportOrigin::Written` imports in
+/// `process_import`: `Maybe.Nothin` becomes `ModuleNotImported` and the first assertion
+/// goes red, and the misspelt prefixes lose their suggestion.
+#[test]
+fn default_imports_register_their_qualifiers() {
+    let (maybe_name, maybe) = maybe_interface();
+    let (basics_name, basics) = basics_interface();
+    let mut interfaces = HashMap::new();
+    interfaces.insert(maybe_name, maybe);
+    interfaces.insert(basics_name, basics);
+
+    let member_typo = indoc::indoc! {r#"
+        module Test exposing ()
+        a = Maybe.Nothin
+        b = Basics.Tru
+    "#};
+    let errors = canonicalize_with_interfaces(member_typo, &interfaces)
+        .expect_err("neither constructor exists");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [
+                canonical::Error::VariantNotFound(..),
+                canonical::Error::VariantNotFound(..)
+            ]
+        ),
+        "a member typo on a default-imported module is a missing member, got {:?}",
+        errors
+    );
+
+    let prefix_typo = indoc::indoc! {r#"
+        module Test exposing ()
+        a = Mabye.withDefault
+        b = Basic.True
+    "#};
+    let errors = canonicalize_with_interfaces(prefix_typo, &interfaces)
+        .expect_err("neither prefix is a qualifier");
+    // The two errors come back in no order the test relies on.
+    let mut misses: Vec<(String, canonical::PrefixMiss)> = errors
+        .iter()
+        .map(|e| match e {
+            canonical::Error::ModuleNotImported(m, _, miss) => (m.to_string(), miss.clone()),
+            other => panic!("expected ModuleNotImported, got {:?}", other),
+        })
+        .collect();
+    misses.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        misses,
+        vec![
+            (
+                "Basic".to_string(),
+                canonical::PrefixMiss::NotImported(Some("Basics".into()))
+            ),
+            (
+                "Mabye".to_string(),
+                canonical::PrefixMiss::NotImported(Some("Maybe".into()))
+            ),
+        ]
+    );
+}
+
 /// `EnvError::InterfaceNotFound`, reached through `canonicalize` rather than
 /// `new_environment` directly, so the label carries a real span and the
 /// suggestion is asserted the same way as the parser-backed tests above.
@@ -5000,7 +5286,7 @@ fn a_failed_type_is_reported_once_and_not_again_by_its_constructor() {
 /// the module's name below is not reported again.
 ///
 /// Mutation-checked by not setting the flag in `new_environment` when an import
-/// fails: `VariableNotFound` for `Nope.y` comes back.
+/// fails: `ModuleNotImported` for `Nope.y` comes back.
 #[test]
 fn an_unresolved_import_is_reported_once_and_the_module_is_returned() {
     let source = indoc::indoc! {r#"
@@ -5696,7 +5982,7 @@ fn an_unresolved_operator_still_breaks_its_declaration() {
 /// only one, and `g` holds a hole where `Nope.y` is.
 ///
 /// Mutation-checked by extending `canonicalize_recovering`'s errors with `do_values`'
-/// unfiltered, skipping `without_restated`: the `VariableNotFound` for `Nope.y` comes
+/// unfiltered, skipping `without_restated`: the `ModuleNotImported` for `Nope.y` comes
 /// back and the assertion on the errors goes red.
 #[test]
 fn a_hole_in_an_incomplete_scope_drops_its_error_and_keeps_its_declaration() {
