@@ -254,7 +254,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-33 | task | — | closed 2026-12-09 | There is no `let … in` production, so a local binding cannot be written |
 | [LANG-34](lang-34.md) | task | — | open | There is no lambda production, so `\x -> x` is read as an operator |
 | LANG-35 | task | — | closed 2026-09-20 | A parameterless binding may depend on itself, and nothing notices |
-| [LANG-36](lang-36.md) | task | — | open | `std/core`'s `Basics` documents three semantics the language does not have |
+| LANG-36 | task | — | closed 2026-12-12 | `std/core`'s `Basics` documents three semantics the language does not have |
 | LANG-37 | task | — | closed 2026-09-27 | A type annotation may carry a constraint context, written `Class a =>` |
 | LANG-38 | task | — | closed 2026-10-03 | `class` and `instance` declarations parse, with a `where` block of members |
 | LANG-39 | task | — | closed 2026-10-03 | Resolve classes and instances, and enforce the orphan rule |

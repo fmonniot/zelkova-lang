@@ -143,11 +143,6 @@ careful a n =
 `&&` gets no exception: an operator's meaning is its `infix` declaration and nothing else, and
 no signature can defer a parameter.
 
-**Known gap:** `std/core`'s `(&&)` and `(||)` are documented as short-circuiting.
-[`LANG-36`](../tickets/lang-36.md) is the ticket. No block holds it to account: the claim is in
-a doc comment, and the JavaScript behind those two operators already takes both operands
-evaluated.
-
 ## Bindings
 
 ### A binding with no parameters is evaluated once
