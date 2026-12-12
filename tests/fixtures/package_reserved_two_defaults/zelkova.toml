@@ -1,0 +1,10 @@
+# An ordinary application whose `src/` declares two default imports' names, `List` and
+# `Basics`, and names no dependency. Each is reserved for `zelkova-core`, so resolution
+# reports two `ReservedModuleName` errors at once — a group of two, one label on each file.
+name = "package-reserved-two-defaults"
+version = "0.1.0"
+private-modules = []
+
+[dependencies]
+
+[test-dependencies]
