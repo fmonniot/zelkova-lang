@@ -165,7 +165,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-11](err-11.md) | task | — | open | A `case` branch indented deeper than its siblings is absorbed, and the error names the wrong token |
 | [ERR-12](err-12.md) | task | — | open | Leading indentation before `module` is rejected only by accident, and the caret lands on an unrelated line |
 | ERR-13 | task | — | closed 2026-10-03 | A type error spells the numeric-literal type `number`, which the language reads as an ordinary type variable |
-| [ERR-14](err-14.md) | task | — | open | A qualified name whose module is not imported is reported as a missing value |
+| ERR-14 | task | — | closed 2026-12-12 | A qualified name whose module is not imported is reported as a missing value |
 | [ERR-15](err-15.md) | task | — | open | `TypeNotFound` carries no "did you mean …?" suggestion |
 | [ERR-16](err-16.md) | task | — | open | `ModuleNameCollision` and `ReservedModuleName` have a file to point at and don't |
 | [ERR-17](err-17.md) | task | — | open | A mistyped bare identifier or constructor body gets no caret of its own |

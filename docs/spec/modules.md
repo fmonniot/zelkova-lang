@@ -450,7 +450,7 @@ x : W.Size
 x = W.label
 ```
 
-```zel expect=canonical-error:VariableNotFound package=alias
+```zel expect=canonical-error:ModuleNotImported package=alias
 module Other exposing (y)
 
 import Widget as W
