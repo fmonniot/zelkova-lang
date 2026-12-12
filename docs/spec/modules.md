@@ -108,9 +108,9 @@ src/
 
 That rule is what makes an `import` answerable without searching: a reader who sees
 `import Ui.Widget` knows which file to open, and a compiler that has to resolve it can
-find the file without parsing every module in the package first. A file whose header
-declares another name is an error, and so are two files declaring one name. The rule cannot be shown as a tagged block here at all: a block is
-source text with no path behind it, so there is nothing for an example to violate.
+find the file without parsing every module in the package first. The rule cannot be shown
+as a tagged block here at all: a block is source text with no path behind it, so there is
+nothing for an example to violate.
 
 ## The `exposing` list
 

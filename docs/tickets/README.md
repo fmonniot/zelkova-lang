@@ -179,6 +179,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-24](err-24.md) | task | — | open | An exposed name that was imported is reported as "not declared anywhere in this module" |
 | ERR-25 | task | — | closed 2026-12-12 | The `IntegerOverflow` diagnostic note still promises only `-2^31 .. 2^31 - 1` |
 | [ERR-26](err-26.md) | task | — | open | A qualified type whose module is not imported is reported as a missing type |
+| [ERR-27](err-27.md) | task | — | open | A name collision's labels blame the file that matches its path when the other one does not |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |
