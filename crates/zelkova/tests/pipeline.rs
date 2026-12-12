@@ -30,6 +30,7 @@ use zelkova_compiler::{
     CompilationError, Interface, PackageName, PhaseError,
 };
 use zelkova_syntax::parser;
+use zelkova_syntax::position::BytePos;
 use zelkova_test_runner::collection;
 
 #[path = "../../zelkova-compiler/tests/support/mod.rs"]
@@ -4556,6 +4557,195 @@ fn a_dependencys_bitwise_collides_with_cores() {
         "nothing in this package may be compiled, got {:?}",
         error
     );
+}
+
+/// The id the check's file database gave the file rendered as `name` — `package:src/Size.zel`.
+fn file_id_named(
+    sources: &SourceFiles,
+    name: &str,
+) -> zelkova_compiler::source::files::SourceFileId {
+    let found: Vec<_> = sources
+        .iter()
+        .map(|(id, _)| id)
+        .filter(|id| {
+            sources
+                .get(*id)
+                .is_ok_and(|file| file.name().as_str() == name)
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "expected one file named {:?}", name);
+    found[0]
+}
+
+/// The label of a resolution error that is on `file`, which must be there exactly once.
+fn label_in(
+    labels: &[zelkova_compiler::SpanLabel],
+    file: zelkova_compiler::source::files::SourceFileId,
+) -> &zelkova_compiler::SpanLabel {
+    let found: Vec<_> = labels.iter().filter(|l| l.file == Some(file)).collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "expected one label on {:?}, got {:?}",
+        file,
+        labels
+    );
+    found[0]
+}
+
+/// `ERR-16`: a module name two files of one package both declare is reported with a label
+/// on each file — `src/Model.zel` and `tests/Model.zel`, by the ids the build's file
+/// database gave them — at byte 0, the rejected one primary, and the rendered diagnostic
+/// carries them.
+///
+/// Mutation-checked by deleting `resolve::Error`'s `labels` arm for `ModuleNameCollision`,
+/// and separately by building `LocalModule` in `parse_root` with another file's id: the
+/// first leaves no label, the second puts the labels on the wrong files, and the
+/// assertions on `file` go red either way. The `as_diagnostic` assertions go red when the
+/// `CompilationError::Resolution` arm of `as_diagnostic_in` stops attaching labels.
+#[test]
+fn a_collision_between_the_roots_labels_both_files() {
+    let root = fixture_package("package_name_under_both_roots");
+
+    let check = check_package_with_tests(&root, &Overlay::new())
+        .expect("the manifest and the build resolve");
+    let src = file_id_named(
+        &check.sources,
+        "package-name-under-both-roots:src/Model.zel",
+    );
+    let tests = file_id_named(
+        &check.sources,
+        "package-name-under-both-roots:tests/Model.zel",
+    );
+
+    let errors: Vec<&resolve::Error> = check
+        .errors
+        .iter()
+        .filter_map(|error| match unwrap_in_file(error) {
+            CompilationError::Resolution(errors) => Some(errors),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+
+    let labels = errors[0].labels();
+    assert_eq!(labels.len(), 2, "got {:?}", labels);
+    for label in &labels {
+        assert_eq!(label.span.start, BytePos(0));
+        assert_eq!(label.span.end, BytePos(0));
+    }
+    assert!(!label_in(&labels, src).primary);
+    assert!(label_in(&labels, tests).primary);
+
+    let diagnostic = check
+        .errors
+        .iter()
+        .find(|error| matches!(unwrap_in_file(error), CompilationError::Resolution(_)))
+        .expect("the resolution error")
+        .as_diagnostic();
+    let rendered: Vec<_> = diagnostic
+        .labels
+        .iter()
+        .map(|label| (label.file_id, label.range.clone(), label.style))
+        .collect();
+    assert_eq!(
+        rendered,
+        vec![
+            (
+                src,
+                0..0,
+                codespan_reporting::diagnostic::LabelStyle::Secondary
+            ),
+            (
+                tests,
+                0..0,
+                codespan_reporting::diagnostic::LabelStyle::Primary
+            ),
+        ]
+    );
+}
+
+/// `ERR-16`: a collision between a module of the package and an unwrapped dependency's
+/// labels the package's file alone — the dependency's module is a public interface, not a
+/// file this build parsed for this package, so it gets no label.
+///
+/// Mutation-checked by labelling `second` alone in `labels`' collision arm: the local
+/// module is the first claimant here, so no label is left and the length assertion goes
+/// red.
+#[test]
+fn a_collision_with_a_dependency_labels_only_the_local_file() {
+    let root = fixture_package("package_module_name_collision");
+
+    let check = check_package(&root, &Overlay::new()).expect("the manifest and the build resolve");
+    let local = file_id_named(&check.sources, "package-module-name-collision:src/Size.zel");
+
+    let errors: Vec<&resolve::Error> = check
+        .errors
+        .iter()
+        .filter_map(|error| match unwrap_in_file(error) {
+            CompilationError::Resolution(errors) => Some(errors),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+
+    let labels = errors[0].labels();
+    assert_eq!(labels.len(), 1, "got {:?}", labels);
+    assert_eq!(labels[0].file, Some(local));
+    assert_eq!(labels[0].span.start, BytePos(0));
+    assert_eq!(labels[0].span.end, BytePos(0));
+}
+
+/// `ERR-16`: a module named after a default import is reported with a label on the file
+/// that declares it, under `src/` and under `tests/` alike.
+///
+/// Mutation-checked by deleting `resolve::Error`'s `labels` arm for `ReservedModuleName`:
+/// the label list is empty and the length assertion goes red.
+#[test]
+fn a_reserved_module_name_labels_the_file_that_declares_it() {
+    let root = fixture_package("package_reserved_list_no_core");
+    let check = check_package(&root, &Overlay::new()).expect("the manifest and the build resolve");
+    let file = file_id_named(&check.sources, "package-reserved-list-no-core:src/List.zel");
+    assert_reserved_label(&check, file);
+
+    let root = fixture_package("package_test_named_like_a_default");
+    let check = check_package_with_tests(&root, &Overlay::new())
+        .expect("the manifest and the build resolve");
+    let file = file_id_named(
+        &check.sources,
+        "package-test-named-like-a-default:tests/List.zel",
+    );
+    assert_reserved_label(&check, file);
+}
+
+/// `check` holds one `ReservedModuleName`, whose only label is on `file` at byte 0.
+fn assert_reserved_label(
+    check: &zelkova_compiler::PackageCheck,
+    file: zelkova_compiler::source::files::SourceFileId,
+) {
+    let errors: Vec<&resolve::Error> = check
+        .errors
+        .iter()
+        .filter_map(|error| match unwrap_in_file(error) {
+            CompilationError::Resolution(errors) => Some(errors),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+    assert!(matches!(
+        errors[0],
+        resolve::Error::ReservedModuleName { .. }
+    ));
+
+    let labels = errors[0].labels();
+    assert_eq!(labels.len(), 1, "got {:?}", labels);
+    assert_eq!(labels[0].file, Some(file));
+    assert!(labels[0].primary);
+    assert_eq!(labels[0].span.start, BytePos(0));
+    assert_eq!(labels[0].span.end, BytePos(0));
 }
 
 // ── A package is part of a type's identity ──────────────────────────────────

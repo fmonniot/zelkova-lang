@@ -167,7 +167,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-13 | task | — | closed 2026-10-03 | A type error spells the numeric-literal type `number`, which the language reads as an ordinary type variable |
 | ERR-14 | task | — | closed 2026-12-12 | A qualified name whose module is not imported is reported as a missing value |
 | ERR-15 | task | — | closed 2026-12-12 | `TypeNotFound` carries no "did you mean …?" suggestion |
-| [ERR-16](err-16.md) | task | — | open | `ModuleNameCollision` and `ReservedModuleName` have a file to point at and don't |
+| ERR-16 | task | — | closed 2026-12-12 | `ModuleNameCollision` and `ReservedModuleName` have a file to point at and don't |
 | [ERR-17](err-17.md) | task | — | open | A mistyped bare identifier or constructor body gets no caret of its own |
 | [ERR-18](err-18.md) | task | — | open | An unexpected-token error names the token by its Rust variant, not as the user wrote it |
 | [ERR-19](err-19.md) | task | — | open | A module name used as a constructor is reported as a missing constructor of the current module |

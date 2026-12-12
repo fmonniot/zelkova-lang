@@ -728,23 +728,32 @@ impl CompilationError {
             CompilationError::Manifest(errors) => Diagnostic::error()
                 .with_message("Error in the package manifest")
                 .with_notes(errors.iter().flat_map(|e| e.message_and_notes()).collect()),
-            // A resolution error is about a manifest, the same as the arm above, and
-            // renders the same way: no label, because `zelkova.toml` is not in the file
-            // database. A lone error keeps its own headline — the collision message
-            // names both the module and the package, and burying it under a summary
-            // line would cost the user the one sentence that says what to change.
-            CompilationError::Resolution(errors) => match errors.as_slice() {
-                [only] => Diagnostic::error()
-                    .with_message(only.message())
-                    .with_notes(only.notes()),
-                many => Diagnostic::error()
-                    .with_message(format!(
-                        "{} error{} while resolving the build",
-                        many.len(),
-                        if many.len() == 1 { "" } else { "s" }
-                    ))
-                    .with_notes(many.iter().flat_map(|e| e.message_and_notes()).collect()),
-            },
+            // A resolution error is mostly about a manifest, the same as the arm above, and
+            // renders the same way for those: no label, because `zelkova.toml` is not in
+            // the file database. The two about a `.zel` file label it, each label naming
+            // its own file, so no fallback file is needed and a group flattens its
+            // members' labels the way it flattens their messages. A lone error keeps its
+            // own headline — the collision message names both the module and the package,
+            // and burying it under a summary line would cost the user the one sentence
+            // that says what to change.
+            CompilationError::Resolution(errors) => {
+                let labels =
+                    spans_to_labels(errors.iter().flat_map(|e| e.labels()).collect(), None);
+                match errors.as_slice() {
+                    [only] => Diagnostic::error()
+                        .with_message(only.message())
+                        .with_labels(labels)
+                        .with_notes(only.notes()),
+                    many => Diagnostic::error()
+                        .with_message(format!(
+                            "{} error{} while resolving the build",
+                            many.len(),
+                            if many.len() == 1 { "" } else { "s" }
+                        ))
+                        .with_labels(labels)
+                        .with_notes(many.iter().flat_map(|e| e.message_and_notes()).collect()),
+                }
+            }
             // Loading failures are not attached to a module — there is no module yet,
             // and each error names its own file instead.
             CompilationError::LoadingFiles(errors) => Diagnostic::error()
@@ -1797,6 +1806,7 @@ fn parse_root(
                 parsed.local_modules.push(resolve::LocalModule {
                     name: module.name.clone(),
                     file: file.package_path(),
+                    file_id: id,
                 });
                 parsed.modules.push(module);
             }

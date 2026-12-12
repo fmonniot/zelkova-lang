@@ -8,6 +8,15 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub struct SourceFileId(usize);
 
+#[cfg(test)]
+impl SourceFileId {
+    /// The `index`th id a [`SourceFiles`] hands out, for a unit test that has no file on
+    /// disk to load but needs distinct ids to tell labels apart.
+    pub(crate) fn for_test(index: usize) -> SourceFileId {
+        SourceFileId(index)
+    }
+}
+
 /// One of a package's two source roots, as
 /// [*Source roots*](../../../docs/spec/packages.md#source-roots) fixes them: `src/`
 /// is what the package ships, `tests/` is compiled when this package's own tests are

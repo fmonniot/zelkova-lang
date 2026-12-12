@@ -47,7 +47,9 @@ use std::path::{Path, PathBuf};
 use super::default_imports;
 use super::manifest::{Manifest, ManifestError, Source, Version, MANIFEST_FILE_NAME};
 use super::name::Name;
-use super::{PackageName, PhaseError};
+use super::source::files::SourceFileId;
+use super::{PackageName, PhaseError, SpanLabel};
+use zelkova_syntax::position::{BytePos, Span};
 
 /// The package every other package is seen through, and the one package name the
 /// compiler knows on its own.
@@ -94,7 +96,10 @@ pub enum OriginKind {
     /// The file is part of the answer because a package's two source roots share one
     /// set of module names, so naming the package is not enough to say which of two
     /// local modules a collision is about.
-    Local { file: String },
+    ///
+    /// `file` is the display path a message quotes; `file_id` is the same file in the
+    /// build's file database, which is what a [`SpanLabel`] needs to underline it.
+    Local { file: String, file_id: SourceFileId },
     /// A public module of a dependency seen unwrapped, so it is named by its own name.
     Unwrapped,
     /// A public module of a wrapped dependency, named through that package's namespace.
@@ -125,7 +130,7 @@ impl ModuleOrigin {
     /// already say.
     fn describe(&self) -> String {
         let how = match &self.kind {
-            OriginKind::Local { file } => format!("`{}`, a module of this package", file),
+            OriginKind::Local { file, .. } => format!("`{}`, a module of this package", file),
             OriginKind::Unwrapped => "imported unwrapped".to_string(),
             OriginKind::Namespaced => {
                 format!("module `{}`, imported under its namespace", self.module)
@@ -133,6 +138,28 @@ impl ModuleOrigin {
         };
 
         format!("{} {}, {}", self.package, self.version, how)
+    }
+
+    /// A label on the file this origin was declared in, or `None` when the origin is not
+    /// a file this build parsed.
+    ///
+    /// The span is zero-width at byte 0: the module header's position is not recorded
+    /// (`parser::Module::name` is a bare [`Name`]), so the label says which file and
+    /// nothing about which line. A dependency's module — unwrapped or namespaced — is
+    /// known only by its public interface and has no file of this build to point into.
+    fn label(&self, primary: bool, message: &str) -> Option<SpanLabel> {
+        match &self.kind {
+            OriginKind::Local { file_id, .. } => Some(SpanLabel {
+                span: Span {
+                    start: BytePos(0),
+                    end: BytePos(0),
+                },
+                message: message.to_owned(),
+                primary,
+                file: Some(*file_id),
+            }),
+            OriginKind::Unwrapped | OriginKind::Namespaced => None,
+        }
     }
 }
 
@@ -153,7 +180,7 @@ pub struct DependencyModules<'a> {
 
 /// One module the package being compiled declares: the name its header gives it, and
 /// the file it was written in as [`SourceFile::package_path`](super::source::SourceFile::package_path)
-/// renders it — `src/Model.zel`.
+/// renders it — `src/Model.zel` — and its place in the build's file database.
 ///
 /// The file travels with the name because the package's two source roots share one set
 /// of names: `src/Model.zel` and `tests/Model.zel` are both `Model`, and that is the
@@ -163,14 +190,20 @@ pub struct DependencyModules<'a> {
 pub struct LocalModule {
     pub name: Name,
     pub file: String,
+    /// The same file as `file`, as the database holds it: what a label on the file
+    /// carries.
+    pub file_id: SourceFileId,
 }
 
 /// Every way resolving a build, or naming the modules in one, can fail.
 ///
-/// Like a [`ManifestError`], none of these has a span:
-/// what each is about is a `zelkova.toml`, which is not a file the
-/// [`SourceFiles`](super::source::SourceFiles) database holds, so every variant names the
-/// manifest it was found in inside its own message.
+/// Most of these are about a `zelkova.toml`, which is not a file the
+/// [`SourceFiles`](super::source::SourceFiles) database holds, so those variants have
+/// no label and name the manifest they were found in inside their own message. The two
+/// about a `.zel` file — [`ModuleNameCollision`](Error::ModuleNameCollision) and
+/// [`ReservedModuleName`](Error::ReservedModuleName) — label each local module's file
+/// at byte 0 of it: the module header carries no position, so a label says which file
+/// and not which line.
 #[derive(Debug)]
 pub enum Error {
     /// A dependency's own manifest is missing, malformed, or fails one of its rules.
@@ -349,6 +382,29 @@ impl PhaseError for Error {
             Error::ReservedModuleName { .. } => {
                 vec!["it is one of the modules every package imports by default".to_string()]
             }
+            _ => Vec::new(),
+        }
+    }
+
+    /// A collision labels the file of each local module involved, the rejected one
+    /// (`second`) as primary; a reserved name labels its own file. An origin that is
+    /// not a file of this build — a dependency's module — gets no label.
+    fn labels(&self) -> Vec<SpanLabel> {
+        match self {
+            Error::ModuleNameCollision {
+                name,
+                first,
+                second,
+                ..
+            } => first
+                .label(false, &format!("`{}` is first declared here", name))
+                .into_iter()
+                .chain(second.label(true, &format!("`{}` is declared again here", name)))
+                .collect(),
+            Error::ReservedModuleName { module, .. } => module
+                .label(true, &format!("`{}` is declared here", module.module))
+                .into_iter()
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -688,6 +744,7 @@ pub fn visible_modules(
             module: module.name.clone(),
             kind: OriginKind::Local {
                 file: module.file.clone(),
+                file_id: module.file_id,
             },
         };
 
@@ -847,9 +904,11 @@ mod tests {
     fn local(modules: &[&str]) -> Vec<LocalModule> {
         modules
             .iter()
-            .map(|name| LocalModule {
+            .enumerate()
+            .map(|(index, name)| LocalModule {
                 name: Name::new(*name),
                 file: format!("src/{}.zel", name),
+                file_id: SourceFileId::for_test(index),
             })
             .collect()
     }
@@ -1019,5 +1078,92 @@ mod tests {
             }
             other => panic!("expected ReservedModuleName, got {:?}", other),
         }
+    }
+
+    /// A collision between two local modules labels both files, the rejected one as the
+    /// primary label, each at byte 0 of the file `LocalModule::file_id` names.
+    ///
+    /// Mutation-checked by deleting `labels`' `ModuleNameCollision` arm: the label list
+    /// is then empty and the length assertion goes red.
+    #[test]
+    fn a_collision_between_local_modules_labels_both_files() {
+        let widgets = package("acme-widgets", vec![]);
+        let mut modules = local(&["Size", "Size"]);
+        modules[0].file = "src/Size.zel".to_string();
+        modules[1].file = "tests/Size.zel".to_string();
+
+        let errors = visible_modules(&widgets, &modules, &[])
+            .expect_err("`Size` is declared under both roots");
+        assert_eq!(errors.len(), 1, "got {:?}", errors);
+
+        let labels = errors[0].labels();
+        assert_eq!(labels.len(), 2, "got {:?}", labels);
+
+        let zero = Span {
+            start: BytePos(0),
+            end: BytePos(0),
+        };
+        assert!(labels.iter().all(|label| label.span == zero));
+        assert_eq!(
+            labels
+                .iter()
+                .map(|label| (label.file, label.primary))
+                .collect::<Vec<_>>(),
+            vec![
+                (Some(SourceFileId::for_test(0)), false),
+                (Some(SourceFileId::for_test(1)), true),
+            ],
+            "the first claimant is secondary and the rejected one primary"
+        );
+    }
+
+    /// A collision between a local module and a dependency's labels only the local half:
+    /// the dependency's module is a public interface, not a file this build parsed.
+    ///
+    /// Mutation-checked by labelling `second` alone in `labels`' collision arm: the local
+    /// module is the first claimant here, so no label is left and the length assertion
+    /// goes red.
+    #[test]
+    fn a_collision_with_a_dependency_labels_only_the_local_module() {
+        let widgets = package("acme-widgets", vec![]);
+        let size = package("acme-size", vec![]);
+
+        let errors = visible_modules(
+            &widgets,
+            &local(&["Size"]),
+            &[dependency(&size, false, &["Size"])],
+        )
+        .expect_err("an unwrapped dependency's `Size` is the local `Size`");
+        assert_eq!(errors.len(), 1, "got {:?}", errors);
+
+        let labels = errors[0].labels();
+        assert_eq!(labels.len(), 1, "got {:?}", labels);
+        assert_eq!(labels[0].file, Some(SourceFileId::for_test(0)));
+        assert!(!labels[0].primary, "the local module was claimed first");
+    }
+
+    /// A reserved name labels the file that declares it, at byte 0.
+    ///
+    /// Mutation-checked by deleting `labels`' `ReservedModuleName` arm: the label list is
+    /// then empty and the length assertion goes red.
+    #[test]
+    fn a_reserved_module_name_labels_its_file() {
+        let widgets = package("acme-widgets", vec![]);
+
+        let errors = visible_modules(&widgets, &local(&["Model", "List"]), &[])
+            .expect_err("`List` is reserved for `zelkova-core`");
+        assert_eq!(errors.len(), 1, "got {:?}", errors);
+
+        let labels = errors[0].labels();
+        assert_eq!(labels.len(), 1, "got {:?}", labels);
+        assert_eq!(labels[0].file, Some(SourceFileId::for_test(1)));
+        assert!(labels[0].primary);
+        assert_eq!(
+            labels[0].span,
+            Span {
+                start: BytePos(0),
+                end: BytePos(0)
+            }
+        );
     }
 }
