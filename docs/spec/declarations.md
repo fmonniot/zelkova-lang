@@ -310,11 +310,14 @@ What each associativity does to an expression is
 
 ### Precedence is 0 through 9
 
-A precedence is a single decimal digit: `0` binds loosest, `9` tightest. Ten levels is enough
-to place every operator a program declares against the ones it imports.
+A precedence is an [integer literal](lexical-structure.md#integers) whose value is from `0` to
+`9`: `0` binds loosest, `9` tightest. Ten levels is enough to place every operator a program
+declares against the ones it imports.
 
-```zel expect=ok
-module Example exposing ()
+A precedence outside that range is a syntax error. `10` is the first value past the ceiling:
+
+```zel expect=parse-error:InfixPrecedenceOutOfRange
+module Example exposing ((^), pow)
 
 infix left 10 (^) = pow
 
@@ -322,10 +325,7 @@ pow a b =
   a
 ```
 
-**Known gap:** that block should be rejected — `10` is not a precedence. Any non-negative
-integer up to 255 is accepted today ([`docs/tickets/lang-24.md`](../tickets/lang-24.md)).
-
-A precedence of `300` is rejected:
+`300` is rejected the same way:
 
 ```zel expect=parse-error:InfixPrecedenceOutOfRange
 module Example exposing ((^), pow)
@@ -336,9 +336,21 @@ pow a b =
   a
 ```
 
-**Known gap:** that block should be rejected as a non-digit precedence; the error it gets today
-names the range 0 to 255 instead, because the parser narrows the literal to a byte
-([`docs/tickets/lang-24.md`](../tickets/lang-24.md)).
+The two ends are accepted:
+
+```zel expect=ok
+module Example exposing ()
+
+infix left 9 (^) = pow
+
+infix left 0 (|>) = apply
+
+pow a b =
+  a
+
+apply a b =
+  a
+```
 
 A negative precedence is not a small precedence but a syntax error, since `-` is an
 [operator](expressions.md#prefix-negation) and not part of the literal that follows it:

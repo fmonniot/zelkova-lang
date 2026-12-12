@@ -806,15 +806,19 @@ Associativity: Associativity = {
 Infix: Infix = {
     <l:@L> "infix" <a:Associativity> <pl:@L> <p:"integer"> <pr:@R> "(" <o:Op> ")" "=" <n:VarIdent> <r:@R> =>? {
         // The tokenizer reads the precedence as an ordinary "integer" (an `i64`),
-        // so a value that does not fit in the `u8` `Infix::precedence` requires is
-        // a grammar-level error rather than a tokenizer one — the literal itself
-        // tokenized fine. Surfaced through `ParseError::User` the same way a
-        // tokenizer error reaches the parser (`BUG-12`).
-        let precedence = u8::try_from(p).map_err(|_| ParseError::User {
-            error: Error::InfixPrecedenceOutOfRange {
-                precedence: spanned(pl, pr, p),
-            },
-        })?;
+        // so a value outside `0..=9` is a grammar-level error rather than a
+        // tokenizer one — the literal itself tokenized fine. Surfaced through
+        // `ParseError::User` the same way a tokenizer error reaches the parser
+        // (`BUG-12`). The `u8` conversion cannot fail once the range holds, but is
+        // written as the check so no `unwrap` stands behind it.
+        let precedence = u8::try_from(p)
+            .ok()
+            .filter(|value| *value <= MAX_INFIX_PRECEDENCE)
+            .ok_or_else(|| ParseError::User {
+                error: Error::InfixPrecedenceOutOfRange {
+                    precedence: spanned(pl, pr, p),
+                },
+            })?;
 
         Ok(Infix {
             operator: o,

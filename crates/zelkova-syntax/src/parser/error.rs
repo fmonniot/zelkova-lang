@@ -1,5 +1,6 @@
 use super::layout::LayoutError;
 use super::tokenizer::{Token, TokenizerError, TokenizerErrorType};
+use super::MAX_INFIX_PRECEDENCE;
 use crate::position::{BytePos, Position, Span, Spanned};
 use codespan_reporting::diagnostic::{Diagnostic, Label};
 use lalrpop_util::ParseError;
@@ -24,11 +25,13 @@ pub enum Error {
     ExtraToken {
         token: Spanned<BytePos, Token>,
     },
-    /// An `infix` declaration's precedence does not fit in a `u8` — `infix left 300
-    /// (op) = f`. The grammar's `Infix` production parses the precedence as the
-    /// tokenizer's `"integer"` (an `i64`) and narrows it, so this is a distinct
-    /// variant from every `TokenizerErrorType`: the literal itself tokenized fine,
-    /// and the grammar is what rejects it (`BUG-12`).
+    /// An `infix` declaration's precedence is not between `0` and
+    /// `MAX_INFIX_PRECEDENCE` — `infix left 10
+    /// (op) = f`, or `infix left 300 (op) = f`. The grammar's `Infix` production
+    /// parses the precedence as the tokenizer's `"integer"` (an `i64`) and checks its
+    /// range, so this is a distinct variant from every `TokenizerErrorType`: the
+    /// literal itself tokenized fine, and the grammar is what rejects it (`BUG-12`,
+    /// `LANG-24`). `precedence` is the literal as written.
     InfixPrecedenceOutOfRange {
         precedence: Spanned<BytePos, i64>,
     },
@@ -284,12 +287,13 @@ impl Error {
                 .with_message("this infix declaration's precedence is out of range")
                 .with_labels(vec![Label::primary(name, non_empty(precedence.span.to_range()))
                     .with_message(format!(
-                        "{} does not fit between 0 and 255",
-                        precedence.value
+                        "{} is not between 0 and {}",
+                        precedence.value, MAX_INFIX_PRECEDENCE
                     ))])
-                .with_notes(vec![
-                    "Zelkova represents an operator's precedence as one byte, so it must be between 0 and 255".to_owned()
-                ]),
+                .with_notes(vec![format!(
+                    "a precedence is a number from 0 to {max}: 0 binds loosest and {max} tightest",
+                    max = MAX_INFIX_PRECEDENCE
+                )]),
 
             Error::SpacedDot {
                 dot,

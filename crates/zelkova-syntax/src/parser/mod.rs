@@ -778,11 +778,17 @@ pub struct UnionType {
     pub span: NodeSpan,
 }
 
+/// The tightest precedence an `infix` declaration may give an operator; the loosest is
+/// `0`. The range is [`docs/spec/declarations.md`](../../../../docs/spec/declarations.md#precedence-is-0-through-9)'s
+/// rule, and the `Infix` production in `grammar.lalrpop` is where it is enforced.
+pub(crate) const MAX_INFIX_PRECEDENCE: u8 = 9;
+
 #[derive(Debug, PartialEq)]
 pub struct Infix {
     pub operator: Name,
     pub associativity: Associativity,
-    /// The operator's declared precedence, exactly as written after `infix`.
+    /// The operator's declared precedence, exactly as written after `infix`; the
+    /// grammar admits `0` through `MAX_INFIX_PRECEDENCE` and nothing else.
     ///
     /// The parser does nothing with this beyond carrying it forward — `InfixExpr`
     /// has no operator table to consult, since an operator's declaration may live
