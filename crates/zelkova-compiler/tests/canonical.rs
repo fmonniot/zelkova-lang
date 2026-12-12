@@ -6970,6 +6970,65 @@ fn a_name_bound_by_two_parameters_is_an_error_at_the_later_one() {
     );
 }
 
+/// A parameter whose pattern fails to canonicalize does not hide a name two other
+/// parameters bind: the repeat is reported beside the failure, whichever side of it the
+/// parameters are on. A name the failed parameter binds is not counted (`d` in
+/// `uncounted`), since it has no pattern to read it from, and two failed parameters are
+/// both reported (`both`).
+///
+/// Mutation-checked twice in `match_body`: returning the first failed parameter's error
+/// before `repeated_binders` runs leaves no `PatternNameRepeated`, and dropping the later
+/// failures instead of pushing them leaves five `RepeatedLabel`s, not six.
+#[test]
+fn a_failed_parameter_does_not_hide_a_name_two_others_bind() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        before (a, a) { q, q } =
+          a
+
+        after { q, q } (b, b) =
+          b
+
+        between c { q, q } (c, _) =
+          c
+
+        uncounted { q, q, d } (d, _) =
+          d
+
+        both { q, q } { r, r } =
+          1
+    "#};
+
+    let errors = canonicalize_with_scalars(source).expect_err("each declaration is wrong");
+
+    let mut repeats = Vec::new();
+    let mut labels = 0;
+    for error in &errors {
+        match error {
+            canonical::Error::PatternNameRepeated(name, repeat, first) => repeats.push((
+                name.as_str().to_owned(),
+                repeat.to_range().expect("a repeat has a position"),
+                first.to_range().expect("a first occurrence has a position"),
+            )),
+            canonical::Error::RepeatedLabel(..) => labels += 1,
+            other => panic!("unexpected error {:?}", other),
+        }
+    }
+    repeats.sort_by_key(|(_, repeat, _)| repeat.start);
+
+    let at = |word: &str, nth: usize| nth_word_range(source, word, nth);
+    assert_eq!(labels, 6, "{:?}", errors);
+    assert_eq!(
+        repeats,
+        vec![
+            ("a".to_owned(), at("a", 1), at("a", 0)),
+            ("b".to_owned(), at("b", 1), at("b", 0)),
+            ("c".to_owned(), at("c", 1), at("c", 0)),
+        ]
+    );
+}
+
 /// What the rule does not reach stays accepted: the same name in two `case` branches, in
 /// two declarations, and a branch pattern that shadows a parameter, since each of those
 /// is its own binding position.

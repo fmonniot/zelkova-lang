@@ -3304,7 +3304,7 @@ impl PhaseError for Error {
                 format!("`{}` is bound twice in one `let`", name)
             }
             Error::PatternNameRepeated(name, _, _) => {
-                format!("`{}` is bound more than once by the patterns of one clause", name)
+                format!("`{}` is bound more than once in one binding position", name)
             }
             Error::RefutableLetPattern(_) => {
                 "the pattern of this `let` binding can fail to match".to_owned()
@@ -5408,6 +5408,12 @@ fn value_body(
 /// The parameters and the body of one binding, its parameters in scope in its body, or
 /// the first error that kept them from canonicalizing. Every name they could not resolve
 /// is a hole, with its error pushed onto `unresolved`.
+///
+/// Every parameter is canonicalized, so the error of one does not hide the error of
+/// another: the first is returned and each later one is pushed onto `unresolved`. A name
+/// that two parameters bind is still reported when a third failed, but only among the
+/// parameters that canonicalized: a parameter that failed has no pattern to read its
+/// binders from, so a name it binds is not counted.
 fn match_body(
     env: &dyn Environment,
     binding: &parser::Match,
@@ -5415,15 +5421,22 @@ fn match_body(
 ) -> Result<(Vec<Pattern>, Expression), Error> {
     let mut scoped = env.new_scope();
 
-    let patterns: Vec<Pattern> = binding
-        .patterns
-        .iter()
-        .map(|p| Pattern::from_parser(p, env, unresolved))
-        .collect::<Result<Vec<_>, Error>>()?;
+    let mut patterns: Vec<Pattern> = Vec::new();
+    let mut first_failure = None;
+    for p in &binding.patterns {
+        match Pattern::from_parser(p, env, unresolved) {
+            Ok(pattern) => patterns.push(pattern),
+            Err(error) if first_failure.is_none() => first_failure = Some(error),
+            Err(error) => unresolved.push(error),
+        }
+    }
 
     // The parameters are one binding position between them, so a name two of them bind is
     // one error, found here rather than in the loop below, which sees one pattern at a time.
     unresolved.extend(repeated_binders(&patterns));
+    if let Some(error) = first_failure {
+        return Err(error);
+    }
     for p in &patterns {
         scoped.expose_pattern(p);
     }
