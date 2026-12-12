@@ -3215,6 +3215,367 @@ fn constructor_applications_remain_valid_variants() {
     assert_eq!(names, vec!["Just".to_owned(), "Nothing".to_owned()]);
 }
 
+/// Every bad variant of one declaration is reported, not only the first: `c` and the
+/// tuple each get an `InvalidVariant`, each under its own variant.
+///
+/// Mutation-checked by making `do_types` stop at its first bad variant again.
+#[test]
+fn every_invalid_variant_of_a_declaration_is_reported() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type T
+          = c
+          | (Int, Int)
+    "#};
+
+    let errors = canonicalize_standalone(source).expect_err("neither variant is valid");
+
+    fn walk<'a>(error: &'a canonical::Error, into: &mut Vec<&'a canonical::Error>) {
+        match error {
+            canonical::Error::Many(inner) => inner.iter().for_each(|e| walk(e, into)),
+            other => into.push(other),
+        }
+    }
+    let mut flat = Vec::new();
+    errors.iter().for_each(|e| walk(e, &mut flat));
+
+    assert_eq!(flat.len(), 2, "got {:?}", flat);
+    assert!(matches!(
+        flat[0],
+        canonical::Error::InvalidVariant(canonical::InvalidVariantKind::LowercaseName(n), _)
+            if n.as_str() == "c"
+    ));
+    assert!(matches!(
+        flat[1],
+        canonical::Error::InvalidVariant(canonical::InvalidVariantKind::Tuple, _)
+    ));
+}
+
+// ── A variant may use the type variables its declaration binds, and no others ──
+//
+// `LANG-31`. Every test but the last two is mutation-checked by deleting the
+// `unbound` check from `do_types`' `TypeKind::Unqualified` arm: the declarations
+// then canonicalize and each `expect_err` panics. The last two pin what must stay
+// accepted, and are checked the other way: making the check reject every variable
+// turns them red.
+
+/// Each `VariantVariableUnbound` in `errors`, looking through a group: the variable,
+/// the type it was used in, and the byte range its label sits under.
+fn unbound_variant_variables(
+    errors: &[canonical::Error],
+) -> Vec<(String, String, std::ops::Range<usize>)> {
+    use zelkova_compiler::PhaseError;
+
+    fn walk(error: &canonical::Error, into: &mut Vec<(String, String, std::ops::Range<usize>)>) {
+        match error {
+            canonical::Error::Many(inner) => inner.iter().for_each(|e| walk(e, into)),
+            canonical::Error::VariantVariableUnbound(variable, tpe, _) => {
+                let labels = error.labels();
+                assert_eq!(labels.len(), 1, "one label per error, got {:?}", labels);
+                into.push((
+                    variable.as_str().to_owned(),
+                    tpe.as_str().to_owned(),
+                    labels[0].span.to_range(),
+                ));
+            }
+            other => panic!("expected only VariantVariableUnbound, got {:?}", other),
+        }
+    }
+
+    let mut found = Vec::new();
+    errors.iter().for_each(|e| walk(e, &mut found));
+    found
+}
+
+/// The case `docs/spec/name-resolution.md` pins: a type with no parameters whose
+/// variant uses `a`. The caret is under the variant, not the declaration.
+#[test]
+fn a_variant_using_an_unbound_variable_is_rejected() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Box
+          = Box a
+    "#};
+
+    let errors = canonicalize_standalone(source).expect_err("`a` is not bound by `Box`");
+
+    assert_eq!(
+        unbound_variant_variables(&errors),
+        vec![(
+            "a".to_owned(),
+            "Box".to_owned(),
+            variant_range(source, "Box a")
+        )]
+    );
+}
+
+/// A variable bound by the declaration is fine beside one it does not bind: only the
+/// unbound one is named.
+#[test]
+fn only_the_unbound_variable_is_named() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Pair a
+          = Pair a b
+    "#};
+
+    let errors = canonicalize_standalone(source).expect_err("`b` is not bound by `Pair`");
+
+    assert_eq!(
+        unbound_variant_variables(&errors),
+        vec![(
+            "b".to_owned(),
+            "Pair".to_owned(),
+            variant_range(source, "Pair a b")
+        )]
+    );
+}
+
+/// Every unbound variable of a variant is reported, once each in the order written —
+/// a repeated one is one report — and so is one in each of several variants.
+#[test]
+fn every_unbound_variable_is_reported() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Box a
+          = Two b c b
+          | Fine a
+          | Other d
+    "#};
+
+    let errors = canonicalize_standalone(source).expect_err("`b`, `c` and `d` are unbound");
+
+    assert_eq!(
+        unbound_variant_variables(&errors),
+        vec![
+            (
+                "b".to_owned(),
+                "Box".to_owned(),
+                variant_range(source, "Two b c b")
+            ),
+            (
+                "c".to_owned(),
+                "Box".to_owned(),
+                variant_range(source, "Two b c b")
+            ),
+            (
+                "d".to_owned(),
+                "Box".to_owned(),
+                variant_range(source, "Other d")
+            ),
+        ]
+    );
+}
+
+/// The walk reaches a variable under a function type, a tuple, a record and another
+/// type's arguments, each written inside a parenthesised argument of the variant.
+#[test]
+fn an_unbound_variable_is_found_in_every_nested_position() {
+    let cases = [
+        ("Box (a -> a)", "a function type"),
+        ("Box (Tok, a)", "a tuple"),
+        ("Box { field : a }", "a record"),
+        ("Box (Wrap a)", "another type's arguments"),
+        (
+            "Box (Wrap (Tok -> (Tok, { field : Wrap a })))",
+            "all of them at once",
+        ),
+    ];
+
+    for (variant, position) in cases {
+        let source = format!(
+            "module Test exposing (..)\ntype Tok\n  = Tok\ntype Wrap x\n  = Wrap x\ntype Box\n  = {}\n",
+            variant
+        );
+
+        let errors =
+            canonicalize_standalone(&source).expect_err(&format!("`a` is unbound in {}", position));
+
+        let found = unbound_variant_variables(&errors);
+        assert_eq!(found.len(), 1, "{}: got {:?}", position, found);
+        assert_eq!(found[0].0, "a", "{}", position);
+        assert_eq!(found[0].2, variant_range(&source, variant), "{}", position);
+    }
+}
+
+/// The message names the variable and the type, and the note says how to bind it.
+#[test]
+fn the_unbound_variable_error_says_what_to_do() {
+    use zelkova_compiler::PhaseError;
+
+    let errors = canonicalize_standalone("module Test exposing (..)\ntype Box\n  = Box a\n")
+        .expect_err("`a` is not bound by `Box`");
+
+    assert_eq!(
+        errors[0].message(),
+        "the type variable `a` is used by a variant of `Box`, but the declaration does not bind it"
+    );
+    assert_eq!(errors[0].notes().len(), 1, "got {:?}", errors[0].notes());
+    assert!(errors[0].notes()[0].contains("add it to that list of `Box`"));
+}
+
+/// The note must not spell a declaration head, because it cannot know the parameters
+/// the declaration already binds: for `type Wrap a = Wrap (a -> b)` a suggested
+/// `type Wrap b = …` would drop `a`. It names the variable and the type and leaves
+/// the list alone, whatever the declaration already binds.
+#[test]
+fn the_unbound_variable_note_does_not_misstate_a_partially_bound_head() {
+    use zelkova_compiler::PhaseError;
+
+    let errors =
+        canonicalize_standalone("module Test exposing (..)\ntype Wrap a\n  = Wrap (a -> b)\n")
+            .expect_err("`b` is not bound by `Wrap`");
+
+    let notes = errors[0].notes();
+    assert_eq!(notes.len(), 1, "got {:?}", notes);
+    assert!(notes[0].contains("to use `b`, add it to that list of `Wrap`"));
+    assert!(
+        !notes[0].contains("type Wrap b"),
+        "a head naming only `b` drops `a`: {}",
+        notes[0]
+    );
+}
+
+/// A declaration with several unbound variables, across several variants, is one flat
+/// group: no member is itself a group, which would print an `N errors while
+/// canonicalizing this module` note of its own.
+#[test]
+fn several_unbound_variables_are_one_flat_group() {
+    use zelkova_compiler::PhaseError;
+
+    let errors = canonicalize_standalone(indoc::indoc! {r#"
+        module Test exposing (..)
+        type Wrap a
+          = Wrap (a -> b)
+          | Other c d
+    "#})
+    .expect_err("`b`, `c` and `d` are unbound");
+
+    assert_eq!(errors.len(), 1, "one declaration, got {:?}", errors);
+    match &errors[0] {
+        canonical::Error::Many(members) => {
+            assert_eq!(members.len(), 3, "got {:?}", members);
+            for member in members {
+                assert!(
+                    matches!(member, canonical::Error::VariantVariableUnbound(..)),
+                    "a member must not be a group: {:?}",
+                    member
+                );
+            }
+        }
+        other => panic!("expected one group of three, got {:?}", other),
+    }
+    assert!(
+        errors[0]
+            .notes()
+            .iter()
+            .all(|note| !note.contains("errors while canonicalizing")),
+        "got {:?}",
+        errors[0].notes()
+    );
+}
+
+/// An argument that does not resolve and a variable that is unbound are both
+/// reported from one variant: the unbound check reads the type as parsed, so it does
+/// not wait on the arguments.
+#[test]
+fn an_unresolved_argument_does_not_hide_an_unbound_variable() {
+    let errors = canonicalize_standalone(indoc::indoc! {r#"
+        module Test exposing (..)
+        type Box
+          = Box Nope a
+    "#})
+    .expect_err("`Nope` does not resolve and `a` is unbound");
+
+    let mut flat = Vec::new();
+    fn walk<'a>(error: &'a canonical::Error, into: &mut Vec<&'a canonical::Error>) {
+        match error {
+            canonical::Error::Many(inner) => inner.iter().for_each(|e| walk(e, into)),
+            other => into.push(other),
+        }
+    }
+    errors.iter().for_each(|e| walk(e, &mut flat));
+
+    assert!(
+        flat.iter()
+            .any(|e| matches!(e, canonical::Error::VariantVariableUnbound(..))),
+        "got {:?}",
+        flat
+    );
+    assert!(
+        flat.iter()
+            .any(|e| !matches!(e, canonical::Error::VariantVariableUnbound(..))),
+        "the unresolved `Nope` is reported too: {:?}",
+        flat
+    );
+}
+
+/// A declaration that fails here is left out of the module like any other that did not
+/// canonicalize, and its sibling is kept.
+#[test]
+fn a_declaration_with_an_unbound_variable_does_not_cost_its_sibling() {
+    let source = indoc::indoc! {r#"
+        module Example exposing (Size, Box)
+
+        type Size
+          = Small
+
+        type Box
+          = Box a
+    "#};
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &HashMap::new());
+
+    assert_eq!(
+        unbound_variant_variables(&errors).len(),
+        1,
+        "got {:?}",
+        errors
+    );
+    assert!(module.types.contains_key(&"Size".into()));
+    assert!(!module.types.contains_key(&"Box".into()));
+}
+
+/// Variables the declaration binds are accepted, in any position and any number.
+#[test]
+fn a_variant_using_only_bound_variables_is_accepted() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Tok
+          = Tok
+        type Box a
+          = Box a
+        type Pair a b
+          = Pair a b
+        type Nested a b
+          = Fn (a -> b)
+          | Tup (a, b)
+          | Rec { field : a }
+          | App (Box (Pair a Tok))
+          | Plain
+    "#};
+
+    let module = canonicalize_standalone(source).expect("every variable is bound");
+
+    assert_eq!(module.types.len(), 4);
+    let nested = &module.types[&"Nested".into()];
+    assert_eq!(nested.variants.len(), 5);
+}
+
+/// A variable that is bound is still bound when it is nested: `type Box a = Box (a -> a)`
+/// is the nested form of the rejected declaration, with the binder written.
+#[test]
+fn a_nested_variable_the_declaration_binds_is_accepted() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Box a
+          = Box (a -> a)
+    "#};
+
+    canonicalize_standalone(source).expect("`a` is bound by `Box`");
+}
+
 // ── Scenario 13: `unsafe` on a facade signature ──────────────────────────────
 
 /// The modifier survives the parser and canonicalization, landing on the value

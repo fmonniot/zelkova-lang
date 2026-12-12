@@ -1540,10 +1540,10 @@ fn repeated_labels<T>(fields: &[parser::Field<T>], form: RecordForm) -> Result<(
         }
     }
 
-    match errors.len() {
-        0 => Ok(()),
-        1 => Err(errors.remove(0)),
-        _ => Err(Error::Many(errors)),
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(one_or_many(errors))
     }
 }
 
@@ -1930,11 +1930,7 @@ fn canonicalize_let(
         (0, Ok(body)) => Ok(ExpressionKind::Let(canonical, Box::new(body))),
         (_, body) => {
             errors.extend(body.err());
-            if errors.len() == 1 {
-                Err(errors.remove(0))
-            } else {
-                Err(Error::Many(errors))
-            }
+            Err(one_or_many(errors))
         }
     }
 }
@@ -2561,6 +2557,12 @@ pub enum Error {
     /// variant's own span rather than the declaration's, so the caret sits under
     /// the offending variant alone (`BUG-18`).
     InvalidVariant(InvalidVariantKind, NodeSpan),
+    /// A type variable a variant uses that its `type` declaration does not bind
+    /// ([`docs/spec/name-resolution.md`'s *Type
+    /// variables*](../../docs/spec/name-resolution.md#type-variables)): the variable, the
+    /// type the declaration declares, and the variant's own span. A variant using several
+    /// unbound variables gives one of these for each, all at the variant's span.
+    VariantVariableUnbound(Name, Name, NodeSpan),
     /// An opaque scalar's `type` declaration — `Basics.Int`, `Basics.Float`,
     /// `Char.Char` or `String.String` — whose body is something other than
     /// exactly its own name with no arguments (`LANG-59`,
@@ -3186,6 +3188,10 @@ impl PhaseError for Error {
                         .to_owned()
                 }
             },
+            Error::VariantVariableUnbound(variable, tpe, _) => format!(
+                "the type variable `{}` is used by a variant of `{}`, but the declaration does not bind it",
+                variable, tpe
+            ),
             Error::InvalidScalarDeclaration(name, _) => format!(
                 "`{}` is an opaque scalar type, so its declaration must be exactly `type {} = {}`",
                 name.to_name(),
@@ -3681,6 +3687,10 @@ impl PhaseError for Error {
                     InvalidVariantKind::Record => "a record type, written where a variant belongs",
                 },
             ),
+            Error::VariantVariableUnbound(variable, _, span) => primary(
+                span,
+                &format!("`{}` is not a parameter of the declaration", variable),
+            ),
             Error::InvalidScalarDeclaration(name, span) => primary(
                 span,
                 &format!(
@@ -3820,6 +3830,10 @@ impl PhaseError for Error {
                 "a facade signature may only name a type whose values a target can decide from the value alone, which admits the primitives, tuples, records and union types applied to admitted types"
                     .to_owned(),
             ],
+            Error::VariantVariableUnbound(variable, tpe, _) => vec![format!(
+                "a variant may use only the variables the declaration lists after the type's name; to use `{}`, add it to that list of `{}`",
+                variable, tpe
+            )],
             Error::InvalidConstraint(..) => vec![
                 "a constraint is a class name followed by the type it constrains, as in `Comparable a`, and several are written in parentheses separated by commas, as in `(Comparable k, Eq v)`"
                     .to_owned(),
@@ -5514,6 +5528,16 @@ fn member_clashes(
     errors
 }
 
+/// The one error `errors` holds, or the group of them: a group of one would only be a
+/// wrapper for a caller matching on the error it holds to see through.
+fn one_or_many(mut errors: Vec<Error>) -> Error {
+    if errors.len() == 1 {
+        errors.remove(0)
+    } else {
+        Error::Many(errors)
+    }
+}
+
 /// Canonicalize every `type` declaration of a module, keeping each one that canonicalized
 /// beside the errors of those that did not.
 fn do_types(
@@ -5570,47 +5594,70 @@ fn do_types(
         // this pass may leave out. Skipping one deletes a constructor from the
         // declaration and reports nothing, which was `BUG-18`.
         //
-        // The `collect` below short-circuits on the first `Err`, so only the first bad
-        // variant in a single `type` declaration is reported — `type T = c | (Int,
-        // Int)` names only `c`. The enclosing `collect_partial` still reports the
-        // next `type` declaration independently, matching what the `Unqualified` arm
-        // already did for `from_parser_type`.
-        let variants = tpe
-            .variants
-            .iter()
-            .map(|t| match &t.kind {
-                // TODO It might actually make more sense to put Type::from_parser_type
-                // on `Environment`.
-                parser::TypeKind::Unqualified(name, vars) => {
-                    let type_parameters = vars
-                        .iter()
-                        .map(|t| Type::from_parser_type(env, t))
-                        .collect::<Result<Vec<_>, Error>>()?;
+        // Every variant is checked, so each bad one is reported: `type T = c | (Int,
+        // Int)` names both `c` and the tuple, and a variant using several unbound type
+        // variables reports each. The enclosing `collect_partial` reports the next
+        // `type` declaration independently.
+        let variants: Vec<TypeConstructor> = collect_accumulate(tpe.variants.iter().map(|t| match &t.kind {
+            // TODO It might actually make more sense to put Type::from_parser_type
+            // on `Environment`.
+            parser::TypeKind::Unqualified(name, vars) => {
+                // A declaration's parameters are the binders of its variants' type
+                // variables, and a variant may use those and no others. The variables
+                // are read off the type as parsed, through every shape that can hold
+                // one (`written_variables`), so this needs no canonical type and runs
+                // beside the arguments' own resolution: a variant with a type that
+                // does not resolve and a variable that is unbound reports both.
+                let mut unbound = Vec::new();
+                for variable in vars.iter().flat_map(classes::written_variables) {
+                    if !variables.contains(variable) && !unbound.contains(&variable) {
+                        unbound.push(variable);
+                    }
+                }
 
+                let type_parameters = vars
+                    .iter()
+                    .map(|t| Type::from_parser_type(env, t))
+                    .collect::<Result<Vec<_>, Error>>();
+
+                // Each variant contributes a flat list, so the declaration's errors
+                // are one group however many variables are unbound.
+                let (type_parameters, mut errors) = match type_parameters {
+                    Ok(type_parameters) => (type_parameters, Vec::new()),
+                    Err(error) => (Vec::new(), vec![error]),
+                };
+                errors.extend(unbound.into_iter().map(|variable| {
+                    Error::VariantVariableUnbound(variable.clone(), tpe_name.clone(), t.span)
+                }));
+
+                if errors.is_empty() {
                     Ok(TypeConstructor {
                         name: name.clone(),
                         type_parameters,
                         tpe: qualified_tpe_name.clone(),
                     })
+                } else {
+                    Err(errors)
                 }
-                parser::TypeKind::Variable(name) => Err(Error::InvalidVariant(
-                    InvalidVariantKind::LowercaseName(name.clone()),
-                    t.span,
-                )),
-                parser::TypeKind::Tuple(_) => {
-                    Err(Error::InvalidVariant(InvalidVariantKind::Tuple, t.span))
-                }
-                parser::TypeKind::Unit => {
-                    Err(Error::InvalidVariant(InvalidVariantKind::Unit, t.span))
-                }
-                parser::TypeKind::Arrow(_, _) => {
-                    Err(Error::InvalidVariant(InvalidVariantKind::Arrow, t.span))
-                }
-                parser::TypeKind::Record(_) => {
-                    Err(Error::InvalidVariant(InvalidVariantKind::Record, t.span))
-                }
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
+            }
+            parser::TypeKind::Variable(name) => Err(vec![Error::InvalidVariant(
+                InvalidVariantKind::LowercaseName(name.clone()),
+                t.span,
+            )]),
+            parser::TypeKind::Tuple(_) => {
+                Err(vec![Error::InvalidVariant(InvalidVariantKind::Tuple, t.span)])
+            }
+            parser::TypeKind::Unit => {
+                Err(vec![Error::InvalidVariant(InvalidVariantKind::Unit, t.span)])
+            }
+            parser::TypeKind::Arrow(_, _) => {
+                Err(vec![Error::InvalidVariant(InvalidVariantKind::Arrow, t.span)])
+            }
+            parser::TypeKind::Record(_) => {
+                Err(vec![Error::InvalidVariant(InvalidVariantKind::Record, t.span)])
+            }
+        }))
+        .map_err(|groups: Vec<Vec<Error>>| one_or_many(groups.into_iter().flatten().collect()))?;
 
         Ok((
             tpe_name,

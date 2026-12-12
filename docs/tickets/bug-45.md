@@ -37,22 +37,22 @@ unsafe run : Handler -> Int
 both signatures canonicalize. `first` is refused later, by `javascript::emit`, with
 `Error::NoPredicate` naming the constructor `Handler.Handler` — that refusal is what
 `crates/zelkova-js/tests/javascript.rs`' `a_union_holding_a_function_has_no_predicate` pins. `run` is accepted
-all the way through and emitted, because only a result is checked on JavaScript. The same holds
-for a constructor argument that is a type variable the union does not bind
-([`LANG-31`](lang-31.md)).
+all the way through and emitted, because only a result is checked on JavaScript.
 
 **Fix:** extend the admitted-type walk to follow a union into its declaration's constructors,
-substituting the union's arguments for its variables, and reject a function type or an unbound
-variable found there with `FacadeTypeNotAdmitted`, pointing at the signature and naming the
+substituting the union's arguments for its variables, and reject a function type found there
+with `FacadeTypeNotAdmitted`, pointing at the signature and naming the
 constructor. The walk needs every union the signature reaches, including ones declared in other
 modules and exposed without their constructors — an `Interface` does not carry those, so this
 needs either the constructor types published in the interface or the check moved to where the
 whole build is visible. The ticket does not pick. A recursive union needs a visited set.
 
 **Acceptance:** a test in `crates/zelkova-compiler/tests/canonical.rs` asserts that both `first` and `run`
-above are `FacadeTypeNotAdmitted`. `Error::NoPredicate`'s `Unpredicated::Function` and
-`Unpredicated::Variable` cases become unreachable from a signature that canonicalized, and the
-doc comment on `Error::NoPredicate` is updated to say so.
+above are `FacadeTypeNotAdmitted`. `Error::NoPredicate`'s `Unpredicated::Function` case
+becomes unreachable from a signature that canonicalized, and the doc comment on
+`Error::NoPredicate` is updated to say so. (`Unpredicated::Variable` needs nothing here: a
+constructor argument naming a variable its union does not bind is no longer a declaration that
+canonicalizes, `LANG-31`, closed.)
 
 **Found:** by the first attempt at [`GEN-2`](README.md), while building the union predicate.
 Left unfixed there because it is a front-end check, and `GEN-2` only had to refuse what it could

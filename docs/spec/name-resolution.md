@@ -511,13 +511,22 @@ and they are in scope throughout the variants. A variant may use those and no ot
 variable the declaration does not bind has no value to stand for, since there is no argument
 position that would ever fix it.
 
-**Known gap:** an unbound variable in a variant is accepted, and `Box` below is a type whose
-constructor takes an argument of a type nothing can name
-([`docs/tickets/lang-31.md`](../tickets/lang-31.md)).
+A variable used anywhere in a variant's arguments counts, however deeply it is nested in a
+function, a tuple, a record or another type's arguments. `Box` below binds nothing, so `a` has
+no value to stand for:
 
-```zel expect=ok
+```zel expect=canonical-error:VariantVariableUnbound
 module Example exposing (Box)
 
 type Box
   = Box a
+```
+
+The same holds for `a` inside a function type:
+
+```zel expect=canonical-error:VariantVariableUnbound
+module Example exposing (Box)
+
+type Box
+  = Box (a -> a)
 ```

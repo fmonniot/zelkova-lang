@@ -65,7 +65,8 @@ this as well as on the record tickets.
    its arguments as it expands. An alias written with too few or too many is
    `canonical::Error::TypeArityMismatch`, the error a union's application already gets. A
    parameter the right-hand side never uses, and a variable there that is no parameter, follow
-   whatever a `type` declaration does for the same shape ([`LANG-31`](lang-31.md)).
+   whatever a `type` declaration does for the same shape (a variable a variant uses that the
+   declaration does not bind is `canonical::Error::VariantVariableUnbound`).
 
 6. **An alias that names itself is an error**, directly or through another alias, reported at
    the alias with a new `canonical::Error` variant before anything is expanded — step 3 does

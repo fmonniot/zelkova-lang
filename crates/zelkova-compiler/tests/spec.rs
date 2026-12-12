@@ -497,6 +497,7 @@ fn variant_names(errors: &[canonical::Error]) -> Vec<&'static str> {
             ConstructorArityMismatch(..) => vec!["ConstructorArityMismatch"],
             TypeNotFound(..) => vec!["TypeNotFound"],
             InvalidVariant(..) => vec!["InvalidVariant"],
+            VariantVariableUnbound(..) => vec!["VariantVariableUnbound"],
             InvalidScalarDeclaration(..) => vec!["InvalidScalarDeclaration"],
             InvalidConstraint(..) => vec!["InvalidConstraint"],
             RepeatedLabel(..) => vec!["RepeatedLabel"],
