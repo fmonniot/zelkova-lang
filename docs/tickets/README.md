@@ -132,7 +132,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-29 | bug | medium | closed 2026-09-30 | A top-level declaration whose first token is not at column 1 fails to parse |
 | BUG-30 | bug | medium | closed 2026-10-01 | An `Upper(..)` import entry does not check the type was exposed transparently |
 | BUG-31 | bug | medium | closed 2026-10-07 | `do_exports` accepts a `Lower`/`Upper` name that resolves only through an import |
-| [BUG-32](bug-32.md) | bug | medium | open | An exposed infix's unannotated backing function is silently dropped from the interface |
+| BUG-32 | bug | medium | closed 2026-12-10 | An exposed infix's unannotated backing function is silently dropped from the interface |
 | [BUG-33](bug-33.md) | bug | low | open | `SourceFileError::notes()` dumps `io::Error`'s `Debug` form instead of its `Display` form |
 | BUG-34 | bug | low | closed 2026-10-01 | A failed sub-pass in `canonicalize` reports as if it found nothing, cascading into spurious errors from every later pass that depended on it |
 | BUG-35 | bug | medium | closed 2026-09-16 | The typer identifies a union type by its unqualified name, so two modules' `Size` are one type |
@@ -216,6 +216,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | SPEC-38 | task | — | closed 2026-10-06 | `patterns.md` parenthesises every sub-pattern and also writes `Circle n :: rest` bare |
 | SPEC-39 | task | — | closed 2026-10-06 | The chapter does not say what a context written on a `derived` instance means, or which constructors a `derived` instance needs in scope |
 | SPEC-40 | task | — | closed 2026-10-06 | No chapter says how `Comparable` orders a `Char`, a `String` or a `nan` |
+| [SPEC-41](spec-41.md) | task | — | open | No chapter says whether an exposed operator's backing function must be annotated |
 | LANG-1 | task | — | closed 2026-10-01 | Remove the `true`/`false` keywords; booleans are ordinary constructors |
 | LANG-2 | task | — | closed 2026-09-13 | `javascript` is reserved outright, unlike the other three soft keywords — subsumed by LANG-54 |
 | [LANG-3](lang-3.md) | task | — | open | The tokenizer accepts a titlecase-initial identifier and a float with no digit after the point |

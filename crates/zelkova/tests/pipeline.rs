@@ -621,7 +621,7 @@ fn a_dependent_of_std_core_can_annotate_string_with_no_import() {
 /// for an `Infix` on each entry — checked against the real `std/core`, whose `Basics`
 /// is what the default import fills the infixes from.
 ///
-/// Mutation-checked by making `declares_infix` answer `find_infix(name).is_some()`: the
+/// Mutation-checked by making `declared_infix` answer `find_infix(name)` unfiltered: the
 /// module then checks clean and `check_module` comes back `Ok`.
 #[test]
 fn exposing_an_operator_of_the_default_basics_import_is_an_error() {
@@ -2508,6 +2508,81 @@ fn unannotated_export_is_rejected_at_the_declaration_and_the_importer_is_told_to
     }
 }
 
+// ── Test 26c: an exposed operator over an unannotated function (`BUG-32`) ───
+//
+// `Module::to_interface` publishes the type of an exposed operator's backing function
+// in `Interface::infix_functions`, and only an annotated function has one. An operator
+// whose function was not annotated used to be exposed with nothing to type it against,
+// and the module that used it was the one blamed. The module that exposes it is.
+
+/// `Widget` exposes `(+++)` over the unannotated `join`, so it reports
+/// `ExportedValueNotAnnotated` naming `join`, and `Main`, checked against what `Widget`
+/// still publishes, finds no `(+++)` to bring in.
+///
+/// Mutation-checked by making the `Operator` arm of `do_exports` accept an operator
+/// whose function is unannotated (the arm before `BUG-32`): `Widget`'s check reports
+/// nothing and this goes red on its first assertion.
+#[test]
+fn unannotated_operator_function_is_rejected_at_the_declaration() {
+    let widget = indoc::indoc! {r#"
+        module Widget exposing ((+++))
+        join a b = a
+        infix left 5 (+++) = join
+    "#};
+    let main = indoc::indoc! {r#"
+        module Main exposing (x)
+        import Widget exposing ((+++))
+        x : Int
+        x = 1 +++ 2
+    "#};
+
+    let pkg = test_package();
+    let mut interfaces: HashMap<Name, Interface> = HashMap::from([basics_interface()]);
+
+    match check_module_recovering(&pkg, &interfaces, &parse_source(widget)) {
+        Outcome::Module(widget_module, widget_errors) => {
+            assert_eq!(widget_errors.len(), 1, "got {:?}", widget_errors);
+            match &widget_errors[0] {
+                CompilationError::Canonical(errors, module) => {
+                    assert_eq!(module, &Name::from("Widget"));
+                    assert_eq!(errors.len(), 1, "got {:?}", errors);
+                    match &errors[0] {
+                        canonical::Error::ExportedValueNotAnnotated(name, exposed, _) => {
+                            assert_eq!(name.as_str(), "join");
+                            let start = widget.find("(+++)").expect("the header names it");
+                            assert_eq!(exposed.to_range(), Some(start..start + "(+++)".len()));
+                        }
+                        other => panic!("expected ExportedValueNotAnnotated, got {:?}", other),
+                    }
+                }
+                other => panic!("expected a Canonical error naming Widget, got {:?}", other),
+            }
+
+            interfaces.insert(
+                widget_module.canonical.name.name().clone(),
+                widget_module.to_interface(None),
+            );
+        }
+        Outcome::Failed(error) => panic!("`Widget` should still publish: {:?}", error),
+    }
+
+    // `Main` is told as well, and it is the second error that says so: the importer
+    // is not where the cause is.
+    let main_error = check_module(&pkg, &interfaces, &parse_source(main))
+        .expect_err("`Widget` publishes no `(+++)` for Main to import");
+    match &main_error {
+        CompilationError::Canonical(errors, module) => {
+            assert_eq!(module, &Name::from("Main"));
+            assert!(
+                matches!(errors.as_slice(), [canonical::Error::EnvironmentErrors(_)]),
+                "the operator is simply not in `Widget`'s interface: {:?}",
+                errors
+            );
+        }
+        other => panic!("expected a Canonical error naming Main, got {:?}", other),
+    }
+}
+
 // ── Test 27: an `exposing` list is the whole of what other modules reach ─────
 //
 // `BUG-9`: `Module::to_interface` built the view other modules import against
@@ -3518,11 +3593,16 @@ fn an_operator_entry_naming_an_undeclared_infix_is_rejected() {
     );
 }
 
-/// When an imported operator's backing function really is beyond reach — the
-/// exporting module declared it without an annotation, so its `Interface`
-/// carries no type for it — the error names *that* function, not the operator
-/// symbol the user wrote. Reporting `+` would send the reader to check an
-/// `import` line that is correct.
+/// When an imported operator's backing function really is beyond reach — its
+/// exporting module's `Interface` carries no type for it — the error names *that*
+/// function, not the operator symbol the user wrote. Reporting `+` would send the
+/// reader to check an `import` line that is correct.
+///
+/// A module that exposes an operator over an unannotated function does not reach
+/// this: it is rejected where it is written
+/// (`unannotated_operator_function_is_rejected_at_the_declaration`), and an
+/// importer of an incomplete `Interface` is not told of what is missing. So the
+/// interface here is `Lib`'s with the function's signature taken out.
 ///
 /// Mutation-checked by building the `ImportedUntyped` error from the operator
 /// instead (`module.qualify_name(name)` in place of `function_name`), which
@@ -3532,7 +3612,8 @@ fn an_untyped_backing_function_is_reported_under_its_own_name() {
     let lib = indoc::indoc! {r#"
         module Lib exposing ((+))
         infix left 6 (+) = add
-        add a b = a
+        add : Int -> Int -> Int
+        add a _ = a
     "#};
 
     let main = indoc::indoc! {r#"
@@ -3542,7 +3623,19 @@ fn an_untyped_backing_function_is_reported_under_its_own_name() {
         x = 1 + 2
     "#};
 
-    let error = check_importer(lib, main).expect_err("`Lib.add` has no type to import");
+    let pkg = test_package();
+    let mut interfaces: HashMap<Name, Interface> = HashMap::from([basics_interface()]);
+    let lib_module = check_module(&pkg, &interfaces, &parse_source(lib))
+        .unwrap_or_else(|e| panic!("the exporting module should compile: {:?}", e));
+    let mut interface = lib_module.to_interface(None);
+    assert!(
+        interface.infix_functions.remove(&"add".into()).is_some(),
+        "`Lib` publishes `add`'s signature beside `(+)`"
+    );
+    interfaces.insert(lib_module.canonical.name.name().clone(), interface);
+
+    let error = check_module(&pkg, &interfaces, &parse_source(main))
+        .expect_err("`Lib.add` has no type to import");
 
     assert_eq!(
         only_canonical_error(&error),

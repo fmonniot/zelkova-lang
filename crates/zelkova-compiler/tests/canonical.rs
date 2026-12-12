@@ -648,7 +648,7 @@ fn interfaces_with_infix_widget() -> HashMap<zelkova_compiler::name::Name, Inter
 /// it is `ExportNotFound` for an `Infix`, underlined at the entry, and it is not in the
 /// module's interface.
 ///
-/// Mutation-checked by making `declares_infix` answer `find_infix(name).is_some()` (the
+/// Mutation-checked by making `declared_infix` answer `find_infix(name)` unfiltered (the
 /// check `do_exports`' `Operator` arm made before this): both modules canonicalize
 /// without an error and this goes red.
 #[test]
@@ -683,7 +683,7 @@ fn exposing_an_imported_operator_is_an_error() {
 /// An operator the module declares itself, beside an import of another, is still exposed,
 /// and is the one in the interface.
 ///
-/// Mutation-checked by making `declares_infix` answer `false`: the declared operator
+/// Mutation-checked by making `declared_infix` answer `None`: the declared operator
 /// becomes `ExportNotFound` and this goes red.
 #[test]
 fn exposing_a_declared_operator_is_still_accepted() {
@@ -831,6 +831,172 @@ fn open_exposing_with_unannotated_declaration_is_error() {
         }
         other => panic!("expected ExportedValueNotAnnotated, got {:?}", other),
     }
+}
+
+// ── An exposed operator's backing function must be annotated (`BUG-32`) ─────
+
+/// The one `ExportedValueNotAnnotated` in `errors`: the function it names, and the byte
+/// ranges of its labels, primary first.
+fn unannotated_function(
+    errors: &[canonical::Error],
+) -> (String, Vec<(bool, std::ops::Range<usize>)>) {
+    let [error @ canonical::Error::ExportedValueNotAnnotated(name, _, _)] = errors else {
+        panic!("expected one ExportedValueNotAnnotated, got {:?}", errors);
+    };
+    (name.as_str().to_owned(), label_ranges(error))
+}
+
+/// `exposing ((+++))` publishes the backing function's type beside the operator, so a
+/// function with no annotation is refused where the operator is exposed: the error names
+/// the function, the primary label sits under the operator in the `exposing` list, and
+/// the secondary one under the function's declaration.
+///
+/// Mutation-checked by making the `Operator` arm of `do_exports` answer
+/// `Ok((name.clone(), ExportType::Infix))` once `declared_infix` finds the entry (the arm
+/// before this check): `add` is dropped from the interface with no error, and
+/// `canonicalize_standalone` returns `Ok`.
+#[test]
+fn exposed_operator_with_unannotated_function_is_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ((+++))
+
+        add a b = a
+
+        infix left 6 (+++) = add
+    "#};
+
+    let errors = canonicalize_standalone(source)
+        .expect_err("exposing an operator over an unannotated function must not compile");
+
+    let (function, labels) = unannotated_function(&errors);
+    assert_eq!(function, "add");
+    assert_eq!(
+        labels,
+        vec![
+            (true, nth_range(source, "(+++)", 0)),
+            (false, nth_range(source, "add a b = a", 0)),
+        ]
+    );
+}
+
+/// The operator's entry is the one refused: it is not in the interface the module still
+/// publishes, and neither is the function.
+///
+/// Mutation-checked together with the test above, by the same change.
+#[test]
+fn an_operator_refused_for_its_function_is_left_out_of_the_interface() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ((+++))
+
+        add a b = a
+
+        infix left 6 (+++) = add
+    "#};
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &scalar_interfaces());
+    unannotated_function(&errors);
+
+    let interface = module.to_interface(None);
+    assert!(!interface.infixes.contains_key(&"+++".into()));
+    assert!(!interface.infix_functions.contains_key(&"add".into()));
+    assert!(!interface.values.contains_key(&"add".into()));
+}
+
+/// A backing function that is unannotated and whose body also failed to canonicalize is
+/// as unannotated as a sound one, and is refused the same way.
+///
+/// Mutation-checked by removing the `unannotated_broken` lookup from
+/// `unannotated_declaration`: the declaration is neither in `values` nor annotated, the
+/// operator is accepted, and the `ExportedValueNotAnnotated` assertion goes red.
+#[test]
+fn exposed_operator_with_unannotated_broken_function_is_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ((+++))
+
+        add a b = a <+> b
+
+        infix left 6 (+++) = add
+    "#};
+
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &scalar_interfaces());
+
+    // The body's own error is reported too; the one under test is the annotation's.
+    let error = errors
+        .iter()
+        .find(|error| matches!(error, canonical::Error::ExportedValueNotAnnotated(..)))
+        .unwrap_or_else(|| panic!("expected ExportedValueNotAnnotated, got {:?}", errors));
+    assert!(matches!(
+        error,
+        canonical::Error::ExportedValueNotAnnotated(name, _, _) if name.as_str() == "add"
+    ));
+    assert_eq!(
+        label_ranges(error)[0],
+        (true, nth_range(source, "(+++)", 0))
+    );
+}
+
+/// An annotated function beside an exposed operator is accepted, and its type reaches the
+/// interface as the operator's.
+#[test]
+fn exposed_operator_with_annotated_function_is_accepted() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ((+++))
+
+        add : Int -> Int -> Int
+        add a _ = a
+
+        infix left 6 (+++) = add
+    "#};
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &scalar_interfaces());
+    assert!(errors.is_empty(), "got {:?}", errors);
+
+    let interface = module.to_interface(None);
+    assert!(interface.infixes.contains_key(&"+++".into()));
+    assert!(interface.infix_functions.contains_key(&"add".into()));
+}
+
+/// An operator and an unannotated function that nothing exposes stay private: the
+/// `exposing` list is the only thing the annotation rule reads.
+#[test]
+fn private_operator_with_unannotated_function_compiles() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (answer)
+
+        add a b = a
+
+        infix left 6 (+++) = add
+
+        answer : Int
+        answer = 1
+    "#};
+
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &scalar_interfaces());
+    assert!(errors.is_empty(), "got {:?}", errors);
+}
+
+/// `exposing (..)` reaches the same function through `values`, which the `Open` arm
+/// already checks: one error, naming the function, with no exposing-list position.
+#[test]
+fn open_exposing_with_an_operator_over_an_unannotated_function_is_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        add a b = a
+
+        infix left 6 (+++) = add
+    "#};
+
+    let errors = canonicalize_standalone(source)
+        .expect_err("exposing (..) over an unannotated function must not compile");
+
+    let (function, labels) = unannotated_function(&errors);
+    assert_eq!(function, "add");
+    assert_eq!(labels, vec![(true, nth_range(source, "add a b = a", 0))]);
 }
 
 // ── Scenario 8: `module foreign` facade ──────────────────────────────────────
@@ -7526,6 +7692,30 @@ fn an_infix_may_name_a_member_of_a_class_of_its_module() {
     "#};
     let module = canonicalize_with_scalars(source).expect("the module canonicalizes");
     assert_eq!(module.infixes[&"===".into()].function_name.as_str(), "same");
+}
+
+/// An exposed operator over a member of an exposed class is not held to the annotation rule
+/// `do_exports` applies to a function: the member is not among the module's `values`, so
+/// the module canonicalizes, and the interface carries the class (where an importer finds
+/// the member's type) and the operator, with no `infix_functions` entry.
+///
+/// Mutation-checked by making `unannotated_declaration` answer `Some` for a name that is
+/// not among `values`: the module is then an `ExportedValueNotAnnotated` error.
+#[test]
+fn an_exposed_operator_over_a_class_member_is_not_an_annotation_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Cls, (+++))
+
+        class Cls a where
+          add : a -> a -> a
+
+        infix left 6 (+++) = add
+    "#};
+    let module = canonicalize_standalone(source).expect("the module canonicalizes");
+    let interface = module.to_interface(None);
+    assert!(interface.classes.contains_key(&"Cls".into()));
+    assert!(interface.infixes.contains_key(&"+++".into()));
+    assert!(interface.infix_functions.is_empty());
 }
 
 /// A facade holds signatures only, so a class and an instance in one are each an error
