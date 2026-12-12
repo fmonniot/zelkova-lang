@@ -2143,6 +2143,50 @@ fn every_repeated_type_declaration_is_reported() {
     );
 }
 
+/// A repeat whose arity differs from the first declaration's is the only error the module
+/// reports: the first declaration's use of itself is checked against the first's arity, and
+/// its constructor `Nil` still resolves in a use below.
+///
+/// Mutation-checked by registering every declaration in `canonicalize`'s arity pre-pass
+/// (dropping the `registered.insert` guard): the repeat's arity replaces the first's, and a
+/// `TypeArityMismatch` (`List` takes 0 type arguments) joins the `TypeDeclaredTwice`.
+#[test]
+fn a_repeat_of_a_different_arity_does_not_disturb_the_first_declaration() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        type List a
+          = Cons a (List a)
+          | Nil
+
+        type List
+          = X
+
+        empty : List a
+        empty = Nil
+    "#};
+
+    let errors = canonicalize_with_interfaces(source, &HashMap::new())
+        .expect_err("two declarations of one type are an error");
+    let [error @ canonical::Error::TypeDeclaredTwice(name, second, first)] = errors.as_slice()
+    else {
+        panic!("expected only one TypeDeclaredTwice, got {:?}", errors);
+    };
+    assert_eq!(name.as_str(), "List");
+
+    let first_declaration = nth_range_of(source, "type List a", 0);
+    let second_declaration = nth_range_of(source, "type List\n  = X", 0);
+    assert_eq!(
+        second.span().map(|span| span.to_range()),
+        Some(second_declaration.clone())
+    );
+    assert_eq!(
+        first.span().map(|span| span.to_range()).map(|r| r.start),
+        Some(first_declaration.start)
+    );
+    assert_eq!(label_ranges(error).len(), 2);
+}
+
 /// A second `infix` declaration of one operator is an error under the second declaration,
 /// with the first labelled beside it, and the module keeps the first. The second used to
 /// replace the first in silence.
