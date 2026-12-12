@@ -1671,24 +1671,61 @@ mod tests {
     }
 
     /// A float has a digit after its point (`LANG-3`): `1.` is the integer `1` and then a
-    /// separate `.`, not the float `1.0`. The `.` is left in the input as punctuation; what
-    /// token it is is `consume_operator`'s business, so this pins only that no `Float` is
-    /// produced and the integer is `1`.
+    /// separate `.`, not the float `1.0`. The `.` is left in the input as punctuation, so
+    /// the integer is followed by exactly one [`Token::SpacedDot`] and nothing else: a
+    /// variant that consumed the `.` and dropped it would leave the integer alone, and one
+    /// that read `1.` as a float would leave no integer.
     ///
     /// Verified to fail by deleting the `lookahead.1` guard at the top of
-    /// `consume_number`'s `'.'` arm: the first token is then `Float { value: 1.0 }`.
+    /// `consume_number`'s `'.'` arm: the tokens are then `Float { value: 1.0 }` alone.
+    /// Also verified by making the guard `break` and then `next_char()` past the point:
+    /// the `SpacedDot` is gone.
     #[test]
     fn trailing_point_is_not_part_of_a_number() {
         for source in ["1.", "1. ", "1.\n"] {
-            let tokens = tokenize(source);
-            assert_eq!(tokens.first(), Some(&int_token(1)), "source {:?}", source);
-            assert!(
-                !tokens.iter().any(|t| matches!(t, Token::Float { .. })),
-                "source {:?} produced {:?}",
-                source,
-                tokens
+            assert_eq!(
+                tokenize(source),
+                vec![int_token(1), Token::SpacedDot],
+                "source {:?}",
+                source
             );
         }
+    }
+
+    /// Neighbouring spellings of a point after an integer, which the rule above decides
+    /// without anyone having asked (`LANG-3`): the guard looks only at the character
+    /// after the *first* `.`, so `1.name` is the integer `1`, a [`Token::Dot`] and `name`
+    /// (the grammar then reads a field access on a literal), and `1..2` is `1`, `..` and
+    /// `2` rather than a `MultipleDecimalPoints` error. `1.5.name` is untouched: the
+    /// guard has already let its first `.` through, so the second still ends in
+    /// `MultipleDecimalPoints`.
+    ///
+    /// Verified to fail by deleting the `lookahead.1` guard at the top of
+    /// `consume_number`'s `'.'` arm: `1.name` then reads as `Float { value: 1.0 }` and
+    /// `name`, and the first assertion goes red. The `1.5.name` assertion pins behaviour
+    /// the guard does not touch, so it is not affected by that mutation.
+    #[test]
+    fn point_after_an_integer_is_decided_by_the_next_character() {
+        assert_eq!(
+            tokenize("1.name"),
+            vec![int_token(1), Token::Dot, ident_token("name")]
+        );
+        assert_eq!(
+            tokenize("1..2"),
+            vec![int_token(1), Token::DotDot, int_token(2)]
+        );
+
+        let items = drain_capped("1.5.name", 20);
+        assert_eq!(
+            errors_of(&items),
+            vec![&TokenizerError::new(
+                BytePos(0),
+                BytePos(4),
+                TokenizerErrorType::MultipleDecimalPoints
+            )],
+            "got {:?}",
+            items
+        );
     }
 
     /// The other half of the rule: a digit on each side is still a float.

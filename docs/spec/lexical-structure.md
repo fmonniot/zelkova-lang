@@ -373,7 +373,7 @@ float literal *denotes* — the binary64 value it rounds to, and what becomes of
 does not fit — is [Evaluation semantics](evaluation-semantics.md#numbers)'s rule, not this
 section's.
 
-A `.` with no digit after it is not part of the literal, so `1.` is not a float.
+`f = 1.` is an error:
 
 ```zel expect=parse-error
 module Example exposing ()
