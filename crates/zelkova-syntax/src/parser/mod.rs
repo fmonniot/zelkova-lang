@@ -378,6 +378,24 @@ pub struct Module {
     pub failed: Vec<Failed>,
 }
 
+/// What `Module::from_declarations` has read of one function name so far: its
+/// annotation, if any, and its bindings in source order.
+///
+/// Holding the two apart, rather than as the `Declaration`s they arrived as, is
+/// what lets the step that assembles a [`Function`] consume typed values with no
+/// case for a declaration that is neither.
+#[derive(Default)]
+struct FunctionParts {
+    /// The last annotation read for the name: a repeated one replaces the one
+    /// before it, and only the merged `span` below still covers the replaced one.
+    annotation: Option<FunType>,
+    bindings: Vec<Match>,
+    /// The annotations and every binding read, merged into one span. `merge`
+    /// tolerates a missing half, which is what an annotation with no body (a
+    /// `module foreign` facade) needs.
+    span: NodeSpan,
+}
+
 impl Module {
     fn from_declarations(
         modifier: Option<tokenizer::Token>,
@@ -394,18 +412,23 @@ impl Module {
         let mut infixes = vec![];
         let mut classes = vec![];
         let mut instances = vec![];
-        let mut functions = HashMap::<Name, Vec<Declaration>>::new();
+        let mut functions = HashMap::<Name, FunctionParts>::new();
 
+        // The declarations that make one function were parsed independently, so
+        // each is bucketed under its name as it is read: the annotation in one
+        // slot, the bindings in another, both merged into one span.
         for declaration in declarations {
             match declaration {
-                Declaration::Function(FunBinding { ref name, .. })
-                | Declaration::FunctionType(FunType { ref name, .. }) => {
-                    match functions.get_mut(name) {
-                        Some(decls) => decls.push(declaration),
-                        None => {
-                            functions.insert(name.clone(), vec![declaration]);
-                        }
-                    }
+                Declaration::Function(binding) => {
+                    let parts = functions.entry(binding.name.clone()).or_default();
+                    parts.span = parts.span.merge(binding.span);
+                    parts.bindings.push(binding.pattern);
+                }
+                Declaration::FunctionType(annotation) => {
+                    let parts = functions.entry(annotation.name.clone()).or_default();
+                    parts.span = parts.span.merge(annotation.span);
+                    // TODO Error if more than function type is defined
+                    parts.annotation = Some(annotation);
                 }
                 Declaration::Import(i) => imports.push(i),
                 Declaration::Infix(i) => infixes.push(i),
@@ -415,41 +438,48 @@ impl Module {
             }
         }
 
-        let functions = functions.into_iter().map(|(name, decls)| {
-            let mut tpe = None;
-            let mut context = None;
-            let mut marked_unsafe = false;
-            let mut bindings = vec![];
-            // The declarations that make one function were parsed independently, so
-            // the function's span is the union of theirs: the annotation merged with
-            // every binding. `merge` tolerates a missing half, which is what an
-            // annotation with no body (a `module foreign` facade) needs.
-            let mut span = NodeSpan::none();
-            // The annotation on its own, kept beside the merged span because a type
-            // error points at the annotation to say where the expected type came from.
-            let mut annotation_span = NodeSpan::none();
+        let functions = functions
+            .into_iter()
+            .map(|(name, parts)| {
+                let FunctionParts {
+                    annotation,
+                    bindings,
+                    span,
+                } = parts;
 
-            // TODO Error if more than function type is defined
-
-            for d in decls {
-                match d {
-                    Declaration::Function(b) => {
-                        span = span.merge(b.span);
-                        bindings.push(b.pattern);
-                    }
-                    Declaration::FunctionType(t) => {
-                        span = span.merge(t.span);
-                        annotation_span = t.span;
-                        marked_unsafe = t.marked_unsafe;
-                        context = t.context;
-                        tpe.replace(t.tpe);
-                    }
-                    _ => panic!("Invalid kind of declaration used in functions, report this error ({:?})", d),
+                // `annotation_span` is the annotation on its own, kept beside the
+                // merged span because a type error points at the annotation to say
+                // where the expected type came from. It is `none` for a function
+                // with no annotation, and the merged `span` then covers the
+                // bindings alone.
+                match annotation {
+                    Some(FunType {
+                        tpe,
+                        context,
+                        marked_unsafe,
+                        span: annotation_span,
+                        ..
+                    }) => Function {
+                        name,
+                        tpe: Some(tpe),
+                        context,
+                        marked_unsafe,
+                        bindings,
+                        span,
+                        annotation_span,
+                    },
+                    None => Function {
+                        name,
+                        tpe: None,
+                        context: None,
+                        marked_unsafe: false,
+                        bindings,
+                        span,
+                        annotation_span: NodeSpan::none(),
+                    },
                 }
-            }
-
-            Function { name, tpe, context, marked_unsafe, bindings, span, annotation_span }
-        }).collect::<Vec<_>>();
+            })
+            .collect::<Vec<_>>();
 
         Module {
             name,
