@@ -234,6 +234,12 @@ pub(crate) trait Environment<'parent>: std::fmt::Debug {
     /// environment's `constructors` and never carries duplicates.
     fn type_constructor_names(&self) -> Vec<Name>;
 
+    /// Same as [`value_names`](Environment::value_names), for type names: the
+    /// keys `find_type` resolves, qualified spellings included. A scope never
+    /// binds a type, so this is always the root environment's `types` and never
+    /// carries duplicates.
+    fn type_names(&self) -> Vec<Name>;
+
     /// Whether `prefix` is the qualifier of some import of this module: the module's own
     /// name where the import wrote no alias, the alias where it wrote one. Every import
     /// registers one, written or [default](ImportOrigin::Default), and it does so whether
@@ -1284,6 +1290,10 @@ impl<'p> Environment<'p> for RootEnvironment {
         self.constructors.keys().cloned().collect()
     }
 
+    fn type_names(&self) -> Vec<Name> {
+        self.types.keys().cloned().collect()
+    }
+
     fn has_import_prefix(&self, prefix: &str) -> bool {
         self.import_prefixes.keys().any(|p| p.as_str() == prefix)
     }
@@ -1364,6 +1374,11 @@ impl<'root, 'parent> Environment<'parent> for ScopedEnvironment<'root, 'parent> 
         // A scope never binds its own constructors — only patterns bind
         // values (`expose_pattern`) — so this always delegates.
         self.parent.type_constructor_names()
+    }
+
+    fn type_names(&self) -> Vec<Name> {
+        // A scope never binds a type, so this delegates, as `find_type` does.
+        self.parent.type_names()
     }
 
     fn has_import_prefix(&self, prefix: &str) -> bool {

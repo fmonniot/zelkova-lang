@@ -1708,12 +1708,224 @@ fn an_unresolved_qualified_type_name_is_reported_as_written() {
     assert_eq!(errors.len(), 1, "got {:?}", errors);
 
     match &errors[0] {
-        canonical::Error::TypeNotFound(name, _) => assert_eq!(
+        canonical::Error::TypeNotFound(name, _, _) => assert_eq!(
             name.as_str(),
             "W.Thing",
             "the alias is part of the spelling, not a module to be peeled off"
         ),
         other => panic!("expected TypeNotFound, got {:?}", other),
+    }
+}
+
+// ── ERR-15: "did you mean …?" on an unresolved type name ─────────────────────
+
+/// `Error::TypeNotFound` for a type the module declares itself: `Widgt` is one edit
+/// from `Widget`, so the error carries `Widget` and the label says so.
+///
+/// Mutation-checked by building `Error::TypeNotFound(.., None)` unconditionally at the
+/// `None` arm of `Type::from_parser_type` (skipping `suggest_name`): the first assertion
+/// goes red because `suggestion` becomes `None`.
+#[test]
+fn an_unresolved_type_suggests_a_near_miss_declared_here() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (label)
+        type Widget = Widget
+        label : Widgt
+        label = Widget
+    "#};
+
+    let errors = canonicalize_standalone(source).expect_err("`Widgt` is declared nowhere");
+
+    match errors.as_slice() {
+        [canonical::Error::TypeNotFound(name, _, suggestion)] => {
+            assert_eq!(name.as_str(), "Widgt");
+            assert_eq!(suggestion.as_ref().map(|n| n.as_str()), Some("Widget"));
+        }
+        other => panic!("expected one TypeNotFound, got {:?}", other),
+    }
+
+    let labels = errors[0].labels();
+    assert_eq!(labels.len(), 1, "expected one label, got {:?}", labels);
+    assert!(
+        labels[0].message.contains("did you mean `Widget`?"),
+        "the label should carry the suggestion, got {:?}",
+        labels[0].message
+    );
+}
+
+/// `Error::TypeNotFound` for a type an import exposes: the candidates are every type
+/// name in scope, not only the module's own.
+///
+/// Mutation-checked the same way as
+/// [`an_unresolved_type_suggests_a_near_miss_declared_here`].
+#[test]
+fn an_unresolved_type_suggests_a_near_miss_that_is_imported() {
+    let widget = canonicalize_standalone(indoc::indoc! {r#"
+        module Widget exposing (Widget(..))
+        type Widget = Widget
+    "#})
+    .expect("Widget should canonicalize");
+    let mut interfaces = HashMap::new();
+    interfaces.insert(widget.name.name().clone(), widget.to_interface(None));
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (label)
+        import Widget exposing (Widget(..))
+        label : Widgt
+        label = Widget
+    "#};
+
+    let errors =
+        canonicalize_with_interfaces(source, &interfaces).expect_err("`Widgt` is declared nowhere");
+
+    match errors.as_slice() {
+        [canonical::Error::TypeNotFound(name, _, suggestion)] => {
+            assert_eq!(name.as_str(), "Widgt");
+            assert_eq!(suggestion.as_ref().map(|n| n.as_str()), Some("Widget"));
+        }
+        other => panic!("expected one TypeNotFound, got {:?}", other),
+    }
+}
+
+/// `Error::TypeNotFound` with nothing near it in scope carries no suggestion, and the
+/// label says no more than it did before.
+///
+/// Mutation-checked by filling the suggestion with the first candidate whatever its
+/// distance: `Widget` is suggested for `Nope` and the first assertion goes red.
+#[test]
+fn an_unresolved_type_with_no_near_miss_has_no_suggestion() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (label)
+        type Widget = Widget
+        label : Nope
+        label = Widget
+    "#};
+
+    let errors = canonicalize_standalone(source).expect_err("`Nope` is declared nowhere");
+
+    match errors.as_slice() {
+        [canonical::Error::TypeNotFound(name, _, suggestion)] => {
+            assert_eq!(name.as_str(), "Nope");
+            assert_eq!(suggestion, &None);
+        }
+        other => panic!("expected one TypeNotFound, got {:?}", other),
+    }
+
+    let labels = errors[0].labels();
+    assert_eq!(labels.len(), 1, "expected one label, got {:?}", labels);
+    assert_eq!(labels[0].message, "no type of this name is in scope");
+}
+
+/// A `let` binding's annotation is read through a `ScopedEnvironment`, so its misspelt type
+/// reaches `type_names` on the scope rather than on the root, and the suggestion has to
+/// survive the delegation.
+///
+/// Mutation-checked by replacing the body of `ScopedEnvironment::type_names` with
+/// `Vec::new()`: `suggestion` becomes `None` and the assertion goes red.
+#[test]
+fn an_unresolved_type_in_a_let_annotation_suggests_a_near_miss() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+        type Widget = Widget
+        f n =
+          let
+            w : Widgt
+            w = Widget
+          in
+          w
+    "#};
+
+    let errors = canonicalize_with_scalars(source).expect_err("`Widgt` is declared nowhere");
+
+    match errors.as_slice() {
+        [canonical::Error::TypeNotFound(name, _, suggestion)] => {
+            assert_eq!(name.as_str(), "Widgt");
+            assert_eq!(suggestion.as_ref().map(|n| n.as_str()), Some("Widget"));
+        }
+        other => panic!("expected one TypeNotFound, got {:?}", other),
+    }
+}
+
+/// A qualified spelling is suggested in its own qualifier: `W.Sizee` under
+/// `import Widget as W` is one edit from `W.Size`, and the suggestion keeps the alias.
+///
+/// Mutation-checked by making `RootEnvironment::type_names` return only the keys with no
+/// `.` in them: `suggestion` becomes `None` and the assertion goes red.
+#[test]
+fn an_unresolved_qualified_type_suggests_a_near_miss_under_its_own_prefix() {
+    let widget = canonicalize_standalone(indoc::indoc! {r#"
+        module Widget exposing (Size(..))
+        type Size = Size
+    "#})
+    .expect("Widget should canonicalize");
+    let mut interfaces = scalar_interfaces();
+    interfaces.insert(widget.name.name().clone(), widget.to_interface(None));
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        import Widget as W
+        f : W.Sizee -> Int
+        f x = 1
+    "#};
+
+    let errors = canonicalize_with_interfaces(source, &interfaces)
+        .expect_err("`W.Sizee` names no declaration");
+
+    match errors.as_slice() {
+        [canonical::Error::TypeNotFound(name, _, suggestion)] => {
+            assert_eq!(name.as_str(), "W.Sizee");
+            assert_eq!(suggestion.as_ref().map(|n| n.as_str()), Some("W.Size"));
+        }
+        other => panic!("expected one TypeNotFound, got {:?}", other),
+    }
+}
+
+/// The inverse: a qualified spelling is never corrected to a bare name. With only `Size`
+/// in scope unqualified, `W.Sizee` is not suggested `Size`, because that would send the
+/// reader to a different module's type than the one the `W.` says they meant.
+///
+/// Mutation-checked by dropping the `rsplit_once('.')` split in `suggest_name` so that
+/// every target is measured over the bare candidates: `Size` is suggested and the
+/// assertion goes red.
+#[test]
+fn an_unresolved_qualified_type_is_not_suggested_a_bare_name() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        type Size = Size
+        f : W.Sizee -> Int
+        f x = 1
+    "#};
+
+    let errors = canonicalize_with_scalars(source).expect_err("`W.Sizee` names no declaration");
+
+    match errors.as_slice() {
+        [canonical::Error::TypeNotFound(name, _, suggestion)] => {
+            assert_eq!(name.as_str(), "W.Sizee");
+            assert_eq!(suggestion, &None);
+        }
+        other => panic!("expected one TypeNotFound, got {:?}", other),
+    }
+}
+
+/// The head of an `instance` goes through the same lookup, so a misspelt type there
+/// carries the suggestion too.
+///
+/// Mutation-checked by passing `None` in `instance_head_type`'s `TypeNotFound`: the
+/// assertion on `suggestion` goes red.
+#[test]
+fn an_unresolved_instance_head_type_suggests_a_near_miss() {
+    let source = with_instance("instance Eq (Pairr a b) where\n  eq x y =\n    True\n");
+
+    match class_errors(&source).as_slice() {
+        [canonical::Error::TypeNotFound(name, _, suggestion)] => {
+            assert_eq!(name.as_str(), "Pairr");
+            assert_eq!(suggestion.as_ref().map(|n| n.as_str()), Some("Pair"));
+        }
+        other => panic!("expected one TypeNotFound, got {:?}", other),
     }
 }
 
@@ -1739,7 +1951,7 @@ fn an_undeclared_type_name_in_an_annotation_is_error() {
     assert_eq!(errors.len(), 1, "got {:?}", errors);
 
     match &errors[0] {
-        canonical::Error::TypeNotFound(name, _) => assert_eq!(name.as_str(), "Nope"),
+        canonical::Error::TypeNotFound(name, _, _) => assert_eq!(name.as_str(), "Nope"),
         other => panic!("expected TypeNotFound, got {:?}", other),
     }
 
@@ -6134,7 +6346,7 @@ fn a_record_types_field_resolves_its_type() {
     let errors = canonicalize_with_scalars(source).expect_err("`Missing` is not a type");
 
     match errors.as_slice() {
-        [canonical::Error::TypeNotFound(name, span)] => {
+        [canonical::Error::TypeNotFound(name, span, _)] => {
             assert_eq!(name.as_str(), "Missing");
             assert_eq!(span.to_range(), Some(range_of(source, "Missing")));
         }

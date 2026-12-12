@@ -8,7 +8,7 @@
 
 The test that pins today's behaviour is `a_module_name_applied_to_an_accessor_is_no_constructor` in `crates/zelkova-compiler/tests/canonical.rs`, which asserts only the variant and the span.
 
-This is not covered by [`ERR-14`](README.md), which is about `Widget.label` with the prefix not imported (a *qualified* name), and keeps `VariantNotFound` for a prefix that resolves; nor by [`ERR-15`](err-15.md), which is `TypeNotFound`.
+This is not covered by [`ERR-14`](README.md), which is about `Widget.label` with the prefix not imported (a *qualified* name), and keeps `VariantNotFound` for a prefix that resolves; nor by [`ERR-15`](README.md), which is `TypeNotFound`.
 
 **Approach:**
 
