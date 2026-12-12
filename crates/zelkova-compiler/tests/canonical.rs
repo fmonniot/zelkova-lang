@@ -2043,6 +2043,150 @@ fn a_type_declaration_may_name_a_type_declared_below_it() {
     );
 }
 
+/// A second `type` declaration of one name is an error under the second declaration, with
+/// the first labelled beside it. The second used to replace the first in silence.
+///
+/// Mutation-checked by deleting the `declared.get` early return in `do_types`: the module
+/// canonicalizes with one type `Size` built by `Big`, and `expect_err` panics.
+#[test]
+fn a_type_declared_twice_is_an_error_under_the_second_with_the_first_labelled() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Size)
+
+        type Size
+          = Small
+
+        type Size
+          = Big
+    "#};
+
+    let errors = canonicalize_with_interfaces(source, &HashMap::new())
+        .expect_err("two declarations of one type are an error");
+    let [error @ canonical::Error::TypeDeclaredTwice(name, second, first)] = errors.as_slice()
+    else {
+        panic!("expected one TypeDeclaredTwice, got {:?}", errors);
+    };
+    assert_eq!(name.as_str(), "Size");
+
+    let first_declaration = nth_range_of(source, "type Size\n  = Small", 0);
+    let second_declaration = nth_range_of(source, "type Size\n  = Big", 0);
+    // The spans on the variant itself, not only the ones the labels render.
+    assert_eq!(
+        second.span().map(|span| span.to_range()),
+        Some(second_declaration.clone())
+    );
+    assert_eq!(
+        first.span().map(|span| span.to_range()),
+        Some(first_declaration.clone())
+    );
+    assert_eq!(
+        label_ranges(error),
+        vec![(true, second_declaration), (false, first_declaration)]
+    );
+}
+
+/// Every repeat is reported, each naming the first declaration, and a repeat of one name does
+/// not hide another's.
+///
+/// Mutation-checked by recording every declaration in `do_types`'s `declared` map rather than
+/// only the first of a name: the third `Size` then names the second as its first, and the
+/// range assertion goes red.
+#[test]
+fn every_repeated_type_declaration_is_reported() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        type Size = Small
+        type Colour = Red
+        type Size = Big
+        type Colour = Blue
+        type Size = Huge
+    "#};
+
+    let errors = canonicalize_with_interfaces(source, &HashMap::new())
+        .expect_err("repeated types are an error");
+    let repeats: Vec<_> = errors
+        .iter()
+        .map(|error| match error {
+            canonical::Error::TypeDeclaredTwice(name, _, _) => {
+                (name.as_str().to_owned(), label_ranges(error))
+            }
+            other => panic!("expected only TypeDeclaredTwice, got {:?}", other),
+        })
+        .collect();
+
+    assert_eq!(
+        repeats,
+        vec![
+            (
+                "Size".to_owned(),
+                vec![
+                    (true, range_of(source, "type Size = Big")),
+                    (false, range_of(source, "type Size = Small")),
+                ]
+            ),
+            (
+                "Colour".to_owned(),
+                vec![
+                    (true, range_of(source, "type Colour = Blue")),
+                    (false, range_of(source, "type Colour = Red")),
+                ]
+            ),
+            (
+                "Size".to_owned(),
+                vec![
+                    (true, range_of(source, "type Size = Huge")),
+                    (false, range_of(source, "type Size = Small")),
+                ]
+            ),
+        ]
+    );
+}
+
+/// A repeat whose arity differs from the first declaration's is the only error the module
+/// reports: the first declaration's use of itself is checked against the first's arity, and
+/// its constructor `Nil` still resolves in a use below.
+///
+/// Mutation-checked by registering every declaration in `canonicalize`'s arity pre-pass
+/// (dropping the `registered.insert` guard): the repeat's arity replaces the first's, and a
+/// `TypeArityMismatch` (`List` takes 0 type arguments) joins the `TypeDeclaredTwice`.
+#[test]
+fn a_repeat_of_a_different_arity_does_not_disturb_the_first_declaration() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        type List a
+          = Cons a (List a)
+          | Nil
+
+        type List
+          = X
+
+        empty : List a
+        empty = Nil
+    "#};
+
+    let errors = canonicalize_with_interfaces(source, &HashMap::new())
+        .expect_err("two declarations of one type are an error");
+    let [error @ canonical::Error::TypeDeclaredTwice(name, second, first)] = errors.as_slice()
+    else {
+        panic!("expected only one TypeDeclaredTwice, got {:?}", errors);
+    };
+    assert_eq!(name.as_str(), "List");
+
+    let first_declaration = nth_range_of(source, "type List a", 0);
+    let second_declaration = nth_range_of(source, "type List\n  = X", 0);
+    assert_eq!(
+        second.span().map(|span| span.to_range()),
+        Some(second_declaration.clone())
+    );
+    assert_eq!(
+        first.span().map(|span| span.to_range()).map(|r| r.start),
+        Some(first_declaration.start)
+    );
+    assert_eq!(label_ranges(error).len(), 2);
+}
+
 // ── Extra: an annotation with no body points at the annotation ───────────────
 
 /// `ERR-3`: `NoBindings` renders a caret under the annotation it is about.
