@@ -30,8 +30,8 @@
 //! A branch's pattern is lowered by walking it, and then its sub-patterns, depth first
 //! and left to right, each at the [`Occurrence`] that leads to it from the scrutinee. A
 //! wildcard tests nothing and binds nothing, and neither does `()`, whose type has
-//! one value, nor a constructor that did not resolve, which has no case to test for and
-//! is never emitted. A variable binds the value at its occurrence. A tuple tests nothing,
+//! one value, nor a constructor pattern that cannot be read as one (a hole), which has no case
+//! to test for and is never emitted. A variable binds the value at its occurrence. A tuple tests nothing,
 //! since a value of a tuple type is always a tuple, and goes on to its elements; a record
 //! pattern tests nothing either, a record having one shape, and goes on to each entry's
 //! field by its label, in the order the entries were written. A
@@ -255,8 +255,9 @@ fn lower<'a>(
 
     match &pattern.kind {
         // The unit type has one value, so a value of it always matches `()`: no test,
-        // and nothing to bind. A constructor that did not resolve has no case to test
-        // for; no backend emits a tree built from one, since an error stands behind it.
+        // and nothing to bind. A constructor pattern that cannot be read as one (a hole)
+        // has no case to test for; no backend emits a tree built from one, since an error
+        // stands behind it.
         TermPatternKind::Anything | TermPatternKind::Unit | TermPatternKind::Hole { .. } => {
             lower(pending, bindings, body, on_fail)
         }

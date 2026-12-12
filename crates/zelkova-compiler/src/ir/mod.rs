@@ -776,12 +776,13 @@ pub enum TermPatternKind {
     /// [`Type::Unit`] and binds nothing. Since that
     /// type has a single value, [`decision_tree`] builds no test for it.
     Unit,
-    /// A constructor pattern whose constructor did not resolve, translated from
-    /// `canonical::PatternKind::Hole`; carries one sub-pattern per argument written after
-    /// it, each at a fresh type.
+    /// A constructor pattern that cannot be read as one, translated from
+    /// `canonical::PatternKind::Hole` (its constructor did not resolve, or it gives the
+    /// wrong number of arguments); carries one sub-pattern per argument written after it,
+    /// each at a fresh type.
     ///
-    /// It places no constraint on the matched value, since nothing says what type the
-    /// constructor would have built, and binds what its arguments bind, as a constructor's
+    /// It places no constraint on the matched value, since it does not carry the
+    /// constructor and so nothing says what type it would have built, and binds what its arguments bind, as a constructor's
     /// do. [`decision_tree`] tests nothing for it, as for
     /// [`Anything`](Self::Anything), and no backend emits a tree built from one.
     Hole { args: Vec<SubPattern> },

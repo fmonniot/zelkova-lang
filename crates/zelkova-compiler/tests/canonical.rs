@@ -10658,6 +10658,50 @@ fn a_constructor_pattern_with_too_many_arguments_is_an_arity_error() {
     );
 }
 
+/// The guard is in `Pattern::from_parser`, so it applies to a pattern nested as another
+/// constructor's argument, and to a function's parameter, as it does to a branch's. Here
+/// `Rect w` sits inside `Wrap (..)` as a parameter: it is reported once, with the caret
+/// under the inner pattern, and the name it binds stays in scope in the body.
+///
+/// Mutation-checked as the first test above is: with the guard deleted the pattern is
+/// accepted and `canonicalize_standalone` returns `Ok`.
+#[test]
+fn a_nested_constructor_pattern_of_the_wrong_arity_is_an_arity_error() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Count = One | Many
+        type Shape = Dot | Rect Count Count
+        type Wrap = Wrap Shape
+        width : Wrap -> Count
+        width (Wrap (Rect w)) = w
+    "#};
+
+    let errors = canonicalize_standalone(source)
+        .expect_err("`Rect` takes two arguments, the nested pattern gives one");
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+
+    assert!(
+        matches!(
+            &errors[0],
+            canonical::Error::ConstructorArityMismatch(name, 2, 1, _)
+                if name.unqualified_name() == "Rect".into()
+        ),
+        "got {:?}",
+        errors[0]
+    );
+
+    // A parenthesised pattern's span includes its parentheses.
+    let pattern = "(Rect w)";
+    let start = source.find(pattern).expect("source writes the pattern");
+    assert_eq!(
+        errors[0].labels()[0].span.to_range(),
+        start..(start + pattern.len()),
+        "the caret must cover the inner pattern only, not `Wrap`"
+    );
+}
+
 /// A constructor pattern of the declared arity is not an error, however its arguments are
 /// written: the guard compares counts, nothing else.
 #[test]

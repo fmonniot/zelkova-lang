@@ -800,7 +800,8 @@ impl Value {
     }
 
     /// Whether the declaration's parameters or body hold a hole, an
-    /// [`ExpressionKind::Hole`] or a [`PatternKind::Hole`] — a name that did not resolve.
+    /// [`ExpressionKind::Hole`] or a [`PatternKind::Hole`] — a name that did not resolve, or
+    /// a constructor pattern that cannot be read as one.
     ///
     /// A hole is made only where the error for it was raised, and that error is either
     /// reported or dropped in an [incomplete](Module::incomplete) scope, where the failure
@@ -1994,8 +1995,8 @@ fn let_value(
 fn refutable_part(pattern: &Pattern, env: &dyn Environment) -> Option<NodeSpan> {
     match &pattern.kind {
         PatternKind::Anything | PatternKind::Variable(_) | PatternKind::Unit => None,
-        // A constructor that did not resolve has had its error reported, and nothing is
-        // known about how many siblings it has.
+        // A hole has had its error reported, and it does not carry the constructor, so
+        // nothing is known about how many siblings it has.
         PatternKind::Hole(args) => args.iter().find_map(|p| refutable_part(p, env)),
         PatternKind::Int(_)
         | PatternKind::Float(_)
