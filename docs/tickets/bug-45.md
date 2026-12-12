@@ -37,13 +37,11 @@ unsafe run : Handler -> Int
 both signatures canonicalize. `first` is refused later, by `javascript::emit`, with
 `Error::NoPredicate` naming the constructor `Handler.Handler` — that refusal is what
 `crates/zelkova-js/tests/javascript.rs`' `a_union_holding_a_function_has_no_predicate` pins. `run` is accepted
-all the way through and emitted, because only a result is checked on JavaScript. The same holds
-for a constructor argument that is a type variable the union does not bind
-([`LANG-31`](lang-31.md)).
+all the way through and emitted, because only a result is checked on JavaScript.
 
 **Fix:** extend the admitted-type walk to follow a union into its declaration's constructors,
-substituting the union's arguments for its variables, and reject a function type or an unbound
-variable found there with `FacadeTypeNotAdmitted`, pointing at the signature and naming the
+substituting the union's arguments for its variables, and reject a function type found there
+with `FacadeTypeNotAdmitted`, pointing at the signature and naming the
 constructor. The walk needs every union the signature reaches, including ones declared in other
 modules and exposed without their constructors — an `Interface` does not carry those, so this
 needs either the constructor types published in the interface or the check moved to where the

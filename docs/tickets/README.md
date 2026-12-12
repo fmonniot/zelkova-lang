@@ -250,7 +250,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [LANG-28](lang-28.md) | task | — | open | An `infix` declaration's function is never checked to take two arguments |
 | [LANG-29](lang-29.md) | task | — | open | A top-level declaration silently shadows a name imported unqualified |
 | [LANG-30](lang-30.md) | task | — | open | Ambiguity is detected for values only; a type, constructor or operator is taken from the last import |
-| [LANG-31](lang-31.md) | task | — | open | A variant may use a type variable its declaration does not bind |
+| LANG-31 | task | — | closed 2026-12-12 | A variant may use a type variable its declaration does not bind |
 | [LANG-32](lang-32.md) | task | — | open | A module may declare one type twice, and the second silently replaces the first |
 | LANG-33 | task | — | closed 2026-12-09 | There is no `let … in` production, so a local binding cannot be written |
 | [LANG-34](lang-34.md) | task | — | open | There is no lambda production, so `\x -> x` is read as an operator |
