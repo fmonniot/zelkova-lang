@@ -1323,7 +1323,6 @@ fn compile_in_build(
     };
 
     // Step 3.c
-    // TODO Verify modules name match file system.
     // TODO Include this into the parser::parse() function (w/ module name as argument) ?
 
     // `private-modules` can only be checked against the package's real modules once they
@@ -1806,6 +1805,7 @@ fn parse_root(
                 parsed.module_files.insert(module.name.clone(), id);
                 parsed.local_modules.push(resolve::LocalModule {
                     name: module.name.clone(),
+                    path_name: file.module_name(),
                     file: file.package_path(),
                     file_id: id,
                 });

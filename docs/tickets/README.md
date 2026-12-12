@@ -226,7 +226,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-3 | task | — | closed 2026-12-12 | The tokenizer accepts a titlecase-initial identifier and a float with no digit after the point |
 | [LANG-4](lang-4.md) | task | — | open | Prefix `-` is desugared to `0 - e`, so negating a `Float` mixes it with an `Int` literal |
 | [LANG-5](lang-5.md) | task | — | open | An `import` is accepted anywhere among the declarations |
-| [LANG-6](lang-6.md) | task | — | open | A module's declared name is unrelated to the file it lives in |
+| LANG-6 | task | — | closed 2026-12-12 | A module's declared name is unrelated to the file it lives in |
 | [LANG-7](lang-7.md) | task | — | open | Nothing checks an import list for duplicates, alias collisions or self-imports |
 | LANG-8 | task | — | closed 2026-09-13 | There is no default import list |
 | LANG-9 | task | — | closed 2026-09-27 | A type argument must be a bare name, so `Maybe (Maybe Int)` does not parse |

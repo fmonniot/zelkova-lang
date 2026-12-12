@@ -140,6 +140,29 @@ impl ModuleOrigin {
         format!("{} {}, {}", self.package, self.version, how)
     }
 
+    /// The file this origin was declared in, as a message quotes it, or the module's
+    /// name for an origin that is not a file of this build.
+    fn file_description(&self) -> String {
+        match &self.kind {
+            OriginKind::Local { file, .. } => format!("`{}`", file),
+            OriginKind::Unwrapped | OriginKind::Namespaced => format!("`{}`", self.module),
+        }
+    }
+
+    /// Where a file would have to sit for the name this origin declares to match its
+    /// path: the root the file is in, then the declared name with `/` for each `.` and
+    /// `.zel` appended. A name that is not a file of this build has no such place and
+    /// reads as the module's own name.
+    fn path_for_declared_name(&self) -> String {
+        match &self.kind {
+            OriginKind::Local { file, .. } => {
+                let root = file.split_once('/').map_or("src", |(root, _)| root);
+                format!("{}/{}.zel", root, self.module.as_str().replace('.', "/"))
+            }
+            OriginKind::Unwrapped | OriginKind::Namespaced => self.module.to_string(),
+        }
+    }
+
     /// A label on the file this origin was declared in, or `None` when the origin is not
     /// a file this build parsed.
     ///
@@ -178,8 +201,8 @@ pub struct DependencyModules<'a> {
     pub modules: Vec<Name>,
 }
 
-/// One module the package being compiled declares: the name its header gives it, and
-/// the file it was written in as [`SourceFile::package_path`](super::source::SourceFile::package_path)
+/// One module the package being compiled declares: the name its header gives it, the
+/// name its path gives it, and the file it was written in as [`SourceFile::package_path`](super::source::SourceFile::package_path)
 /// renders it — `src/Model.zel` — and its place in the build's file database.
 ///
 /// The file travels with the name because the package's two source roots share one set
@@ -189,6 +212,12 @@ pub struct DependencyModules<'a> {
 #[derive(Debug, Clone)]
 pub struct LocalModule {
     pub name: Name,
+    /// The name the file's path under its source root gives it
+    /// ([`SourceFile::module_name`](super::source::SourceFile::module_name)). A module's
+    /// declared name has to equal it
+    /// ([*The name and the file*](../../docs/spec/modules.md#the-name-and-the-file));
+    /// [`visible_modules`] reports one that does not.
+    pub path_name: Name,
     pub file: String,
     /// The same file as `file`, as the database holds it: what a label on the file
     /// carries.
@@ -199,8 +228,9 @@ pub struct LocalModule {
 ///
 /// Most of these are about a `zelkova.toml`, which is not a file the
 /// [`SourceFiles`](super::source::SourceFiles) database holds, so those variants have
-/// no label and name the manifest they were found in inside their own message. The two
-/// about a `.zel` file — [`ModuleNameCollision`](Error::ModuleNameCollision) and
+/// no label and name the manifest they were found in inside their own message. The
+/// three about a `.zel` file — [`ModuleNameCollision`](Error::ModuleNameCollision),
+/// [`ModuleNameMismatch`](Error::ModuleNameMismatch) and
 /// [`ReservedModuleName`](Error::ReservedModuleName) — label each local module's file
 /// at byte 0 of it: the module header carries no position, so a label says which file
 /// and not which line.
@@ -271,6 +301,21 @@ pub enum Error {
         name: Name,
         first: ModuleOrigin,
         second: ModuleOrigin,
+    },
+    /// A module's declared name is not the one its file's path gives it: `module
+    /// Elsewhere` in `src/Sub/Thing.zel`, where the path says `Sub.Thing`
+    /// ([*The name and the file*](../../docs/spec/modules.md#the-name-and-the-file)).
+    ///
+    /// Reported when the build is resolved, with the collisions and before any module of
+    /// the package is compiled. The module is still claimed under the name it declares,
+    /// so a clash that mismatch causes is reported beside it; which of the two to change
+    /// is the error's notes' to say.
+    ModuleNameMismatch {
+        package: PackageName,
+        /// The module as its header declares it, with the file it is in.
+        module: ModuleOrigin,
+        /// The name the file's path gives it.
+        expected: Name,
     },
     /// A package other than `zelkova-core` declares a local module named after one
     /// of [the eight default imports](default_imports::DEFAULT_IMPORTS) —
@@ -346,6 +391,14 @@ impl PhaseError for Error {
                 "`{}` was not compiled, because its dependency `{}` was not",
                 package, dependency
             ),
+            Error::ModuleNameMismatch {
+                module, expected, ..
+            } => format!(
+                "{} declares `module {}`, but its path names the module `{}`",
+                module.file_description(),
+                module.module,
+                expected
+            ),
             Error::ReservedModuleName { package, module } => format!(
                 "`{}` is reserved for `{}`, and `{}` declares a module of that name",
                 module.module, CORE_PACKAGE, package
@@ -379,6 +432,18 @@ impl PhaseError for Error {
                     "wrap one of the two, or rename this package's own module".to_string(),
                 ]
             }
+            Error::ModuleNameMismatch {
+                module, expected, ..
+            } => vec![
+                format!(
+                    "to keep the file where it is, declare `module {}`",
+                    expected
+                ),
+                format!(
+                    "to keep the name, move the file to `{}`",
+                    module.path_for_declared_name()
+                ),
+            ],
             Error::ReservedModuleName { .. } => {
                 vec!["it is one of the modules every package imports by default".to_string()]
             }
@@ -400,6 +465,18 @@ impl PhaseError for Error {
                 .label(false, &format!("`{}` is first declared here", name))
                 .into_iter()
                 .chain(second.label(true, &format!("`{}` is declared again here", name)))
+                .collect(),
+            Error::ModuleNameMismatch {
+                module, expected, ..
+            } => module
+                .label(
+                    true,
+                    &format!(
+                        "this file's path names the module `{}`, not `{}`",
+                        expected, module.module
+                    ),
+                )
+                .into_iter()
                 .collect(),
             Error::ReservedModuleName { module, .. } => module
                 .label(true, &format!("`{}` is declared here", module.module))
@@ -748,6 +825,18 @@ pub fn visible_modules(
             },
         };
 
+        // A declared name that is not the path's name is reported and the module is
+        // still claimed under it, below: the header is what every other phase calls the
+        // module by, and a clash the mismatch causes is true whichever of the two is
+        // changed.
+        if module.name != module.path_name {
+            errors.push(Error::ModuleNameMismatch {
+                package: package.name.clone(),
+                module: origin.clone(),
+                expected: module.path_name.clone(),
+            });
+        }
+
         // The eight default imports' names are `zelkova-core`'s alone
         // (`docs/spec/packages.md#zelkova-core-is-a-dependency-of-every-package`):
         // reported here, ahead of any collision, and not claimed — a build that
@@ -907,6 +996,7 @@ mod tests {
             .enumerate()
             .map(|(index, name)| LocalModule {
                 name: Name::new(*name),
+                path_name: Name::new(*name),
                 file: format!("src/{}.zel", name),
                 file_id: SourceFileId::for_test(index),
             })

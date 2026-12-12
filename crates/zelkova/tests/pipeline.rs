@@ -4510,6 +4510,113 @@ fn two_modules_under_one_name_are_reported_before_anything_is_compiled() {
     );
 }
 
+/// A module's declared name has to be the one its file's path gives it
+/// ([*The name and the file*](../../docs/spec/modules.md#the-name-and-the-file)): the
+/// fixture's `src/Sub/Thing.zel` declares `module Elsewhere`, which `src/Main.zel`
+/// imports, and the build is refused with an error that names the file and both names.
+///
+/// `Main.zel` imports `Elsewhere` and would compile if the mismatch were accepted, so a
+/// build that fails for any other reason cannot satisfy this. The mismatch alone is
+/// reported, and the package is not compiled past it.
+///
+/// Mutation-checked by deleting the `module.name != module.path_name` branch in
+/// `resolve::visible_modules`: the build compiles and `expect_err` goes red.
+#[test]
+fn a_declared_name_that_is_not_the_files_path_is_rejected() {
+    let root = fixture_package("package_module_name_path_mismatch");
+
+    let error = compile_package(&root)
+        .expect_err("`src/Sub/Thing.zel` declares `Elsewhere` where its path says `Sub.Thing`");
+
+    let errors = resolution_errors(&error);
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+    let resolve::Error::ModuleNameMismatch {
+        package,
+        module,
+        expected,
+    } = errors[0]
+    else {
+        panic!("expected a module name mismatch, got {:?}", errors[0]);
+    };
+    assert_eq!(package.as_str(), "package-module-name-path-mismatch");
+    assert_eq!(module.module.as_str(), "Elsewhere");
+    assert_eq!(expected.as_str(), "Sub.Thing");
+
+    let message = errors[0].message();
+    assert!(
+        message.contains("src/Sub/Thing.zel")
+            && message.contains("Elsewhere")
+            && message.contains("Sub.Thing"),
+        "the file and both names must be in the message, got {:?}",
+        message
+    );
+
+    let notes = errors[0].notes();
+    assert!(
+        notes.iter().any(|n| n.contains("module Sub.Thing"))
+            && notes.iter().any(|n| n.contains("src/Elsewhere.zel")),
+        "both ways out must be named, got {:?}",
+        notes
+    );
+
+    let labels = errors[0].labels();
+    assert_eq!(labels.len(), 1, "got {:?}", labels);
+    assert!(labels[0].primary && labels[0].file.is_some());
+
+    assert_eq!(
+        accumulated(&error).len(),
+        1,
+        "nothing else may be reported, got {:?}",
+        error
+    );
+}
+
+/// Two files of one source root declaring one module name are refused: the fixture's
+/// `src/A.zel` and `src/B.zel` both declare `module Same`.
+///
+/// Each file is reported against its own path, and the build also carries the
+/// collision that names both files, so neither file is silently dropped.
+///
+/// Mutation-checked twice. Deleting the `module.name != module.path_name` branch in
+/// `resolve::visible_modules` turns the mismatch assertion red and leaves the collision
+/// one green; making `claim` drop its `ModuleNameCollision` instead of pushing it turns
+/// the collision assertion red and leaves the mismatch one green.
+#[test]
+fn two_files_declaring_one_module_name_are_rejected() {
+    let root = fixture_package("package_module_name_declared_twice");
+
+    let error = compile_package(&root).expect_err("`Same` is declared by two files");
+
+    let errors = resolution_errors(&error);
+
+    let mismatched: Vec<&Name> = errors
+        .iter()
+        .filter_map(|error| match error {
+            resolve::Error::ModuleNameMismatch { expected, .. } => Some(expected),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        mismatched.iter().map(|n| n.as_str()).collect::<Vec<_>>(),
+        vec!["A", "B"],
+        "each file is held to its own path, got {:?}",
+        errors
+    );
+
+    let collisions: Vec<&&resolve::Error> = errors
+        .iter()
+        .filter(|error| matches!(error, resolve::Error::ModuleNameCollision { .. }))
+        .collect();
+    assert_eq!(collisions.len(), 1, "got {:?}", errors);
+    let notes = collisions[0].notes();
+    assert!(
+        notes.iter().any(|n| n.contains("src/A.zel"))
+            && notes.iter().any(|n| n.contains("src/B.zel")),
+        "both files must be named, got {:?}",
+        notes
+    );
+}
+
 /// An unwrapped dependency declaring its own `Bitwise` collides with `zelkova-core`'s,
 /// which is always unwrapped: two modules answer to the spelling `Bitwise`, so the
 /// package has no one declaration to resolve it to.

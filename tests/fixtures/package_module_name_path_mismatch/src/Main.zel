@@ -1,0 +1,7 @@
+module Main exposing (answer)
+
+import Elsewhere
+
+
+answer : Elsewhere.Marker
+answer = Elsewhere.Marker

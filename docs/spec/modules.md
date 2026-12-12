@@ -95,10 +95,10 @@ label = 1
 
 ### The name and the file
 
-**Not implemented:** a module's declared name must match the path of the file that holds
-it, relative to the package's source root, with each `.` in the name standing for a
-directory separator and `.zel` appended. `module Ui.Widget` lives in `Ui/Widget.zel` and
-nowhere else. Two files may not declare the same module name.
+A module's declared name must match the path of the file that holds it, relative to the
+package's source root, with each `.` in the name standing for a directory separator and
+`.zel` appended. `module Ui.Widget` lives in `Ui/Widget.zel` and nowhere else. Two files may
+not declare the same module name.
 
 ```text
 src/
@@ -108,12 +108,9 @@ src/
 
 That rule is what makes an `import` answerable without searching: a reader who sees
 `import Ui.Widget` knows which file to open, and a compiler that has to resolve it can
-find the file without parsing every module in the package first. Today neither half is
-checked — a file at `Sub/Thing.zel` may declare `module Elsewhere` and be imported as
-`Elsewhere`, and two files may both declare `module Same` with the second silently
-replacing the first. [`docs/tickets/lang-6.md`](../tickets/lang-6.md) is the ticket. The
-rule cannot be shown as a tagged block here at all: a block is source text with no path
-behind it, so there is nothing for an example to violate.
+find the file without parsing every module in the package first. A file whose header
+declares another name is an error, and so are two files declaring one name. The rule cannot be shown as a tagged block here at all: a block is
+source text with no path behind it, so there is nothing for an example to violate.
 
 ## The `exposing` list
 

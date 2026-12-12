@@ -1,0 +1,7 @@
+name = "package-module-name-path-mismatch"
+version = "0.1.0"
+private-modules = []
+
+[dependencies]
+
+[test-dependencies]

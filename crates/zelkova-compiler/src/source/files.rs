@@ -139,8 +139,10 @@ impl SourceFile {
 
     /// The module name this file's path gives it: `src/Js/Basics.zel` is `Js.Basics`.
     ///
-    /// A module is otherwise called by the name its header declares, and nothing checks
-    /// the two agree. This is the name a file whose header did not parse is known by.
+    /// A module is otherwise called by the name its header declares, and
+    /// [`resolve::visible_modules`](crate::resolve::visible_modules) rejects a file whose
+    /// header declares another. This is also the name a file whose header did not parse
+    /// is known by.
     pub fn module_name(&self) -> Name {
         Name::new(self.module_name.as_str())
     }
