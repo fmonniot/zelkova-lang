@@ -48,9 +48,11 @@ needs either the constructor types published in the interface or the check moved
 whole build is visible. The ticket does not pick. A recursive union needs a visited set.
 
 **Acceptance:** a test in `crates/zelkova-compiler/tests/canonical.rs` asserts that both `first` and `run`
-above are `FacadeTypeNotAdmitted`. `Error::NoPredicate`'s `Unpredicated::Function` and
-`Unpredicated::Variable` cases become unreachable from a signature that canonicalized, and the
-doc comment on `Error::NoPredicate` is updated to say so.
+above are `FacadeTypeNotAdmitted`. `Error::NoPredicate`'s `Unpredicated::Function` case
+becomes unreachable from a signature that canonicalized, and the doc comment on
+`Error::NoPredicate` is updated to say so. (`Unpredicated::Variable` needs nothing here: a
+constructor argument naming a variable its union does not bind is no longer a declaration that
+canonicalizes, `LANG-31`, closed.)
 
 **Found:** by the first attempt at [`GEN-2`](README.md), while building the union predicate.
 Left unfixed there because it is a front-end check, and `GEN-2` only had to refuse what it could

@@ -1540,10 +1540,10 @@ fn repeated_labels<T>(fields: &[parser::Field<T>], form: RecordForm) -> Result<(
         }
     }
 
-    match errors.len() {
-        0 => Ok(()),
-        1 => Err(errors.remove(0)),
-        _ => Err(Error::Many(errors)),
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(one_or_many(errors))
     }
 }
 
@@ -1930,11 +1930,7 @@ fn canonicalize_let(
         (0, Ok(body)) => Ok(ExpressionKind::Let(canonical, Box::new(body))),
         (_, body) => {
             errors.extend(body.err());
-            if errors.len() == 1 {
-                Err(errors.remove(0))
-            } else {
-                Err(Error::Many(errors))
-            }
+            Err(one_or_many(errors))
         }
     }
 }
@@ -3835,8 +3831,8 @@ impl PhaseError for Error {
                     .to_owned(),
             ],
             Error::VariantVariableUnbound(variable, tpe, _) => vec![format!(
-                "a variant may use only the variables the declaration names after the type's name, as in `type {} {} = …`",
-                tpe, variable
+                "a variant may use only the variables the declaration lists after the type's name; to use `{}`, add it to that list of `{}`",
+                variable, tpe
             )],
             Error::InvalidConstraint(..) => vec![
                 "a constraint is a class name followed by the type it constrains, as in `Comparable a`, and several are written in parentheses separated by commas, as in `(Comparable k, Eq v)`"
@@ -5602,63 +5598,66 @@ fn do_types(
         // Int)` names both `c` and the tuple, and a variant using several unbound type
         // variables reports each. The enclosing `collect_partial` reports the next
         // `type` declaration independently.
-        let variants = collect_accumulate(tpe.variants.iter().map(|t| match &t.kind {
+        let variants: Vec<TypeConstructor> = collect_accumulate(tpe.variants.iter().map(|t| match &t.kind {
             // TODO It might actually make more sense to put Type::from_parser_type
             // on `Environment`.
             parser::TypeKind::Unqualified(name, vars) => {
-                let type_parameters = vars
-                    .iter()
-                    .map(|t| Type::from_parser_type(env, t))
-                    .collect::<Result<Vec<_>, Error>>()?;
-
                 // A declaration's parameters are the binders of its variants' type
                 // variables, and a variant may use those and no others. The variables
                 // are read off the type as parsed, through every shape that can hold
-                // one (`written_variables`), which `type_parameters` is built from
-                // one for one.
+                // one (`written_variables`), so this needs no canonical type and runs
+                // beside the arguments' own resolution: a variant with a type that
+                // does not resolve and a variable that is unbound reports both.
                 let mut unbound = Vec::new();
                 for variable in vars.iter().flat_map(classes::written_variables) {
                     if !variables.contains(variable) && !unbound.contains(&variable) {
                         unbound.push(variable);
                     }
                 }
-                if !unbound.is_empty() {
-                    return Err(one_or_many(
-                        unbound
-                            .into_iter()
-                            .map(|variable| {
-                                Error::VariantVariableUnbound(
-                                    variable.clone(),
-                                    tpe_name.clone(),
-                                    t.span,
-                                )
-                            })
-                            .collect(),
-                    ));
-                }
 
-                Ok(TypeConstructor {
-                    name: name.clone(),
-                    type_parameters,
-                    tpe: qualified_tpe_name.clone(),
-                })
+                let type_parameters = vars
+                    .iter()
+                    .map(|t| Type::from_parser_type(env, t))
+                    .collect::<Result<Vec<_>, Error>>();
+
+                // Each variant contributes a flat list, so the declaration's errors
+                // are one group however many variables are unbound.
+                let (type_parameters, mut errors) = match type_parameters {
+                    Ok(type_parameters) => (type_parameters, Vec::new()),
+                    Err(error) => (Vec::new(), vec![error]),
+                };
+                errors.extend(unbound.into_iter().map(|variable| {
+                    Error::VariantVariableUnbound(variable.clone(), tpe_name.clone(), t.span)
+                }));
+
+                if errors.is_empty() {
+                    Ok(TypeConstructor {
+                        name: name.clone(),
+                        type_parameters,
+                        tpe: qualified_tpe_name.clone(),
+                    })
+                } else {
+                    Err(errors)
+                }
             }
-            parser::TypeKind::Variable(name) => Err(Error::InvalidVariant(
+            parser::TypeKind::Variable(name) => Err(vec![Error::InvalidVariant(
                 InvalidVariantKind::LowercaseName(name.clone()),
                 t.span,
-            )),
+            )]),
             parser::TypeKind::Tuple(_) => {
-                Err(Error::InvalidVariant(InvalidVariantKind::Tuple, t.span))
+                Err(vec![Error::InvalidVariant(InvalidVariantKind::Tuple, t.span)])
             }
-            parser::TypeKind::Unit => Err(Error::InvalidVariant(InvalidVariantKind::Unit, t.span)),
+            parser::TypeKind::Unit => {
+                Err(vec![Error::InvalidVariant(InvalidVariantKind::Unit, t.span)])
+            }
             parser::TypeKind::Arrow(_, _) => {
-                Err(Error::InvalidVariant(InvalidVariantKind::Arrow, t.span))
+                Err(vec![Error::InvalidVariant(InvalidVariantKind::Arrow, t.span)])
             }
             parser::TypeKind::Record(_) => {
-                Err(Error::InvalidVariant(InvalidVariantKind::Record, t.span))
+                Err(vec![Error::InvalidVariant(InvalidVariantKind::Record, t.span)])
             }
         }))
-        .map_err(one_or_many)?;
+        .map_err(|groups: Vec<Vec<Error>>| one_or_many(groups.into_iter().flatten().collect()))?;
 
         Ok((
             tpe_name,
