@@ -3,6 +3,7 @@ mod parser {
     mod support;
 
     mod classes;
+    mod diagnostics;
     mod expressions;
     mod field_access;
     mod layout;
