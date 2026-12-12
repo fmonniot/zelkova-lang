@@ -533,10 +533,11 @@ pub trait PhaseError {
 /// `Some`. Only a label with neither is a byte range nobody can place, and that one
 /// is dropped rather than guessed at.
 ///
-/// This is the one place that distinction is applied; both [`phase_diagnostic`] (a
-/// fallback file, from the module under check) and the dependency-cycle arm of
-/// `CompilationError::as_diagnostic_in` (no fallback — a cycle has no single
-/// module) go through it.
+/// This is the one place that distinction is applied; [`phase_diagnostic`] (a
+/// fallback file, from the module under check) and two arms of
+/// `CompilationError::as_diagnostic_in` — the dependency-cycle arm and the
+/// `Resolution` arm (`ERR-16`), neither with a fallback, since neither has a single
+/// module — go through it.
 fn spans_to_labels(
     labels: Vec<SpanLabel>,
     fallback: Option<SourceFileId>,

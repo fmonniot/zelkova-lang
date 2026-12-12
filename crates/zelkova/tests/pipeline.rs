@@ -4602,7 +4602,8 @@ fn label_in(
 /// and separately by building `LocalModule` in `parse_root` with another file's id: the
 /// first leaves no label, the second puts the labels on the wrong files, and the
 /// assertions on `file` go red either way. The `as_diagnostic` assertions go red when the
-/// `CompilationError::Resolution` arm of `as_diagnostic_in` stops attaching labels.
+/// `CompilationError::Resolution` arm of `as_diagnostic_in` stops attaching labels, and
+/// when either label's wording changes.
 #[test]
 fn a_collision_between_the_roots_labels_both_files() {
     let root = fixture_package("package_name_under_both_roots");
@@ -4647,7 +4648,14 @@ fn a_collision_between_the_roots_labels_both_files() {
     let rendered: Vec<_> = diagnostic
         .labels
         .iter()
-        .map(|label| (label.file_id, label.range.clone(), label.style))
+        .map(|label| {
+            (
+                label.file_id,
+                label.range.clone(),
+                label.style,
+                label.message.as_str(),
+            )
+        })
         .collect();
     assert_eq!(
         rendered,
@@ -4655,12 +4663,14 @@ fn a_collision_between_the_roots_labels_both_files() {
             (
                 src,
                 0..0,
-                codespan_reporting::diagnostic::LabelStyle::Secondary
+                codespan_reporting::diagnostic::LabelStyle::Secondary,
+                "`Model` is first declared here"
             ),
             (
                 tests,
                 0..0,
-                codespan_reporting::diagnostic::LabelStyle::Primary
+                codespan_reporting::diagnostic::LabelStyle::Primary,
+                "`Model` is declared again here"
             ),
         ]
     );
@@ -4718,6 +4728,68 @@ fn a_reserved_module_name_labels_the_file_that_declares_it() {
         "package-test-named-like-a-default:tests/List.zel",
     );
     assert_reserved_label(&check, file);
+}
+
+/// `ERR-16`: two reserved module names in one package are two errors in one
+/// `CompilationError::Resolution`, and the rendered diagnostic — a group, so a summary
+/// headline with each message a note — carries the label of each member, one on each
+/// file.
+///
+/// Mutation-checked by deleting `.with_labels(labels)` from the group branch of the
+/// `Resolution` arm of `as_diagnostic_in`: the diagnostic keeps no label and the
+/// assertion on the rendered labels goes red.
+#[test]
+fn a_group_of_resolution_errors_renders_a_label_from_each_member() {
+    let root = fixture_package("package_reserved_two_defaults");
+    let check = check_package(&root, &Overlay::new()).expect("the manifest and the build resolve");
+    let list = file_id_named(&check.sources, "package-reserved-two-defaults:src/List.zel");
+    let basics = file_id_named(
+        &check.sources,
+        "package-reserved-two-defaults:src/Basics.zel",
+    );
+
+    let resolution: Vec<_> = check
+        .errors
+        .iter()
+        .filter(|error| matches!(unwrap_in_file(error), CompilationError::Resolution(_)))
+        .collect();
+    assert_eq!(resolution.len(), 1, "got {:?}", check.errors);
+    let CompilationError::Resolution(members) = unwrap_in_file(resolution[0]) else {
+        unreachable!("filtered to a resolution error");
+    };
+    assert_eq!(members.len(), 2, "got {:?}", members);
+
+    let diagnostic = resolution[0].as_diagnostic();
+    assert_eq!(diagnostic.message, "2 errors while resolving the build");
+    let mut rendered: Vec<_> = diagnostic
+        .labels
+        .iter()
+        .map(|label| {
+            (
+                label.file_id,
+                label.range.clone(),
+                label.style,
+                label.message.as_str(),
+            )
+        })
+        .collect();
+    rendered.sort_by_key(|(_, _, _, message)| *message);
+    let mut expected = vec![
+        (
+            list,
+            0..0,
+            codespan_reporting::diagnostic::LabelStyle::Primary,
+            "`List` is declared here",
+        ),
+        (
+            basics,
+            0..0,
+            codespan_reporting::diagnostic::LabelStyle::Primary,
+            "`Basics` is declared here",
+        ),
+    ];
+    expected.sort_by_key(|(_, _, _, message)| *message);
+    assert_eq!(rendered, expected);
 }
 
 /// `check` holds one `ReservedModuleName`, whose only label is on `file` at byte 0.
