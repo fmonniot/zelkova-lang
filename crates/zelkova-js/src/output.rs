@@ -227,6 +227,7 @@ fn prune_dir(js_root: &Path, dir: &Path, keep: &HashSet<&Path>) -> Result<(), Er
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A directory under `std::env::temp_dir()`, unique per call and cleaned up on
     /// drop — the same small local helper `manifest`'s tests use, and for the same
@@ -246,12 +247,20 @@ mod tests {
         }
     }
 
+    static NEXT_FRESH_DIR: AtomicUsize = AtomicUsize::new(0);
+
+    /// A path under `std::env::temp_dir()` for the test named `test`, unique per call. The
+    /// test's name already keeps two different tests apart; `NEXT_FRESH_DIR`, which nothing in
+    /// the process can repeat, keeps two calls with one name apart, the way `tempdir` in
+    /// `zelkova-compiler`'s `manifest` tests does, and the clock reading is only there so a
+    /// directory a killed run left behind is not reused by a later process with the same pid.
     fn fresh_dir(test: &str) -> TempDir {
         let mut path = std::env::temp_dir();
         let unique = format!(
-            "zelkova-output-test-{}-{}-{}",
+            "zelkova-output-test-{}-{}-{}-{}",
             test,
             std::process::id(),
+            NEXT_FRESH_DIR.fetch_add(1, Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

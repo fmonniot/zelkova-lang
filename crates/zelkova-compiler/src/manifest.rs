@@ -499,6 +499,7 @@ fn validate_dependency(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn write_manifest(dir: &Path, contents: &str) {
         std::fs::write(dir.join(MANIFEST_FILE_NAME), contents).unwrap();
@@ -724,6 +725,19 @@ mod tests {
     /// A directory under `std::env::temp_dir()`, unique per call and cleaned up on drop —
     /// this module's own tests are the only thing in the tree that needs an on-disk
     /// manifest, so a tiny local helper is enough and avoids a new dev-dependency.
+    ///
+    /// The tests of this module run on parallel threads of one process, so the process id
+    /// is the same for all of them and `tempdir` tells its calls apart by `NEXT_TEMPDIR`,
+    /// which nothing in the process can repeat. The clock reading stays in the name only so
+    /// that a directory a killed run left behind is not reused by a later process that is
+    /// handed the same pid; it cannot be what separates two threads, because a coarse clock
+    /// (1,000 ns steps on macOS) hands two simultaneous callers the same reading and each
+    /// one's `Drop` then removes the other's directory.
+    ///
+    /// What was neutralised to check this: with the counter pinned to a constant and the
+    /// clock coarsened to milliseconds (which reproduces that macOS behaviour on a clock
+    /// with nanosecond steps), `cargo test --lib manifest` failed on nearly every run;
+    /// with the counter restored it passed every run.
     struct TempDir(PathBuf);
 
     impl TempDir {
@@ -738,11 +752,14 @@ mod tests {
         }
     }
 
+    static NEXT_TEMPDIR: AtomicUsize = AtomicUsize::new(0);
+
     fn tempdir() -> TempDir {
         let mut path = std::env::temp_dir();
         let unique = format!(
-            "zelkova-manifest-test-{}-{}",
+            "zelkova-manifest-test-{}-{}-{}",
             std::process::id(),
+            NEXT_TEMPDIR.fetch_add(1, Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
