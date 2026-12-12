@@ -6415,10 +6415,10 @@ fn every_uncovered_case_is_reported() {
 
 /// A constructor pattern whose argument count is not the one its constructor was
 /// declared with is not something the checker can read — which argument is the missing
-/// one? — so it says nothing about the `case`, and does not index past either list. Which
-/// phase rejects such a pattern is `LANG-17`'s; the hand-built tree here is what a
-/// canonicalization that has not been taught to count hands over, and is what keeps this
-/// test from going stale the day it is.
+/// one? — so it says nothing about the `case`, and does not index past either list.
+/// Canonicalization rejects such a pattern (`Error::ConstructorArityMismatch`) and hands
+/// over a hole, so the hand-built tree here is the only way one reaches the checker; it is
+/// what keeps the guards from going unexercised.
 ///
 /// Mutation-checked by deleting the argument-count guard in `pattern_is_readable` and
 /// the one in `Checker::uncovered`: the short pattern is specialised with the arguments

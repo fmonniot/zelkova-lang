@@ -10556,3 +10556,122 @@ fn a_let_annotation_is_read_with_its_binding() {
         errors
     );
 }
+
+// ── Constructor pattern arity (`LANG-17`) ────────────────────────────────────
+
+/// `Rect` is declared with two arguments, so a pattern giving it one is rejected, with the
+/// caret under the constructor and its argument. The name the short pattern binds stays in
+/// scope in the branch, so the body's use of it is not reported as a second error.
+///
+/// Mutation-checked by deleting the arity guard (the `Some(ctor) if …` arm) in
+/// `Pattern::from_parser`: `canonicalize_standalone` returns `Ok` and this test goes red.
+#[test]
+fn a_constructor_pattern_with_too_few_arguments_is_an_arity_error() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Count = One | Many
+        type Shape = Dot | Rect Count Count
+        width : Shape -> Count
+        width shape =
+          case shape of
+            Rect w -> w
+            Dot -> One
+    "#};
+
+    let errors = canonicalize_standalone(source)
+        .expect_err("`Rect` takes two arguments, the pattern gives one");
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+
+    match &errors[0] {
+        canonical::Error::ConstructorArityMismatch(name, declared, given, _) => {
+            assert_eq!(name.unqualified_name(), "Rect".into());
+            assert_eq!(*declared, 2, "`Rect` is declared with two arguments");
+            assert_eq!(*given, 1, "`Rect w` gives one");
+        }
+        other => panic!("expected ConstructorArityMismatch, got {:?}", other),
+    }
+
+    assert_eq!(
+        errors[0].message(),
+        "`Rect` takes 2 arguments, but this pattern gives 1"
+    );
+
+    let pattern = "Rect w";
+    let start = source.find(pattern).expect("source writes the pattern");
+    let labels = errors[0].labels();
+    assert_eq!(labels.len(), 1, "expected one label, got {:?}", labels);
+    assert_eq!(
+        labels[0].span.to_range(),
+        start..(start + pattern.len()),
+        "the caret must cover the constructor and its argument"
+    );
+}
+
+/// `Dot` is declared with no arguments, so a pattern giving it two is rejected, with the
+/// caret under the constructor and both of them.
+///
+/// Mutation-checked as the test above is: with the guard deleted the pattern is accepted
+/// and `canonicalize_standalone` returns `Ok`.
+#[test]
+fn a_constructor_pattern_with_too_many_arguments_is_an_arity_error() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Count = One | Many
+        type Shape = Dot | Rect Count Count
+        first : Shape -> Count
+        first shape =
+          case shape of
+            Dot a b -> a
+            _ -> One
+    "#};
+
+    let errors = canonicalize_standalone(source)
+        .expect_err("`Dot` takes no arguments, the pattern gives two");
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+
+    match &errors[0] {
+        canonical::Error::ConstructorArityMismatch(name, declared, given, _) => {
+            assert_eq!(name.unqualified_name(), "Dot".into());
+            assert_eq!(*declared, 0, "`Dot` is declared with no arguments");
+            assert_eq!(*given, 2, "`Dot a b` gives two");
+        }
+        other => panic!("expected ConstructorArityMismatch, got {:?}", other),
+    }
+
+    assert_eq!(
+        errors[0].message(),
+        "`Dot` takes no arguments, but this pattern gives 2"
+    );
+
+    let pattern = "Dot a b";
+    let start = source.find(pattern).expect("source writes the pattern");
+    let labels = errors[0].labels();
+    assert_eq!(labels.len(), 1, "expected one label, got {:?}", labels);
+    assert_eq!(
+        labels[0].span.to_range(),
+        start..(start + pattern.len()),
+        "the caret must cover the constructor and both arguments"
+    );
+}
+
+/// A constructor pattern of the declared arity is not an error, however its arguments are
+/// written: the guard compares counts, nothing else.
+#[test]
+fn a_constructor_pattern_of_the_declared_arity_is_accepted() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Count = One | Many
+        type Shape = Dot | Rect Count Count
+        first : Shape -> Count
+        first shape =
+          case shape of
+            Rect w _ -> w
+            Dot -> One
+    "#};
+
+    canonicalize_standalone(source).expect("`Rect w _` gives `Rect` its two arguments");
+}

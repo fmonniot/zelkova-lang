@@ -236,7 +236,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-14 | task | — | closed 2026-09-20 | Nothing implements a package boundary |
 | LANG-15 | task | — | closed 2026-09-20 | A package has no test root, and nothing runs a package's tests |
 | LANG-16 | task | — | closed 2026-10-02 | A constructor pattern may not nest, and may not be parenthesised in a `case` branch |
-| [LANG-17](lang-17.md) | task | — | open | A constructor pattern's arity is never checked |
+| LANG-17 | task | — | closed 2026-12-12 | A constructor pattern's arity is never checked |
 | [LANG-18](lang-18.md) | task | — | open | A pattern may bind the same name more than once |
 | LANG-19 | task | — | closed 2026-12-09 | Nothing checks that a `case` covers its type |
 | [LANG-20](lang-20.md) | task | — | open | A declaration may have only one clause |
