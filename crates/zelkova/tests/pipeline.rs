@@ -4520,7 +4520,8 @@ fn two_modules_under_one_name_are_reported_before_anything_is_compiled() {
 /// reported, and the package is not compiled past it.
 ///
 /// Mutation-checked by deleting the `module.name != module.path_name` branch in
-/// `resolve::visible_modules`: the build compiles and `expect_err` goes red.
+/// `resolve::visible_modules`: the build compiles and `expect_err` goes red. The
+/// package's name in the message is checked by dropping it from `message()`.
 #[test]
 fn a_declared_name_that_is_not_the_files_path_is_rejected() {
     let root = fixture_package("package_module_name_path_mismatch");
@@ -4534,6 +4535,7 @@ fn a_declared_name_that_is_not_the_files_path_is_rejected() {
         package,
         module,
         expected,
+        ..
     } = errors[0]
     else {
         panic!("expected a module name mismatch, got {:?}", errors[0]);
@@ -4545,9 +4547,10 @@ fn a_declared_name_that_is_not_the_files_path_is_rejected() {
     let message = errors[0].message();
     assert!(
         message.contains("src/Sub/Thing.zel")
+            && message.contains("`package-module-name-path-mismatch`")
             && message.contains("Elsewhere")
             && message.contains("Sub.Thing"),
-        "the file and both names must be in the message, got {:?}",
+        "the file, its package and both names must be in the message, got {:?}",
         message
     );
 
@@ -4575,10 +4578,13 @@ fn a_declared_name_that_is_not_the_files_path_is_rejected() {
 /// `src/A.zel` and `src/B.zel` both declare `module Same`.
 ///
 /// Each file is reported against its own path, and the build also carries the
-/// collision that names both files, so neither file is silently dropped.
+/// collision that names both files, so neither file is silently dropped. Neither
+/// mismatch tells its file to move to `src/Same.zel`: both would, and the two files
+/// would be back in one place.
 ///
-/// Mutation-checked twice. Deleting the `module.name != module.path_name` branch in
-/// `resolve::visible_modules` turns the mismatch assertion red and leaves the collision
+/// Mutation-checked three times. Making `move_is_taken` always `false` in
+/// `resolve::visible_modules` turns the no-move-note assertion red. Deleting the
+/// `module.name != module.path_name` branch in `resolve::visible_modules` turns the mismatch assertion red and leaves the collision
 /// one green; making `claim` drop its `ModuleNameCollision` instead of pushing it turns
 /// the collision assertion red and leaves the mismatch one green.
 #[test]
@@ -4603,6 +4609,23 @@ fn two_files_declaring_one_module_name_are_rejected() {
         errors
     );
 
+    for error in errors
+        .iter()
+        .filter(|error| matches!(error, resolve::Error::ModuleNameMismatch { .. }))
+    {
+        let notes = error.notes();
+        assert!(
+            notes.iter().any(|n| n.contains("declare `module")),
+            "the way out that keeps the file must stay, got {:?}",
+            notes
+        );
+        assert!(
+            !notes.iter().any(|n| n.contains("src/Same.zel")),
+            "moving the file to the other's place is no way out, got {:?}",
+            notes
+        );
+    }
+
     let collisions: Vec<&&resolve::Error> = errors
         .iter()
         .filter(|error| matches!(error, resolve::Error::ModuleNameCollision { .. }))
@@ -4614,6 +4637,49 @@ fn two_files_declaring_one_module_name_are_rejected() {
             && notes.iter().any(|n| n.contains("src/B.zel")),
         "both files must be named, got {:?}",
         notes
+    );
+}
+
+/// A mismatch in a `tests/` file is held against the `tests/` root, and is found only
+/// when the package's tests are built: the fixture's `tests/Sub/Thing.zel` declares
+/// `module Renamed`, and its `src/` is clean, so an ordinary build passes.
+///
+/// The note offering to move the file names `tests/Renamed.zel`, not `src/Renamed.zel`:
+/// the path a file is held to is relative to the root it is in.
+///
+/// Mutation-checked by making `ModuleOrigin::path_for_declared_name` always name `src`:
+/// the `tests/Renamed.zel` assertion goes red. Deleting the `module.name !=
+/// module.path_name` branch in `resolve::visible_modules` turns the `expect_err` red.
+#[test]
+fn a_mismatch_in_a_tests_file_is_found_when_the_tests_are_built() {
+    let root = fixture_package("package_module_name_tests_root_mismatch");
+
+    assert!(
+        compile_package(&root).is_ok(),
+        "an ordinary build never reads `tests/`"
+    );
+
+    let error = compile_package_with_tests(&root)
+        .expect_err("`tests/Sub/Thing.zel` declares `Renamed` where its path says `Sub.Thing`");
+
+    let errors = resolution_errors(&error);
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+    let resolve::Error::ModuleNameMismatch {
+        module, expected, ..
+    } = errors[0]
+    else {
+        panic!("expected a module name mismatch, got {:?}", errors[0]);
+    };
+    assert_eq!(module.module.as_str(), "Renamed");
+    assert_eq!(expected.as_str(), "Sub.Thing");
+    assert!(errors[0].message().contains("tests/Sub/Thing.zel"));
+    assert!(
+        errors[0]
+            .notes()
+            .iter()
+            .any(|n| n.contains("tests/Renamed.zel")),
+        "the move is within the file's own root, got {:?}",
+        errors[0].notes()
     );
 }
 

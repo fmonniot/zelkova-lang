@@ -316,6 +316,10 @@ pub enum Error {
         module: ModuleOrigin,
         /// The name the file's path gives it.
         expected: Name,
+        /// Whether another local module declares the same name. Moving this file to
+        /// where its declared name puts it is then no way out, since the other's would
+        /// be moved there too or already sits there, and the notes do not offer it.
+        move_is_taken: bool,
     },
     /// A package other than `zelkova-core` declares a local module named after one
     /// of [the eight default imports](default_imports::DEFAULT_IMPORTS) —
@@ -392,10 +396,14 @@ impl PhaseError for Error {
                 package, dependency
             ),
             Error::ModuleNameMismatch {
-                module, expected, ..
+                package,
+                module,
+                expected,
+                ..
             } => format!(
-                "{} declares `module {}`, but its path names the module `{}`",
+                "{} of package `{}` declares `module {}`, but its path names the module `{}`",
                 module.file_description(),
+                package,
                 module.module,
                 expected
             ),
@@ -433,17 +441,26 @@ impl PhaseError for Error {
                 ]
             }
             Error::ModuleNameMismatch {
-                module, expected, ..
-            } => vec![
-                format!(
+                module,
+                expected,
+                move_is_taken,
+                ..
+            } => {
+                let mut notes = vec![format!(
                     "to keep the file where it is, declare `module {}`",
                     expected
-                ),
-                format!(
-                    "to keep the name, move the file to `{}`",
-                    module.path_for_declared_name()
-                ),
-            ],
+                )];
+                // Offered only where it is a way out: two files that declare one name,
+                // or a file already at the destination, would be put back into the
+                // collision this error sits beside.
+                if !move_is_taken {
+                    notes.push(format!(
+                        "to keep the name, move the file to `{}`",
+                        module.path_for_declared_name()
+                    ));
+                }
+                notes
+            }
             Error::ReservedModuleName { .. } => {
                 vec!["it is one of the modules every package imports by default".to_string()]
             }
@@ -783,9 +800,10 @@ impl Resolver {
 /// boundary*](../../docs/spec/packages.md#imports-across-a-package-boundary) — and
 /// a module has exactly one spelling in it, never two.
 ///
-/// A name claimed twice is an error and no map comes back, because there is no
-/// coherent answer to give the modules about to be compiled. Every collision is
-/// reported, not just the first.
+/// A name claimed twice, a local module whose declared name is not the one its file's
+/// path gives it, and a local module named after a default import are errors, and no
+/// map comes back, because there is no coherent answer to give the modules about to be
+/// compiled. Every one is reported, not just the first.
 pub fn visible_modules(
     package: &ResolvedPackage,
     local_modules: &[LocalModule],
@@ -830,10 +848,14 @@ pub fn visible_modules(
         // module by, and a clash the mismatch causes is true whichever of the two is
         // changed.
         if module.name != module.path_name {
+            let move_is_taken = local_modules
+                .iter()
+                .any(|other| other.file_id != module.file_id && other.name == module.name);
             errors.push(Error::ModuleNameMismatch {
                 package: package.name.clone(),
                 module: origin.clone(),
                 expected: module.path_name.clone(),
+                move_is_taken,
             });
         }
 

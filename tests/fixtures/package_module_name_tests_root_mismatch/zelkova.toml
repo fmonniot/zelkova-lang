@@ -1,0 +1,7 @@
+name = "package-module-name-tests-root-mismatch"
+version = "0.1.0"
+private-modules = []
+
+[dependencies]
+
+[test-dependencies]
