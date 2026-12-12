@@ -2187,6 +2187,265 @@ fn a_repeat_of_a_different_arity_does_not_disturb_the_first_declaration() {
     assert_eq!(label_ranges(error).len(), 2);
 }
 
+/// A second `infix` declaration of one operator is an error under the second declaration,
+/// with the first labelled beside it, and the module keeps the first. The second used to
+/// replace the first in silence.
+///
+/// Mutation-checked by deleting the `declared.get` early return in `do_infixes`: no error is
+/// reported and the `[error]` pattern fails on an empty list.
+#[test]
+fn an_operator_declared_twice_is_an_error_under_the_second_with_the_first_labelled() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        infix left 6 (+) = add
+
+        infix right 7 (+) = mul
+
+        add a b =
+          a
+
+        mul a b =
+          a
+    "#};
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &HashMap::new());
+    let [error @ canonical::Error::InfixDeclaredTwice(operator, second, first)] = errors.as_slice()
+    else {
+        panic!("expected one InfixDeclaredTwice, got {:?}", errors);
+    };
+    assert_eq!(operator.as_str(), "+");
+
+    let first_declaration = range_of(source, "infix left 6 (+) = add");
+    let second_declaration = range_of(source, "infix right 7 (+) = mul");
+    // The spans on the variant itself, not only the ones the labels render.
+    assert_eq!(
+        second.span().map(|span| span.to_range()),
+        Some(second_declaration.clone())
+    );
+    assert_eq!(
+        first.span().map(|span| span.to_range()),
+        Some(first_declaration.clone())
+    );
+    assert_eq!(
+        label_ranges(error),
+        vec![(true, second_declaration), (false, first_declaration)]
+    );
+
+    // The first declaration is the one the module keeps.
+    let kept = module
+        .infixes
+        .get(&zelkova_compiler::name::Name::from("+"))
+        .expect("the first declaration of `+` is kept");
+    assert_eq!(kept.function_name.as_str(), "add");
+    assert_eq!(kept.precedence, 6);
+}
+
+/// Every repeat is reported, each naming the first declaration, and a repeat of one operator
+/// does not hide another's.
+///
+/// Mutation-checked by recording every declaration in `do_infixes`'s `declared` map rather
+/// than only the first of an operator: the third `(+)` then names the second as its first,
+/// and the range assertion goes red.
+#[test]
+fn every_repeated_infix_declaration_is_reported() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        infix left 6 (+) = add
+        infix left 7 (*) = mul
+        infix right 6 (+) = add
+        infix right 7 (*) = mul
+        infix non 6 (+) = add
+
+        add a b =
+          a
+
+        mul a b =
+          a
+    "#};
+
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &HashMap::new());
+    let repeats: Vec<_> = errors
+        .iter()
+        .map(|error| match error {
+            canonical::Error::InfixDeclaredTwice(operator, _, _) => {
+                (operator.as_str().to_owned(), label_ranges(error))
+            }
+            other => panic!("expected only InfixDeclaredTwice, got {:?}", other),
+        })
+        .collect();
+
+    assert_eq!(
+        repeats,
+        vec![
+            (
+                "+".to_owned(),
+                vec![
+                    (true, range_of(source, "infix right 6 (+) = add")),
+                    (false, range_of(source, "infix left 6 (+) = add")),
+                ]
+            ),
+            (
+                "*".to_owned(),
+                vec![
+                    (true, range_of(source, "infix right 7 (*) = mul")),
+                    (false, range_of(source, "infix left 7 (*) = mul")),
+                ]
+            ),
+            (
+                "+".to_owned(),
+                vec![
+                    (true, range_of(source, "infix non 6 (+) = add")),
+                    (false, range_of(source, "infix left 6 (+) = add")),
+                ]
+            ),
+        ]
+    );
+}
+
+/// A repeat of an operator is the only error of a module whose first declaration is
+/// invalid beside it: the first names a function that does not exist and is reported as
+/// such, and the repeat is reported against it. The first counts as the first whether or not
+/// its function exists.
+///
+/// Mutation-checked by moving `declared.insert` in `do_infixes` into the `function_exist`
+/// branch, so that an invalid first is forgotten: the repeat is then registered instead and
+/// the `InfixDeclaredTwice` is missing.
+#[test]
+fn a_first_infix_declaration_naming_a_missing_function_still_counts_as_the_first() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        infix left 6 (+) = nope
+
+        infix right 7 (+) = mul
+
+        mul a b =
+          a
+    "#};
+
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &HashMap::new());
+    let [canonical::Error::InfixReferenceInvalidValue(operator, function, invalid), repeat @ canonical::Error::InfixDeclaredTwice(repeated, second, first)] =
+        errors.as_slice()
+    else {
+        panic!(
+            "expected InfixReferenceInvalidValue then InfixDeclaredTwice, got {:?}",
+            errors
+        );
+    };
+    assert_eq!(operator.as_str(), "+");
+    assert_eq!(function.as_str(), "nope");
+    assert_eq!(repeated.as_str(), "+");
+
+    let first_declaration = range_of(source, "infix left 6 (+) = nope");
+    let second_declaration = range_of(source, "infix right 7 (+) = mul");
+    assert_eq!(
+        invalid.span().map(|span| span.to_range()),
+        Some(first_declaration.clone())
+    );
+    assert_eq!(
+        second.span().map(|span| span.to_range()),
+        Some(second_declaration.clone())
+    );
+    assert_eq!(
+        first.span().map(|span| span.to_range()),
+        Some(first_declaration.clone())
+    );
+    assert_eq!(
+        label_ranges(repeat),
+        vec![(true, second_declaration), (false, first_declaration)]
+    );
+}
+
+/// An expression using a repeated operator groups by the first declaration: the repeat is
+/// not entered into the environment that resolves it. `a + b + c` under `infix left 6 (+)
+/// = add` then `infix right 7 (+) = mul` is `(a + b) + c` over `add`, not `a + (b + c)`
+/// over `mul`.
+///
+/// Mutation-checked by calling `env.insert_local_infix` with the repeat before `do_infixes`
+/// returns its `InfixDeclaredTwice`: the shape becomes `mul(a, mul(b, c))` and the
+/// assertion goes red.
+#[test]
+fn an_expression_using_a_repeated_operator_groups_by_the_first_declaration() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        infix left 6 (+) = add
+
+        infix right 7 (+) = mul
+
+        add a b =
+          a
+
+        mul a b =
+          a
+
+        chain a b c =
+          a + b + c
+    "#};
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &HashMap::new());
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::InfixDeclaredTwice(..)]
+        ),
+        "expected only InfixDeclaredTwice, got {:?}",
+        errors
+    );
+
+    let body = match module.values.get(&"chain".into()) {
+        Some(canonical::Value::Value { body, .. }) => body,
+        other => panic!("expected an untyped Value for `chain`, got {:?}", other),
+    };
+    assert_eq!(
+        infix_shape(body),
+        op("add", op("add", var("a"), var("b")), var("c")),
+    );
+}
+
+/// A repeat does not hide an unrelated not-found: it leaves the first declaration in the
+/// scope, so it does not mark the module incomplete, and `foo = missing` is still reported
+/// beside it.
+///
+/// Mutation-checked by restoring the unconditional `env.set_incomplete()` after `do_infixes`
+/// in `canonicalize`: the `VariableNotFound` is dropped as restated and the second pattern
+/// element is missing.
+#[test]
+fn a_repeated_infix_declaration_does_not_hide_an_unrelated_not_found() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        infix left 6 (+) = add
+
+        infix right 7 (+) = add
+
+        add a b =
+          a
+
+        foo =
+          missing
+    "#};
+
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &HashMap::new());
+    let [canonical::Error::InfixDeclaredTwice(operator, ..), canonical::Error::VariableNotFound(missing, ..)] =
+        errors.as_slice()
+    else {
+        panic!(
+            "expected InfixDeclaredTwice then VariableNotFound, got {:?}",
+            errors
+        );
+    };
+    assert_eq!(operator.as_str(), "+");
+    assert_eq!(missing.unqualified_name().as_str(), "missing");
+}
+
 // ── Extra: an annotation with no body points at the annotation ───────────────
 
 /// `ERR-3`: `NoBindings` renders a caret under the annotation it is about.

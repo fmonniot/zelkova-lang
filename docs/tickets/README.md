@@ -153,6 +153,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [BUG-50](bug-50.md) | bug | low | open | A cycle of parameterless bindings that runs through an instance member is accepted and fails when the module loads |
 | BUG-51 | bug | medium | closed 2026-12-10 | `do_exports` accepts an exposed operator that resolves only through an import |
 | [BUG-52](bug-52.md) | bug | low | open | A class derivation binding the typer answers `UnboundName` for is accepted unchecked, with nothing recorded |
+| [BUG-53](bug-53.md) | bug | low | open | A repeated `type` declaration marks the module incomplete and hides an unrelated not-found error |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |
@@ -246,7 +247,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-24 | task | — | closed 2026-12-12 | An `infix` precedence outside 0–9 is accepted |
 | [LANG-25](lang-25.md) | task | — | open | A declaration may not name fewer parameters than its annotation has arrows |
 | [LANG-26](lang-26.md) | task | — | open | A declaration's clauses need not stand together |
-| [LANG-27](lang-27.md) | task | — | open | An operator may carry more than one `infix` declaration, and the last silently wins |
+| LANG-27 | task | — | closed 2026-12-12 | An operator may carry more than one `infix` declaration, and the last silently wins |
 | [LANG-28](lang-28.md) | task | — | open | An `infix` declaration's function is never checked to take two arguments |
 | [LANG-29](lang-29.md) | task | — | open | A top-level declaration silently shadows a name imported unqualified |
 | [LANG-30](lang-30.md) | task | — | open | Ambiguity is detected for values only; a type, constructor or operator is taken from the last import |
