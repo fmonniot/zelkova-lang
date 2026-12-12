@@ -2964,7 +2964,6 @@ fn widgets_task_interface() -> (zelkova_compiler::name::Name, Interface) {
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
-        arities: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -4714,12 +4713,14 @@ fn an_export_that_fails_exposes_only_the_entries_that_resolved() {
 
 /// A broken declaration whose annotation canonicalized reaches the interface by that
 /// annotation: as a value when the header exposes it by name, and as an exposed
-/// operator's backing function otherwise. Neither has an arity, since a broken
-/// declaration's parameters are unknown.
+/// operator's backing function otherwise. Neither has parameters to count, since a broken
+/// declaration's are unknown, so each is published with arity 0
+/// ([`canonical::ValueSignature::arity`]).
 ///
-/// Mutation-checked twice, each going red: leaving `self.broken` out of `values` in
-/// `to_interface` drops `f`, and reading only `self.values` in `declared_type` drops
-/// `add` from `infix_functions`.
+/// Mutation-checked three times, each going red: leaving `self.broken` out of `values` in
+/// `to_interface` drops `f`, reading only `self.values` in `declared_type` drops
+/// `add` from `infix_functions`, and publishing a broken declaration with arity 1 breaks
+/// the two arity assertions.
 #[test]
 fn a_broken_declaration_reaches_the_interface_by_its_annotation() {
     let source = indoc::indoc! {r#"
@@ -4758,7 +4759,8 @@ fn a_broken_declaration_reaches_the_interface_by_its_annotation() {
             Box::new(int_to_int.clone())
         ))
     );
-    assert!(interface.arities.is_empty(), "got {:?}", interface.arities);
+    assert_eq!(interface.values[&"f".into()].arity, 0);
+    assert_eq!(interface.infix_functions[&"add".into()].arity, 0);
 }
 
 /// A facade signature whose type canonicalized and which a later check rejects is
@@ -4926,7 +4928,6 @@ fn lib_interface(incomplete: bool) -> HashMap<zelkova_compiler::name::Name, Inte
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
-        arities: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,

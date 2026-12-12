@@ -305,7 +305,6 @@ mod tests {
                 opaque_unions: Default::default(),
                 infixes: HashMap::new(),
                 infix_functions: HashMap::new(),
-                arities: HashMap::new(),
                 classes: HashMap::new(),
                 instances: Vec::new(),
                 file: None,

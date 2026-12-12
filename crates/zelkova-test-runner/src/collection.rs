@@ -113,7 +113,7 @@ mod tests {
                 .map(|(name, tpe)| {
                     (
                         Name::new(name),
-                        ValueSignature::unconstrained(NodeSpan::none(), tpe),
+                        ValueSignature::unconstrained(NodeSpan::none(), tpe, 0),
                     )
                 })
                 .collect(),
@@ -121,7 +121,6 @@ mod tests {
             opaque_unions: Default::default(),
             infixes: HashMap::new(),
             infix_functions: HashMap::new(),
-            arities: HashMap::new(),
             classes: HashMap::new(),
             instances: Vec::new(),
             file: None,

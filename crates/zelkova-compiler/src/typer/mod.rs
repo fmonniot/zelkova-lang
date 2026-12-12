@@ -2006,7 +2006,7 @@ struct Translation<'a> {
     /// arrow count — is [`canonical::Value::arity`], which `ir::build` reads too.
     arities: HashMap<Name, usize>,
     /// How many parameters each value an imported [`Interface`] exposes is emitted with
-    /// ([`Interface::arities`]), keyed the way a `VarForeign` spells it: its name
+    /// ([`canonical::ValueSignature::arity`]), keyed the way a `VarForeign` spells it: its name
     /// qualified by the package and module that declared it.
     ///
     /// It is the same fact as [`arities`](Self::arities), recorded by the module that
@@ -2032,15 +2032,19 @@ impl<'a> Translation<'a> {
             }
 
             // Every value the typer's environment registers for this interface, so that
-            // every `VarForeign` it can type has an arity here. One the interface did not
-            // record is read as a parameterless binding's: see `Interface::arities`.
-            for name in interface
-                .values
-                .keys()
-                .chain(interface.infix_functions.keys())
-            {
-                let arity = interface.arities.get(name).copied().unwrap_or(0);
-                foreign_arities.insert(interface.module_name.qualify_name(name), arity);
+            // every `VarForeign` it can type has an arity here.
+            for (name, signature) in interface.values.iter().chain(&interface.infix_functions) {
+                foreign_arities.insert(interface.module_name.qualify_name(name), signature.arity);
+            }
+
+            // A class member is in neither map: it is no emitted function, and
+            // `ir::specialise` resolves each use to an instance's member, so it has no
+            // arity of its own to record. A `VarForeign` naming one still needs a count
+            // here, and 0 is the one a call never reads as saturated.
+            for class in interface.classes.values() {
+                for member in &class.members {
+                    foreign_arities.insert(interface.module_name.qualify_name(&member.name), 0);
+                }
             }
         }
 
@@ -2096,7 +2100,7 @@ impl<'a> Translation<'a> {
             canonical::ExpressionKind::VarTopLevel(qname) => {
                 self.arities.get(&qname.unqualified_name()).copied()
             }
-            canonical::ExpressionKind::VarForeign(qname, _, _) => Some(self.foreign_arity(qname)),
+            canonical::ExpressionKind::VarForeign(qname, _, _) => self.foreign_arity(qname),
             canonical::ExpressionKind::VarConstructor(qname, _) => {
                 self.constructors.get(qname).map(|ctor| ctor.arity)
             }
@@ -2105,13 +2109,14 @@ impl<'a> Translation<'a> {
     }
 
     /// The arity of `qname`, a value another module declares, as its interface recorded
-    /// it — 0 for one no interface in reach records, the arity of a parameterless binding.
+    /// it ([`canonical::ValueSignature::arity`]); `None` for one no interface in reach
+    /// publishes.
     ///
     /// Every name canonicalization resolves to a `VarForeign` is one an interface in
-    /// reach exposes, so the fallback is for a value its module recorded as broken, or for
-    /// a hand-built interface map; see [`Interface::arities`].
-    fn foreign_arity(&self, qname: &QualName) -> usize {
-        self.foreign_arities.get(qname).copied().unwrap_or(0)
+    /// reach exposes, so `None` is not an answer a checked module gets: it is what a
+    /// translation built from no interfaces ([`of_types`](Self::of_types)) says.
+    fn foreign_arity(&self, qname: &QualName) -> Option<usize> {
+        self.foreign_arities.get(qname).copied()
     }
 }
 
@@ -2292,8 +2297,9 @@ pub(super) fn bool_type() -> Type {
 /// Convert a canonical expression to a Term, keeping the position it was written at.
 ///
 /// Returns None for constructs the inference engine doesn't yet handle (a `VarKernel`
-/// reference), and for a constructor of a union neither this module nor an interface in
-/// [`Translation`] declares.
+/// reference), for a constructor of a union neither this module nor an interface in
+/// [`Translation`] declares, and for a `VarForeign` no interface in [`Translation`]
+/// publishes.
 ///
 /// Every arm attaches `expr.span` to the term it builds. That is the whole of what
 /// `ERR-4` needed from this function: a constraint can only point at a
@@ -2340,7 +2346,7 @@ fn canonical_expr_to_term(
                 kind: ReferenceKind::Foreign(
                     qname.clone(),
                     package.clone(),
-                    translation.foreign_arity(qname),
+                    translation.foreign_arity(qname)?,
                 ),
             })
         }
@@ -4845,9 +4851,10 @@ mod tests {
     #[test]
     fn the_four_kinds_of_name_stay_apart() {
         let (union_name, union) = main_size();
-        let translation = Translation::of_types(HashMap::from([(union_name.clone(), &union)]));
+        let mut translation = Translation::of_types(HashMap::from([(union_name.clone(), &union)]));
         let lib = crate::PackageName::new("lib").unwrap();
         let lib_size = QualName::in_module(lib.clone(), "Lib", "size");
+        translation.foreign_arities.insert(lib_size.clone(), 2);
 
         let reference = |kind: canonical::ExpressionKind| {
             let mut counter = 0;
@@ -4877,7 +4884,7 @@ mod tests {
                 canonical::Type::Variable("a".into())
             ))
             .kind,
-            ReferenceKind::Foreign(lib_size, lib, 0)
+            ReferenceKind::Foreign(lib_size, lib, 2)
         );
         assert_eq!(
             reference(canonical::ExpressionKind::VarConstructor(

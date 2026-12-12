@@ -357,7 +357,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | TIDY-7 | task | — | closed 2026-12-12 | Four label/diagnostic messages in `Error::Tokenizer`'s match are still capitalized |
 | TIDY-8 | task | — | closed 2026-12-12 | Two tokenizer comments describe the `Int` width as unsettled and cite a closed ticket |
 | TIDY-9 | task | — | closed 2026-12-12 | `Module::from_declarations` has a `panic!` on a declaration kind its own bucketing rules out |
-| [TIDY-10](tidy-10.md) | task | — | open | `Interface::arities` is a parallel map, and a miss silently reads as arity 0 |
+| TIDY-10 | task | — | closed 2026-12-12 | `Interface::arities` is a parallel map, and a miss silently reads as arity 0 |
 | TIDY-11 | task | — | closed 2026-10-05 | `BUG-20` and `Js/Utils.mjs` describe a tuple encoding and a test file that no longer match the tree |
 | [TIDY-12](tidy-12.md) | task | — | open | The compiler's crates are on edition 2018 |
 | TIDY-13 | task | — | closed 2026-12-12 | `CompilationError::Many` is never constructed |
