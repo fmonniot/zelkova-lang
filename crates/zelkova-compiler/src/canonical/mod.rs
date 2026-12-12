@@ -2578,6 +2578,14 @@ pub enum Error {
     /// a per-variant one — the check runs on the shape of the whole variant list,
     /// not on one variant that is wrong among otherwise-good ones.
     InvalidScalarDeclaration(QualName, NodeSpan),
+    /// A second `type` declaration of one name in a module
+    /// ([`docs/spec/name-resolution.md`'s *A name is declared at
+    /// most once*](../../docs/spec/name-resolution.md#a-name-is-declared-at-most-once)):
+    /// the name, the second declaration's span and the first's. The first declaration is
+    /// the one the module keeps, so its constructors still resolve; the second is not
+    /// canonicalized. A name declared three times gives two of these, each naming the
+    /// first.
+    TypeDeclaredTwice(Name, NodeSpan, NodeSpan),
     /// Something other than a constraint written in front of an annotation's
     /// `=>`: what was written, and that piece's own span — one constraint of a
     /// parenthesised list rather than the whole context, so the caret sits under
@@ -3192,6 +3200,9 @@ impl PhaseError for Error {
                 "the type variable `{}` is used by a variant of `{}`, but the declaration does not bind it",
                 variable, tpe
             ),
+            Error::TypeDeclaredTwice(name, _, _) => {
+                format!("the type `{}` is declared twice in this module", name)
+            }
             Error::InvalidScalarDeclaration(name, _) => format!(
                 "`{}` is an opaque scalar type, so its declaration must be exactly `type {} = {}`",
                 name.to_name(),
@@ -3691,6 +3702,11 @@ impl PhaseError for Error {
                 span,
                 &format!("`{}` is not a parameter of the declaration", variable),
             ),
+            Error::TypeDeclaredTwice(name, span, first) => {
+                let mut labels = primary(span, &format!("`{}` is declared a second time here", name));
+                labels.extend(secondary(first, format!("`{}` is first declared here", name)));
+                labels
+            }
             Error::InvalidScalarDeclaration(name, span) => primary(
                 span,
                 &format!(
@@ -5544,8 +5560,19 @@ fn do_types(
     env: &dyn Environment,
     types: &[parser::UnionType],
 ) -> (HashMap<Name, UnionType>, Vec<Error>) {
+    // Each name's first declaration, so a second one can say where the first was.
+    let mut declared: HashMap<Name, NodeSpan> = HashMap::new();
+
     let iter = types.iter().map(|tpe| {
         let tpe_name = tpe.name.clone();
+
+        // The first declaration of a name is the one the module keeps: the second would
+        // otherwise replace it in the map this returns, taking its constructors with it.
+        if let Some(first) = declared.get(&tpe_name) {
+            return Err(Error::TypeDeclaredTwice(tpe_name, tpe.span, *first));
+        }
+        declared.insert(tpe_name.clone(), tpe.span);
+
         // The declaration is this module's, so this is where its variants learn
         // which module the type they build belongs to (`AST-4`).
         let qualified_tpe_name = env.module_name().qualify_name(&tpe_name);

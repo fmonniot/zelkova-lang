@@ -54,7 +54,7 @@ this as well as on the record tickets.
    chapter permits. Keeping the alias's name for diagnostics is not required here.
 
 4. **An alias is a name in the type namespace.** It collides with a union of the same name the
-   way two unions do ([`LANG-32`](lang-32.md)), is listed in `exposing` by its bare name, and
+   way two unions do ([`LANG-32`](README.md)), is listed in `exposing` by its bare name, and
    reaches an importer through the `Interface`, which has to carry what it expands to — the
    expansion is canonical already, so every name in it is qualified and means the same thing in
    the importing module.

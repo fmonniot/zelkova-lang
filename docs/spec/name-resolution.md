@@ -259,12 +259,9 @@ Repeated *value* bindings are not an exception. They are not two declarations bu
 [clauses](declarations.md#clauses) of one, which is why they must agree on their parameter
 count.
 
-**Known gap:** a second `type` declaration of a name silently replaces the first, taking its
-constructors with it — after the block below the module has one type `Size`, built by `Big`,
-and `Small` no longer resolves anywhere
-([`docs/tickets/lang-32.md`](../tickets/lang-32.md)).
+The second declaration of a name is the error:
 
-```zel expect=ok
+```zel expect=canonical-error:TypeDeclaredTwice
 module Example exposing (Size)
 
 type Size

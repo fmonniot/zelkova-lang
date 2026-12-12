@@ -47,7 +47,7 @@ after `process_import` has finished, so each can check what is already under the
 `ValueType::Foreign`/`Foreigns` (or an existing `types` entry) sitting under a name being
 declared locally is the error; a `Local`/`TopLevel` already there is not this ticket's concern
 (a value declared twice is [`LANG-20`](lang-20.md)'s clauses, a type declared twice is
-[`LANG-32`](lang-32.md)).
+[`LANG-32`](README.md)).
 
 Both need a new `canonical::Error` variant carrying the declaration's span as the primary label
 and — through the `Interface`'s `source_span`, the way `AmbiguousVariables` already does — a
