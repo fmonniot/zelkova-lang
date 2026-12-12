@@ -656,7 +656,15 @@ impl Type {
                     // `import Widget as W` that half is an alias — so there is no
                     // module to attribute it to, and quoting the spelling back is
                     // what lets the reader find it in their own source.
-                    None => Err(Error::TypeNotFound(name.clone(), tpe.span)),
+                    //
+                    // The suggestion is drawn from every type name in scope, and
+                    // `suggest_name` keeps a qualified `name` to candidates of the
+                    // same prefix (`ERR-15`).
+                    None => Err(Error::TypeNotFound(
+                        name.clone(),
+                        tpe.span,
+                        suggest_name(name, env.type_names().into_iter()),
+                    )),
                 }
             }
             parser::TypeKind::Arrow(t1, t2) => Ok(Type::Arrow(
@@ -2489,7 +2497,10 @@ pub enum Error {
     /// type *variable* arrives as `TypeKind::Variable` and is bound by the
     /// annotation it appears in, so it resolves through nothing and cannot
     /// reach here.
-    TypeNotFound(Name, NodeSpan),
+    ///
+    /// The third field is an optional "did you mean …?" suggestion, the nearest
+    /// type name in scope by `suggest_name` (`ERR-15`).
+    TypeNotFound(Name, NodeSpan, Option<Name>),
     /// Something other than a constructor name and its arguments written in a
     /// `type` declaration's variant position: what was written there, and that
     /// variant's own span rather than the declaration's, so the caret sits under
@@ -3079,7 +3090,7 @@ impl PhaseError for Error {
                 type_argument_count(*declared),
                 type_argument_count(*written)
             ),
-            Error::TypeNotFound(name, _) => {
+            Error::TypeNotFound(name, _, _) => {
                 format!("cannot find a type named `{}`", name)
             }
             Error::InvalidVariant(kind, _) => match kind {
@@ -3347,7 +3358,7 @@ impl PhaseError for Error {
             // The four that name an identifier: the caret sits under the name the
             // user wrote, which is the whole point of spanning expressions and
             // patterns rather than only declarations. `VariableNotFound` and
-            // `VariantNotFound` append their suggestion, when they have one, to
+            // `VariantNotFound` append their suggestion, when they have one, as does `TypeNotFound`, to
             // this same label rather than a free-floating note, so the caret and
             // the suggestion agree about which name is meant (`ERR-7`).
             Error::VariableNotFound(_, span, suggestion) => primary(
@@ -3570,7 +3581,13 @@ impl PhaseError for Error {
                     type_argument_count(*written)
                 ),
             ),
-            Error::TypeNotFound(_, span) => primary(span, "no type of this name is in scope"),
+            Error::TypeNotFound(_, span, suggestion) => primary(
+                span,
+                &format!(
+                    "no type of this name is in scope{}",
+                    suggestion_suffix(suggestion)
+                ),
+            ),
             Error::InvalidVariant(kind, span) => primary(
                 span,
                 match kind {
@@ -5759,7 +5776,7 @@ mod tests {
     use super::*;
 
     fn not_found() -> Error {
-        Error::TypeNotFound("T".into(), NodeSpan::none())
+        Error::TypeNotFound("T".into(), NodeSpan::none(), None)
     }
 
     fn no_bindings() -> Error {

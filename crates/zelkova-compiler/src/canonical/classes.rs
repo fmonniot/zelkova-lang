@@ -18,7 +18,7 @@
 //! shapes it works in and the checks that do not depend on a derivation.
 
 use super::derivation::{derive_all, Candidate, Derived, WrittenInstance};
-use super::environment::{Environment, RootEnvironment};
+use super::environment::{suggest_name, Environment, RootEnvironment};
 use super::{
     binding_value, validate_context, Error, InstanceHeadProblem, NameTakenBy, Type, Value,
 };
@@ -690,7 +690,11 @@ fn instance_head_type(
     match &argument.kind {
         parser::TypeKind::Unqualified(name, args) => {
             let Some(declared) = env.find_type(name) else {
-                return Err(vec![Error::TypeNotFound(name.clone(), argument.span)]);
+                return Err(vec![Error::TypeNotFound(
+                    name.clone(),
+                    argument.span,
+                    suggest_name(name, env.type_names().into_iter()),
+                )]);
             };
             if declared.arity() != args.len() {
                 return Err(vec![Error::TypeArityMismatch(
