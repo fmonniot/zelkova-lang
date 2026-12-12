@@ -377,8 +377,8 @@ pub(super) struct Constraints {
 ///
 /// The pattern's own constraint comes first, then its sub-patterns', left to right and
 /// depth first. A variable or `_` constrains nothing: a variable's type is `against`
-/// already, as `TermPattern::bindings` gives it. A constructor that did not resolve
-/// constrains nothing of its own either, its arguments are constrained as a
+/// already, as `TermPattern::bindings` gives it. A constructor pattern that cannot be
+/// read as one, a hole, constrains nothing of its own either, its arguments are constrained as a
 /// constructor's are, and their types are holes (see [`Constraints::holes`]). A
 /// sub-pattern is held to the type of its position exactly as a branch's pattern is held
 /// to the scrutinee's, so a nested constructor of the wrong type is blamed on the nested
@@ -411,8 +411,8 @@ fn pattern_constraints(
             elements.iter().collect(),
         ),
         TermPatternKind::Bind(_) | TermPatternKind::Anything => (None, vec![]),
-        // A constructor that did not resolve says nothing about the type it would have
-        // built, and its arguments are constrained as a constructor's are. What it would
+        // A constructor pattern that cannot be read as one, a hole, says nothing about the
+        // type it would have built, and its arguments are constrained as a constructor's are. What it would
         // have said about each argument is the hole's: a record pattern written as one
         // has its record type in what the constructor's real type would have supplied.
         TermPatternKind::Hole { args } => {

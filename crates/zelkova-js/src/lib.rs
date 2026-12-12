@@ -396,9 +396,9 @@ pub enum Construct {
     /// A function nested inside a declaration's body. The language has no lambda and
     /// [`ir::build`] takes every parameter off the body, so the IR never holds one either.
     Lambda,
-    /// A name that did not resolve: an [`ir::TypedTermKind::Hole`], or a pattern of a
-    /// `case` or a parameter holding an [`ir::TermPatternKind::Hole`] at any depth. The
-    /// error that the name does not resolve stands behind it, so a module holding one
+    /// A name that did not resolve, or a constructor pattern that cannot be read as one:
+    /// an [`ir::TypedTermKind::Hole`], or a pattern of a `case` or a parameter holding an
+    /// [`ir::TermPatternKind::Hole`] at any depth. The error saying so stands behind it, so a module holding one
     /// never reaches emission through the driver; this keeps one that is handed to
     /// [`emit`] anyway from being emitted ([`DEC-23` decision
     /// 6](../docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)).
@@ -410,7 +410,9 @@ impl Construct {
         match self {
             Construct::Let => "a `let` expression",
             Construct::Lambda => "an anonymous function",
-            Construct::Hole => "a name that did not resolve",
+            Construct::Hole => {
+                "a name that did not resolve, or a constructor pattern that cannot be read"
+            }
         }
     }
 }

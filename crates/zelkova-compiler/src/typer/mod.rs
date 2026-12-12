@@ -2726,9 +2726,10 @@ fn translate_pattern(
 
             TermPatternKind::Tuple { elements }
         }
-        // A constructor that did not resolve: nothing says what type it builds or takes,
-        // so each argument is at a fresh type, and translated as a resolved constructor's
-        // argument is (see `translate_sub_pattern`).
+        // A constructor pattern that cannot be read as one (`canonical::PatternKind::Hole`):
+        // the hole does not carry the constructor, so nothing here says what type it builds
+        // or takes, and each argument is at a fresh type, translated as a resolved
+        // constructor's argument is (see `translate_sub_pattern`).
         canonical::PatternKind::Hole(args) => {
             let args = args
                 .iter()

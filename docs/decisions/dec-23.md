@@ -151,6 +151,12 @@ surroundings require and the rest of the body is checked. Unification is untouch
 hole is solved to is the type expected at that position, which is what type-directed completion
 would read.
 
+A constructor pattern that resolves but gives a number of arguments other than the declared
+one is held to the same rule: the pattern is reported and becomes a hole, its arguments kept
+so that the names they bind stay in scope. The hole is the form of a pattern that cannot be
+read as the constructor it names, and its error stands behind it exactly as an unresolved
+name's does.
+
 It is a layer and not a replacement. A body that did not parse has no tree to put a hole in, an
 unresolved operator leaves an infix chain with no precedence to associate by, and an unresolved
 type in an annotation has no expression to replace. Each of those stays with decisions 2 and 3,

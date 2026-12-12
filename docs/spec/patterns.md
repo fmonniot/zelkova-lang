@@ -543,9 +543,9 @@ many parameters its head names — and dropping the parentheses there changes it
 ### The arguments must be the ones it was declared with
 
 A constructor pattern must supply exactly as many argument patterns as the `type` declaration
-gave that constructor.
+gave that constructor. A pattern with fewer is rejected:
 
-```zel expect=ok
+```zel expect=canonical-error:ConstructorArityMismatch
 module Example exposing (Count, Shape, width)
 
 type Count
@@ -566,11 +566,28 @@ width shape =
       One
 ```
 
-**Known gap:** that block should be rejected — `Rect` has two arguments and the pattern gives
-one. No phase checks: canonicalization resolves the constructor without counting, and the type
-checker pairs argument patterns with declared parameter types by zipping the two lists, which
-stops at the shorter. A pattern with too many arguments is accepted the same way, and the
-extra ones bind nothing. [`docs/tickets/lang-17.md`](../tickets/lang-17.md) is the ticket.
+So is a pattern with more, a nullary constructor included:
+
+```zel expect=canonical-error:ConstructorArityMismatch
+module Example exposing (Count, Shape, first)
+
+type Count
+  = One
+  | Many
+
+type Shape
+  = Dot
+  | Rect Count Count
+
+first : Shape -> Count
+first shape =
+  case shape of
+    Dot a b ->
+      a
+
+    _ ->
+      One
+```
 
 ### Qualified constructors
 
