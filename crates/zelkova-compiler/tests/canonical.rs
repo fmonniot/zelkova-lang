@@ -6844,26 +6844,160 @@ fn a_nested_record_pattern_binds_its_entries_variables_and_not_its_labels() {
     );
 }
 
-/// A name bound by two entries is not reported here, as one bound by two tuple elements
-/// is not: both are `LANG-18`'s gap, and in both the body's `x` resolves to a local.
+/// The range of the `nth` whole-word occurrence of `word` in `source`, counting from zero:
+/// `x` alone, not the `x` in `exposing`.
+fn nth_word_range(source: &str, word: &str, nth: usize) -> std::ops::Range<usize> {
+    let boundary = |c: Option<char>| !c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    source
+        .match_indices(word)
+        .filter(|(start, _)| {
+            boundary(source[..*start].chars().next_back())
+                && boundary(source[start + word.len()..].chars().next())
+        })
+        .nth(nth)
+        .map(|(start, _)| start..start + word.len())
+        .unwrap_or_else(|| panic!("`{}` does not occur {} times", word, nth + 1))
+}
+
+/// The errors `source` canonicalizes to, each as the name it repeats and the byte ranges of
+/// its two labels: the primary under the repeat and the secondary under the first
+/// occurrence. A `PatternNameRepeated` is asserted by variant, and a different error
+/// panics, so a test cannot be satisfied by an unrelated failure.
+fn repeated_names(source: &str) -> Vec<(String, std::ops::Range<usize>, std::ops::Range<usize>)> {
+    use zelkova_compiler::PhaseError;
+
+    let errors = canonicalize_with_scalars(source).expect_err("a name is bound twice");
+    let mut found: Vec<_> = errors
+        .iter()
+        .map(|error| {
+            let canonical::Error::PatternNameRepeated(name, repeat, first) = error else {
+                panic!("expected PatternNameRepeated, got {:?}", error);
+            };
+            let labels = error.labels();
+            assert_eq!(labels.len(), 2, "{:?}", labels);
+            assert!(labels[0].primary && !labels[1].primary, "{:?}", labels);
+            let repeat_range = labels[0].span.to_range();
+            let first_range = labels[1].span.to_range();
+            assert_eq!(repeat.to_range(), Some(repeat_range.clone()));
+            assert_eq!(first.to_range(), Some(first_range.clone()));
+            (name.as_str().to_owned(), repeat_range, first_range)
+        })
+        .collect();
+    // The order the declarations are reported in is not the order they are written in.
+    found.sort_by_key(|(_, repeat, _)| repeat.start);
+    found
+}
+
+/// A name bound twice by one pattern is an error at the repeat, the first occurrence named
+/// by a secondary label: in a declaration's parameter, in a `case` branch, in a record
+/// pattern's entries, and in the parameters of a function of a `let`.
 ///
-/// Mutation-checked by making `ScopedEnvironment::expose_pattern`'s record arm expose
-/// nothing: `x` is then unresolved in `record` alone and the comparison goes red.
+/// Mutation-checked twice: removing the `repeated_binders` call in `match_body` and the one
+/// in `Expression::from_parser`'s `Case` arm each drops the errors of the declarations
+/// that call serves, and the comparison goes red.
 #[test]
-fn a_name_bound_by_two_entries_is_treated_as_one_bound_by_two_tuple_elements() {
-    let module = canonicalize_with_scalars(indoc::indoc! {r#"
+fn a_name_bound_twice_by_one_pattern_is_an_error_at_the_repeat() {
+    let source = indoc::indoc! {r#"
         module Test exposing ()
 
         tuple (x, x) =
           x
 
-        record { a = x, b = x } =
+        branch p =
+          case p of
+            (y, y) ->
+              y
+
+        record { a = z, b = z } =
+          z
+
+        outer n =
+          let
+            inner (w, w) =
+              w
+          in
+          inner n
+    "#};
+
+    let found = repeated_names(source);
+    let at = |word: &str, nth: usize| nth_word_range(source, word, nth);
+
+    assert_eq!(
+        found,
+        vec![
+            ("x".to_owned(), at("x", 1), at("x", 0)),
+            ("y".to_owned(), at("y", 1), at("y", 0)),
+            ("z".to_owned(), at("z", 1), at("z", 0)),
+            ("w".to_owned(), at("w", 1), at("w", 0)),
+        ]
+    );
+}
+
+/// A declaration's parameters are one binding position: a name two of them bind is an
+/// error at the later one, whether both are variables, one is a variable and the other a
+/// pattern that binds it, or the name is repeated more than once, in which case each
+/// repeat names the first.
+///
+/// Mutation-checked twice: removing the `repeated_binders` call in `match_body` (the module
+/// then canonicalizes and `expect_err` panics), and clearing the set of first occurrences
+/// between patterns in `repeated_binders` (no name is then repeated across parameters).
+#[test]
+fn a_name_bound_by_two_parameters_is_an_error_at_the_later_one() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        plain a b a =
+          b
+
+        mixed (c, _) c =
+          c
+
+        thrice d d d =
+          d
+    "#};
+
+    let found = repeated_names(source);
+    let at = |word: &str, nth: usize| nth_word_range(source, word, nth);
+
+    assert_eq!(
+        found,
+        vec![
+            ("a".to_owned(), at("a", 1), at("a", 0)),
+            ("c".to_owned(), at("c", 1), at("c", 0)),
+            ("d".to_owned(), at("d", 1), at("d", 0)),
+            ("d".to_owned(), at("d", 2), at("d", 0)),
+        ]
+    );
+}
+
+/// What the rule does not reach stays accepted: the same name in two `case` branches, in
+/// two declarations, and a branch pattern that shadows a parameter, since each of those
+/// is its own binding position.
+///
+/// Mutation-checked by reporting a branch's pattern twice, `repeated_binders([&pattern,
+/// &pattern])` in `Expression::from_parser`'s `Case` arm, which rejects `across_branches`.
+#[test]
+fn a_name_may_be_bound_once_in_each_binding_position() {
+    canonicalize_with_scalars(indoc::indoc! {r#"
+        module Test exposing ()
+
+        across_branches p =
+          case p of
+            (x, _) ->
+              x
+
+            (_, x) ->
+              x
+
+        shadows (x, _) =
+          case x of
+            (x, _) ->
+              x
+
+        other (x, _) =
           x
     "#})
-    .expect("a repeated name is not reported (LANG-18)");
-
-    assert_eq!(body_of(&module, "tuple"), &c_var_local("x"));
-    assert_eq!(body_of(&module, "record"), body_of(&module, "tuple"));
+    .expect("each name is bound once per position");
 }
 
 /// A label given twice in a record pattern is the error the other three forms report,

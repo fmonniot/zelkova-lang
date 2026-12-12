@@ -1302,9 +1302,18 @@ impl LetBinding {
 
 /// Every variable `pattern` binds, at any depth, in the order written.
 pub fn pattern_variables(pattern: &Pattern) -> Vec<Name> {
-    fn walk(pattern: &Pattern, into: &mut Vec<Name>) {
+    pattern_binders(pattern)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Every variable `pattern` binds, at any depth, in the order written, each with the span
+/// of the occurrence that binds it.
+fn pattern_binders(pattern: &Pattern) -> Vec<(Name, NodeSpan)> {
+    fn walk(pattern: &Pattern, into: &mut Vec<(Name, NodeSpan)>) {
         match &pattern.kind {
-            PatternKind::Variable(name) => into.push(name.clone()),
+            PatternKind::Variable(name) => into.push((name.clone(), pattern.span)),
             PatternKind::Tuple(tuple) => tuple.iter().for_each(|p| walk(p, into)),
             PatternKind::Constructor { args, .. } | PatternKind::Hole(args) => {
                 args.iter().for_each(|p| walk(p, into))
@@ -1319,9 +1328,30 @@ pub fn pattern_variables(pattern: &Pattern) -> Vec<Name> {
         }
     }
 
-    let mut names = Vec::new();
-    walk(pattern, &mut names);
-    names
+    let mut binders = Vec::new();
+    walk(pattern, &mut binders);
+    binders
+}
+
+/// One [`Error::PatternNameRepeated`] for each variable that `patterns` bind a second
+/// time, which are the patterns of one binding position: a `case` branch's one pattern,
+/// or every parameter of one declaration between them. Each repeat names the first
+/// occurrence in the order written, so `f a a a` is two errors, both against the first
+/// `a`.
+fn repeated_binders<'a>(patterns: impl IntoIterator<Item = &'a Pattern>) -> Vec<Error> {
+    let mut first: HashMap<Name, NodeSpan> = HashMap::new();
+    let mut errors = Vec::new();
+    for pattern in patterns {
+        for (name, span) in pattern_binders(pattern) {
+            match first.get(&name) {
+                Some(earlier) => errors.push(Error::PatternNameRepeated(name, span, *earlier)),
+                None => {
+                    first.insert(name, span);
+                }
+            }
+        }
+    }
+    errors
 }
 
 /// The bindings of one `let`, grouped and ordered the way they depend on each other: one
@@ -1673,6 +1703,7 @@ impl Expression {
                     let pattern = Pattern::from_parser(&cb.pattern, env, unresolved)?;
                     let mut scoped = env.new_scope();
 
+                    unresolved.extend(repeated_binders([&pattern]));
                     scoped.expose_pattern(&pattern);
 
                     let expression = Expression::from_parser(&cb.expression, &scoped, unresolved)?;
@@ -2669,6 +2700,16 @@ pub enum Error {
     /// destructuring patterns, or by two annotations — with where the second and the
     /// first were written.
     LetNameRepeated(Name, NodeSpan, NodeSpan),
+    /// A name one binding position of a declaration or a `case` branch binds twice — within
+    /// one pattern, or across the parameters of one declaration — with where the repeat
+    /// and the first occurrence were written. One error per repeat, each naming the first,
+    /// so a name written three times is two.
+    ///
+    /// [Patterns](../../docs/spec/patterns.md#a-pattern-binds-each-name-once) makes every
+    /// variable of one pattern position distinct, and a declaration's parameters one
+    /// position between them. A `let`'s own bindings are held to the same rule by
+    /// [`Error::LetNameRepeated`].
+    PatternNameRepeated(Name, NodeSpan, NodeSpan),
     /// A destructuring `let` binding whose pattern can fail to match, and where the part
     /// of it that can fail was written: a literal, or a constructor of a union with other
     /// constructors.
@@ -3262,6 +3303,9 @@ impl PhaseError for Error {
             Error::LetNameRepeated(name, _, _) => {
                 format!("`{}` is bound twice in one `let`", name)
             }
+            Error::PatternNameRepeated(name, _, _) => {
+                format!("`{}` is bound more than once by the patterns of one clause", name)
+            }
             Error::RefutableLetPattern(_) => {
                 "the pattern of this `let` binding can fail to match".to_owned()
             }
@@ -3724,6 +3768,16 @@ impl PhaseError for Error {
                     })
                 })
                 .collect(),
+            Error::PatternNameRepeated(name, repeat, first) => {
+                let mut labels = primary(repeat, &format!("`{}` is bound again here", name));
+                labels.extend(first.span().map(|s| SpanLabel {
+                    span: s,
+                    message: format!("`{}` is first bound here", name),
+                    primary: false,
+                    file: None,
+                }));
+                labels
+            }
             Error::LetNameRepeated(name, second, first) => {
                 let mut labels = primary(second, &format!("`{}` is bound again here", name));
                 labels.extend(first.span().map(|s| SpanLabel {
@@ -5367,6 +5421,9 @@ fn match_body(
         .map(|p| Pattern::from_parser(p, env, unresolved))
         .collect::<Result<Vec<_>, Error>>()?;
 
+    // The parameters are one binding position between them, so a name two of them bind is
+    // one error, found here rather than in the loop below, which sees one pattern at a time.
+    unresolved.extend(repeated_binders(&patterns));
     for p in &patterns {
         scoped.expose_pattern(p);
     }

@@ -254,7 +254,7 @@ Every variable in one pattern position is distinct. Repeating a name is an error
 demand that the two values be equal — a pattern describes a shape, and equality is a question
 about values that a body asks with an operator.
 
-```zel expect=ok
+```zel expect=canonical-error:PatternNameRepeated
 module Example exposing (Flag, Pair, same)
 
 type Flag
@@ -269,16 +269,13 @@ same (Pair a a) =
   a
 ```
 
-**Known gap:** that block should be rejected. Canonicalization inserts each of a pattern's
-variables into the branch's scope in turn, so the second `a` silently replaces the first and
-the body sees the second field. [`docs/tickets/lang-18.md`](../tickets/lang-18.md) is the
-ticket.
+`same` is rejected: `a` names both fields of the pair, and its body could mean either.
 
 The rule spans a whole **clause**, not one pattern. A declaration's parameters are separate
 patterns but one binding position between them, so repeating a name across two parameters is
 the same error:
 
-```zel expect=ok
+```zel expect=canonical-error:PatternNameRepeated
 module Example exposing (Flag, pick)
 
 type Flag
@@ -292,11 +289,6 @@ pick a a =
 
 `pick` takes two arguments and its body names `a`, which could mean either of them — there is
 no rule that picks one, so the declaration is rejected.
-
-**Known gap:** that block should be rejected too, and for the same reason as the one above:
-the two parameter patterns are exposed into the scope one after another, so the second `a`
-replaces the first and the body sees the second argument.
-[`docs/tickets/lang-18.md`](../tickets/lang-18.md) covers both.
 
 ## Literal patterns
 

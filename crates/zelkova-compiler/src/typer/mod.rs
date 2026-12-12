@@ -2903,14 +2903,9 @@ fn value_to_term_and_annotation(
 ///
 /// Every `Fun` is outside every `Case`. That keeps the first `arity` nodes of the term
 /// the declaration's parameters and nothing else, which is what `ir::build` reads them
-/// off by. The `Case`s nest in parameter order, the first outermost, so a name two
-/// patterned parameters both bind is the later one's in the body — which is how
-/// canonicalization resolved it. A pattern's names also shadow a same-named parameter
-/// written as a variable, whichever comes first — and when the pattern comes first,
-/// that is the opposite of canonicalization, which lets the later parameter win:
-/// `f (x, _) x = x` reads the pattern's `x` here and the plain parameter's there. Both
-/// are a name bound twice in one clause, which the language rejects and the compiler
-/// does not yet (`LANG-18`).
+/// off by. The `Case`s nest in parameter order, the first outermost. Canonicalization
+/// rejects a name two parameters bind, so no body reads a name whose binder the nesting
+/// order would decide.
 ///
 /// Each `Fun` spans its parameter through the body it wraps, so a function whose
 /// declared shape does not match its definition is underlined from the parameter
