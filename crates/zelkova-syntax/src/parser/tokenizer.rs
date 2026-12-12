@@ -1378,9 +1378,10 @@ where
                 Err(_) => {
                     // The only way `i64::from_str` can still fail on a buffer of
                     // pure ASCII digits is magnitude: more digits than an `i64` can
-                    // hold. The carrier's bound and `Int`'s range are the same range,
-                    // so this is also the language's rule for a literal out of range
-                    // (`docs/spec/evaluation-semantics.md`, *Numbers*; `DEC-16`) — see
+                    // hold. The carrier's bound and `Int`'s range are the same range
+                    // (`docs/spec/evaluation-semantics.md`, *Numbers*; `DEC-16`), so this
+                    // is also the rule for a literal out of range
+                    // (`docs/spec/lexical-structure.md`, *Integers*) — see
                     // `TokenizerErrorType::IntegerOverflow`.
                     return Err(TokenizerError::new(
                         start_pos.absolute,
