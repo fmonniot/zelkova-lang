@@ -298,10 +298,10 @@ pub enum TokenizerErrorType {
     /// fit in the `i64` `Token::Integer` carries it in (`BUG-12`, which made this an
     /// error rather than a panic).
     ///
-    /// `i64` is not a bound `docs/spec/` states. *Integers* guarantees `-2^31 .. 2^31
-    /// - 1` on every target and leaves the rest to the compilation target, and
-    /// *Numbers* in `evaluation-semantics.md` says `Int` is 32-bit everywhere; the two
-    /// disagree, and `SPEC-28` is where that is settled and this bound then revisited.
+    /// The bound enforced here is `i64`'s, and it is the same range as `Int`'s: *Numbers*
+    /// in `docs/spec/evaluation-semantics.md` makes `Int` a 64-bit signed integer, and
+    /// *Integers* in `docs/spec/lexical-structure.md` makes a literal outside that range
+    /// an error. `docs/decisions/dec-16.md` is the argument for that width.
     IntegerOverflow,
     /// A numeric literal (`consume_number`) contains a second `.` — `1.2.3` — which no
     /// float grammar accepts. Raised as soon as the second point is seen, rather than
@@ -1378,8 +1378,11 @@ where
                 Err(_) => {
                     // The only way `i64::from_str` can still fail on a buffer of
                     // pure ASCII digits is magnitude: more digits than an `i64` can
-                    // hold. That is the carrier's bound rather than the language's —
-                    // see `TokenizerErrorType::IntegerOverflow` and `SPEC-28`.
+                    // hold. The carrier's bound and `Int`'s range are the same range
+                    // (`docs/spec/evaluation-semantics.md`, *Numbers*; `DEC-16`), so this
+                    // is also the rule for a literal out of range
+                    // (`docs/spec/lexical-structure.md`, *Integers*) — see
+                    // `TokenizerErrorType::IntegerOverflow`.
                     return Err(TokenizerError::new(
                         start_pos.absolute,
                         end_pos.absolute,
