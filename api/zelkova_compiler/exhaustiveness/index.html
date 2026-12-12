@@ -1,0 +1,60 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="The exhaustiveness checker: does every `case` cover the type it matches?"><title>zelkova_compiler::exhaustiveness - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="zelkova_compiler" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module exhaustiveness</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../zelkova_compiler/index.html">zelkova_<wbr>compiler</a><span class="version">0.3.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module exhaustiveness</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#the-algorithm" title="The algorithm">The algorithm</a></li><li><a href="#what-the-checker-reads-a-union-from" title="What the checker reads a union from">What the checker reads a union from</a></li><li><a href="#what-it-declines-to-say" title="What it declines to say">What it declines to say</a></li></ul><h3><a href="#enums">Module Items</a></h3><ul class="block"><li><a href="#enums" title="Enums">Enums</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2 class="in-crate"><a href="../index.html">In crate zelkova_<wbr>compiler</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">zelkova_compiler</a></div><h1>Module <span>exhaustiveness</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/zelkova_compiler/exhaustiveness.rs.html#1-689">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>The exhaustiveness checker: does every <code>case</code> cover the type it matches?</p>
+<p><a href="../../../docs/spec/patterns.md#a-pattern-that-can-fail-and-one-that-cannot">Patterns</a>
+is the rule. A pattern need not be irrefutable; the patterns in a position have to
+<strong>cover</strong> the type between them. <a href="fn.check.html" title="fn zelkova_compiler::exhaustiveness::check"><code>check</code></a> holds each <code>case</code> of a module to it, for
+the one position the language has today: a declaration is a single clause, so its
+head is not checked, and the head of a multi-clause declaration will be the same
+question once <code>LANG-20</code> lets one be written.</p>
+<h2 id="the-algorithm"><a class="doc-anchor" href="#the-algorithm">§</a>The algorithm</h2>
+<p>Maranget’s usefulness check, in the form that answers with a value nothing matches
+(<em>Warnings for pattern matching</em>, 2007). A <code>case</code>’s branches are the rows of a
+matrix, one column wide, and <code>Checker::uncovered</code> asks which vectors of values no
+row matches. It looks at the first column, and what it finds there decides which of
+four moves it makes:</p>
+<ul>
+<li><strong>a union constructor.</strong> When the column names every constructor of the union
+between its rows, each constructor is tried in turn: the rows that name it, and the
+rows with a wildcard in front, are <em>specialised</em> — the constructor’s arguments
+replace the column, a wildcard row gaining one wildcard per argument — and the
+question is asked again of the wider, shorter matrix. When some constructor is
+named by no row, only the rows with a wildcard in front can match a value built by
+it, so the question is asked of those alone, and an answer to it is an answer here,
+with each missing constructor in front.</li>
+<li><strong>a tuple, the unit pattern or a record.</strong> Each has one shape, so there is nothing
+to be missing at this column and it is always specialised. A tuple’s arity is the
+tuple’s. A record is the set of labels the column’s patterns name between them; a
+field a row does not name counts as covered, as the
+<a href="../../../docs/spec/records.md#record-patterns">record chapter</a> says, so that row
+has a wildcard in that position.</li>
+<li><strong>a literal.</strong> No finite set of literals covers a type, so a literal is a
+constructor of a signature that is never complete: only the rows with a wildcard
+in front count, and the value that nothing matches is <code>_</code>.</li>
+<li><strong>nothing but wildcards and variables.</strong> The column is dropped.</li>
+</ul>
+<p>A pattern that is a variable is a wildcard here; a record pattern is refutable
+exactly when one of its entries is, because specialising it asks about each entry.
+A <code>case</code> that has no branch at all, which the grammar does not produce, is asked about
+with an empty matrix and is uncovered.</p>
+<p>The vectors it answers with are witnesses, which is what makes the error name
+<code>Off</code> rather than say a branch is missing. Where a signature is incomplete there is
+one per missing constructor, each beside the first witness the rest of the row has;
+where it is complete, the witnesses are those of the first constructor that has any.</p>
+<h2 id="what-the-checker-reads-a-union-from"><a class="doc-anchor" href="#what-the-checker-reads-a-union-from">§</a>What the checker reads a union from</h2>
+<p>A constructor pattern carries its <a href="../canonical/struct.TypeConstructor.html" title="struct zelkova_compiler::canonical::TypeConstructor"><code>TypeConstructor</code></a> and so the qualified name of its
+union, but not the union’s other constructors. Those come from the module’s own
+<a href="../canonical/struct.Module.html#structfield.types" title="field zelkova_compiler::canonical::Module::types"><code>Module::types</code></a> and from the
+<a href="../struct.Interface.html" title="struct zelkova_compiler::Interface"><code>Interface</code></a>s it was checked against, keyed by the declaration they belong to, as the
+typer’s <code>Translation</code> keys them.</p>
+<h2 id="what-it-declines-to-say"><a class="doc-anchor" href="#what-it-declines-to-say">§</a>What it declines to say</h2>
+<p>A <code>case</code> is skipped, and reports nothing, when its patterns cannot be read as the
+rule needs them: a constructor that did not resolve (<a href="../canonical/enum.PatternKind.html#variant.Hole" title="variant zelkova_compiler::canonical::PatternKind::Hole"><code>PatternKind::Hole</code></a>, whose
+own error has been reported), a union that is not in reach, a column whose patterns
+are of different kinds, and a constructor pattern whose argument count is not the
+count its constructor was declared with. The last is <code>LANG-17</code>’s to reject; until it
+does, the checker must not guess which constructor’s arguments a short or long
+pattern stands for, and neither index past a list nor invent a wildcard. <a href="fn.check.html" title="fn zelkova_compiler::exhaustiveness::check"><code>check</code></a>
+does not know what the typer said: the caller drops a finding in a declaration the
+typer rejected, so that an ill-typed <code>case</code> is left to that error
+(<code>check_module_recovering</code>).</p>
+</div></details><h2 id="enums" class="section-header">Enums<a href="#enums" class="anchor">§</a></h2><dl class="item-table"><dt><a class="enum" href="enum.Error.html" title="enum zelkova_compiler::exhaustiveness::Error">Error</a></dt><dd>A <code>case</code> expression whose branches do not cover every value of the type it
+scrutinises.</dd></dl><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.check.html" title="fn zelkova_compiler::exhaustiveness::check">check</a></dt><dd>Verify that every <code>case</code> expression in <code>module</code> covers the type it matches.</dd></dl></section></div></main></body></html>
