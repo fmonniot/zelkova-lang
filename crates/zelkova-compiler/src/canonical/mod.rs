@@ -179,12 +179,16 @@ pub struct ValueSignature {
     /// through the runtime's `$curry`
     /// ([`DEC-18` decision
     /// 3](../../docs/decisions/dec-18.md#3--a-function-emits-as-a-plain-n-ary-function-and-currying-is-a-runtime-helper)).
-    /// The typer's translation is where it is read, into [`ir::ReferenceKind::Foreign`](crate::ir::ReferenceKind::Foreign).
+    /// The typer's translation is where it is read, into
+    /// [`ir::ReferenceKind::Foreign`](crate::ir::ReferenceKind::Foreign).
     ///
-    /// A value its module recorded in [`Module::broken`] has no parameters to count and
-    /// is published with 0: the build holding it has failed and emits nothing, so no call
-    /// site reads the number. A parameterless binding's is 0 too, which is what a
-    /// hand-built interface in a test writes for each of its values.
+    /// What this makes impossible is an entry with *no* arity, not one with a wrong
+    /// one: the field is public, [`unconstrained`](ValueSignature::unconstrained) takes
+    /// any count, and nothing checks the count against the type's arrows. A value its
+    /// module recorded in [`Module::broken`] has no parameters to count and is published
+    /// with 0, and a hand-built interface in a test writes 0 whatever the type, so its
+    /// calls read as partial. Neither is emitted: a build holding a broken value has
+    /// failed and writes nothing, so no call site acts on the number today.
     pub arity: usize,
 }
 
@@ -421,8 +425,8 @@ impl Module {
     /// export takes.
     ///
     /// [`to_interface`](Self::to_interface) publishes it as each exported value's
-    /// [`ValueSignature::arity`], so that an importer's call site is saturated at the same count this module's own call
-    /// sites are.
+    /// [`ValueSignature::arity`], so that an importer's call site is saturated at the
+    /// same count this module's own call sites are.
     pub fn emitted_arity(&self, value: &Value) -> usize {
         match value {
             Value::TypedValue { tpe, .. } if self.binding_foreign => tpe.arrow_count(),
@@ -773,10 +777,10 @@ impl Value {
     /// decides [`ir::Saturation`](crate::ir::Saturation); `ir::build` uses it as
     /// [`ir::Declaration::arity`](crate::ir::Declaration::arity), the count a
     /// direct call has to supply; and [`Module::to_interface`] publishes it, through
-    /// [`Module::emitted_arity`], as [`ValueSignature::arity`] for a module that imports the declaration. Copies that
-    /// drifted apart would mark a call site saturated at a count the emitted function
-    /// does not take. A facade signature has no patterns to count, and
-    /// [`Module::emitted_arity`] reads its arrows instead.
+    /// [`Module::emitted_arity`], as [`ValueSignature::arity`] for a module that imports
+    /// the declaration. Copies that drifted apart would mark a call site saturated at a
+    /// count the emitted function does not take. A facade signature has no patterns to
+    /// count, and [`Module::emitted_arity`] reads its arrows instead.
     pub fn arity(&self) -> usize {
         // Two arms rather than an or-pattern: a `TypedValue`'s patterns each carry the
         // type the annotation gave them, so the two fields are different types.

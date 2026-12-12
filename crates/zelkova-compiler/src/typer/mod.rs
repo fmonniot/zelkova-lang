@@ -2073,7 +2073,8 @@ impl<'a> Translation<'a> {
     }
 
     /// A translation that knows these unions and nothing else: no arity is known, so
-    /// every application it produces is [`Saturation::Partial`].
+    /// every application of a declaration it produces is [`Saturation::Partial`], and a
+    /// `VarForeign` has no term at all, since no interface publishes it.
     #[cfg(test)]
     fn of_types(unions: Unions<'a>) -> Translation<'a> {
         let constructors = constructors_of(&unions);
@@ -2300,6 +2301,15 @@ pub(super) fn bool_type() -> Type {
 /// reference), for a constructor of a union neither this module nor an interface in
 /// [`Translation`] declares, and for a `VarForeign` no interface in [`Translation`]
 /// publishes.
+///
+/// A `None` here is not reported: the declaration becomes `Solved::Untranslatable`, which
+/// `ir::build` marks unchecked without an error, so a check-only run passes over it and
+/// only the JavaScript emit step refuses it. That is deliberate for now and not a claim
+/// that it is right: no source reaches it ([`TIDY-17`](../../docs/tickets/tidy-17.md)
+/// chooses between removing the variant and documenting it), and which of the two is a
+/// decision that ticket makes, not this function. The test
+/// `a_foreign_name_no_interface_publishes_has_no_term` pins that a missing arity is a
+/// miss and not an arity of 0.
 ///
 /// Every arm attaches `expr.span` to the term it builds. That is the whole of what
 /// `ERR-4` needed from this function: a constraint can only point at a
@@ -4899,6 +4909,30 @@ mod tests {
                 arity: 0,
             })
         );
+    }
+
+    /// A `VarForeign` no interface in the translation publishes has no term, rather than
+    /// a term with an arity of 0.
+    ///
+    /// The miss is what `canonical_expr_to_term`'s `?` on `foreign_arity` produces; the
+    /// declaration holding it is then `Solved::Untranslatable`. A 0 would read as a real
+    /// arity, which no call is ever saturated at but which an emitter could still act on.
+    ///
+    /// Mutation-checked by replacing that `?` with `.unwrap_or(0)`, the fallback it
+    /// replaced: the call returns a term and the assertion goes red.
+    #[test]
+    fn a_foreign_name_no_interface_publishes_has_no_term() {
+        let translation = Translation::of_types(HashMap::new());
+        let lib = crate::PackageName::new("lib").unwrap();
+        let mut counter = 0;
+
+        let expression = canonical::Expression::bare(canonical::ExpressionKind::VarForeign(
+            QualName::in_module(lib.clone(), "Lib", "size"),
+            lib,
+            canonical::Type::Variable("a".into()),
+        ));
+
+        assert!(canonical_expr_to_term(&expression, &translation, &mut counter).is_none());
     }
 
     /// `A.S` builds `A.Size`, and a `Main` that happens to declare its own `Size`
