@@ -1992,7 +1992,7 @@ fn let_value(
         },
         Some((tpe, annotation_span)) => {
             let linear = Type::to_linear_types(&tpe);
-            if patterns.len() > arrows_of(&linear) {
+            if patterns.len() > tpe.arrow_count() {
                 return Err(Error::BindingPatternsInvalidLen(span));
             }
 
@@ -5308,14 +5308,14 @@ fn value_declaration(
 
             // A binding names at most as many parameters as its annotation has arrows; the
             // arrows left over are the type its body produces.
-            if patterns.len() > arrows_of(&linear) {
+            if patterns.len() > tpe.arrow_count() {
                 // TODO Better error message
                 debug!(
-                    "linear = {:#?}\nbindings = {:#?} (linear.len ({}) != patterns.len ({}))",
+                    "linear = {:#?}\nbindings = {:#?} (patterns.len ({}) > arrows ({}))",
                     linear,
                     function.bindings,
-                    linear.len(),
-                    patterns.len()
+                    patterns.len(),
+                    tpe.arrow_count()
                 );
                 return Err(Rejected::new(
                     function,
@@ -5403,13 +5403,6 @@ impl Rejected {
         }
         (broken, errors)
     }
-}
-
-/// How many arrows `linear` — an annotation's type as [`Type::to_linear_types`] flattens it —
-/// has: every entry but the last, which is what the arrows leave. A binding may name at most
-/// this many parameters, and its parameters take the types of the leading entries.
-fn arrows_of(linear: &[Type]) -> usize {
-    linear.len().saturating_sub(1)
 }
 
 /// What a value declaration's annotation canonicalized to, read apart from its body.

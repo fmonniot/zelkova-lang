@@ -7231,8 +7231,10 @@ fn a_binding_with_fewer_parameters_than_arrows_has_its_body_checked_against_the_
         apply : Flag -> Flag -> Flag
         apply a = a
     "#};
+    let error = one_type_error(source);
     assert!(
-        !type_errors(source).is_empty(),
-        "`apply a = a` produces a Flag where a Flag -> Flag is owed"
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "`apply a = a` produces a Flag where a Flag -> Flag is owed, got {:?}",
+        error
     );
 }
