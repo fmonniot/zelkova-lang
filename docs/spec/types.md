@@ -778,7 +778,7 @@ type Colour
   | Red
 ```
 
-```zel expect=ok
+```zel expect=parse-error
 module Example exposing (Colour)
 
 type Colour
@@ -786,17 +786,12 @@ type Colour
   |
 ```
 
-```zel expect=ok
+```zel expect=parse-error
 module Example exposing (Empty)
 
 type Empty
   =
 ```
-
-**Known gap:** the first block is correctly rejected; the second and third should be and are
-not. A trailing `|` is ignored, and `type Empty =` declares a type with no constructors at all
-— something nothing can build, arrived at by accident
-([`docs/tickets/lang-10.md`](../tickets/lang-10.md)).
 
 A variant list is written with the separator *leading* each line, so appending a variant
 already touches exactly one line and a trailing `|` would buy nothing — which is why the

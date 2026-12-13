@@ -101,17 +101,6 @@ CommaOne<T>: Vec<T> = {
     }
 }
 
-Pipe<T>: Vec<T> = {
-    <v:(<T> "|")*> <e:T?> => match e {
-        None => v,
-        Some(e) => {
-            let mut v = v;
-            v.push(e);
-            v
-        }
-    }
-}
-
 // TODO We will need further distinction between qualified and non-qualified 
 // identities. Some accept the qualified (e.g. variable in expression) while
 // some don't (e.g. type variables).
@@ -786,8 +775,15 @@ Import:Import = {
 // `type T = Int` — and declares a constructor named `Int`. No check written at
 // the canonicalization site can ever catch this shape; only a dedicated `Variant`
 // production, parsing variants before parentheses are erased, could.
+//
+// A declaration has one or more variants with `|` only between them
+// (`docs/spec/types.md`, *A variant list has at least one variant*): no variant is
+// an error, as is a `|` before the first or after the last, so the shape is
+// `first` and a repetition of `"|" Type`.
 Union: UnionType = {
-    <l:@L> "type" <name: TypeIdent> <type_arguments: TypeVarIdent*> "=" <variants: Pipe<Type>> <r:@R> => {
+    <l:@L> "type" <name: TypeIdent> <type_arguments: TypeVarIdent*> "=" <first: Type> <rest: ("|" <Type>)*> <r:@R> => {
+        let mut variants = vec![first];
+        variants.extend(rest);
         UnionType {
             name,
             type_arguments,
