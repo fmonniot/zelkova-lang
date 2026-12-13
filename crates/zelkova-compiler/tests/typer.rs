@@ -7325,3 +7325,63 @@ fn an_operator_in_parentheses_has_its_functions_type() {
         error
     );
 }
+
+/// `LANG-22`: an operator's right operand may be a negation or an `if`, and each is
+/// checked as the expression it is. `a - -b` is `sub a (sub 0 b)`, so `b` has to be an
+/// `Int`; `1 + if d then c else 3` has the `if`'s type as its right operand's, so its
+/// condition has to be a `Bool`.
+///
+/// Mutation-checked twice: turning `InfixExpr`'s right operands back into `AppExpr` makes
+/// the negation sources parse errors, and deleting its `TailExpr` alternative does the
+/// same for the `if` ones. `parse_source` reports a parse error as a panic (red).
+#[test]
+fn a_negation_and_an_if_as_right_operands_are_checked_as_such() {
+    let declarations = |signature: &str, body: &str| {
+        format!(
+            indoc::indoc! {r#"
+                module Test exposing (..)
+
+                sub : Int -> Int -> Int
+                sub a _ =
+                  a
+
+                infix left 6 (-) = sub
+
+                add : Int -> Int -> Int
+                add a _ =
+                  a
+
+                infix left 6 (+) = add
+
+                f : {}
+                f a b =
+                  {}
+            "#},
+            signature, body
+        )
+    };
+
+    for body in ["a - -b", "a + -b"] {
+        let source = declarations("Int -> Int -> Int", body);
+        assert!(run(&source).is_ok(), "{}: {:?}", body, run(&source).err());
+    }
+
+    let source = declarations("Int -> Bool -> Int", "1 + if b then a else 3");
+    assert!(run(&source).is_ok(), "{:?}", run(&source).err());
+
+    let source = declarations("Int -> Bool -> Int", "a - -b");
+    let error = one_type_error(&source);
+    assert!(
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "{:?}",
+        error
+    );
+
+    let source = declarations("Int -> Int -> Int", "1 + if b then a else 3");
+    let error = one_type_error(&source);
+    assert!(
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "{:?}",
+        error
+    );
+}

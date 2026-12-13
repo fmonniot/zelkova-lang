@@ -392,6 +392,232 @@ test_parse_ok!(
     ))
 );
 
+// `LANG-22`: an operator's right operand is read the way its left one is. The tests
+// below assert the grouping — which node is inside which — and not only that the source
+// parses. Each names what it was mutation-checked against; "widening" is
+// `InfixExpr`'s `(<SpannedOp> <OperandExpr>)` repetition and "tail" is its alternative
+// ending in `TailExpr`, in `grammar.lalrpop`.
+
+/// Prefix negation as the parser writes it: `0 - operand`, a one-operator chain.
+fn negation(operand: Expression) -> Expression {
+    expr_infix_chain(
+        Box::new(expr_lit(Literal::Int(0))),
+        vec![(name("-"), operand)],
+    )
+}
+
+// `a - -b` is `a` minus the negation of `b`: the second `-` has no left operand, so it
+// negates. Mutation-checked by turning the widening back into `<AppExpr>`, which
+// rejects the source with `UnexpectedToken` on the second `-` (red).
+test_parse_ok!(
+    negation_after_a_binary_minus,
+    r#"
+    module Main exposing (..)
+
+    main = a - -b
+    "#,
+    module(expr_infix_chain(
+        Box::new(expr_var(name("a"))),
+        vec![(name("-"), negation(expr_var(name("b"))))],
+    ))
+);
+
+// Any operator, not `-` alone, may be followed by a negation. Mutation-checked as
+// `negation_after_a_binary_minus` is.
+test_parse_ok!(
+    negation_after_a_binary_plus,
+    r#"
+    module Main exposing (..)
+
+    main = a + -b
+    "#,
+    module(expr_infix_chain(
+        Box::new(expr_var(name("a"))),
+        vec![(name("+"), negation(expr_var(name("b"))))],
+    ))
+);
+
+// A negation in the middle of a run takes the one application after it and ends
+// there: `a * -b + c` is the chain `a * (-b) + c`, with `+ c` still a member of the run
+// and not swallowed by the negation (which is what reading it over a whole `Expr` would
+// do). Mutation-checked as `negation_after_a_binary_minus` is.
+test_parse_ok!(
+    negation_in_the_middle_of_a_run_ends_at_its_operand,
+    r#"
+    module Main exposing (..)
+
+    main = a * -b + c
+    "#,
+    module(expr_infix_chain(
+        Box::new(expr_var(name("a"))),
+        vec![
+            (name("*"), negation(expr_var(name("b")))),
+            (name("+"), expr_var(name("c"))),
+        ],
+    ))
+);
+
+// The run continues past a negation: `a - -b - c` is three operands and two operators.
+// Mutation-checked as `negation_after_a_binary_minus` is.
+test_parse_ok!(
+    run_continues_after_a_negated_operand,
+    r#"
+    module Main exposing (..)
+
+    main = a - -b - c
+    "#,
+    module(expr_infix_chain(
+        Box::new(expr_var(name("a"))),
+        vec![
+            (name("-"), negation(expr_var(name("b")))),
+            (name("-"), expr_var(name("c"))),
+        ],
+    ))
+);
+
+// A negation binds tighter than the operator after it: `-a ^ b` is `(-a) ^ b`. This
+// parsed before `LANG-22` and still does, so it is green with the widening reverted;
+// it is here to pin that the widening did not move it.
+test_parse_ok!(
+    leading_negation_binds_tighter_than_the_operator_after_it,
+    r#"
+    module Main exposing (..)
+
+    main = -a ^ b
+    "#,
+    module(expr_infix_chain(
+        Box::new(negation(expr_var(name("a")))),
+        vec![(name("^"), expr_var(name("b")))],
+    ))
+);
+
+// `1 + if c then 2 else 3` is `1 + (if c then 2 else 3)`. Mutation-checked by deleting
+// the tail alternative, which rejects the source with `UnexpectedToken` on `if` (red).
+test_parse_ok!(
+    if_as_a_right_operand,
+    r#"
+    module Main exposing (..)
+
+    main = 1 + if c then 2 else 3
+    "#,
+    module(expr_infix_chain(
+        Box::new(expr_lit(Literal::Int(1))),
+        vec![(
+            name("+"),
+            expr_if(
+                Box::new(expr_var(name("c"))),
+                Box::new(expr_lit(Literal::Int(2))),
+                Box::new(expr_lit(Literal::Int(3))),
+            ),
+        )],
+    ))
+);
+
+// An `if` as a right operand extends as far right as it can, so the `+ 4` belongs to
+// the `else` branch, and the outer run holds the `if` as its last and only operand.
+// Mutation-checked as `if_as_a_right_operand` is.
+test_parse_ok!(
+    if_as_a_right_operand_swallows_what_follows,
+    r#"
+    module Main exposing (..)
+
+    main = 1 + if c then 2 else 3 + 4
+    "#,
+    module(expr_infix_chain(
+        Box::new(expr_lit(Literal::Int(1))),
+        vec![(
+            name("+"),
+            expr_if(
+                Box::new(expr_var(name("c"))),
+                Box::new(expr_lit(Literal::Int(2))),
+                Box::new(expr_infix_chain(
+                    Box::new(expr_lit(Literal::Int(3))),
+                    vec![(name("+"), expr_lit(Literal::Int(4)))],
+                )),
+            ),
+        )],
+    ))
+);
+
+// The `if` is the last operand of a longer run, after operands of the ordinary kind:
+// `a + b * if c then x else y` is `a + b * (if …)`, one run of three operands.
+// Mutation-checked as `if_as_a_right_operand` is.
+test_parse_ok!(
+    if_ends_a_longer_run,
+    r#"
+    module Main exposing (..)
+
+    main = a + b * if c then x else y
+    "#,
+    module(expr_infix_chain(
+        Box::new(expr_var(name("a"))),
+        vec![
+            (name("+"), expr_var(name("b"))),
+            (
+                name("*"),
+                expr_if(
+                    Box::new(expr_var(name("c"))),
+                    Box::new(expr_var(name("x"))),
+                    Box::new(expr_var(name("y"))),
+                ),
+            ),
+        ],
+    ))
+);
+
+// An `if` on the left of an operator still swallows it: `if c then a else b + 1` is
+// `if c then a else (b + 1)`. This parsed before `LANG-22` and still does (green with
+// the tail alternative deleted); it pins that the new alternative did not change it.
+test_parse_ok!(
+    if_on_the_left_swallows_the_operator,
+    r#"
+    module Main exposing (..)
+
+    main = if c then a else b + 1
+    "#,
+    module(expr_if(
+        Box::new(expr_var(name("c"))),
+        Box::new(expr_var(name("a"))),
+        Box::new(expr_infix_chain(
+            Box::new(expr_var(name("b"))),
+            vec![(name("+"), expr_lit(Literal::Int(1)))],
+        )),
+    ))
+);
+
+// A `case` is the last right operand of a run the same way, with its branches indented
+// past the `case`'s own line. It parses without parentheses, which a `case` cannot have
+// yet (`LANG-21`). Mutation-checked by deleting the tail alternative: `UnexpectedToken`
+// on `case` (red).
+test_parse_ok!(
+    case_as_a_right_operand,
+    r#"
+    module Main exposing (..)
+
+    main =
+      1 +
+        case v of
+          On ->
+            2
+
+          Off ->
+            3
+    "#,
+    module(expr_infix_chain(
+        Box::new(expr_lit(Literal::Int(1))),
+        vec![(
+            name("+"),
+            expr_case(
+                Box::new(expr_var(name("v"))),
+                vec![
+                    case_branch(pattern_ctor(name("On")), expr_lit(Literal::Int(2))),
+                    case_branch(pattern_ctor(name("Off")), expr_lit(Literal::Int(3))),
+                ],
+            ),
+        )],
+    ))
+);
+
 /// The message of the diagnostic `source` is rejected with.
 fn rejection_message(source: &str) -> String {
     use codespan_reporting::files::SimpleFile;

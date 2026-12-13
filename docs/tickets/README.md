@@ -249,7 +249,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-19 | task | — | closed 2026-12-09 | Nothing checks that a `case` covers its type |
 | [LANG-20](lang-20.md) | task | — | open | A declaration may have only one clause |
 | [LANG-21](lang-21.md) | task | — | open | A `case … of` cannot be parenthesised, so it is not an expression |
-| [LANG-22](lang-22.md) | task | — | open | An operator's right operand may not be an `if`, a `case`, or a negation |
+| LANG-22 | task | — | closed 2026-12-13 | An operator's right operand may not be an `if`, a `case`, or a negation |
 | LANG-23 | task | — | closed 2026-12-13 | An operator cannot be named in an expression, so an exported one is unusable as a value |
 | LANG-24 | task | — | closed 2026-12-12 | An `infix` precedence outside 0–9 is accepted |
 | LANG-25 | task | — | closed 2026-12-13 | A declaration may not name fewer parameters than its annotation has arrows |

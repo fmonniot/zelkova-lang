@@ -359,8 +359,9 @@ SpannedOp: (Name, NodeSpan) = <l:@L> <o: Op> <r:@R> => (o, NodeSpan::new(l, r));
 // as `-(a + b)`, a different value, and it did so *outside* the re-association pass
 // that `BUG-22` added. See the *Prefix negation* section of `docs/spec/expressions.md`.
 //
-// The right operand of an operator is deliberately still an `AppExpr`: `a - -b`
-// stays a parse error, which is `LANG-22` and not this production's business.
+// The same production is the right operand of an operator, which is what makes `a - -b`
+// `a` minus the negation of `b`: directly after an operator there is no left operand
+// for a `-` to subtract from, so the `-` is read here (`InfixExpr`).
 OperandExpr: Expression = {
     AppExpr,
 
@@ -405,23 +406,31 @@ InfixExpr = {
     // Canonicalization re-associates the flat run into nested `Application` nodes
     // once it has resolved every operator through the infix environment; see
     // `canonical::Expression::from_parser`'s `InfixChain` arm.
-    <l:@L> <first: OperandExpr> <rest: (<SpannedOp> <AppExpr>)+> <r:@R> => {
-        // `l`/`r` cover the whole run, from `first` to the last operand — what the
-        // user actually wrote — which is also where a re-association error should
-        // point when it names the whole ambiguous expression. Each operator keeps
-        // its own span from `SpannedOp` rather than `NodeSpan::none()`, so the
-        // `Application` nodes canonicalization invents from it can take that span
-        // in turn, the same way the previous right-recursive rewrite did.
-        let rest = rest
-            .into_iter()
-            .map(|((op_name, op_span), operand)| (op_name, op_span, operand))
-            .collect();
+    //
+    // Every operand is an `OperandExpr`, so a negation is one wherever it stands
+    // (`a - -b`, `a * -b + c`) and is read the same way at each: it takes the one
+    // application after it and ends there, so `-b + c` is `(-b) + c`.
+    <l:@L> <first: OperandExpr> <rest: (<SpannedOp> <OperandExpr>)+> <r:@R> =>
+        infix_chain(NodeSpan::new(l, r), first, rest, None),
 
-        Expression::new(
-            NodeSpan::new(l, r),
-            ExpressionKind::InfixChain(Box::new(first), rest),
-        )
-    }
+    // The last operand may instead be an `if` or a `case`, which extends as far to the
+    // right as it can (`1 + if c then a else b + 1` is `1 + (if c then a else (b + 1))`).
+    // Whatever follows it is already inside it, so it can only be the last operand of
+    // the run and no operator can follow: there is no alternative where it stands in
+    // the middle. An `if` or a `case` as the *first* operand is not here — it is the
+    // whole of an `Expr` (`IfExpr`, `CaseExpr`) and swallows an operator after it by
+    // the same rule.
+    <l:@L> <first: OperandExpr> <rest: (<SpannedOp> <OperandExpr>)*> <last: SpannedOp> <tail: TailExpr> =>
+        // The end comes from `tail` rather than an `@R` after it, for the reason
+        // `CaseExpr` gives.
+        infix_chain(NodeSpan::to_end_of(l, tail.span), first, rest, Some((last, tail))),
+}
+
+// What may end a run of operators without being an `OperandExpr`: the two forms that
+// run to the right as far as they can.
+TailExpr: Expression = {
+    IfExpr,
+    CaseExpr,
 }
 
 // A pattern is read in two tiers, `docs/spec/patterns.md`'s *Where a pattern is
@@ -548,15 +557,10 @@ CaseBranch: CaseBranch = {
 }
 
 
-Expr = {
-    InfixExpr,
-
-    // Prefix negation is not here: it is an operand of `InfixExpr` (see
-    // `OperandExpr`), so that it binds tighter than every infix operator instead of
-    // swallowing the run to its right. One consequence is that `-` directly in front
-    // of an `if` or a `case` no longer parses — `-(if c then a else b)` does — which
-    // matches what an argument in the same position already required.
-
+// `if` and `case` are productions of their own, and not alternatives written inside
+// `Expr`, because an operator's right operand may be either (`InfixExpr`'s last
+// alternative) and has to be one of these two forms and no other `Expr`.
+IfExpr: Expression = {
     // The end comes from `if_false` rather than an `@R` after it — see
     // `NodeSpan::to_end_of`, and the `case` production below for the token that
     // makes an `@R` there wrong.
@@ -565,16 +569,9 @@ Expr = {
             NodeSpan::to_end_of(l, if_false.span),
             ExpressionKind::If(Box::new(pred), Box::new(if_true), Box::new(if_false)),
         ),
+}
 
-    // `let`, its bindings one block each, `in`, and the expression the whole is the
-    // value of. The layout pass emits the blocks and leaves `in` in place, so `in` is
-    // what ends the bindings. The end comes from `body`, for the reason `if` gives.
-    <l:@L> "let" <bindings: ("open block" <LetBinding> "close block")+> "in" <body: Expr> =>
-        Expression::new(
-            NodeSpan::to_end_of(l, body.span),
-            ExpressionKind::Let(bindings, Box::new(body)),
-        ),
-
+CaseExpr: Expression = {
     // The end comes from the branches, not from an `@R` after them. Each
     // `CaseBranch` consumes its own trailing "close block", so an `@R` taken past
     // `CaseBranch+` would be the end of *that* layout token: the layout pass gives
@@ -591,7 +588,29 @@ Expr = {
 
         Expression::new(span, ExpressionKind::Case(Box::new(exp), branches))
     }
-};
+}
+
+Expr = {
+    InfixExpr,
+
+    // Prefix negation is not here: it is an operand of `InfixExpr` (see
+    // `OperandExpr`), so that it binds tighter than every infix operator instead of
+    // swallowing the run to its right. One consequence is that `-` directly in front
+    // of an `if` or a `case` no longer parses — `-(if c then a else b)` does — which
+    // matches what an argument in the same position already required.
+    IfExpr,
+
+    // `let`, its bindings one block each, `in`, and the expression the whole is the
+    // value of. The layout pass emits the blocks and leaves `in` in place, so `in` is
+    // what ends the bindings. The end comes from `body`, for the reason `if` gives.
+    <l:@L> "let" <bindings: ("open block" <LetBinding> "close block")+> "in" <body: Expr> =>
+        Expression::new(
+            NodeSpan::to_end_of(l, body.span),
+            ExpressionKind::Let(bindings, Box::new(body)),
+        ),
+
+    CaseExpr,
+}
 
 // Declarations
 

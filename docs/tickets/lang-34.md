@@ -50,9 +50,9 @@ does not.
    rather than falling out of the tokenizer's shape.
 2. **Where the production sits.** A lambda's body extends as far right as it can, which makes
    it an `Expr` alternative rather than an `AtomicExpr` one, and means a lambda used as an
-   argument is parenthesised. That is the same associativity question
-   [LANG-22](lang-22.md) is about for an operator's right operand, and the two want reading
-   together.
+   argument is parenthesised. That is the question
+   [LANG-22](README.md) answered for an `if` and a `case` as an operator's right operand —
+   `TailExpr`, in `InfixExpr`'s last alternative — and a lambda wants reading with it.
 3. **Irrefutability.** Only irrefutable patterns may be parameters, which is the rule a
    function declaration's parameters already need and which nothing enforces —
    [`docs/spec/patterns.md`](../spec/patterns.md)'s *a pattern that can fail, and one that

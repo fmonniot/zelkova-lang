@@ -4464,6 +4464,49 @@ fn repeated_prefix_negation_nests() {
     );
 }
 
+// `LANG-22`: a negation is an operand wherever an operand may stand, so it is
+// re-associated like one: `0 - e` binds as tightly to the operator after it as any
+// other operand does.
+//
+// The three tests below are mutation-checked by turning `InfixExpr`'s repetition back
+// into `(<SpannedOp> <AppExpr>)`: each source is then a parse error, which
+// `canonicalize_standalone`'s `expect` reports as a panic (red).
+
+#[test]
+fn negation_after_an_operator_is_that_operators_right_operand() {
+    // `a - -b` is `a - (0 - b)`: subtraction of a negation, and not `(a - 0) - b`,
+    // which is what splicing the second `-` into the run would produce.
+    assert_eq!(
+        infix_chain_shape(ADD_SUB_MUL, "a - -b"),
+        op("sub", var("a"), neg(var("b"))),
+    );
+}
+
+#[test]
+fn negation_in_the_middle_of_a_run_binds_to_the_operator_before_it() {
+    // `a * -b + c` is `(a * (-b)) + c`: the negation takes `b` only, and `*` (7)
+    // still binds tighter than `+` (6).
+    assert_eq!(
+        infix_chain_shape(ADD_SUB_MUL, "a * -b + c"),
+        op("add", op("mul", var("a"), neg(var("b"))), var("c")),
+    );
+}
+
+#[test]
+fn negation_as_a_right_operand_binds_tighter_than_the_next_operator() {
+    // `a + -b * c` is `a + ((-b) * c)`: the negation is `b`'s alone, so the `*` after it
+    // takes the negation as its left operand, not `b`. And `a - -b - c` keeps folding
+    // leftward past a negated operand: `(a - (-b)) - c`.
+    assert_eq!(
+        infix_chain_shape(ADD_SUB_MUL, "a + -b * c"),
+        op("add", var("a"), op("mul", neg(var("b")), var("c"))),
+    );
+    assert_eq!(
+        infix_chain_shape(ADD_SUB_MUL, "a - -b - c"),
+        op("sub", op("sub", var("a"), neg(var("b"))), var("c")),
+    );
+}
+
 // ── A variant is a constructor name and its arguments ─────────────────────────
 //
 // `BUG-18`: the grammar parses a `type` declaration's variants with the general
