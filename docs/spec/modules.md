@@ -736,24 +736,9 @@ the general rule lives, including what shadows what.
 
 A module may be imported at most once in a file, an alias may name at most one module,
 and an alias may not collide with the name of another imported module. Each of the three
-would otherwise let one prefix mean two things at once.
-
-**Not implemented:** none of the three is checked at the `import` line
-([`docs/tickets/lang-7.md`](../tickets/lang-7.md)), and the two that quietly succeed are
-the worse pair. An alias colliding with another imported module's name merges the two
-namespaces, so `Gadget.` in the fourth block below reaches into both `Widget` and
-`Gadget` and nothing says so — that block is tagged `expect=ok` for exactly that reason.
-
-**Known gap:** importing the same module twice does fail today, but not as a duplicate
-import. Every one of that module's names is registered twice over, so each *use* of one
-is reported as ambiguous between two modules that happen to be the same module — the
-third block below is tagged for an error whose message names `Widget` twice, at the use
-site rather than at the `import` line.
-
-**Known gap:** a module importing itself is rejected too, and also for the wrong reason:
-a module's own interface does not exist while it is being checked, so `import Alone`
-inside `module Alone` is reported as a module that cannot be found. The last block is
-tagged for that. Both are [`lang-7`](../tickets/lang-7.md).
+would otherwise let one prefix mean two things at once. A module cannot import itself.
+Each is an error at the `import` line that repeats or collides with an earlier one, and a
+file with several of them has every one reported.
 
 ```zel expect=ok package=duplicates
 module Widget exposing (Size, label)
@@ -775,7 +760,7 @@ volume : Size
 volume = Loud
 ```
 
-```zel expect=canonical-error:AmbiguousVariables package=duplicates
+```zel expect=canonical-error:EnvironmentErrors package=duplicates
 module Main exposing (x)
 
 import Widget
@@ -784,19 +769,36 @@ import Widget
 x = Widget.label
 ```
 
-```zel expect=ok package=duplicates
+An alias names one module, so two imports cannot share it.
+
+```zel expect=canonical-error:EnvironmentErrors package=duplicates
+module Shared exposing ()
+
+import Widget as W
+import Gadget as W
+```
+
+An alias is also read against the names of the imported modules, in whichever order the
+two lines are written.
+
+```zel expect=canonical-error:EnvironmentErrors package=duplicates
 module Other exposing ()
 
 import Widget as Gadget
 import Gadget
-
-y = Gadget.label
-
-z = Gadget.volume
 ```
 
+```zel expect=canonical-error:EnvironmentErrors package=duplicates
+module Reversed exposing ()
+
+import Gadget
+import Widget as Gadget
+```
+
+The module being declared is no exception.
+
 ```zel expect=canonical-error:EnvironmentErrors
-module Alone exposing (x)
+module Alone exposing ()
 
 import Alone
 
