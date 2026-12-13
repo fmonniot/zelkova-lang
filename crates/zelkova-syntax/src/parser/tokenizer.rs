@@ -114,10 +114,16 @@ pub enum Token {
 /// it has one, and a short description where it has none.
 ///
 /// A name prints as its text and a symbol or keyword as the characters that write it. A
-/// literal prints its *value*, since the tokenizer keeps no more: an integer as its
-/// digits, a float with a decimal point (`1.0`, not `1`), a character between `'` and a
-/// string between `"`, with neither written back as escapes, so a string containing a
-/// newline prints that newline. The three `.` tokens all print `.`; the difference
+/// literal prints its *value*, since the tokenizer keeps no more, written the way the
+/// language writes one: an integer as its digits; a float in plain decimal notation
+/// (never an exponent, which Zelkova has no literal for), with a decimal point (`1.0`,
+/// not `1`) — it is the parsed value, so `1.10` prints `1.1` and digits beyond what an
+/// `f64` holds are lost; a character between `'` and a string between `"`, each with its
+/// characters written back as the escapes of the lexical structure chapter (`\\`, the
+/// quote that delimits it, `\n`, `\r`, `\t`, and `\u{H}` for any other control
+/// character, or a line separator), so the text is always one line and a quote inside it does not look like the
+/// end. Whether the user wrote a character directly or as an escape is not kept, so a
+/// printable one is always written directly. The three `.` tokens all print `.`; the difference
 /// between them is the tokenizer's, not the user's. [`EndOfFile`](Token::EndOfFile),
 /// [`OpenBlock`](Token::OpenBlock) and [`CloseBlock`](Token::CloseBlock) have no
 /// spelling — the last two are injected by the layout pass — and print a description
@@ -131,10 +137,19 @@ impl fmt::Display for Token {
         match self {
             Token::UpperIdentifier(name) | Token::LowerIdentifier(name) => f.write_str(name),
             Token::Integer { value } => write!(f, "{value}"),
-            // `{:?}` keeps the point of a whole float, which `{}` drops.
-            Token::Float { value } => write!(f, "{value:?}"),
-            Token::Char { value } => write!(f, "'{value}'"),
-            Token::String { value } => write!(f, "\"{value}\""),
+            Token::Float { value } => write_float(f, *value),
+            Token::Char { value } => {
+                f.write_str("'")?;
+                write_escaped(f, *value, '\'')?;
+                f.write_str("'")
+            }
+            Token::String { value } => {
+                f.write_str("\"")?;
+                for c in value.chars() {
+                    write_escaped(f, c, '"')?;
+                }
+                f.write_str("\"")
+            }
             Token::Operator(operator) => f.write_str(operator),
             Token::EndOfFile => f.write_str("the end of the file"),
             Token::LPar => f.write_str("("),
@@ -178,6 +193,36 @@ impl fmt::Display for Token {
             Token::OpenBlock => f.write_str("the start of an indented block"),
             Token::CloseBlock => f.write_str("the end of the block"),
         }
+    }
+}
+
+/// `value` in plain decimal notation with a decimal point. `{}` on an `f64` never uses an
+/// exponent, which `{:?}` does outside roughly `1e-5..1e16`; it drops the point of a
+/// whole number, which is put back. A non-finite value (a literal too long for an `f64`)
+/// prints as Rust spells it, since it has no source form at all.
+fn write_float(f: &mut fmt::Formatter<'_>, value: f64) -> fmt::Result {
+    let text = value.to_string();
+    f.write_str(&text)?;
+    if value.is_finite() && !text.contains('.') {
+        f.write_str(".0")?;
+    }
+    Ok(())
+}
+
+/// `c` as it is written inside a literal delimited by `quote`: the escape the language
+/// has for it where there is one, `\u{H}` for any other control character, and itself
+/// otherwise. The other kind of quote is written directly.
+fn write_escaped(f: &mut fmt::Formatter<'_>, c: char, quote: char) -> fmt::Result {
+    match c {
+        '\\' => f.write_str("\\\\"),
+        '\n' => f.write_str("\\n"),
+        '\r' => f.write_str("\\r"),
+        '\t' => f.write_str("\\t"),
+        c if c == quote => write!(f, "\\{c}"),
+        c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => {
+            write!(f, "\\u{{{:X}}}", c as u32)
+        }
+        c => write!(f, "{c}"),
     }
 }
 
@@ -1738,8 +1783,57 @@ mod tests {
 
         for token in tokens {
             assert_eq!(token.to_string(), spelling(&token), "{token:?}");
+            // `is_written` is false exactly for the tokens whose `Display` is a description.
+            assert_eq!(
+                token.is_written(),
+                !matches!(
+                    token,
+                    Token::EndOfFile | Token::OpenBlock | Token::CloseBlock
+                ),
+                "{token:?}"
+            );
         }
         assert_eq!(Token::Float { value: 1.0 }.to_string(), "1.0");
+    }
+
+    /// A float never prints in exponent form, which Zelkova has no literal for, and a
+    /// whole one keeps its point. Verified to fail by printing the float with `{:?}` again.
+    #[test]
+    fn a_float_prints_in_plain_decimal_notation() {
+        for (value, expected) in [
+            (0.00001, "0.00001"),
+            (1.0e23, "100000000000000000000000.0"),
+            (1.10, "1.1"),
+            (2.5, "2.5"),
+            (0.0, "0.0"),
+        ] {
+            assert_eq!(Token::Float { value }.to_string(), expected);
+        }
+    }
+
+    /// A string or character prints with the escapes the language writes, so it stays on
+    /// one line and an inner quote is not mistaken for the end. Verified to fail by
+    /// writing the value back raw again.
+    #[test]
+    fn a_string_or_character_prints_with_its_escapes() {
+        let string = |value: &str| {
+            Token::String {
+                value: value.to_string(),
+            }
+            .to_string()
+        };
+        let character = |value: char| Token::Char { value }.to_string();
+
+        assert_eq!(string("a\"b"), r#""a\"b""#);
+        assert_eq!(string("a\nb\r\t"), r#""a\nb\r\t""#);
+        assert_eq!(string("a\\b"), r#""a\\b""#);
+        assert_eq!(string("it's"), r#""it's""#);
+        assert_eq!(string("\u{1}\u{2028}"), r#""\u{1}\u{2028}""#);
+        assert_eq!(string("\u{1F600}"), "\"\u{1F600}\"");
+        assert_eq!(character('\''), r"'\''");
+        assert_eq!(character('"'), r#"'"'"#);
+        assert_eq!(character('\n'), r"'\n'");
+        assert_eq!(character('\\'), r"'\\'");
     }
 
     /// Only the tokens that print a description are not quoted as source. Verified to

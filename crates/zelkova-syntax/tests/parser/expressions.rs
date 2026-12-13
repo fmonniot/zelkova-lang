@@ -414,6 +414,16 @@ fn stray_close_brace_is_named_as_written() {
     );
 }
 
+/// `ERR-18`: a stray `{` after an import, which the grammar rejects, is quoted as written.
+/// Verified to fail by changing the `LBrace` arm of `Token`'s `Display`.
+#[test]
+fn stray_open_brace_is_named_as_written() {
+    assert_eq!(
+        rejection_message("module Main exposing (..)\n\nimport Foo {\n"),
+        "unexpected token: `{`"
+    );
+}
+
 /// `ERR-18`: the trailing-comma record `{ a = 1, }` is rejected at its `}`, and the message
 /// quotes the `}`. Verified to fail the same way as the stray `}` above.
 #[test]
