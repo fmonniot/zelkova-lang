@@ -1323,7 +1323,6 @@ fn compile_in_build(
     };
 
     // Step 3.c
-    // TODO Verify modules name match file system.
     // TODO Include this into the parser::parse() function (w/ module name as argument) ?
 
     // `private-modules` can only be checked against the package's real modules once they
@@ -1361,9 +1360,11 @@ fn compile_in_build(
 
     // Step 3.d: the whole map of module names this package can import, built before
     // anything is canonicalized. A name two modules both answer to is the manifest's
-    // doing, not any one file's, so it is reported here and no module of the package is
-    // canonicalized, type checked or checked for exhaustiveness
-    // (`docs/spec/packages.md#two-modules-under-one-name-is-an-error`).
+    // doing, not any one file's, and a header that does not match its file's path is one
+    // file's; both are reported here, with a local module named after a default import,
+    // and no module of the package is canonicalized, type checked or checked for
+    // exhaustiveness (`docs/spec/packages.md#two-modules-under-one-name-is-an-error`,
+    // `docs/spec/modules.md#the-name-and-the-file`).
     //
     // The files have been read and parsed by this point, because `local_modules` is
     // taken from the parsed module headers. `SourceFile` derives a module name from the
@@ -1806,6 +1807,7 @@ fn parse_root(
                 parsed.module_files.insert(module.name.clone(), id);
                 parsed.local_modules.push(resolve::LocalModule {
                     name: module.name.clone(),
+                    path_name: file.module_name(),
                     file: file.package_path(),
                     file_id: id,
                 });

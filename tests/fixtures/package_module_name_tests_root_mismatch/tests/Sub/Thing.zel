@@ -1,0 +1,5 @@
+module Renamed exposing (marker)
+
+
+marker : ()
+marker = ()

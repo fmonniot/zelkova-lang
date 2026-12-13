@@ -64,10 +64,6 @@ The two roots share one set of names. `src/Model.zel` and `tests/Model.zel` are 
 which is a module name declared twice in one package, and that is an error — the same error
 as declaring it twice under one root. A test module is imported by its name like any other.
 
-**Known gap:** neither half is checked, and the path-derived name is computed and then
-discarded ([`docs/tickets/lang-6.md`](../tickets/lang-6.md)). A file may declare any module
-name regardless of where it sits, so a lowercase directory is accepted today.
-
 A file whose name does not end in `.zel` is not a module and is not read. That is what
 allows a `module foreign` facade's companion files to sit next to it in the same
 directory, which is where [Foreign interoperability](interop.md) requires them to be:

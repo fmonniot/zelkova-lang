@@ -179,6 +179,9 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-24](err-24.md) | task | — | open | An exposed name that was imported is reported as "not declared anywhere in this module" |
 | ERR-25 | task | — | closed 2026-12-12 | The `IntegerOverflow` diagnostic note still promises only `-2^31 .. 2^31 - 1` |
 | [ERR-26](err-26.md) | task | — | open | A qualified type whose module is not imported is reported as a missing type |
+| [ERR-27](err-27.md) | task | — | open | A name collision's labels blame the file that matches its path when the other one does not |
+| [ERR-28](err-28.md) | task | — | open | A module-name mismatch's "declare `module X`" note suggests a name no module can have |
+| [ERR-29](err-29.md) | task | — | open | A field access on a number is rejected by the typer for `1.name` and by the tokenizer for `1.5.name` |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |
@@ -226,7 +229,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-3 | task | — | closed 2026-12-12 | The tokenizer accepts a titlecase-initial identifier and a float with no digit after the point |
 | [LANG-4](lang-4.md) | task | — | open | Prefix `-` is desugared to `0 - e`, so negating a `Float` mixes it with an `Int` literal |
 | [LANG-5](lang-5.md) | task | — | open | An `import` is accepted anywhere among the declarations |
-| [LANG-6](lang-6.md) | task | — | open | A module's declared name is unrelated to the file it lives in |
+| LANG-6 | task | — | closed 2026-12-12 | A module's declared name is unrelated to the file it lives in |
 | [LANG-7](lang-7.md) | task | — | open | Nothing checks an import list for duplicates, alias collisions or self-imports |
 | LANG-8 | task | — | closed 2026-09-13 | There is no default import list |
 | LANG-9 | task | — | closed 2026-09-27 | A type argument must be a bare name, so `Maybe (Maybe Int)` does not parse |
