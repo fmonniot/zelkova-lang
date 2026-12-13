@@ -170,7 +170,8 @@ Single message, multiple `Agent` calls. For each:
 > Focus on, roughly in order of value:
 >
 > - **Does the diff satisfy the ticket's Acceptance, and did it stay in scope?**
-> - **Decisions the ticket did not make.** The PR body ends with a section of that name. Check
+> - **Agent judgment calls.** The PR body ends with a section of that name (a PR opened before
+>   the rename may call it *Decisions the ticket did not make*; accept that too). Check
 >   it against the diff both ways: an entry that settles what the language does, rather than how
 >   the compiler does it, was not the author's to make and is `[blocking]`; and a choice in the
 >   diff that the ticket's text does not dictate and the list leaves out is a finding of its
