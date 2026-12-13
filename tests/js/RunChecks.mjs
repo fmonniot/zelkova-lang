@@ -42,7 +42,7 @@ describe("zelkova run", () => {
 
   test("reports a module that aborts as it loads, and exits 1", () => {
     const result = run("package_run_aborts");
-    assert.match(result.stderr, /^aborted: load boom 1$/m);
+    assert.match(result.stderr, /^aborted: `Effects.boom`'s companion threw: load boom 1$/m);
     assert.equal(result.status, 1, result.stderr);
   });
 

@@ -794,7 +794,3 @@ reachable from Zelkova alone, by a recursion that neither the
 An abort says what caused it, and one caused by a facade names the export whose companion broke.
 
 Only the first is a promise broken. The other two are the runtime running out of what it needs.
-
-**Not implemented:** a companion that throws does not abort naming its export — the check above
-runs only over a *returned* value, so a throw propagates as the companion's own exception
-instead ([`GEN-23`](../tickets/gen-23.md)).

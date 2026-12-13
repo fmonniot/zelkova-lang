@@ -1,4 +1,4 @@
-module App exposing (next, broken, shape, brokenShape)
+module App exposing (next, broken, shape, brokenShape, thrown)
 
 import Boundary
 import Shape exposing (Shape)
@@ -25,3 +25,8 @@ shape n =
 brokenShape : Int -> Shape
 brokenShape n =
   Boundary.wrongShapeConstructor n
+
+
+thrown : Int -> Int
+thrown n =
+  Boundary.throwsError n

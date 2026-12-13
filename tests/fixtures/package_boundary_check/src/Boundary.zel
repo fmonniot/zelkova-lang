@@ -1,6 +1,7 @@
 module foreign Boundary exposing
   ( rightInt, wrongIntString, wrongIntNumber, wrongIntTooWide
   , rightShape, wrongShapeConstructor, wrongShapeArgument
+  , throwsError, throwsString, throwsNothing, throwsUnit
   )
 
 import Shape exposing (Shape)
@@ -14,3 +15,8 @@ unsafe wrongIntTooWide : Int -> Int
 unsafe rightShape : Int -> Shape
 unsafe wrongShapeConstructor : Int -> Shape
 unsafe wrongShapeArgument : Int -> Shape
+
+unsafe throwsError : Int -> Int
+unsafe throwsString : Int -> Int
+unsafe throwsNothing : Int -> Int
+unsafe throwsUnit : Int -> ()

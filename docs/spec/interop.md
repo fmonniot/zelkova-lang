@@ -360,10 +360,6 @@ the second [aborts the program](evaluation-semantics.md#when-a-program-aborts).
 exactly as any other crossing is, and a value that fails
 [aborts](evaluation-semantics.md#when-a-program-aborts).
 
-**Not implemented:** a companion that throws does not abort naming its export — the check is
-only run over a *returned* value, so a throw propagates as the companion's own exception
-instead ([`GEN-23`](../tickets/gen-23.md)).
-
 ## Facade constants
 
 A facade signature may also declare a constant — a type with no arrow, taking no arguments.

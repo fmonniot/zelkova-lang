@@ -216,6 +216,14 @@
 //! effectful facade's `$effect` runs the same predicate over the payload and routes a
 //! failure to `Err (Malformed ..)` where this check aborts.
 //!
+//! **A companion that throws aborts too.** The call to the companion is inside a `try`
+//! whose `catch` calls `$abort` with `` `Module.name`'s companion threw `` and, for a
+//! thrown `Error`, `: ` and its `message`; a thrown value that is not an `Error` is
+//! named as `a value that is not an `Error``, never converted to a string. Only the call
+//! is inside the `try`, so the `$abort` of a failed check is not one it catches. A result
+//! of `()` has the same `try` around a call whose answer is then discarded. A facade
+//! constant has no call: the companion's exported value is what it forwards.
+//!
 //! **Only the result is checked.** An argument on its way out to the companion is a
 //! Zelkova value the type checker already proved to be of its declared type, so nothing
 //! is run over it.
@@ -628,7 +636,7 @@ const RESERVED: &[&str] = &[
 /// - the runtime's helpers, `$curry`, `$abort` and `$effect`, the `$scrutinee` a `case`
 ///   binds, the `$k` an effectful facade's `Task` is handed, and
 ///   the names a boundary check binds — `$returned`, the value a companion handed back,
-///   and inside a union predicate `$v0`, `$v1`, … for the value under test and `$p0`,
+///   `$thrown`, the value a function's companion threw, and inside a union predicate `$v0`, `$v1`, … for the value under test and `$p0`,
 ///   `$p1`, … for the predicates of the union's type variables: a `$` and a word that is
 ///   not in [`RESERVED`], and no other `$`;
 /// - a union predicate, [`predicate`]: `$is`, then the same segments as a hoisted
@@ -1916,15 +1924,22 @@ impl Emitter {
             return;
         }
 
+        let export = format!(
+            "{}.{}",
+            self.module.name().as_str(),
+            declaration.name.as_str()
+        );
+
         let Some(test) = test else {
             if declaration.arity == 0 {
                 constants.insert(item, format!("const {} = undefined;", local));
             } else {
+                self.runtime.insert("$abort");
                 functions.push(format!(
-                    "function {}({}) {{\n  {};\n  return undefined;\n}}",
+                    "function {}({}) {{\n{}\n  return undefined;\n}}",
                     local,
                     parameters.join(", "),
-                    call
+                    guarded_call(&call, None, &export)
                 ));
             }
             return;
@@ -1946,10 +1961,10 @@ impl Emitter {
             );
         } else {
             functions.push(format!(
-                "function {}({}) {{\n  const $returned = {};\n  return {};\n}}",
+                "function {}({}) {{\n{}\n  return {};\n}}",
                 local,
                 parameters.join(", "),
-                call,
+                guarded_call(&call, Some("$returned"), &export),
                 checked
             ));
         }
@@ -2416,6 +2431,39 @@ fn occurrence_expr(root: &str, occurrence: &Occurrence) -> String {
             }
         }
     }
+}
+
+/// The statements of an `unsafe` facade's forwarding function that call its companion:
+/// `call`, with what it returns bound to `binding` when there is a result to check, inside
+/// a `try` whose `catch` is the runtime's `$abort`, naming `export` — module and value —
+/// and carrying the thrown error's own message when it is an `Error`, and saying it is not
+/// one when it is not.
+///
+/// Only the call is inside the `try`. The check of its result is after it, so the `$abort`
+/// that check calls is never one this `catch` sees. The `catch` never converts a thrown
+/// value to a string unless it is an `Error`, whose `message` it appends: a value with no
+/// string form of its own (an object with no prototype, a `Symbol`) is named by what it is
+/// not.
+///
+/// Only a function's call is guarded: a facade constant is the companion's exported value
+/// itself, with no call for forwarding code to make, so nothing of the constant's
+/// companion is run by it.
+fn guarded_call(call: &str, binding: Option<&str>, export: &str) -> String {
+    let (declaration, statement) = match binding {
+        Some(binding) => (
+            format!("  let {};\n", binding),
+            format!("{} = {};", binding, call),
+        ),
+        None => (String::new(), format!("{};", call)),
+    };
+    let description = format!(
+        "{} + ($thrown instanceof Error ? \": \" + $thrown.message : \" a value that is not an `Error`\")",
+        string_literal(&format!("`{}`'s companion threw", export))
+    );
+    format!(
+        "{}  try {{\n    {}\n  }} catch ($thrown) {{\n    return $abort({});\n  }}",
+        declaration, statement, description
+    )
 }
 
 /// The description a [`Decision::Fail`]'s `$abort` call carries: which declaration's

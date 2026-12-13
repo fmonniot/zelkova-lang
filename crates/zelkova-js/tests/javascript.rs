@@ -1444,7 +1444,12 @@ fn an_unsafe_facade_re_exports_its_companion() {
             import { add as $companion$add, pi as $companion$pi } from "./Test.companion.mjs";
 
             function add(a, b) {
-              const $returned = $companion$add(a, b);
+              let $returned;
+              try {
+                $returned = $companion$add(a, b);
+              } catch ($thrown) {
+                return $abort("`Test.add`'s companion threw" + ($thrown instanceof Error ? ": " + $thrown.message : " a value that is not an `Error`"));
+              }
               return typeof $returned === "bigint" && BigInt.asIntN(64, $returned) === $returned ? $returned : $abort("`Test.add`'s companion returned a value its declared type, `Int`, does not admit");
             }
 
@@ -1455,8 +1460,36 @@ fn an_unsafe_facade_re_exports_its_companion() {
     );
 }
 
+/// Only the call to a function's companion is inside the `try`: the check of its result
+/// follows the `catch`, so the `$abort` a failed check calls is never one the `catch` sees,
+/// and a facade constant, which is the companion's value and not a call, has no `try`.
+///
+/// Mutation-checked by emitting the `return` of the checked expression ahead of
+/// `guarded_call`'s `try`, in `Emitter::facade_declaration`: the check is then before the
+/// `catch` and the ordering assertion fails. And by removing the `try`/`catch` from
+/// `guarded_call`, which fails the `try` count and every test above that pins the text.
+#[test]
+fn only_the_companion_call_is_inside_the_try() {
+    let text = emitted(indoc! {r#"
+        module foreign Test exposing (add, pi)
+
+        unsafe add : Int -> Int -> Int
+        unsafe pi : Float
+    "#});
+
+    let catch = text.find("} catch ($thrown) {").expect("a catch");
+    let check = text.find("companion returned a value").expect("a check");
+    assert!(
+        catch < check,
+        "the check is after the catch, got:\n{}",
+        text
+    );
+    assert_eq!(text.matches("try {").count(), 1, "got:\n{}", text);
+    assert_eq!(text.matches("catch").count(), 1, "got:\n{}", text);
+}
+
 /// A facade whose result is `()` calls its companion and returns `undefined` whatever
-/// it answered, so nothing is checked and nothing can fail; a facade constant of type
+/// it answered, so nothing is checked and only a throw can fail it; a facade constant of type
 /// `()` is `undefined`, its export still imported so a companion missing it fails to link
 /// ([The unit value crosses as
 /// `undefined`](../docs/spec/interop.md#the-unit-value-crosses-as-undefined)).
@@ -1476,10 +1509,15 @@ fn a_facade_result_of_unit_is_discarded_not_checked() {
     assert_eq!(
         text,
         indoc! {r#"
+            import { $abort } from "../zelkova.mjs";
             import { log as $companion$log, nothing as $companion$nothing } from "./Test.companion.mjs";
 
             function log(a) {
-              $companion$log(a);
+              try {
+                $companion$log(a);
+              } catch ($thrown) {
+                return $abort("`Test.log`'s companion threw" + ($thrown instanceof Error ? ": " + $thrown.message : " a value that is not an `Error`"));
+              }
               return undefined;
             }
 
@@ -1580,7 +1618,12 @@ fn a_union_result_is_checked_against_its_declaration() {
             }
 
             function make(a) {
-              const $returned = $companion$make(a);
+              let $returned;
+              try {
+                $returned = $companion$make(a);
+              } catch ($thrown) {
+                return $abort("`Test.make`'s companion threw" + ($thrown instanceof Error ? ": " + $thrown.message : " a value that is not an `Error`"));
+              }
               return $is$test_project$Shape$Shape($returned) ? $returned : $abort("#}),
         "got:\n{}",
         text
@@ -1862,7 +1905,9 @@ fn an_unsafe_facade_beside_an_effectful_one_is_not_wrapped() {
     "#});
 
     assert!(
-        text.contains("function safe(a) {\n  const $returned = $companion$safe(a);"),
+        text.contains(
+            "function safe(a) {\n  let $returned;\n  try {\n    $returned = $companion$safe(a);"
+        ),
         "expected `safe` to call its companion directly, got:\n{}",
         text
     );
@@ -2678,7 +2723,12 @@ fn a_facade_result_that_is_a_record_is_checked_by_its_labels() {
             import { point as $companion$point } from "./Test.companion.mjs";
 
             function point(a) {
-              const $returned = $companion$point(a);
+              let $returned;
+              try {
+                $returned = $companion$point(a);
+              } catch ($thrown) {
+                return $abort("`Test.point`'s companion threw" + ($thrown instanceof Error ? ": " + $thrown.message : " a value that is not an `Error`"));
+              }
               return typeof $returned === "object" && $returned !== null && !Array.isArray($returned) && Reflect.ownKeys($returned).length === 2 && Object.keys($returned).length === 2 && Object.hasOwn($returned, "x") && typeof $returned.x === "string" && $returned.x.length === ($returned.x.codePointAt(0) > 0xFFFF ? 2 : 1) && Object.hasOwn($returned, "y") && typeof $returned.y === "bigint" && BigInt.asIntN(64, $returned.y) === $returned.y ? $returned : $abort("`Test.point`'s companion returned a value its declared type, `{ x : Char, y : Int }`, does not admit");
             }
 
