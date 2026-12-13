@@ -2480,10 +2480,14 @@ pub enum Error {
     /// when one name in scope is a close enough typo-distance match, a
     /// suggestion for what was meant (`ERR-7`).
     ///
-    /// The name is the one the message reports (see `reported_name`): the spelling
-    /// as written for a qualified name (`Widget.label`), and the name under this module
-    /// for an unqualified one (`Main.label`), where the module being checked is the one
-    /// that was asked. It is a spelling, not an identity, so it carries no package.
+    /// The name is the one the message reports. For a name the user wrote (see
+    /// `reported_name`) it is the spelling as written when qualified (`Widget.label`,
+    /// or `W.label` under `import Widget as W`), and the name under this module when
+    /// unqualified (`Main.label`), where the module being checked is the one that was
+    /// asked; in that case it is a spelling, not an identity, and carries no package.
+    /// The exception is an operator whose imported backing function has no type: the
+    /// user wrote an operator, so the name is the function under the module that
+    /// declares it (`Lib.add`), whatever alias the import gave that module.
     VariableNotFound(Name, NodeSpan, Option<Name>),
     /// A qualified name, of a value, of a constructor or of a type, whose prefix is no import's
     /// qualifier: the module it names is not imported, is imported under an alias and

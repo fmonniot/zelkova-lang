@@ -2783,6 +2783,42 @@ fn qualified_constructor_an_import_does_not_expose_is_reported_as_written() {
     );
 }
 
+/// Under `import Widget as W` the spelling reported is the alias the user wrote, `W.label` and
+/// `W.Missing`, and not the module's own name: the reason the payload is a spelling (a `Name`)
+/// and not a resolved module.
+///
+/// Mutation-checked by making `reported_name` skip its qualified branch (the value assertion
+/// goes red, naming `Test.W.label`), and by restoring
+/// `env.module_name().qualify_name(name).to_name()` in the pattern arm alone (the pattern
+/// assertion goes red, naming `Test.W.Missing`).
+#[test]
+fn qualified_miss_under_an_alias_is_reported_with_the_alias() {
+    let value = indoc::indoc! {r#"
+        module Test exposing (x)
+        import Widget as W
+        x : Int
+        x = W.label
+    "#};
+    assert_eq!(
+        messages_against_widget(value),
+        vec!["cannot find a value named `W.label`".to_string()]
+    );
+
+    let in_pattern = indoc::indoc! {r#"
+        module Test exposing (f)
+        import Widget as W
+        f : W.Size -> Int
+        f s =
+          case s of
+            W.Missing -> 1
+            _ -> 2
+    "#};
+    assert_eq!(
+        messages_against_widget(in_pattern),
+        vec!["cannot find a type constructor named `W.Missing`".to_string()]
+    );
+}
+
 /// A qualified type whose module the file never imports is reported as the missing
 /// import, with the caret under the whole dotted name, and not as a missing type called
 /// `Widget.Size`.
