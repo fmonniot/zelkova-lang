@@ -14546,16 +14546,19 @@ fn an_unresolved_operator_in_parentheses_is_a_hole_and_the_rest_of_the_declarati
         );
     }
 
-    let missing: Vec<_> = errors
+    let mut missing: Vec<_> = errors
         .iter()
         .map(|error| match error {
             canonical::Error::VariableNotFound(name, _, _) => name.to_name().to_string(),
             other => panic!("expected only VariableNotFound, got {:?}", other),
         })
         .collect();
+    // The order the two declarations are read in is not fixed, so only which names are
+    // reported, and how often, is compared.
+    missing.sort();
     assert_eq!(
         missing,
-        vec!["Test.+@@", "Test.zzz", "Test.zzz", "Test.+@@"],
+        vec!["Test.+@@", "Test.+@@", "Test.zzz", "Test.zzz"],
         "the same names are reported whichever side of the application they stand on"
     );
 }
