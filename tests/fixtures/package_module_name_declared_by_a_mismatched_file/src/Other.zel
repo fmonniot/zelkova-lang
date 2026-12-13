@@ -1,0 +1,5 @@
+module Same exposing (Other(..))
+
+
+type Other
+  = Other

@@ -1,0 +1,7 @@
+name = "package-module-name-declared-by-a-mismatched-file"
+version = "0.1.0"
+private-modules = []
+
+[dependencies]
+
+[test-dependencies]

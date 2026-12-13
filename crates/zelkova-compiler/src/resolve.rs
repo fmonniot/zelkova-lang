@@ -469,7 +469,8 @@ impl PhaseError for Error {
     }
 
     /// A collision labels the file of each local module involved, the rejected one
-    /// (`second`) as primary; a reserved name labels its own file. An origin that is
+    /// (`second`) as primary — of two files declaring one name, the one whose path does
+    /// not give it that name is `second`, which [`visible_modules`] arranges; a reserved name labels its own file. An origin that is
     /// not a file of this build — a dependency's module — gets no label.
     fn labels(&self) -> Vec<SpanLabel> {
         match self {
@@ -826,12 +827,20 @@ pub fn visible_modules(
         };
 
     // The package's own modules first, so that a collision between one of them and a
-    // dependency's reads with the local module as the name already claimed. The sort is
-    // stable, so two modules answering to one name keep the order they were given —
-    // `src/` before `tests/`, which is the order a collision between the two roots reads
-    // best in.
+    // dependency's reads with the local module as the name already claimed. Within one
+    // name, a module whose declared name is its path's name is claimed before one that
+    // is not: the first is the name's legitimate holder, so the collision's primary
+    // label lands on the file that has to change. The sort is stable, so two modules
+    // equal on both keys — both matching their paths, or neither — keep the order they
+    // were given: `src/` before `tests/`, which is the order a collision between the
+    // two roots reads best in.
     let mut local: Vec<&LocalModule> = local_modules.iter().collect();
-    local.sort_by(|left, right| left.name.as_str().cmp(right.name.as_str()));
+    local.sort_by(|left, right| {
+        left.name
+            .as_str()
+            .cmp(right.name.as_str())
+            .then_with(|| (right.name == right.path_name).cmp(&(left.name == left.path_name)))
+    });
     for module in local {
         let origin = ModuleOrigin {
             package: package.name.clone(),

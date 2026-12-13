@@ -4657,6 +4657,58 @@ fn two_files_declaring_one_module_name_are_rejected() {
     );
 }
 
+/// `ERR-27`: where one of two files declaring `Same` is `src/Same.zel` — the file whose
+/// path agrees with its header — the collision's primary label is on the other,
+/// `src/Other.zel`, which is the file that has to change, and the first-declared label is
+/// on `src/Same.zel`. The walk reaches `Other.zel` first, so the order comes from
+/// `visible_modules` claiming a module that matches its path before one that does not.
+///
+/// Mutation-checked by restoring the sort in `resolve::visible_modules` to declared name
+/// alone: `src/Other.zel` is then claimed first, and the primary-label assertion goes red.
+#[test]
+fn a_collision_blames_the_file_that_does_not_match_its_path() {
+    let root = fixture_package("package_module_name_declared_by_a_mismatched_file");
+
+    let check = check_package_with_tests(&root, &Overlay::new())
+        .expect("the manifest and the build resolve");
+    let same = file_id_named(
+        &check.sources,
+        "package-module-name-declared-by-a-mismatched-file:src/Same.zel",
+    );
+    let other = file_id_named(
+        &check.sources,
+        "package-module-name-declared-by-a-mismatched-file:src/Other.zel",
+    );
+
+    let errors: Vec<&resolve::Error> = check
+        .errors
+        .iter()
+        .filter_map(|error| match unwrap_in_file(error) {
+            CompilationError::Resolution(errors) => Some(errors),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let collisions: Vec<&&resolve::Error> = errors
+        .iter()
+        .filter(|error| matches!(error, resolve::Error::ModuleNameCollision { .. }))
+        .collect();
+    assert_eq!(collisions.len(), 1, "got {:?}", errors);
+
+    let labels = collisions[0].labels();
+    assert_eq!(labels.len(), 2, "got {:?}", labels);
+    assert!(
+        label_in(&labels, other).primary,
+        "the file that has to change carries the primary label, got {:?}",
+        labels
+    );
+    assert!(
+        !label_in(&labels, same).primary,
+        "the legitimate holder is the name's first claimant, got {:?}",
+        labels
+    );
+}
+
 /// A mismatch in a `tests/` file is held against the `tests/` root, and is found only
 /// when the package's tests are built: the fixture's `tests/Sub/Thing.zel` declares
 /// `module Renamed`, and its `src/` is clean, so an ordinary build passes.
