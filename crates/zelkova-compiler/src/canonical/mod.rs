@@ -2488,6 +2488,15 @@ pub enum Error {
         Vec<(ModuleName, Option<super::SourceSpan>, ImportOrigin)>,
         NodeSpan,
     ),
+    /// A class exposed unqualified by more than one imported module, and where it was
+    /// written, as a constraint in an annotation's context or as the head of an instance.
+    /// Each candidate is paired as in [`Error::AmbiguousVariables`], with the span of its
+    /// `class` head.
+    AmbiguousClasses(
+        Name,
+        Vec<(ModuleName, Option<super::SourceSpan>, ImportOrigin)>,
+        NodeSpan,
+    ),
     /// An operator exposed by more than one imported module, and where it was written. Each
     /// candidate is paired as in [`Error::AmbiguousVariables`], with the span of its `infix`
     /// declaration.
@@ -3094,6 +3103,10 @@ impl PhaseError for Error {
                 "the type `{}` is exposed by several imported modules",
                 name
             ),
+            Error::AmbiguousClasses(name, _, _) => format!(
+                "the class `{}` is exposed by several imported modules",
+                name
+            ),
             Error::AmbiguousOperators(name, _, _) => format!(
                 "the operator `{}` is exposed by several imported modules",
                 name
@@ -3678,6 +3691,11 @@ impl PhaseError for Error {
                 labels.extend(ambiguous_candidates(candidates));
                 labels
             }
+            Error::AmbiguousClasses(_, candidates, span) => {
+                let mut labels = primary(span, "this class is ambiguous");
+                labels.extend(ambiguous_candidates(candidates));
+                labels
+            }
             Error::AmbiguousOperators(_, candidates, span) => {
                 let mut labels = primary(span, "this operator is ambiguous");
                 labels.extend(ambiguous_candidates(candidates));
@@ -4182,7 +4200,9 @@ impl PhaseError for Error {
                 alias, module
             )],
             Error::AmbiguousVariables(_, candidates, _) => vec![ambiguous_note(candidates)],
-            Error::AmbiguousVariants(_, candidates, _) | Error::AmbiguousTypes(_, candidates, _) => {
+            Error::AmbiguousVariants(_, candidates, _)
+            | Error::AmbiguousTypes(_, candidates, _)
+            | Error::AmbiguousClasses(_, candidates, _) => {
                 vec![
                     ambiguous_note(candidates),
                     "write the name with the qualifier of the module it is meant from, or name it in the `exposing` list of one `import` only"
@@ -4249,7 +4269,7 @@ fn suggestion_suffix(suggestion: &Option<Name>) -> String {
 }
 
 /// The `it is exposed by: …` note shared by `Error::AmbiguousVariables`,
-/// `Error::AmbiguousVariants`, `Error::AmbiguousTypes` and `Error::AmbiguousOperators` — one clause for the contributors the module wrote
+/// `Error::AmbiguousVariants`, `Error::AmbiguousTypes`, `Error::AmbiguousClasses` and `Error::AmbiguousOperators` — one clause for the contributors the module wrote
 /// an `import` for, one for those supplied by [the default import
 /// list](../../docs/spec/modules.md#the-default-imports) because it wrote
 /// none. Naming the latter as implicit is what removes the surprise a module can
@@ -6232,19 +6252,23 @@ fn do_exports(
                 parser::ExposedKind::Upper(name, parser::Privacy::Private) => {
                     if declares_type(env, name) {
                         Ok((name.clone(), ExportType::UnionPrivate))
-                    } else if let Some(class) = env.find_class(name) {
+                    } else if let Some(provided) = env.find_class(name) {
                         // A class an import brought into scope is one this module
                         // may not re-export
                         // (docs/spec/modules.md#everything-exposed-must-be-declared-here).
-                        if classes::declaring_module(class) == *env.module_name() {
-                            Ok((name.clone(), ExportType::Class))
-                        } else {
-                            Err(Error::ExportNotFound(
+                        // When two imports expose it there is no one module to name.
+                        match provided.single() {
+                            Some(class)
+                                if classes::declaring_module(class) == *env.module_name() =>
+                            {
+                                Ok((name.clone(), ExportType::Class))
+                            }
+                            single => Err(Error::ExportNotFound(
                                 name.clone(),
                                 ExportType::Class,
-                                Some(classes::declaring_module(class)),
+                                single.map(classes::declaring_module),
                                 exposed.span,
-                            ))
+                            )),
                         }
                     } else {
                         Err(Error::ExportNotFound(

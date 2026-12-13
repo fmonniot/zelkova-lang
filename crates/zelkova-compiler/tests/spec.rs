@@ -450,6 +450,7 @@ fn variant_names(errors: &[canonical::Error]) -> Vec<&'static str> {
             ModuleNotImported(..) => vec!["ModuleNotImported"],
             AmbiguousVariants(..) => vec!["AmbiguousVariants"],
             AmbiguousTypes(..) => vec!["AmbiguousTypes"],
+            AmbiguousClasses(..) => vec!["AmbiguousClasses"],
             AmbiguousOperators(..) => vec!["AmbiguousOperators"],
             InvalidTupleSize(..) => vec!["InvalidTupleSize"],
             MultipleBindingsUnsupported(..) => vec!["MultipleBindingsUnsupported"],

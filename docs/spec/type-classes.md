@@ -999,15 +999,15 @@ module that declares the class, and nowhere else.
 Given a class and a type, each declared in a module of its own:
 
 ```zel expect=ok package=orphan
-module Comparable exposing (Comparable, Order(..))
+module Ranked exposing (Ranked, Order(..))
 
 type Order
   = LT
   | EQ
   | GT
 
-class Comparable a where
-  compare : a -> a -> Order
+class Ranked a where
+  rank : a -> a -> Order
 ```
 
 ```zel expect=ok package=orphan
@@ -1024,13 +1024,13 @@ an instance of the one for the other in any third module is rejected:
 module App exposing (Main)
 
 import Colour exposing (Colour)
-import Comparable exposing (Comparable, Order(..))
+import Ranked exposing (Ranked, Order(..))
 
 type Main
   = Main
 
-instance Comparable Colour where
-  compare a b =
+instance Ranked Colour where
+  rank a b =
     EQ
 ```
 

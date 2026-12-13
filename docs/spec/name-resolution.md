@@ -466,10 +466,6 @@ x =
 The same rule holds in every namespace: two imports, one spelling, no reason to prefer either.
 `Widget.Size` and `Widget.Small` are the fixes for a type and for a constructor.
 
-**Known gap:** a class is in the types namespace and is still taken from the last import: two
-imports exposing a class `Cls` should make `Cls` ambiguous wherever it is written, and it
-resolves to the later import's with no error. [`LANG-95`](../tickets/lang-95.md) tracks it.
-
 ```zel expect=canonical-error:AmbiguousTypes package=ambiguous
 module Other exposing (y)
 
@@ -492,6 +488,35 @@ import Gadget exposing (Size(..))
 y : Widget.Size
 y =
   Small
+```
+
+A class shares the types namespace, so two imports exposing one make it ambiguous wherever it
+is written: in the context of an annotation, and as the head of an instance. The qualified
+spelling of either is the fix.
+
+```zel expect=ok package=ambiguous
+module Loud exposing (Describe)
+
+class Describe a where
+  describe : a -> a
+```
+
+```zel expect=ok package=ambiguous
+module Quiet exposing (Describe)
+
+class Describe a where
+  describe : a -> a
+```
+
+```zel expect=canonical-error:AmbiguousClasses package=ambiguous
+module Fifth exposing (f)
+
+import Loud exposing (Describe)
+import Quiet exposing (Describe)
+
+f : Describe a => a -> a
+f x =
+  x
 ```
 
 An operator is the one case with no qualified spelling to fall back on —

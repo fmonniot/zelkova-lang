@@ -56,7 +56,7 @@ pub enum ImportOrigin {
 pub(crate) type Provider = (ModuleName, Option<SourceSpan>, ImportOrigin);
 
 /// What a table of unqualified names holds for one spelling, in the namespaces whose entries
-/// carry data of their own: types, constructors and operators. Values keep [`ValueType`],
+/// carry data of their own: types, constructors, operators and classes. Values keep [`ValueType`],
 /// which has a case for each way a binding is introduced.
 ///
 /// Two imports exposing one spelling make it ambiguous at each place it is written
@@ -70,8 +70,8 @@ pub(crate) type Provider = (ModuleName, Option<SourceSpan>, ImportOrigin);
 /// A declaration of the module under check is never one of the candidates: it is
 /// [`Own`](Provided::Own), registered after the imports and replacing whatever one of them put
 /// under the name. For a type, [`import_clashes`](super::clashes::import_clashes) has already
-/// reported an import that exposes the same name; it does not read the constructor or operator
-/// tables, so a declared constructor or `infix` silently replaces an imported one
+/// reported an import that exposes the same name; it does not read the constructor, operator or class
+/// tables, so a declared constructor, `infix` or `class` silently replaces an imported one
 /// ([`LANG-96`](../../../docs/tickets/lang-96.md)).
 #[derive(Debug, Clone)]
 pub(crate) enum Provided<T> {
@@ -1190,7 +1190,16 @@ fn insert_foreign_class(
     };
 
     let declared = interface.module_name.qualify_name(class_name);
-    env.classes.insert(qualify(class_name), declared.clone());
+    insert_imported(
+        &mut env.classes,
+        qualify(class_name),
+        declared.clone(),
+        (
+            interface.module_name.clone(),
+            interface.source_span(signature.span),
+            origin,
+        ),
+    );
     env.class_signatures.insert(declared, signature.clone());
 
     for member in &signature.members {
@@ -1516,8 +1525,9 @@ pub(crate) struct RootEnvironment {
     variables: HashMap<Name, ValueType>,
     /// Every class name in scope, under each spelling that reaches it, to the class's
     /// declaration. A class shares the types namespace and is kept apart from `types`,
-    /// because a class name is not a type.
-    classes: HashMap<Name, QualName>,
+    /// because a class name is not a type. Two imports exposing one spelling make it
+    /// [`Provided::Many`], as for a type.
+    classes: HashMap<Name, Provided<QualName>>,
     /// What each class in scope declares, by its declaration's name. A class of this
     /// module is here once its signature canonicalized, and not before.
     class_signatures: HashMap<QualName, ClassSignature>,
@@ -1607,7 +1617,7 @@ impl RootEnvironment {
     /// class written further down the file.
     pub(crate) fn insert_declared_class(&mut self, name: &Name) {
         let qualified = self.module_name.qualify_name(name);
-        self.classes.insert(name.clone(), qualified);
+        self.classes.insert(name.clone(), Provided::Own(qualified));
     }
 
     /// Record the signature of a `class` declaration of the module under check.
@@ -1616,8 +1626,11 @@ impl RootEnvironment {
         self.class_signatures.insert(qualified, signature);
     }
 
-    /// The declaration a class name written in this module resolves to.
-    pub(crate) fn find_class(&self, name: &Name) -> Option<&QualName> {
+    /// The declaration a class name written in this module resolves to, or every import
+    /// that exposes it when two do. A reader that needs one declaration takes
+    /// [`Provided::single`] and raises [`Error::AmbiguousClasses`](super::Error::AmbiguousClasses)
+    /// on the rest.
+    pub(crate) fn find_class(&self, name: &Name) -> Option<&Provided<QualName>> {
         self.classes.get(name)
     }
 
