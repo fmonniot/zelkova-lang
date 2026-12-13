@@ -464,3 +464,133 @@ fn a_context_of_four_or_five_constraints_is_a_list() {
         }
     }
 }
+
+/// Parse `source` and return the union types it declares.
+fn unions_of(source: &str) -> Vec<UnionType> {
+    use codespan_reporting::files::SimpleFile;
+
+    let file = SimpleFile::new("test".to_owned(), source.to_owned());
+    match parse(&file) {
+        Ok(module) => module.types,
+        Err(err) => panic!("expected `{}` to parse, got {:?}", source, err),
+    }
+}
+
+/// Parse `source`, which must be rejected with `UnexpectedToken`, and return the token it
+/// blames, the tokens it expected, and the byte range of the diagnostic's primary label.
+fn unexpected_token(
+    source: &str,
+) -> (
+    zelkova_syntax::parser::tokenizer::Token,
+    Vec<String>,
+    std::ops::Range<usize>,
+) {
+    use codespan_reporting::files::SimpleFile;
+
+    let file = SimpleFile::new("test".to_owned(), source.to_owned());
+    let err = match parse(&file) {
+        Ok(module) => panic!("expected `{}` to be rejected, got {:?}", source, module),
+        Err(err) => err,
+    };
+    let range = err
+        .diagnostic(())
+        .labels
+        .first()
+        .expect("the diagnostic has a primary label")
+        .range
+        .clone();
+    match err {
+        Error::UnexpectedToken { token, expected } => (token.value, expected, range),
+        other => panic!("expected `UnexpectedToken`, got {:?}", other),
+    }
+}
+
+/// `LANG-10`: a variant list has one or more variants with `|` only between them, so a
+/// single variant and a `|`-separated pair both parse, to exactly the variants written.
+///
+/// Mutation-checked by dropping `rest` from the `Union` production's variants: the pair
+/// then has one variant and this goes red.
+#[test]
+fn a_variant_list_of_one_or_more_variants_parses() {
+    let one = unions_of("module Main exposing (..)\n\ntype D = X\n");
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].variants, vec![type_unqualified(name("X"))]);
+
+    let two = unions_of("module Main exposing (..)\n\ntype C = X | Y\n");
+    assert_eq!(two.len(), 1);
+    assert_eq!(
+        two[0].variants,
+        vec![type_unqualified(name("X")), type_unqualified(name("Y"))]
+    );
+
+    let leading_separator_layout = unions_of("module Main exposing (..)\n\ntype C\n  = X\n  | Y\n");
+    assert_eq!(leading_separator_layout[0].variants.len(), 2);
+}
+
+/// `LANG-10`: a `|` after the last variant is a syntax error, whether the declaration is
+/// the last in the file or another follows. The parser wants a variant after the `|`, and
+/// the layout pass ends the declaration at the next declaration's first token — or at the
+/// end of the file — so that is where the zero-width label sits.
+///
+/// Mutation-checked by restoring the old `Pipe<Type>` production: all three sources then
+/// parse and `unexpected_token` panics.
+#[test]
+fn a_trailing_pipe_is_rejected() {
+    use zelkova_syntax::parser::tokenizer::Token;
+
+    for source in [
+        "module Main exposing (..)\n\ntype B = X |\n",
+        "module Main exposing (..)\n\ntype B\n  = X\n  |\n",
+        "module Main exposing (..)\n\ntype B\n  = X\n  | Y\n  |\n\nf = 1\n",
+    ] {
+        let (token, expected, range) = unexpected_token(source);
+        assert_eq!(token, Token::CloseBlock, "{}", source);
+        assert!(
+            expected.iter().any(|e| e == "up_ident"),
+            "a variant was expected after the `|`: {:?}",
+            expected
+        );
+        let end = source.find("f = 1").unwrap_or(source.len());
+        assert_eq!(range, end..end, "{}", source);
+    }
+}
+
+/// `LANG-10`: a `type` declaration with nothing after its `=` is a syntax error, rather
+/// than a type with no constructors.
+///
+/// Mutation-checked by restoring the old `Pipe<Type>` production: both sources then parse
+/// to a union with no variants.
+#[test]
+fn a_type_with_no_variants_is_rejected() {
+    use zelkova_syntax::parser::tokenizer::Token;
+
+    for source in [
+        "module Main exposing (..)\n\ntype T =\n",
+        "module Main exposing (..)\n\ntype T\n  =\n\nf = 1\n",
+    ] {
+        let (token, expected, range) = unexpected_token(source);
+        assert_eq!(token, Token::CloseBlock, "{}", source);
+        assert!(
+            expected.iter().any(|e| e == "up_ident"),
+            "a variant was expected after the `=`: {:?}",
+            expected
+        );
+        let end = source.find("f = 1").unwrap_or(source.len());
+        assert_eq!(range, end..end, "{}", source);
+    }
+}
+
+/// A `|` before the first variant is rejected on the `|` itself.
+///
+/// Mutation-checked by allowing a leading `|` (`("|")? <first: Type>`): the source then
+/// parses and `unexpected_token` panics.
+#[test]
+fn a_leading_pipe_is_rejected_on_the_pipe() {
+    use zelkova_syntax::parser::tokenizer::Token;
+
+    let source = "module Main exposing (..)\n\ntype B\n  = | X\n";
+    let (token, _, range) = unexpected_token(source);
+    assert_eq!(token, Token::Pipe);
+    let pipe = source.find("| X").unwrap();
+    assert_eq!(range, pipe..pipe + 1);
+}
