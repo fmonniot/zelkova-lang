@@ -351,10 +351,11 @@ opposite n =
   -n
 ```
 
-Directly after a binary operator there is no left operand either, so `-` negates there too:
+Directly after a binary operator there is no left operand either, so `-` negates there too,
+and `a - -b` is `a` minus the negation of `b`:
 
-```zel expect=parse-error:UnexpectedToken
-module Example exposing ((-), (+), sub, add, f)
+```zel expect=ok
+module Example exposing ()
 
 infix left 6 (-) = sub
 
@@ -369,10 +370,6 @@ add a b =
 f a b =
   a - -b
 ```
-
-**Known gap:** that should be `expect=ok` — `a - -b` is `a` minus the negation of `b`. The
-right operand of an operator may not be a negation today, and `a - (-b)` is the only way to
-write it. [`LANG-22`](../tickets/lang-22.md) is the ticket.
 
 After an expression there *is* a left operand, so `-` is subtraction — including in what looks
 like argument position. `g -n` is `g - n`, not `g` applied to the negation of `n`:
@@ -481,8 +478,8 @@ everything after it, so `1 + if c then a else b` is `1 + (if c then a else b)`; 
 rule, an `if` on the *left* of an operator swallows the operator too. `if c then 1 else 2 + 3`
 is `if c then 1 else (2 + 3)`, so parentheses are the only way to make an `if` a left operand.
 
-```zel expect=parse-error:UnexpectedToken
-module Example exposing ((+), add, f)
+```zel expect=ok
+module Example exposing ()
 
 infix left 6 (+) = add
 
@@ -492,9 +489,6 @@ add a b =
 f c =
   1 + if c then 2 else 3
 ```
-
-**Known gap:** that should be `expect=ok`. An operator's right operand may not be an `if`
-today. [`LANG-22`](../tickets/lang-22.md) is the ticket.
 
 ## `case … of`
 
@@ -575,10 +569,35 @@ f g v =
 ```
 
 **Known gap:** that should be `expect=ok`. A `case` cannot be parenthesised at all today, in
-any position — the closing `)` arrives while the branch block is still open — so a `case` is
-usable only as a whole declaration body, a whole `if` arm, or a whole branch body. It cannot be
-an argument, a tuple element, an operator operand, or another `case`'s scrutinee.
-[`LANG-21`](../tickets/lang-21.md) is the ticket.
+any position — the closing `)` arrives while the branch block is still open — so it cannot be
+an argument, a tuple element, an operator's left or middle operand, or another `case`'s
+scrutinee. [`LANG-21`](../tickets/lang-21.md) is the ticket.
+
+A `case` may be the last right operand of an operator, with its branches indented past the
+line the operator ends. The last branch's body extends as far to the right as any branch
+body does, so `3 + 4` is the whole of the last branch's body here:
+
+```zel expect=ok
+module Example exposing ()
+
+type Flag
+  = On
+  | Off
+
+infix left 6 (+) = add
+
+add a b =
+  a
+
+f v =
+  1 +
+    case v of
+      On ->
+        2
+
+      Off ->
+        3 + 4
+```
 
 A `case` in the `then` arm of an `if` ends where the `else` begins, the same as any other
 block that a following keyword closes:

@@ -249,7 +249,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-19 | task | — | closed 2026-12-09 | Nothing checks that a `case` covers its type |
 | [LANG-20](lang-20.md) | task | — | open | A declaration may have only one clause |
 | [LANG-21](lang-21.md) | task | — | open | A `case … of` cannot be parenthesised, so it is not an expression |
-| [LANG-22](lang-22.md) | task | — | open | An operator's right operand may not be an `if`, a `case`, or a negation |
+| LANG-22 | task | — | closed 2026-12-13 | An operator's right operand may not be an `if`, a `case`, or a negation |
 | LANG-23 | task | — | closed 2026-12-13 | An operator cannot be named in an expression, so an exported one is unusable as a value |
 | LANG-24 | task | — | closed 2026-12-12 | An `infix` precedence outside 0–9 is accepted |
 | LANG-25 | task | — | closed 2026-12-13 | A declaration may not name fewer parameters than its annotation has arrows |
@@ -324,6 +324,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [LANG-94](lang-94.md) | task | — | open | An alias that collides with a default import's module name is not rejected |
 | LANG-95 | task | — | closed 2026-12-13 | Two imports exposing one class are not reported as ambiguous; the last import wins |
 | LANG-96 | task | — | closed 2026-12-13 | A declared constructor, operator or class silently replaces an import's |
+| [LANG-97](lang-97.md) | task | — | open | Whether a `let … in` may be an operator's right operand is unsettled |
 | SITE-1 | task | — | closed 2026-09-11 | Publish a landing page and the rendered spec alongside the rustdoc on GitHub Pages |
 | [SITE-2](site-2.md) | task | — | open | An image reference in a chapter is not rewritten, and has nowhere to land |
 | [SITE-3](site-3.md) | task | — | open | A doc comment's link into `docs/` resolves nowhere, and nothing checks it |

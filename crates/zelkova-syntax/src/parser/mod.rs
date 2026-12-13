@@ -34,6 +34,28 @@ lalrpop_mod!(
     "/parser/grammar.rs"
 );
 
+/// Builds the flat run `InfixExpr` reads: `first`, then each `(operator, operator span,
+/// operand)` of `rest`, then `last` if the run ends in an `if` or a `case`. `span` is the
+/// whole run, which the two productions compute for themselves because only one of them
+/// can take its end from an `@R` (see `CaseExpr` in the grammar).
+///
+/// Which operand may be which is the grammar's business: this joins what it was handed
+/// and decides nothing about precedence, which canonicalization does.
+pub(crate) fn infix_chain(
+    span: NodeSpan,
+    first: Expression,
+    rest: Vec<((Name, NodeSpan), Expression)>,
+    last: Option<((Name, NodeSpan), Expression)>,
+) -> Expression {
+    let rest = rest
+        .into_iter()
+        .chain(last)
+        .map(|((op_name, op_span), operand)| (op_name, op_span, operand))
+        .collect();
+
+    Expression::new(span, ExpressionKind::InfixChain(Box::new(first), rest))
+}
+
 /// Parse `source_file` into a `Module`, or report the first syntax error in it.
 ///
 /// This is [`parse_recovering`] reduced to its first failure: a source with none is

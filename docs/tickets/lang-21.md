@@ -32,9 +32,14 @@ block is still open, so the grouping alternative can never close.
 The one-line spelling `g (case v of\n  On -> Off)` fails identically, as does `(case v of …)`
 standing alone as a declaration body, as does a `case` as a tuple element.
 
-So a `case` is usable in exactly three positions today — a whole declaration body, a whole `if`
-arm, or a whole branch body — and nowhere else. Together with [LANG-22](lang-22.md), which
-keeps it out of an operator's right operand, that is every position an expression has.
+So a `case` cannot be an argument, a tuple element, an operator's left or middle operand, or
+another `case`'s scrutinee, and a parenthesised one fails in every position. A `case` does
+stand, unparenthesised, as a whole declaration body, a whole `if` arm, a whole branch body, a
+`let` binding's body, the body after `in`, and the last right operand of an operator (`1 +` and
+then the `case` on the next line, its branches indented past it; [LANG-22](README.md) widened
+that operand and pinned the grouping). What is left of "an operator operand" for this ticket is
+the parenthesised spelling, `1 + (case v of …)` or `(case v of …) + 1`, and a `case` that is a
+left or middle operand.
 
 Found while writing [`docs/spec/expressions.md`](../spec/expressions.md) (`SPEC-6`).
 
