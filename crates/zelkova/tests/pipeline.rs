@@ -6167,7 +6167,7 @@ fn a_test_dependency_is_compiled_only_when_the_tests_are() {
     assert!(
         messages
             .iter()
-            .any(|m| m.contains("cannot find a type named `Nope.Nope`")),
+            .any(|m| m.contains("no module named `Nope` is imported")),
         "the test-dependency's own error must be what fails this build, got {:?}",
         messages
     );

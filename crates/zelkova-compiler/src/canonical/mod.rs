@@ -657,14 +657,24 @@ impl Type {
                     // module to attribute it to, and quoting the spelling back is
                     // what lets the reader find it in their own source.
                     //
-                    // The suggestion is drawn from every type name in scope, and
-                    // `suggest_name` keeps a qualified `name` to candidates of the
-                    // same prefix (`ERR-15`).
-                    None => Err(Error::TypeNotFound(
-                        name.clone(),
-                        tpe.span,
-                        suggest_name(name, env.type_names().into_iter()),
-                    )),
+                    // A qualified `name` whose prefix qualifies no import is reported
+                    // as a problem with the prefix (`ModuleNotImported`, whose
+                    // `PrefixMiss` says whether an `import` is missing, the module is
+                    // this one, or an alias hides the name), not as a missing type
+                    // (`ERR-26`); the type environment is keyed by the spelling as
+                    // written, so the lookup above cannot tell the two apart.
+                    //
+                    // Otherwise the suggestion is drawn from every type name in
+                    // scope, and `suggest_name` keeps a qualified `name` to
+                    // candidates of the same prefix (`ERR-15`).
+                    None => Err(match unimported_prefix(name, env) {
+                        Some((module, miss)) => Error::ModuleNotImported(module, tpe.span, miss),
+                        None => Error::TypeNotFound(
+                            name.clone(),
+                            tpe.span,
+                            suggest_name(name, env.type_names().into_iter()),
+                        ),
+                    }),
                 }
             }
             parser::TypeKind::Arrow(t1, t2) => Ok(Type::Arrow(
@@ -2370,7 +2380,7 @@ pub enum Error {
     /// when one name in scope is a close enough typo-distance match, a
     /// suggestion for what was meant (`ERR-7`).
     VariableNotFound(QualName, NodeSpan, Option<Name>),
-    /// A qualified name, of a value or of a constructor, whose prefix is no import's
+    /// A qualified name, of a value, of a constructor or of a type, whose prefix is no import's
     /// qualifier: the module it names is not imported, is imported under an alias and
     /// written by its own name, or is the module being checked, which does not import
     /// itself. Carries the prefix as written, where the whole qualified name was written
@@ -2380,8 +2390,9 @@ pub enum Error {
     /// typo-distance match.
     ///
     /// The prefix is what failed, so this is what is reported instead of
-    /// [`Error::VariableNotFound`] or [`Error::VariantNotFound`]; those two stay for a
-    /// qualified name whose prefix does resolve and whose module exposes no such member.
+    /// [`Error::VariableNotFound`], [`Error::VariantNotFound`] or [`Error::TypeNotFound`];
+    /// those stay for a qualified name whose prefix does resolve and whose module exposes
+    /// no such member.
     ModuleNotImported(Name, NodeSpan, PrefixMiss),
     /// A name exposed unqualified by more than one imported module, and where it
     /// was used. Each candidate module is paired with where the name is declared
@@ -2553,10 +2564,12 @@ pub enum Error {
     ///
     /// The declarations of the module under check are in scope here as much as
     /// its imports are, so this is a name neither half offers. Only the
-    /// `TypeKind::Unqualified` arm of `Type::from_parser_type` raises it: a
-    /// type *variable* arrives as `TypeKind::Variable` and is bound by the
+    /// `TypeKind::Unqualified` arm of `Type::from_parser_type` and an instance head
+    /// raise it: a type *variable* arrives as `TypeKind::Variable` and is bound by the
     /// annotation it appears in, so it resolves through nothing and cannot
-    /// reach here.
+    /// reach here. A qualified name whose prefix qualifies no import is
+    /// [`Error::ModuleNotImported`] instead (`ERR-26`); this is what a qualified name
+    /// whose prefix is live and whose module declares no such type gets.
     ///
     /// The third field is an optional "did you mean …?" suggestion, the nearest
     /// type name in scope by `suggest_name` (`ERR-15`).
