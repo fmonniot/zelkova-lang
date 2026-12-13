@@ -104,7 +104,8 @@ two kinds, and no more:
 There is no scope outside the module: a name is in scope because this module declares it or
 imports it, and being declared in a neighbouring module — or in a dependency — is not being in
 scope. The [default imports](modules.md#the-default-imports) are the one thing a module gets
-without writing anything, and they are imports like any other.
+without writing anything, and they are imports like any other, except that [a declaration may
+replace a name only they supply](#a-top-level-name-comes-from-exactly-one-place).
 
 **Not implemented:** [lambdas](expressions.md#lambdas)
 ([`docs/tickets/lang-34.md`](../tickets/lang-34.md)) add a binding position of the same kind:
@@ -246,12 +247,24 @@ y =
   label
 ```
 
-The names [the default imports](modules.md#the-default-imports) supply are the exception: a
-declaration of one replaces it, as [a module's own `Int`](types.md#scalar-types) replaces the
-language's.
+A name that only [the default imports](modules.md#the-default-imports) supply is replaced by a
+declaration of it, as [a module's own `Int`](types.md#scalar-types) replaces the language's.
 
 ```zel expect=ok
 module Example exposing (always)
+
+always : Int -> Int
+always n =
+  n
+```
+
+A written import of one of the eight [replaces the implicit one](modules.md#the-default-imports)
+and is an ordinary import for this rule: a declaration of a name it exposes is an error.
+
+```zel expect=canonical-error:DeclarationClashesWithImport
+module Example exposing (always)
+
+import Basics exposing (..)
 
 always : Int -> Int
 always n =
