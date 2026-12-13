@@ -208,8 +208,10 @@ fn constructors_nest_in_a_parameter() {
 ///
 /// Mutation-checked by restoring the grammar from before the tiers were split, where a
 /// tuple's element is read as an argument position is: the source is rejected with
-/// ``unexpected token: `,` `` and the test goes red. (Pointing the elements at
-/// `PatternAtom` alone is no mutation: LALRPOP reports a conflict and the build fails.)
+/// ``unexpected token: `,` `` and the test goes red. (Pointing the *first* element at
+/// `PatternAtom` alone is no mutation: LALRPOP reports a conflict and the build fails.
+/// The other elements are pinned by
+/// `an_applied_constructor_is_a_later_tuple_element`.)
 #[test]
 fn an_applied_constructor_is_a_tuple_element() {
     let source = indoc::indoc! {"
@@ -302,4 +304,60 @@ fn a_constructor_argument_is_an_atom() {
             vec![pattern_ctor(name("Circle")), pattern_var("n")],
         )
     );
+}
+
+/// `(a, Just b)`, `(a, Just b, c)` and `(a, b, Just c)`: an applied constructor as the
+/// second element of a pair, or the second or third of a triple, is written without
+/// parentheses. Each is a `Tuple` whose element at that index is one `Constructor` with
+/// one argument.
+///
+/// Mutation-checked by pointing the second element of the two-element tuple production,
+/// and then the second and third elements of the three-element one, in
+/// `NonVariablePatternAtom` at `PatternAtom`: the matching case goes red with
+/// ``unexpected token: `,` `` or `)`. (Unlike the first element, these do not conflict, so
+/// nothing but this test notices.)
+#[test]
+fn an_applied_constructor_is_a_later_tuple_element() {
+    let source = indoc::indoc! {"
+        module Example exposing (pick)
+
+        pick pair =
+          case pair of
+            (a, Just b) ->
+              b
+
+            (a, Just b, c) ->
+              b
+
+            (a, b, Just c) ->
+              c
+
+            _ ->
+              One
+    "};
+
+    let patterns = branch_patterns(source);
+    let just = |name: &str| pattern_ctor_with("Just", vec![pattern_var(name)]);
+
+    assert_eq!(
+        patterns[0].kind,
+        PatternKind::Tuple(Tuple::two(pattern_var("a"), just("b")))
+    );
+    assert_eq!(
+        patterns[1].kind,
+        PatternKind::Tuple(Tuple::three(pattern_var("a"), just("b"), pattern_var("c")))
+    );
+    assert_eq!(
+        patterns[2].kind,
+        PatternKind::Tuple(Tuple::three(pattern_var("a"), pattern_var("b"), just("c")))
+    );
+
+    let PatternKind::Tuple(Tuple::Two(_, second)) = &patterns[0].kind else {
+        panic!("expected a two-element tuple, got {:?}", patterns[0].kind);
+    };
+    assert_eq!(second.span.span(), at(source, "Just b"));
+    let PatternKind::Tuple(Tuple::Three(_, second, _)) = &patterns[1].kind else {
+        panic!("expected a three-element tuple, got {:?}", patterns[1].kind);
+    };
+    assert_eq!(second.span.span(), word_at(source, "Just b, c", "Just b"));
 }

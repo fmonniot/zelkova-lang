@@ -1872,8 +1872,9 @@ fn tuple_of_three_canonicalizes() {
 /// The pattern conversion used to read the third element with `c.first()` on a
 /// rest-vector, silently dropping anything past it; `Tuple` removes the vector.
 ///
-/// Verified by mutating the two-element `Pattern` production in
-/// `grammar.lalrpop` to `Tuple::two(b, a)` — the test goes red.
+/// Verified by mutating the two-element tuple production of
+/// `NonVariablePatternAtom` in `grammar.lalrpop` to `Tuple::two(b, a)` — the test goes
+/// red.
 #[test]
 fn tuple_pattern_canonicalizes() {
     let source = indoc::indoc! {r#"
@@ -1898,16 +1899,16 @@ fn tuple_pattern_canonicalizes() {
     );
 }
 
-/// The three-element `Pattern` production is the one the ticket was filed
+/// The three-element tuple pattern production is the one the ticket was filed
 /// against: the old conversion read the third element off a rest-vector with
 /// `c.first()` and truncated anything past it. The three annotated types are
 /// distinct so the assertion pins element order on both the `Pattern` and the
 /// `Type` side.
 ///
-/// Verified by mutating the three-element `Pattern` production in
-/// `grammar.lalrpop` to `Tuple::three(c, b, a)`, and separately by deleting
-/// that production outright — the first turns this test red, the second makes
-/// the source stop parsing.
+/// Verified by mutating the three-element tuple production of
+/// `NonVariablePatternAtom` in `grammar.lalrpop` to `Tuple::three(c, b, a)`, and
+/// separately by deleting that production outright — the first turns this test red, the
+/// second makes the source stop parsing.
 #[test]
 fn tuple_pattern_of_three_canonicalizes() {
     let source = indoc::indoc! {r#"

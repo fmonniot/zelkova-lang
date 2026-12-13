@@ -604,9 +604,9 @@ fn a_record_pattern_is_a_branch_head_and_a_bare_constructors_argument() {
 /// `{}` names no field and `{ x, }` ends on a comma, and each is rejected at its `}`, as
 /// a record and a record type are.
 ///
-/// Mutation-checked twice: replacing `CommaOne` with the `Comma` macro in `Pattern`'s
-/// record production (each source then parses), and deleting that production (each is
-/// then rejected at its `{`).
+/// Mutation-checked twice: replacing `CommaOne` with the `Comma` macro in
+/// `NonVariablePatternAtom`'s record production (each source then parses), and deleting
+/// that production (each is then rejected at its `{`).
 #[test]
 fn a_record_pattern_of_no_entry_or_a_trailing_comma_is_rejected() {
     for source in [
