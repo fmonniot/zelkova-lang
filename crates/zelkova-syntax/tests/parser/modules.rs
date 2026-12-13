@@ -1094,6 +1094,33 @@ fn a_misplaced_import_is_explained() {
     );
 }
 
+/// The diagnostic for an `import` the grammar rejects holds for an `import` that is
+/// between the header and the first declaration but does not begin a line, as well as for
+/// one below a declaration: its label must not claim the `import` is outside that stretch.
+///
+/// Verified to fail by restoring the label to "this `import` is not between the module
+/// header and the first declaration".
+#[test]
+fn the_import_diagnostic_does_not_misplace_a_well_placed_import() {
+    for source in [
+        "module Main exposing (x)\n\nimport Widget import Widget as W\n\nx = 1\n",
+        "module Main exposing (x) import Widget\n\nx = 1\n",
+        "module Main exposing (x)\n\nx = 1 import Widget\n",
+    ] {
+        let error = parse_str(source).expect_err("the second `import` cannot be read");
+        let diagnostic = error.diagnostic(());
+
+        assert_eq!(diagnostic.message, "an `import` is not allowed here");
+        let label = &diagnostic.labels[0];
+        assert_eq!(
+            label.message,
+            "an `import` can only begin a line, between the module header and the first declaration",
+            "{source:?}"
+        );
+        assert_eq!(&source[label.range.clone()], "import", "{source:?}");
+    }
+}
+
 /// A misplaced `import` is one failed chunk: the declarations around it survive.
 ///
 /// Verified to fail by the same change as `an_import_after_a_value_is_an_unexpected_token`.

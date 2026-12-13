@@ -458,9 +458,7 @@ y = Widget.label
 ### Where imports go
 
 Every `import` in a file sits between the module header and the first other declaration. An
-`import` after a value, type or `infix` declaration is a syntax error. The list of what a
-module depends on is a property of the module rather than of the point it is written at, so
-a reader, or a tool that stops at the end of the imports, has all of it in one place.
+`import` after a value, type or `infix` declaration is a syntax error.
 
 ```zel expect=ok package=position
 module Widget exposing (Size)
