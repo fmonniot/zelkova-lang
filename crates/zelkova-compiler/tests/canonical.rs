@@ -11871,3 +11871,252 @@ fn a_let_binding_may_name_fewer_parameters_than_its_annotation_has_arrows() {
         errors
     );
 }
+
+// ── One module, one import (`LANG-7`) ────────────────────────────────────────
+
+/// The interfaces the import-list tests resolve against: two real modules to import, so
+/// that an import the list check lets through resolves.
+fn import_list_interfaces() -> HashMap<zelkova_compiler::name::Name, Interface> {
+    HashMap::from([maybe_interface(), char_interface()])
+}
+
+/// The one `EnvironmentErrors` canonicalizing `source` reports: its message, and the
+/// byte ranges of its labels with the primary first.
+fn import_list_error(source: &str) -> (String, Vec<(bool, std::ops::Range<usize>)>) {
+    use zelkova_compiler::PhaseError;
+
+    let errors = canonicalize_with_interfaces(source, &import_list_interfaces())
+        .expect_err("the import list is invalid");
+    let [error @ canonical::Error::EnvironmentErrors(_)] = errors.as_slice() else {
+        panic!("expected one EnvironmentErrors, got {:?}", errors);
+    };
+    (error.message(), label_ranges(error))
+}
+
+/// Importing one module on two lines is reported at the second, with the first as the
+/// secondary label — not as an ambiguity at every use of the module's names.
+///
+/// Mutation-checked by dropping the `by_module` branch of `check_import_list`: both
+/// lines resolve, `Maybe.withDefault` becomes ambiguous and the message is that one.
+#[test]
+fn an_import_repeated_is_reported_at_the_second_line() {
+    let source = indoc::indoc! {"
+        module Test exposing ()
+
+        import Maybe
+        import Maybe
+
+        x = Maybe.withDefault
+    "};
+    let (message, labels) = import_list_error(source);
+    assert_eq!(message, "module `Maybe` is imported more than once");
+    assert_eq!(
+        labels,
+        vec![
+            (true, nth_range(source, "import Maybe", 1)),
+            (false, nth_range(source, "import Maybe", 0)),
+        ]
+    );
+}
+
+/// An alias two imports share is reported at the second import.
+///
+/// Mutation-checked by dropping the `by_alias.get(alias)` branch of
+/// `check_import_list`: both imports resolve under `M`, and the module canonicalizes.
+#[test]
+fn an_alias_given_twice_is_reported_at_the_second_import() {
+    let source = indoc::indoc! {"
+        module Test exposing ()
+
+        import Maybe as M
+        import Char as M
+    "};
+    let (message, labels) = import_list_error(source);
+    assert_eq!(message, "the alias `M` is given to more than one import");
+    assert_eq!(
+        labels,
+        vec![
+            (true, nth_range(source, "import Char as M", 0)),
+            (false, nth_range(source, "import Maybe as M", 0)),
+        ]
+    );
+}
+
+/// An alias spelled like another imported module's name is reported at whichever line
+/// is written second, in either order.
+///
+/// Mutation-checked by dropping each of the two collision branches of
+/// `check_import_list` in turn: the half whose branch is gone canonicalizes, and
+/// `expect_err` panics.
+#[test]
+fn an_alias_spelled_like_another_module_is_reported_at_the_second_line() {
+    let alias_first = indoc::indoc! {"
+        module Test exposing ()
+
+        import Maybe as Char
+        import Char
+    "};
+    let (message, labels) = import_list_error(alias_first);
+    assert_eq!(
+        message,
+        "`Char` is both an alias and the name of an imported module"
+    );
+    assert_eq!(
+        labels,
+        vec![
+            (true, nth_range(alias_first, "import Char", 0)),
+            (false, nth_range(alias_first, "import Maybe as Char", 0)),
+        ]
+    );
+
+    let module_first = indoc::indoc! {"
+        module Test exposing ()
+
+        import Char
+        import Maybe as Char
+    "};
+    let (message, labels) = import_list_error(module_first);
+    assert_eq!(
+        message,
+        "`Char` is both an alias and the name of an imported module"
+    );
+    assert_eq!(
+        labels,
+        vec![
+            (true, nth_range(module_first, "import Maybe as Char", 0)),
+            (false, nth_range(module_first, "import Char", 0)),
+        ]
+    );
+}
+
+/// A module importing itself is a self-import, not a module that cannot be found.
+///
+/// Mutation-checked by dropping the self-import branch of `check_import_list`: the
+/// import reaches `process_import` and the message is the missing-module one.
+#[test]
+fn a_module_importing_itself_is_reported_as_such() {
+    let source = indoc::indoc! {"
+        module Test exposing ()
+
+        import Test
+    "};
+    let (message, labels) = import_list_error(source);
+    assert_eq!(message, "module `Test` imports itself");
+    assert_eq!(labels, vec![(true, nth_range(source, "import Test", 0))]);
+}
+
+/// Every problem in the list is reported, and the lines that caused them are left out
+/// of the scope instead of resolved: no use of `Maybe.` is ambiguous on top.
+#[test]
+fn every_import_list_problem_is_reported_and_none_resolves_twice() {
+    let source = indoc::indoc! {"
+        module Test exposing ()
+
+        import Test
+        import Maybe
+        import Maybe
+
+        x = Maybe.withDefault
+    "};
+    let errors = canonicalize_with_interfaces(source, &import_list_interfaces())
+        .expect_err("the import list is invalid");
+    let [error] = errors.as_slice() else {
+        panic!("expected one EnvironmentErrors, got {:?}", errors);
+    };
+    assert_eq!(
+        label_ranges(error),
+        vec![
+            (true, nth_range(source, "import Test", 0)),
+            (true, nth_range(source, "import Maybe", 1)),
+            (false, nth_range(source, "import Maybe", 0)),
+        ]
+    );
+}
+
+/// Whether canonicalizing `source` reports a not-found error beside its import-list
+/// error, which it asserts is reported too.
+fn import_list_reports_not_found(source: &str) -> bool {
+    let errors = canonicalize_with_interfaces(source, &import_list_interfaces())
+        .expect_err("the import list is invalid");
+    assert!(
+        errors
+            .iter()
+            .any(|error| matches!(error, canonical::Error::EnvironmentErrors(_))),
+        "expected an import-list error, got {:?}",
+        errors
+    );
+    errors.iter().any(|error| {
+        matches!(
+            error,
+            canonical::Error::VariableNotFound(..) | canonical::Error::ModuleNotImported(..)
+        )
+    })
+}
+
+/// A repeated import with no alias and no `exposing` list adds nothing to the scope, so
+/// an unrelated name that does not resolve is still reported beside the duplicate.
+///
+/// Mutation-checked by making `check_import_list` report every rejected line as
+/// incomplete: the not-found error is dropped as restated and the assertion goes red.
+#[test]
+fn a_plain_repeated_import_does_not_hide_an_unrelated_not_found() {
+    let source = indoc::indoc! {"
+        module Test exposing ()
+
+        import Maybe
+        import Maybe
+
+        x = undefinedThing
+    "};
+    assert!(import_list_reports_not_found(source));
+}
+
+/// A rejected line that could have brought something in leaves a scope that may lack it,
+/// so a not-found error is taken to restate that and is dropped. One test per kind of
+/// line: an alias nothing now claims, a repeat that asked for an alias or an `exposing`
+/// list, and a self-import.
+///
+/// Mutation-checked by making a `DuplicateImport` never mark the scope incomplete, and
+/// by making every other kind of rejected line never do so: an assertion goes red in
+/// each case.
+#[test]
+fn a_rejected_line_that_could_have_added_to_the_scope_hides_a_not_found() {
+    let shared_alias = indoc::indoc! {"
+        module Test exposing ()
+
+        import Maybe as M
+        import Char as M
+
+        x = M.ord
+    "};
+    assert!(!import_list_reports_not_found(shared_alias));
+
+    let repeat_with_alias = indoc::indoc! {"
+        module Test exposing ()
+
+        import Maybe
+        import Maybe as M
+
+        x = M.withDefault
+    "};
+    assert!(!import_list_reports_not_found(repeat_with_alias));
+
+    let repeat_with_exposing = indoc::indoc! {"
+        module Test exposing ()
+
+        import Maybe
+        import Maybe exposing (withDefault)
+
+        x = withDefault
+    "};
+    assert!(!import_list_reports_not_found(repeat_with_exposing));
+
+    let self_import = indoc::indoc! {"
+        module Test exposing ()
+
+        import Test exposing (y)
+
+        x = y
+    "};
+    assert!(!import_list_reports_not_found(self_import));
+}

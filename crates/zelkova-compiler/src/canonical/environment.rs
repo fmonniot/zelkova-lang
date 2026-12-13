@@ -460,10 +460,26 @@ pub(crate) fn new_environment(
 
     let implicit = default_imports::implicit_imports(imports, interfaces, is_core);
 
+    // The list as a whole is checked before any one entry is resolved: each of the four
+    // problems is a property of two lines together, which `process_import` never sees.
+    // An import it rejects is not resolved, so the scope may lack what it would have
+    // brought in, and when it may, the error just collected is what says so.
+    let (list_errors, rejected, list_incomplete) = check_import_list(module_name, imports);
+    if list_incomplete {
+        env.incomplete = true;
+    }
+    errors.extend(list_errors);
+
     let tagged = implicit
         .iter()
         .map(|import| (import, ImportOrigin::Default))
-        .chain(imports.iter().map(|import| (import, ImportOrigin::Written)));
+        .chain(
+            imports
+                .iter()
+                .zip(rejected)
+                .filter(|(_, rejected)| !rejected)
+                .map(|(import, _)| (import, ImportOrigin::Written)),
+        );
 
     for (
         parser::Import {
@@ -487,6 +503,112 @@ pub(crate) fn new_environment(
     }
 
     (env, errors)
+}
+
+/// Checks the `import` lines a module wrote as a list, and reports each line that breaks
+/// [*One module, one import*](../../../docs/spec/modules.md#one-module-one-import), beside
+/// a flag per line (in `imports`' order) that is `true` for one that must not be resolved,
+/// and whether the scope is incomplete for lack of one of them.
+///
+/// Lines are read top to bottom, and the first to claim a module name or an alias is
+/// the one a later claim is measured against. A line is reported at most once, as the
+/// first of these that applies:
+///
+/// 1. [`EnvError::SelfImport`] — it names the module under check.
+/// 2. [`EnvError::DuplicateImport`] — an earlier line imports the same module, whether
+///    or not either line gives it an alias.
+/// 3. [`EnvError::AliasShared`] — its alias is an earlier line's alias.
+/// 4. [`EnvError::AliasCollidesWithModule`] — its alias is the name of an earlier
+///    line's module, or its module's name is an earlier line's alias. Both are read
+///    against every earlier line, aliased or not: `import Gadget as G` followed by
+///    `import Widget as Gadget` collides on `Gadget`, though `Gadget.` would only
+///    ever have meant `Widget`.
+///
+/// A rejected line claims nothing, so a later line is never reported against it.
+///
+/// The scope is reported incomplete when a rejected line may have brought in something
+/// the scope now lacks, which is what makes a not-found error that restates it
+/// redundant. Every rejected line may, except a [`EnvError::DuplicateImport`] whose line
+/// has no alias and an empty `exposing` list: the first line of that module is in
+/// force and the repeat would have added nothing to it. A repeat that does have an alias
+/// or an `exposing` list is counted without being compared to the first line's, so an
+/// identical one sets the flag too.
+///
+/// The imports the compiler adds on its own are not part of this list, so a written
+/// alias is not compared against their module names
+/// ([`LANG-94`](../../../docs/tickets/lang-94.md)).
+fn check_import_list(
+    module_name: &ModuleName,
+    imports: &[parser::Import],
+) -> (Vec<EnvError>, Vec<bool>, bool) {
+    let mut errors = Vec::new();
+    let mut rejected = Vec::with_capacity(imports.len());
+    let mut incomplete = false;
+    let mut by_module: HashMap<&Name, &parser::Import> = HashMap::new();
+    let mut by_alias: HashMap<&Name, &parser::Import> = HashMap::new();
+
+    for import in imports {
+        let error = if import.name == *module_name.name() {
+            Some(EnvError::SelfImport(import.name.clone(), import.span))
+        } else if let Some(first) = by_module.get(&import.name) {
+            Some(EnvError::DuplicateImport(
+                import.name.clone(),
+                import.span,
+                first.span,
+            ))
+        } else if let Some(first) = import.alias.as_ref().and_then(|alias| by_alias.get(alias)) {
+            Some(EnvError::AliasShared(
+                import.alias.clone().unwrap_or_else(|| import.name.clone()),
+                import.span,
+                first.span,
+            ))
+        } else if let Some(alias_holder) = by_alias.get(&import.name) {
+            // This line's module is named like an alias an earlier line gave.
+            Some(EnvError::AliasCollidesWithModule {
+                name: import.name.clone(),
+                offender: import.span,
+                first: alias_holder.span,
+                offender_is_alias: false,
+            })
+        } else {
+            // This line's alias is spelled like the module an earlier line imports.
+            import
+                .alias
+                .as_ref()
+                .and_then(|alias| by_module.get(alias))
+                .map(|module| EnvError::AliasCollidesWithModule {
+                    name: module.name.clone(),
+                    offender: import.span,
+                    first: module.span,
+                    offender_is_alias: true,
+                })
+        };
+
+        rejected.push(error.is_some());
+        match error {
+            Some(error) => {
+                incomplete |= match error {
+                    EnvError::DuplicateImport(..) => {
+                        import.alias.is_some()
+                            || !matches!(
+                                &import.exposing,
+                                parser::Exposing::Explicit(entries) if entries.is_empty()
+                            )
+                    }
+                    _ => true,
+                };
+                errors.push(error);
+            }
+            None => {
+                by_module.insert(&import.name, import);
+                if let Some(alias) = &import.alias {
+                    by_alias.insert(alias, import);
+                }
+            }
+        }
+    }
+
+    (errors, rejected, incomplete)
 }
 
 fn process_import(
@@ -977,6 +1099,25 @@ pub enum EnvError {
     /// `Name(..)` in an `exposing` list naming a class the imported module exposes, and
     /// where the entry was written. A class has no constructors for `(..)` to bring in.
     ClassHasNoConstructors(Name, NodeSpan),
+    /// An `import` of the module the file declares: the module's name, and the
+    /// `import` line.
+    SelfImport(Name, NodeSpan),
+    /// An `import` of a module an earlier line already imports: the module's name,
+    /// this line, and the first line that imported it.
+    DuplicateImport(Name, NodeSpan, NodeSpan),
+    /// An `import … as` whose alias an earlier line already gave: the alias, this
+    /// line, and the first line that gave it.
+    AliasShared(Name, NodeSpan, NodeSpan),
+    /// An alias spelled like the name of another imported module. `name` is that
+    /// spelling, `offender` the line written second and `first` the one written
+    /// first; `offender_is_alias` says whether the second line is the one giving the
+    /// alias or the one importing the module.
+    AliasCollidesWithModule {
+        name: Name,
+        offender: NodeSpan,
+        first: NodeSpan,
+        offender_is_alias: bool,
+    },
     Multiple(Vec<EnvError>),
 }
 
@@ -1020,6 +1161,17 @@ impl PhaseError for EnvError {
                 "`{}` is a class, and a class has no constructors to import",
                 name
             ),
+            EnvError::SelfImport(name, _) => format!("module `{}` imports itself", name),
+            EnvError::DuplicateImport(name, _, _) => {
+                format!("module `{}` is imported more than once", name)
+            }
+            EnvError::AliasShared(alias, _, _) => {
+                format!("the alias `{}` is given to more than one import", alias)
+            }
+            EnvError::AliasCollidesWithModule { name, .. } => format!(
+                "`{}` is both an alias and the name of an imported module",
+                name
+            ),
             EnvError::Multiple(errors) => match errors.as_slice() {
                 [only] => only.message(),
                 many => format!("{} imports could not be resolved", many.len()),
@@ -1036,6 +1188,21 @@ impl PhaseError for EnvError {
                 file: None,
             }],
             None => Vec::new(),
+        };
+
+        // The earlier line a repeated claim is measured against, as a secondary label
+        // after the offender's. Both lines are in the module under check, so neither
+        // label names a file.
+        let with_first = |mut labels: Vec<SpanLabel>, first: &NodeSpan, message: String| {
+            if let Some(span) = first.span() {
+                labels.push(SpanLabel {
+                    span,
+                    message,
+                    primary: false,
+                    file: None,
+                });
+            }
+            labels
         };
 
         match self {
@@ -1081,6 +1248,36 @@ impl PhaseError for EnvError {
                 span,
                 format!("`{}(..)` asks for constructors a class does not have", name),
             ),
+            EnvError::SelfImport(_, span) => primary(span, "a module cannot import itself".into()),
+            EnvError::DuplicateImport(name, span, first) => with_first(
+                primary(span, format!("`{}` is imported again here", name)),
+                first,
+                format!("`{}` is first imported here", name),
+            ),
+            EnvError::AliasShared(alias, span, first) => with_first(
+                primary(span, format!("`{}` is given to this import too", alias)),
+                first,
+                format!("`{}` is first given here", alias),
+            ),
+            EnvError::AliasCollidesWithModule {
+                name,
+                offender,
+                first,
+                offender_is_alias,
+            } => {
+                let (here, there) = if *offender_is_alias {
+                    (
+                        "this alias is also the name of an imported module".to_string(),
+                        format!("`{}` is imported here", name),
+                    )
+                } else {
+                    (
+                        "this module is also the alias of another import".to_string(),
+                        format!("`{}` is given as an alias here", name),
+                    )
+                };
+                with_first(primary(offender, here), first, there)
+            }
             EnvError::Multiple(errors) => errors.iter().flat_map(|e| e.labels()).collect(),
         }
     }

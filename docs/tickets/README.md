@@ -230,7 +230,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [LANG-4](lang-4.md) | task | — | open | Prefix `-` is desugared to `0 - e`, so negating a `Float` mixes it with an `Int` literal |
 | [LANG-5](lang-5.md) | task | — | open | An `import` is accepted anywhere among the declarations |
 | LANG-6 | task | — | closed 2026-12-12 | A module's declared name is unrelated to the file it lives in |
-| [LANG-7](lang-7.md) | task | — | open | Nothing checks an import list for duplicates, alias collisions or self-imports |
+| LANG-7 | task | — | closed 2026-12-13 | Nothing checks an import list for duplicates, alias collisions or self-imports |
 | LANG-8 | task | — | closed 2026-09-13 | There is no default import list |
 | LANG-9 | task | — | closed 2026-09-27 | A type argument must be a bare name, so `Maybe (Maybe Int)` does not parse |
 | LANG-10 | task | — | closed 2026-12-13 | A trailing `\|` and a variant-less `type T =` are both accepted |
@@ -317,6 +317,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [LANG-91](lang-91.md) | task | — | open | A lone surrogate passes the `Char` and `String` boundary checks, and `Comparable` misorders it |
 | [LANG-92](lang-92.md) | task | — | open | A `let` binding's annotation may not name a type variable or a context |
 | [LANG-93](lang-93.md) | task | — | open | A declaration's head patterns are never checked for coverage |
+| [LANG-94](lang-94.md) | task | — | open | An alias that collides with a default import's module name is not rejected |
 | SITE-1 | task | — | closed 2026-09-11 | Publish a landing page and the rendered spec alongside the rustdoc on GitHub Pages |
 | [SITE-2](site-2.md) | task | — | open | An image reference in a chapter is not rewritten, and has nowhere to land |
 | [SITE-3](site-3.md) | task | — | open | A doc comment's link into `docs/` resolves nowhere, and nothing checks it |
