@@ -2446,6 +2446,40 @@ fn a_repeated_infix_declaration_does_not_hide_an_unrelated_not_found() {
     assert_eq!(missing.unqualified_name().as_str(), "missing");
 }
 
+/// A repeated `type` declaration does not hide an unrelated not-found: it leaves the first
+/// declaration in the scope, so it does not mark the module incomplete, and `foo = missing`
+/// is still reported beside it.
+///
+/// Mutation-checked by restoring the unconditional `env.set_incomplete()` after `do_types`
+/// in `canonicalize`: the `VariableNotFound` is dropped as restated and the second pattern
+/// element is missing.
+#[test]
+fn a_repeated_type_declaration_does_not_hide_an_unrelated_not_found() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        type T = A
+
+        type T = B
+
+        foo =
+          missing
+    "#};
+
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &HashMap::new());
+    let [canonical::Error::TypeDeclaredTwice(name, ..), canonical::Error::VariableNotFound(missing, ..)] =
+        errors.as_slice()
+    else {
+        panic!(
+            "expected TypeDeclaredTwice then VariableNotFound, got {:?}",
+            errors
+        );
+    };
+    assert_eq!(name.as_str(), "T");
+    assert_eq!(missing.unqualified_name().as_str(), "missing");
+}
+
 // ── Extra: an annotation with no body points at the annotation ───────────────
 
 /// `ERR-3`: `NoBindings` renders a caret under the annotation it is about.

@@ -153,7 +153,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [BUG-50](bug-50.md) | bug | low | open | A cycle of parameterless bindings that runs through an instance member is accepted and fails when the module loads |
 | BUG-51 | bug | medium | closed 2026-12-10 | `do_exports` accepts an exposed operator that resolves only through an import |
 | [BUG-52](bug-52.md) | bug | low | open | A class derivation binding the typer answers `UnboundName` for is accepted unchecked, with nothing recorded |
-| [BUG-53](bug-53.md) | bug | low | open | A repeated `type` declaration marks the module incomplete and hides an unrelated not-found error |
+| BUG-53 | bug | low | closed 2026-12-13 | A repeated `type` declaration marks the module incomplete and hides an unrelated not-found error |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |
