@@ -472,14 +472,13 @@ where
                             indent,
                             ..
                         }) = self.contexts.last()
+                            && start.column > *indent
                         {
-                            if start.column > *indent {
-                                return Err(LayoutError::MisalignedMember {
-                                    token,
-                                    member_column: top.indent,
-                                }
-                                .into());
+                            return Err(LayoutError::MisalignedMember {
+                                token,
+                                member_column: top.indent,
                             }
+                            .into());
                         }
                         continue;
                     }

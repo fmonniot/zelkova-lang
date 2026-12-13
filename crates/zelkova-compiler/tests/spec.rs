@@ -1432,10 +1432,10 @@ fn undocumented_pins(chapters: &[Chapter], documented: &[&str]) -> Vec<String> {
 fn pinned_reason_names(blocks: &[Block]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for block in blocks {
-        if let Ok(Expect::ParseError(Some(reason))) = &block.expect {
-            if !names.contains(reason) {
-                names.push(reason.clone());
-            }
+        if let Ok(Expect::ParseError(Some(reason))) = &block.expect
+            && !names.contains(reason)
+        {
+            names.push(reason.clone());
         }
     }
     names

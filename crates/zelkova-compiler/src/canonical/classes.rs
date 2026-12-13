@@ -1069,15 +1069,15 @@ fn instance_bindings(
     let class_name = class.unqualified_name();
 
     for binding in bindings {
-        if let Some(signature) = signature {
-            if !signature.members.iter().any(|m| m.name == binding.name) {
-                errors.push(Error::InstanceBindingNotMember(
-                    binding.name.clone(),
-                    class_name.clone(),
-                    binding.span,
-                ));
-                continue;
-            }
+        if let Some(signature) = signature
+            && !signature.members.iter().any(|m| m.name == binding.name)
+        {
+            errors.push(Error::InstanceBindingNotMember(
+                binding.name.clone(),
+                class_name.clone(),
+                binding.span,
+            ));
+            continue;
         }
 
         if let Some(earlier) = first.get(&binding.name) {

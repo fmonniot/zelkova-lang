@@ -1029,15 +1029,15 @@ impl PhaseError for Error {
             kind @ (ErrorKind::RecordTypeUnknown { .. }
             | ErrorKind::MissingField { .. }
             | ErrorKind::NotARecord { .. }) => {
-                if let Some((span, message)) = kind.record_use_label() {
-                    if let Some(span) = span.span() {
-                        labels.push(SpanLabel {
-                            span,
-                            message,
-                            primary: true,
-                            file: None,
-                        });
-                    }
+                if let Some((span, message)) = kind.record_use_label()
+                    && let Some(span) = span.span()
+                {
+                    labels.push(SpanLabel {
+                        span,
+                        message,
+                        primary: true,
+                        file: None,
+                    });
                 }
 
                 // As a mismatch's below, and for the same two reasons drawn only beside
@@ -1086,15 +1086,15 @@ impl PhaseError for Error {
             }
         }
 
-        if labels.is_empty() {
-            if let Some(span) = self.span.span() {
-                labels.push(SpanLabel {
-                    span,
-                    message: format!("in `{}`", self.declaration),
-                    primary: true,
-                    file: None,
-                });
-            }
+        if labels.is_empty()
+            && let Some(span) = self.span.span()
+        {
+            labels.push(SpanLabel {
+                span,
+                message: format!("in `{}`", self.declaration),
+                primary: true,
+                file: None,
+            });
         }
 
         labels
@@ -2215,10 +2215,10 @@ pub(crate) fn canonical_type_to_typer_type(
             Some(Type::Record(fields))
         }
         canonical::Type::Type(name, args) => {
-            if args.is_empty() {
-                if let Some(literal) = scalar_literal(name) {
-                    return Some(Type::Literal(literal));
-                }
+            if args.is_empty()
+                && let Some(literal) = scalar_literal(name)
+            {
+                return Some(Type::Literal(literal));
             }
 
             let converted: Option<Vec<Type>> = args

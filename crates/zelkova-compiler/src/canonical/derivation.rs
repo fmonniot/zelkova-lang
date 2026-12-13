@@ -142,16 +142,17 @@ enum Walk {
 fn walk_of(tpe: &Type, variable: &Name) -> Result<Walk, DerivationSignatureProblem> {
     let is_class_variable = |tpe: &Type| matches!(tpe, Type::Variable(name) if name == variable);
 
-    if let Type::Arrow(first, rest) = tpe {
-        if is_class_variable(first) {
-            if let Type::Arrow(second, result) = rest.as_ref() {
-                if is_class_variable(second) && !mentions(result, variable) {
-                    return Ok(Walk::Pair(result.as_ref().clone()));
-                }
-            }
-            if !mentions(rest, variable) {
-                return Ok(Walk::Single(rest.as_ref().clone()));
-            }
+    if let Type::Arrow(first, rest) = tpe
+        && is_class_variable(first)
+    {
+        if let Type::Arrow(second, result) = rest.as_ref()
+            && is_class_variable(second)
+            && !mentions(result, variable)
+        {
+            return Ok(Walk::Pair(result.as_ref().clone()));
+        }
+        if !mentions(rest, variable) {
+            return Ok(Walk::Single(rest.as_ref().clone()));
         }
     }
 
