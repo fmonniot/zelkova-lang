@@ -11710,3 +11710,164 @@ fn a_constructor_pattern_of_the_declared_arity_is_accepted() {
 
     canonicalize_standalone(source).expect("`Rect w _` gives `Rect` its two arguments");
 }
+
+// ── A binding names at most as many parameters as its annotation has arrows ───
+
+/// The parameters of the `TypedValue` canonicalization built for `name`, each with the
+/// type its annotation gives it.
+fn typed_parameters(
+    module: &canonical::Module,
+    name: &str,
+) -> Vec<(canonical::Pattern, canonical::Type)> {
+    match module.values.get(&name.into()) {
+        Some(canonical::Value::TypedValue { patterns, .. }) => patterns.clone(),
+        other => panic!("expected `{}` to be a TypedValue, got {:?}", name, other),
+    }
+}
+
+/// A binding may name all of the arrows of its annotation, some of them, or none: the
+/// arrows left over are the type its body produces. Each parameter is paired with the
+/// annotation's arrow at its own position, so `apply a` has the first `Flag` and not the
+/// result.
+///
+/// Mutation-checked by restoring the old test, `!patterns.is_empty() && arrows !=
+/// patterns.len()`, in `value_declaration`: `some` is rejected with
+/// `BindingPatternsInvalidLen` and the `expect` panics.
+#[test]
+fn a_binding_may_name_all_some_or_none_of_its_annotations_arrows() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        type Flag = On
+
+        swap : Flag -> Flag -> Flag
+        swap a b = b
+
+        all : Flag -> Flag -> Flag
+        all a b = swap a b
+
+        some : Flag -> Flag -> Flag
+        some a = swap a
+
+        none : Flag -> Flag -> Flag
+        none = swap
+    "#};
+
+    let module = canonicalize_standalone(source)
+        .expect("a binding naming all, some or none of its arrows should canonicalize");
+    let flag = canonical::Type::Type(test_qual("Test.Flag"), vec![]);
+
+    assert_eq!(
+        typed_parameters(&module, "all"),
+        vec![(p_var("a"), flag.clone()), (p_var("b"), flag.clone())]
+    );
+    assert_eq!(
+        typed_parameters(&module, "some"),
+        vec![(p_var("a"), flag.clone())]
+    );
+    assert_eq!(typed_parameters(&module, "none"), vec![]);
+}
+
+/// A right-nested arrow is the same type as the flat chain, so the same counts are
+/// legal for both spellings.
+///
+/// Mutation-checked together with the test above: it goes red on the same revert.
+#[test]
+fn a_parenthesised_result_arrow_allows_the_same_parameter_counts() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        type Flag = On
+
+        swap : Flag -> Flag -> Flag
+        swap a b = b
+
+        some : Flag -> (Flag -> Flag)
+        some a = swap a
+    "#};
+
+    let module = canonicalize_standalone(source).expect("one parameter against two arrows");
+    assert_eq!(typed_parameters(&module, "some").len(), 1);
+}
+
+/// More parameters than arrows is still `BindingPatternsInvalidLen`, whatever the
+/// annotation.
+///
+/// Mutation-checked by dropping the length check in `value_declaration`: the declaration
+/// is accepted and `canonicalize_standalone` returns `Ok`.
+#[test]
+fn a_binding_may_not_name_more_parameters_than_its_annotation_has_arrows() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        type Flag = On
+
+        too_many : Flag -> Flag
+        too_many a b = a
+
+        on_a_constant : Flag
+        on_a_constant a = a
+    "#};
+
+    let errors = canonicalize_standalone(source).expect_err("both bindings name too many");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [
+                canonical::Error::BindingPatternsInvalidLen(_),
+                canonical::Error::BindingPatternsInvalidLen(_)
+            ]
+        ),
+        "got {:?}",
+        errors
+    );
+}
+
+/// A `let` binding is held to the same count a top-level one is: at most as many
+/// parameters as its annotation has arrows.
+///
+/// Mutation-checked by restoring the exact-count test in `let_value`: the first source is
+/// rejected and the `expect` panics.
+#[test]
+fn a_let_binding_may_name_fewer_parameters_than_its_annotation_has_arrows() {
+    let module = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        add a b = b
+
+        f n =
+          let
+            g : Int -> Int -> Int
+            g m = add m
+          in
+          g n n
+    "})
+    .expect("one parameter against two arrows canonicalizes");
+    let (bindings, _) = let_of(body_of_f(&module));
+    assert!(
+        matches!(bindings, [canonical::LetBinding::Value(canonical::Value::TypedValue { patterns, .. })]
+            if patterns.len() == 1),
+        "{:?}",
+        bindings
+    );
+
+    let errors = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f n =
+          let
+            g : Int -> Int
+            g m k = m
+          in
+          g n
+    "})
+    .expect_err("two parameters against one arrow");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::BindingPatternsInvalidLen(_)]
+        ),
+        "got {:?}",
+        errors
+    );
+}
