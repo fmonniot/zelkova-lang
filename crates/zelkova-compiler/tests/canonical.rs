@@ -585,21 +585,317 @@ fn exposing_an_imported_type_is_an_error() {
     assert_eq!(sole_label(error), nth_range(public, "Size(..)", 0));
 }
 
-/// A module that both imports a name unqualified and declares it exposes its own
-/// declaration: the declaration replaces the import's entry in the environment, so the
-/// export check sees a local name and the interface carries the module's own.
+// ── A declaration against an unqualified import (`LANG-29`) ─────────────────
+
+/// The one `DeclarationClashesWithImport` in `errors`, as its name, kind, the declaration's
+/// span and the imports it names. Anything else in `errors` is a failure: a clash is the
+/// only thing wrong with each module below.
+fn sole_clash(
+    errors: &[canonical::Error],
+) -> (
+    &str,
+    canonical::ClashKind,
+    NodeSpan,
+    &[canonical::ImportedName],
+) {
+    match errors {
+        [
+            canonical::Error::DeclarationClashesWithImport {
+                name,
+                kind,
+                declaration,
+                imports,
+            },
+        ] => (name.as_str(), *kind, *declaration, imports.as_slice()),
+        other => panic!("expected one DeclarationClashesWithImport, got {:?}", other),
+    }
+}
+
+/// The byte range a span covers.
+fn range_of_span(span: NodeSpan) -> std::ops::Range<usize> {
+    span.span().expect("the span has a position").to_range()
+}
+
+/// A value an `exposing` entry imports and the module also declares is an error, at the
+/// declaration, with the entry as the secondary label — and the declaration is the one a
+/// reference resolves to, so the clash is the only error. `label` is never used, which is
+/// what the check being made before any body is read is for.
 ///
-/// That the collision is accepted at all is not decided here — a declaration and an
-/// unqualified import of one name are an error under
-/// `docs/spec/name-resolution.md#a-top-level-name-comes-from-exactly-one-place`, which
-/// `LANG-29` implements; this pins what the export check does until then, and goes red
-/// (rightly) when `LANG-29` rejects the module.
+/// Mutation-checked by emptying `import_clashes`' result in `canonicalize_recovering`: the
+/// module canonicalizes without an error, which is what it did before `LANG-29`.
+#[test]
+fn declaring_a_value_an_import_exposes_is_an_error() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (x)
+
+        import Widget exposing (label)
+
+        label : Int
+        label = 1
+
+        x : Int
+        x = 2
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget());
+
+    let (name, kind, declaration, imports) = sole_clash(&errors);
+    assert_eq!(name, "label");
+    assert_eq!(kind, canonical::ClashKind::Value);
+    assert_eq!(
+        range_of_span(declaration),
+        nth_range(source, "label : Int", 0)
+    );
+    let [import] = imports else {
+        panic!("expected one import, got {:?}", imports);
+    };
+    assert_eq!(import.module.name().as_str(), "Widget");
+    let canonical::ImportedVia::Entry(entry) = import.via else {
+        panic!("expected the entry, got {:?}", import.via);
+    };
+    assert_eq!(range_of_span(entry), nth_range(source, "label", 0));
+
+    use zelkova_compiler::PhaseError;
+    assert_eq!(
+        errors[0].message(),
+        "`label` is declared in this module and also imported unqualified"
+    );
+    assert_eq!(
+        label_ranges(&errors[0]),
+        vec![
+            (true, nth_range(source, "label : Int", 0)),
+            (false, nth_range(source, "label", 0)),
+        ]
+    );
+}
+
+/// A type an `exposing` entry imports and the module also declares is the same error, as a
+/// type, with the declaration as the primary label.
+///
+/// Mutation-checked by dropping the `ClashKind::Type` arm of `import_clashes`' providers
+/// (making it return no provider): the module canonicalizes without an error.
+#[test]
+fn declaring_a_type_an_import_exposes_is_an_error() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Size)
+
+        import Widget exposing (Size)
+
+        type Size
+          = Big
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget());
+
+    let (name, kind, declaration, imports) = sole_clash(&errors);
+    assert_eq!(name, "Size");
+    assert_eq!(kind, canonical::ClashKind::Type);
+    assert_eq!(
+        range_of_span(declaration),
+        nth_range(source, "type Size\n  = Big", 0)
+    );
+    let [import] = imports else {
+        panic!("expected one import, got {:?}", imports);
+    };
+    assert_eq!(import.module.name().as_str(), "Widget");
+    assert!(matches!(import.via, canonical::ImportedVia::Entry(_)));
+
+    use zelkova_compiler::PhaseError;
+    assert_eq!(
+        errors[0].message(),
+        "the type `Size` is declared in this module and also imported unqualified"
+    );
+    assert_eq!(
+        label_ranges(&errors[0]),
+        vec![
+            (true, nth_range(source, "type Size\n  = Big", 0)),
+            // The first `Size` is the header's; the second is the `exposing` entry.
+            (false, nth_range(source, "Size", 1)),
+        ]
+    );
+}
+
+/// `exposing (..)` collides the same way, and with no entry to point at the secondary label
+/// is the `import` line. The message names the colliding name, which is the only thing that
+/// says which of the module's declarations it is.
+///
+/// Mutation-checked by making `via` return `None` for `Exposing::Open`: the open import is
+/// not reported and the module canonicalizes.
+#[test]
+fn declaring_a_value_an_open_import_exposes_is_an_error_at_the_import_line() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (y)
+
+        import Widget exposing (..)
+
+        label : Size
+        label = Small
+
+        y : Size
+        y = label
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget());
+
+    let (name, kind, declaration, imports) = sole_clash(&errors);
+    assert_eq!(name, "label");
+    assert_eq!(kind, canonical::ClashKind::Value);
+    assert_eq!(
+        range_of_span(declaration),
+        nth_range(source, "label : Size", 0)
+    );
+    let [import] = imports else {
+        panic!("expected one import, got {:?}", imports);
+    };
+    let canonical::ImportedVia::Line(line) = import.via else {
+        panic!("expected the import line, got {:?}", import.via);
+    };
+    assert_eq!(
+        range_of_span(line),
+        nth_range(source, "import Widget exposing (..)", 0)
+    );
+
+    use zelkova_compiler::PhaseError;
+    assert!(
+        errors[0].message().contains("`label`"),
+        "{}",
+        errors[0].message()
+    );
+    assert_eq!(
+        label_ranges(&errors[0]),
+        vec![
+            (true, nth_range(source, "label : Size", 0)),
+            (false, nth_range(source, "import Widget exposing (..)", 0)),
+        ]
+    );
+}
+
+/// A value two imports expose is one clash naming both, so the module is told about every
+/// provider of the name at once.
+///
+/// Mutation-checked by returning only the first candidate of `ValueType::Foreigns` in
+/// `value_providers`: one import is named and this goes red.
+#[test]
+fn a_clash_with_a_value_two_imports_expose_names_both() {
+    let mut interfaces = interfaces_with_widget();
+    publish(
+        indoc::indoc! {r#"
+            module Gadget exposing (label)
+
+            label : Int
+            label = 1
+        "#},
+        &mut interfaces,
+    );
+    let source = indoc::indoc! {r#"
+        module Main exposing (x)
+
+        import Widget exposing (label)
+        import Gadget exposing (label)
+
+        label : Int
+        label = 2
+
+        x : Int
+        x = 3
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    let (name, _, _, imports) = sole_clash(&errors);
+    assert_eq!(name, "label");
+    let mut modules: Vec<_> = imports
+        .iter()
+        .map(|import| import.module.name().as_str().to_owned())
+        .collect();
+    modules.sort();
+    assert_eq!(modules, vec!["Gadget", "Widget"]);
+}
+
+/// A class member is a top-level value of its module, so it clashes with an import as a
+/// function does.
+///
+/// Mutation-checked by dropping `members` from the chain in `import_clashes`: the module
+/// canonicalizes without a clash.
+#[test]
+fn declaring_a_class_member_an_import_exposes_is_an_error() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Named(..))
+
+        import Widget exposing (label)
+
+        class Named a where
+          label : a -> Int
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget());
+
+    let clashes: Vec<_> = errors
+        .iter()
+        .filter(|error| matches!(error, canonical::Error::DeclarationClashesWithImport { .. }))
+        .collect();
+    assert_eq!(clashes.len(), 1, "got {:?}", errors);
+    let canonical::Error::DeclarationClashesWithImport { name, kind, .. } = clashes[0] else {
+        unreachable!()
+    };
+    assert_eq!(name.as_str(), "label");
+    assert_eq!(*kind, canonical::ClashKind::Value);
+}
+
+/// A name the default imports supply is not in the scope a declaration clashes with: a
+/// module declaring its own `Int` and its own `not` is accepted, as
+/// [*Scalar types*](docs/spec/types.md#scalar-types) says.
+///
+/// Mutation-checked by treating a `via` of no line as `ImportedVia::Line` of the default
+/// import's span: both declarations are reported.
+#[test]
+fn declaring_a_name_the_default_imports_supply_is_not_an_error() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Int, answer)
+
+        type Int
+          = Answer
+
+        answer : Int
+        answer = Answer
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &scalar_interfaces());
+
+    assert!(errors.is_empty(), "got {:?}", errors);
+}
+
+/// A value an import brings in only qualified is not in the scope a declaration clashes
+/// with: `import Widget` makes `Widget.label` and leaves `label` free.
+///
+/// Mutation-checked by having `value_providers` match a name on its last dotted segment:
+/// `Widget.label` is found under `label` and the module is rejected.
+#[test]
+fn declaring_a_name_an_import_only_exposes_qualified_is_not_an_error() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (label)
+
+        import Widget
+
+        label : Int
+        label = 1
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget());
+
+    assert!(errors.is_empty(), "got {:?}", errors);
+}
+
+/// A module that both imports a name unqualified and declares it is rejected, so the
+/// facade it would have exposed is not built. The declaration still takes the name — a
+/// reference resolves to it — so the clash is the only error, and `exposing` finds the
+/// declaration where it looks for one.
 ///
 /// Mutation-checked by making `insert_top_level_value` and `insert_declared_type` keep
 /// an entry an import already put under the name (`entry(..).or_insert(..)`): the import
-/// wins, both entries become `ExportNotFound` and this goes red.
+/// wins, both entries become `ExportNotFound` beside the clashes, and this goes red.
 #[test]
-fn exposing_a_name_declared_and_also_imported_exposes_the_declaration() {
+fn a_clash_leaves_the_declaration_as_the_name() {
     let source = indoc::indoc! {r#"
         module Facade exposing (Size(..), label)
 
@@ -613,7 +909,24 @@ fn exposing_a_name_declared_and_also_imported_exposes_the_declaration() {
     "#};
     let canonical::Canonicalized { module, errors } =
         canonicalize_recovering_with_interfaces(source, &interfaces_with_widget());
-    assert!(errors.is_empty(), "got {:?}", errors);
+
+    let mut clashes: Vec<_> = errors
+        .iter()
+        .map(|error| match error {
+            canonical::Error::DeclarationClashesWithImport { name, kind, .. } => {
+                (name.as_str().to_owned(), *kind)
+            }
+            other => panic!("expected only clashes, got {:?}", other),
+        })
+        .collect();
+    clashes.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        clashes,
+        vec![
+            ("Size".to_owned(), canonical::ClashKind::Type),
+            ("label".to_owned(), canonical::ClashKind::Value),
+        ]
+    );
 
     let interface = module.to_interface(None);
     let facade_size = interface

@@ -1,0 +1,10 @@
+module Widget exposing (Size(..), label)
+
+
+type Size
+  = Small
+
+
+label : Size
+label =
+  Small

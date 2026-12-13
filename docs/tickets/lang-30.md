@@ -56,7 +56,7 @@ type grows a "more than one provider" case, and the lookup site raises when it l
   has the two candidates' declaration sites to point at.
 
 A local declaration is never one of the candidates: a name declared in this module and imported
-unqualified is [`LANG-29`](lang-29.md)'s collision, reported at the declaration rather than at
+unqualified is [`LANG-29`](README.md)'s collision, reported at the declaration rather than at
 each use.
 
 **Acceptance:** the `module Other` and `module Third` blocks of the `package=ambiguous` group in

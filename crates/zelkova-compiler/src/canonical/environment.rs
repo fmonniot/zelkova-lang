@@ -1433,8 +1433,9 @@ impl RootEnvironment {
     /// Register a top-level value of the module under check.
     ///
     /// The entry replaces whatever an unqualified import already put under the
-    /// same name, without an error; `LANG-29` is the ticket for that.
-    // TODO Return an error if declaration already exists
+    /// same name. That collision is an error, and is reported before any of the module's
+    /// own names are registered, by [`import_clashes`](super::clashes::import_clashes):
+    /// by the time this runs the declaration is the one a reference resolves to.
     pub(crate) fn insert_top_level_value(&mut self, name: Name) {
         self.variables.insert(name, ValueType::TopLevel);
     }

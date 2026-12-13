@@ -8170,3 +8170,131 @@ fn a_build_writes_the_specialisations_of_both_trees() {
 
     assert!(read("test", "ClassTests.mjs").contains("function $spec$"));
 }
+
+// ── A declaration that clashes with an unqualified import (`LANG-29`) ───────
+
+/// A module declaring a name it also imports unqualified is reported at the declaration,
+/// with a secondary label on the `exposing` entry in the same file and one in the file of
+/// the module the name was imported from — the second is what `Interface::source_span`
+/// is for, and a hand-built interface in `crates/zelkova-compiler/tests/canonical.rs`
+/// has no file to give it.
+///
+/// `Main` clashes on both `Size` and `label`, so two errors, each with three labels.
+///
+/// Mutation-checked by making `Interface::source_span` return `None`: each error loses its
+/// label in `Widget.zel` and the label count goes red.
+#[test]
+fn a_declaration_clashing_with_an_import_is_labelled_in_both_modules() {
+    let root = fixture_package("package_declaration_clashes_with_import");
+    assert_eq!(
+        module_names(&root, SourceRoot::Src),
+        vec!["src/Main.zel", "src/Widget.zel"]
+    );
+
+    let widget =
+        std::fs::read_to_string(root.join("src").join("Widget.zel")).expect("fixture is readable");
+    let main =
+        std::fs::read_to_string(root.join("src").join("Main.zel")).expect("fixture is readable");
+
+    let error = compile_package(&root).expect_err("a clash with an import must not compile");
+    let errors = many(&error);
+    assert_eq!(errors.len(), 1, "expected one error, got {:?}", errors);
+
+    match unwrap_in_file(errors[0]) {
+        CompilationError::Canonical(canonical_errors, module) => {
+            assert_eq!(module, &Name::from("Main"));
+            let kinds: Vec<_> = canonical_errors
+                .iter()
+                .map(|error| match error {
+                    zelkova_compiler::canonical::Error::DeclarationClashesWithImport {
+                        name,
+                        kind,
+                        ..
+                    } => (name.as_str().to_owned(), *kind),
+                    other => panic!("expected only clashes, got {:?}", other),
+                })
+                .collect();
+            assert_eq!(
+                kinds,
+                vec![
+                    (
+                        "label".to_owned(),
+                        zelkova_compiler::canonical::ClashKind::Value
+                    ),
+                    (
+                        "Size".to_owned(),
+                        zelkova_compiler::canonical::ClashKind::Type
+                    ),
+                ]
+            );
+        }
+        other => panic!("expected a Canonical error, got {:?}", other),
+    }
+
+    let diagnostic = errors[0].as_diagnostic();
+    let labels: Vec<_> = diagnostic
+        .labels
+        .iter()
+        .map(|label| {
+            (
+                label.style == codespan_reporting::diagnostic::LabelStyle::Primary,
+                label.file_id,
+                label.range.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(labels.len(), 6, "got {:?}", labels);
+
+    let range_of = |source: &str, text: &str| {
+        let start = source
+            .find(text)
+            .unwrap_or_else(|| panic!("`{}` is not in the fixture", text));
+        start..start + text.len()
+    };
+
+    // The entry `name` writes in `Main`'s one `import` line.
+    let entry_in_import = |name: &str| {
+        let line = range_of(&main, "import Widget exposing (Size, label)");
+        let start = line.start + main[line.clone()].find(name).expect("the line names it");
+        start..start + name.len()
+    };
+
+    let primary_file = labels
+        .iter()
+        .find(|(primary, ..)| *primary)
+        .map(|(_, file, _)| *file)
+        .expect("a primary label");
+
+    // `Main`'s own file: each declaration is the primary label, and the `exposing` entry
+    // that imports the name is a secondary one.
+    let mut in_main: Vec<_> = labels
+        .iter()
+        .filter(|(_, file, _)| *file == primary_file)
+        .map(|(primary, _, range)| (*primary, range.clone()))
+        .collect();
+    in_main.sort_by_key(|(_, range)| range.start);
+    assert_eq!(
+        in_main,
+        vec![
+            (false, entry_in_import("Size")),
+            (false, entry_in_import("label")),
+            (true, range_of(&main, "type Size\n  = Big")),
+            (true, range_of(&main, "label : Size")),
+        ]
+    );
+
+    // `Widget`'s file: where that module declared each name, and never primary.
+    let mut in_widget: Vec<_> = labels
+        .iter()
+        .filter(|(_, file, _)| *file != primary_file)
+        .map(|(primary, _, range)| (*primary, range.clone()))
+        .collect();
+    in_widget.sort_by_key(|(_, range)| range.start);
+    assert_eq!(
+        in_widget,
+        vec![
+            (false, range_of(&widget, "type Size\n  = Small")),
+            (false, range_of(&widget, "label : Size\nlabel =\n  Small")),
+        ]
+    );
+}

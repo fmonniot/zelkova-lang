@@ -1,7 +1,5 @@
--- `()` as an expression, passed to `always`, and as a pattern in two positions:
--- `always`'s own parameter, and a `case` branch `viaCase` matches against. `always` here
--- shadows `Basics.always` (`LANG-29`), which is deliberate: this module needs one of its
--- own shape, `() -> Flag`, not `Basics`' `a -> b -> a`.
+-- `()` as an expression, passed to `flagFor`, and as a pattern in two positions:
+-- `flagFor`'s own parameter, and a `case` branch `viaCase` matches against.
 module UnitTests exposing (parameterPatternMatches, casePatternMatches)
 
 import Basics exposing (..)
@@ -17,8 +15,8 @@ instance Eq Flag where
   derived
 
 
-always : () -> Flag
-always () =
+flagFor : () -> Flag
+flagFor () =
   On
 
 
@@ -31,7 +29,7 @@ viaCase u =
 
 parameterPatternMatches : Test
 parameterPatternMatches =
-  Test.equal (always ()) On
+  Test.equal (flagFor ()) On
 
 
 casePatternMatches : Test

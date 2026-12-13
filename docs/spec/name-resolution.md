@@ -199,10 +199,6 @@ declares `label` and also imports `label` unqualified is rejected. Neither shado
 The fix is to pick one — drop the entry from the `exposing` list and write `Widget.label` where
 the imported value is wanted, or rename the declaration.
 
-**Known gap:** the module's own declaration silently wins today, for values and for types
-alike. Both blocks below are accepted, and in each of them the imported name is dead without
-anything saying so ([`docs/tickets/lang-29.md`](../tickets/lang-29.md)).
-
 ```zel expect=ok package=clash
 module Widget exposing (Size(..), label)
 
@@ -214,7 +210,7 @@ label =
   Small
 ```
 
-```zel expect=ok package=clash
+```zel expect=canonical-error:DeclarationClashesWithImport package=clash
 module Main exposing (x)
 
 import Widget exposing (Size, label)
@@ -231,11 +227,12 @@ x =
   label
 ```
 
-The rule holds for `exposing (..)`, which collides the same way a named entry does; the error
-is reported on the `import` line, there being no entry to point at. So a module gaining an
-export can break a file that imports it openly.
+The error names the colliding name and labels the declaration beside the `exposing` entry
+that imports it. The rule holds for `exposing (..)`, which collides the same way a named
+entry does; the error labels the `import` line, there being no entry to point at. So a module
+gaining an export can break a file that imports it openly.
 
-```zel expect=ok package=clash
+```zel expect=canonical-error:DeclarationClashesWithImport package=clash
 module Other exposing (y)
 
 import Widget exposing (..)
@@ -247,6 +244,18 @@ label =
 y : Size
 y =
   label
+```
+
+The names [the default imports](modules.md#the-default-imports) supply are the exception: a
+declaration of one replaces it, as [a module's own `Int`](types.md#scalar-types) replaces the
+language's.
+
+```zel expect=ok
+module Example exposing (always)
+
+always : Int -> Int
+always n =
+  n
 ```
 
 ### A name is declared at most once

@@ -1,0 +1,17 @@
+module Main exposing (x)
+
+import Widget exposing (Size, label)
+
+
+type Size
+  = Big
+
+
+label : Size
+label =
+  Big
+
+
+x : Size
+x =
+  label

@@ -28,6 +28,7 @@ use std::collections::BinaryHeap;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use zelkova_syntax::parser;
 
+mod clashes;
 mod classes;
 pub use classes::{
     Class, ClassSignature, Constraint, DeclarationSite, Derivation, DerivationBindings,
@@ -2614,6 +2615,24 @@ pub enum Error {
     /// canonicalized. A name declared three times gives two of these, each naming the
     /// first.
     TypeDeclaredTwice(Name, NodeSpan, NodeSpan),
+    /// A value or a type this module declares that one or more of its imports also bring in
+    /// unqualified ([*A top-level name comes from exactly one
+    /// place*](../../docs/spec/name-resolution.md#a-top-level-name-comes-from-exactly-one-place)):
+    /// the name, whether it is a value or a type, the declaration's span, and every
+    /// import that supplies it.
+    ///
+    /// A class member is a value of this module, and is reported as one. `imports` is never
+    /// empty, and has more than one entry when several imports expose the name — a value
+    /// only: the scope keeps one provider per type. Only an `import` the module wrote is
+    /// one of them: a name the default import list supplies is replaced by the declaration
+    /// without an error. The module keeps its own declaration, so a use of the name
+    /// resolves to it and this is the only error the name causes.
+    DeclarationClashesWithImport {
+        name: Name,
+        kind: ClashKind,
+        declaration: NodeSpan,
+        imports: Vec<ImportedName>,
+    },
     /// Something other than a constraint written in front of an annotation's
     /// `=>`: what was written, and that piece's own span — one constraint of a
     /// parenthesised list rather than the whole context, so the caret sits under
@@ -2827,6 +2846,39 @@ pub enum InvalidConstraintKind {
     Unit,
     /// A record type — `{ x : a } => a`.
     Record,
+}
+
+/// Whether a name that [clashes with an import](Error::DeclarationClashesWithImport) is
+/// a value or a type: the two tables an unqualified import can put a name in.
+#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
+pub enum ClashKind {
+    /// A function or a class member.
+    Value,
+    /// A `type` declaration.
+    Type,
+}
+
+/// One import that brings a clashing name in — see
+/// [`Error::DeclarationClashesWithImport`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportedName {
+    /// The module the name was taken from.
+    pub module: ModuleName,
+    /// Where that module declared it: `Some` when its `Interface` knows both its file and
+    /// the declaration's span, `None` for a hand-built interface (`ERR-5`).
+    pub declared: Option<super::SourceSpan>,
+    /// Where this module's own text brought it in.
+    pub via: ImportedVia,
+}
+
+/// How a module's text brought an imported name in unqualified.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ImportedVia {
+    /// The `exposing` entry that names it.
+    Entry(NodeSpan),
+    /// An `import` line, when it has no entry of its own to point at: `exposing (..)`
+    /// brings in every name, and a class's members arrive with the class.
+    Line(NodeSpan),
 }
 
 /// What had a class's name first — see [`Error::ClassNameTaken`].
@@ -3234,6 +3286,13 @@ impl PhaseError for Error {
             Error::TypeDeclaredTwice(name, _, _) => {
                 format!("the type `{}` is declared twice in this module", name)
             }
+            Error::DeclarationClashesWithImport { name, kind, .. } => format!(
+                "{} is declared in this module and also imported unqualified",
+                match kind {
+                    ClashKind::Value => format!("`{}`", name),
+                    ClashKind::Type => format!("the type `{}`", name),
+                }
+            ),
             Error::InvalidScalarDeclaration(name, _) => format!(
                 "`{}` is an opaque scalar type, so its declaration must be exactly `type {} = {}`",
                 name.to_name(),
@@ -3782,6 +3841,48 @@ impl PhaseError for Error {
                 ));
                 labels
             }
+            Error::DeclarationClashesWithImport {
+                name,
+                declaration,
+                imports,
+                ..
+            } => {
+                let mut labels = primary(declaration, &format!("`{}` is declared here", name));
+                for import in imports {
+                    let (via, message) = match import.via {
+                        ImportedVia::Entry(span) => (
+                            span,
+                            format!(
+                                "`{}` is imported here, from `{}`",
+                                name,
+                                import.module.name()
+                            ),
+                        ),
+                        ImportedVia::Line(span) => (
+                            span,
+                            format!(
+                                "this import brings in `{}` from `{}`",
+                                name,
+                                import.module.name()
+                            ),
+                        ),
+                    };
+                    labels.extend(secondary(&via, message));
+                    if let Some(declared) = import.declared {
+                        labels.push(SpanLabel {
+                            span: declared.span,
+                            message: format!(
+                                "`{}` is declared here, in `{}`",
+                                name,
+                                import.module.name()
+                            ),
+                            primary: false,
+                            file: Some(declared.file),
+                        });
+                    }
+                }
+                labels
+            }
             Error::InvalidScalarDeclaration(name, span) => primary(
                 span,
                 &format!(
@@ -3949,6 +4050,24 @@ impl PhaseError for Error {
                 "a facade signature names the types the code behind it really handles, so the constraint belongs on an ordinary function that calls the facade at those types"
                     .to_owned(),
             ],
+            Error::DeclarationClashesWithImport { name, imports, .. } => {
+                let mut notes = vec![
+                    "a module's own declarations and the names its imports expose unqualified are one scope, so neither shadows the other"
+                        .to_owned(),
+                ];
+                notes.extend(imports.iter().map(|import| {
+                    let module = import.module.name();
+                    match import.via {
+                        ImportedVia::Entry(_) => format!(
+                            "drop `{name}` from the `exposing` list of `import {module}` and write `{module}.{name}` where the imported one is meant, or rename the declaration"
+                        ),
+                        ImportedVia::Line(_) => format!(
+                            "list in `import {module}` only the names this module needs, leaving out `{name}`, and write `{module}.{name}` where the imported one is meant, or rename the declaration"
+                        ),
+                    }
+                }));
+                notes
+            }
             Error::InvalidScalarDeclaration(..) => vec![
                 "nothing in the language constructs or inspects a value of an opaque scalar, so its declaration exists to be read rather than built from"
                     .to_owned(),
@@ -4454,6 +4573,12 @@ pub fn canonicalize_recovering(
         // in an incomplete scope restates.
         errors.push(import_errors.into());
     }
+
+    // The scope holds exactly what the imports put there, which is the one moment a
+    // declared name can be compared with it: everything registered below replaces an
+    // entry an import made. The declaration keeps the name, so this is all that is said
+    // about it.
+    errors.extend(clashes::import_clashes(&env, interfaces, source));
 
     // A declaration that failed to parse has already been reported as a syntax error.
     // One that names a value puts the name in scope, so a reference to it resolves, and
