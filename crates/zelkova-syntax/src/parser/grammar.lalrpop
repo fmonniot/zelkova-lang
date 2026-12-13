@@ -427,7 +427,8 @@ InfixExpr = {
 }
 
 // What may end a run of operators without being an `OperandExpr`: the two forms that
-// run to the right as far as they can.
+// run to the right as far as they can. A `let … in` is deliberately not here, so
+// `1 + let y = 2 in y` is rejected; `LANG-97` is the question of whether it should be.
 TailExpr: Expression = {
     IfExpr,
     CaseExpr,
