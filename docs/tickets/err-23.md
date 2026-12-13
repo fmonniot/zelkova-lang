@@ -20,7 +20,7 @@ error: [App] 2 canonical errors
    │     ^^^^^^^ no type constructor of this name is in scope — did you mean `Circle`?
    ·
 13 │     Circle (Circl m) ->
-   │            ^^^^^^^^^ no type constructor of this name is in scope — did you mean `Circle`?
+   │             ^^^^^^^ no type constructor of this name is in scope — did you mean `Circle`?
 ```
 
 The chapter's sentence holds for a nullary constructor, which is what its block writes, and for
