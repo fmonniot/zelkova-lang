@@ -4660,11 +4660,14 @@ fn two_files_declaring_one_module_name_are_rejected() {
 /// `ERR-27`: where one of two files declaring `Same` is `src/Same.zel` — the file whose
 /// path agrees with its header — the collision's primary label is on the other,
 /// `src/Other.zel`, which is the file that has to change, and the first-declared label is
-/// on `src/Same.zel`. The walk reaches `Other.zel` first, so the order comes from
-/// `visible_modules` claiming a module that matches its path before one that does not.
+/// on `src/Same.zel`. This is the end-to-end check: which of the two files the walk
+/// reaches first is the filesystem's choice, so where it reaches `Same.zel` first this
+/// test passes with or without the sort. What pins the sort for both orders is
+/// `resolve`'s unit test `a_collision_claims_the_module_that_matches_its_path_first`.
 ///
-/// Mutation-checked by restoring the sort in `resolve::visible_modules` to declared name
-/// alone: `src/Other.zel` is then claimed first, and the primary-label assertion goes red.
+/// Mutation-checked, on a filesystem that lists `Other.zel` first, by restoring the sort
+/// in `resolve::visible_modules` to declared name alone: `src/Other.zel` is then claimed
+/// first, and the primary-label assertion goes red.
 #[test]
 fn a_collision_blames_the_file_that_does_not_match_its_path() {
     let root = fixture_package("package_module_name_declared_by_a_mismatched_file");
