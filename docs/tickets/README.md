@@ -183,7 +183,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-28](err-28.md) | task | — | open | A module-name mismatch's "declare `module X`" note suggests a name no module can have |
 | [ERR-29](err-29.md) | task | — | open | A field access on a number is rejected by the typer for `1.name` and by the tokenizer for `1.5.name` |
 | ERR-30 | task | — | closed 2026-12-13 | An exposed name that two imports both brought in is reported with no "imported from" note |
-| [ERR-31](err-31.md) | task | — | open | A declaration-versus-import note advises a qualified spelling the module's own name cannot give when the import is aliased |
+| ERR-31 | task | — | closed 2026-12-13 | A declaration-versus-import note advises a qualified spelling the module's own name cannot give when the import is aliased |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |

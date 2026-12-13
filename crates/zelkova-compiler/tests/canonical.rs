@@ -13862,6 +13862,151 @@ fn declaring_a_constructor_an_import_exposes_is_an_error() {
     );
 }
 
+/// The notes of the one clash `source` has, against `interfaces`.
+fn sole_clash_notes(
+    source: &str,
+    interfaces: &HashMap<zelkova_compiler::name::Name, Interface>,
+) -> Vec<String> {
+    use zelkova_compiler::PhaseError;
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, interfaces);
+    sole_clash(&errors);
+    errors[0].notes()
+}
+
+/// An `import` that gives its module an alias replaces the module's own name as the
+/// qualifier ([*Name resolution*](../../docs/spec/name-resolution.md)), so the qualified
+/// spelling a clash note advises starts with the alias, for a value an `exposing` entry names
+/// and for a constructor a `T(..)` entry brings in. The `import` the note names is the line
+/// as written, and keeps the module's own name.
+///
+/// Mutation-checked by reading `import.module.name()` in place of `import.qualifier` in the
+/// note: the notes advise `Widget.label` and `Widget.Small` and this goes red.
+#[test]
+fn a_clash_note_advises_the_alias_an_import_is_given() {
+    let value = indoc::indoc! {r#"
+        module Main exposing (label)
+
+        import Widget as W exposing (label)
+
+        label : Int
+        label = 1
+    "#};
+    let notes = sole_clash_notes(value, &interfaces_with_widget());
+    assert!(
+        notes.iter().any(|note| note.contains("write `W.label`")
+            && note.contains("`import Widget`")
+            && !note.contains("Widget.label")),
+        "{:?}",
+        notes
+    );
+
+    let constructor = indoc::indoc! {r#"
+        module Main exposing (Mine(..))
+
+        import Widget as W exposing (Size(..))
+
+        type Mine
+          = Small
+    "#};
+    let notes = sole_clash_notes(constructor, &interfaces_with_widget_of_every_table());
+    assert!(
+        notes.iter().any(|note| note.contains("write `W.Small`")
+            && note.contains("`import Widget`")
+            && !note.contains("Widget.Small")),
+        "{:?}",
+        notes
+    );
+}
+
+/// The same holds for the other two spellings of a note: a value an open `exposing (..)` list
+/// brings in, where the note names the whole line, and a class member that comes in with its
+/// class.
+///
+/// Mutation-checked by reading `import.module.name()` in place of `import.qualifier` in the
+/// `ImportedVia::Line` arm, then in the `ImportedVia::Class` arm of the note: each notes
+/// advises `Widget.label` or `Gadget.label` and the matching assertion goes red.
+#[test]
+fn a_clash_note_advises_the_alias_for_an_open_import_and_for_a_class() {
+    let open = indoc::indoc! {r#"
+        module Main exposing (label)
+
+        import Widget as W exposing (..)
+
+        label : Int
+        label = 1
+    "#};
+    let notes = sole_clash_notes(open, &interfaces_with_widget());
+    assert!(
+        notes.iter().any(|note| note.contains("write `W.label`")
+            && note.contains("`import Widget`")
+            && !note.contains("Widget.label")),
+        "{:?}",
+        notes
+    );
+
+    let mut interfaces = scalar_interfaces();
+    publish(
+        indoc::indoc! {r#"
+            module Gadget exposing (Named)
+
+            class Named a where
+              label : a -> Int
+        "#},
+        &mut interfaces,
+    );
+    let class = indoc::indoc! {r#"
+        module Main exposing (label)
+
+        import Gadget as G exposing (Named)
+
+        label : Int
+        label = 1
+    "#};
+    let notes = sole_clash_notes(class, &interfaces);
+    assert!(
+        notes.iter().any(|note| note.contains("write `G.label`")
+            && note.contains("`import Gadget`")
+            && !note.contains("Gadget.label")),
+        "{:?}",
+        notes
+    );
+}
+
+/// An `import` with no alias is qualified by the module's own name, so the note advises it,
+/// unchanged by the alias being supported.
+///
+/// Mutation-checked by registering the qualifier as a fixed `W` in `via`: the notes advise
+/// `W.label` and this goes red.
+#[test]
+fn a_clash_note_advises_the_module_name_when_the_import_has_no_alias() {
+    let value = indoc::indoc! {r#"
+        module Main exposing (label)
+
+        import Widget exposing (label)
+
+        label : Int
+        label = 1
+    "#};
+    assert_eq!(
+        sole_clash_notes(value, &interfaces_with_widget())[1],
+        "drop `label` from the `exposing` list of `import Widget` and write `Widget.label` where the imported one is meant, or rename the declaration"
+    );
+
+    let constructor = indoc::indoc! {r#"
+        module Main exposing (Mine(..))
+
+        import Widget exposing (Size(..))
+
+        type Mine
+          = Small
+    "#};
+    assert_eq!(
+        sole_clash_notes(constructor, &interfaces_with_widget_of_every_table())[1],
+        "`Small` is a constructor of a type that `import Widget` lists with `(..)`, and a type's constructors come in with it: list the type without `(..)` or drop it from the `exposing` list, and write `Widget.Small` where the imported one is meant, or rename the declaration"
+    );
+}
+
 /// An operator an `exposing` entry brings in is an error where the module gives an `infix`
 /// to the same operator, at the declaration, with the `(+)` entry as the secondary label.
 /// The note does not offer a qualified spelling, which an operator has none of.

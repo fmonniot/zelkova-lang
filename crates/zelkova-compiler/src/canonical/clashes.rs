@@ -57,6 +57,11 @@
 //! tells apart because its advice differs: a class member comes in with its class
 //! ([`ImportedVia::Class`]), and a constructor with its type's `T(..)` entry
 //! ([`ImportedVia::Constructors`]).
+//!
+//! The qualified spelling a note advises for the imported name starts with the qualifier the
+//! line registers, [`ImportedName::qualifier`]: the line's alias when it wrote one, the
+//! module's own name otherwise. The `import` the note names is the line as written, and keeps
+//! the module's own name.
 
 use super::environment::{Environment, Provided, RootEnvironment, ValueType};
 use super::{ClashKind, Error, ImportedName, ImportedVia};
@@ -136,8 +141,10 @@ pub(super) fn import_clashes(env: &RootEnvironment, source: &parser::Module) -> 
         let imports: Vec<ImportedName> = providers
             .into_iter()
             .filter_map(|(module, declared)| {
+                let (qualifier, via) = via(env, source, &module, kind, name)?;
                 Some(ImportedName {
-                    via: via(env, source, &module, kind, name)?,
+                    via,
+                    qualifier,
                     module,
                     declared,
                 })
@@ -216,6 +223,9 @@ fn provided_by<T>(found: Option<&Provided<T>>) -> Vec<(ModuleName, Option<Source
 /// or the `import` line when it names no entry for it. `None` when the file wrote no line
 /// for `module`, which is to say the default import list supplied it.
 ///
+/// Alongside it comes the qualifier the line registers for the module, which is its alias
+/// when it wrote one and the module's own name otherwise.
+///
 /// A module's imports are one line per module name, so the line is found by that name.
 fn via(
     env: &RootEnvironment,
@@ -223,12 +233,13 @@ fn via(
     module: &ModuleName,
     kind: ClashKind,
     name: &Name,
-) -> Option<ImportedVia> {
+) -> Option<(Name, ImportedVia)> {
     let line = source
         .imports
         .iter()
         .find(|import| import.name == *module.name())?;
-    Some(match &line.exposing {
+    let qualifier = line.alias.clone().unwrap_or_else(|| line.name.clone());
+    let via = match &line.exposing {
         parser::Exposing::Open => ImportedVia::Line(line.span),
         parser::Exposing::Explicit(entries) => {
             let entry = entries.iter().find(|entry| match (&entry.kind, kind) {
@@ -262,5 +273,6 @@ fn via(
                 (None, _) => ImportedVia::Line(line.span),
             }
         }
-    })
+    };
+    Some((qualifier, via))
 }
