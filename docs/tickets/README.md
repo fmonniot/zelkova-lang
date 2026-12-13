@@ -380,7 +380,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | TEST-3 | task | — | closed 2026-09-27 | CI runs neither a package's Zelkova tests nor a `.mjs` companion's checks |
 | TEST-4 | task | — | closed 2026-09-11 | A facade's `.mjs` companion test lives in the compiler repo, not in the package that ships the companion |
 | TEST-5 | task | — | closed 2026-12-12 | Two `manifest` unit tests can be handed the same temporary directory, so the suite fails intermittently |
-| [TEST-6](test-6.md) | task | — | open | The `crates/zelkova/tests/cli.rs` tests that run `zelkova` on a shared fixture write one `build/` between them |
+| TEST-6 | task | — | closed 2026-12-13 | The `crates/zelkova/tests/cli.rs` tests that run `zelkova` on a shared fixture write one `build/` between them |
 | TEST-7 | task | — | closed 2026-09-29 | `std/core`'s companion checks are run by `node --test` and not as Zelkova tests |
 | TEST-8 | task | — | closed 2026-12-12 | CI never runs the runtime's own checks, `runtime/js/tests/zelkovaChecks.mjs` |
 | [TEST-9](test-9.md) | task | — | open | A test companion's import of a companion under test that the build does not rewrite fails at run time, with a build path in the message |
