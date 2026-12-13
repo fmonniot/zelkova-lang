@@ -283,9 +283,10 @@ pub struct Interface {
     /// The names in [`unions`](Self::unions) that the module exposes *opaquely*: a
     /// bare `Size` in its `exposing` header rather than `Size(..)`.
     ///
-    /// An opaque entry's `variants` is empty, which a declared type's never is (a
-    /// `type` declaration has at least one variant), so this set is what says the
-    /// constructors were withheld without the reader having to assume it.
+    /// An opaque entry's `variants` is empty, but an empty `variants` does not by
+    /// itself mean the constructors were withheld: an opaque scalar's declaration
+    /// (`type Int = Int`) is written with none, so `Int(..)` would publish an empty
+    /// list that is not here. This set is what says the constructors were withheld.
     /// `canonical::environment::process_import` reads it to reject a
     /// `Size(..)` import entry for such a type, and
     /// [`default_imports`] to leave out a default import
