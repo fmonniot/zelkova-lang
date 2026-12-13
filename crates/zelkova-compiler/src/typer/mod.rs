@@ -3102,7 +3102,8 @@ pub enum TypeLiteral {
 
 impl TypeLiteral {
     /// The qualified name of the declaration this literal stands for: `Basics.Int`,
-    /// `Char.Char`, and so on, the inverse of `scalar_literal`.
+    /// `Char.Char`, and so on. `scalar_literal` reads a name back to its literal; a unit
+    /// test holds the two tables to each other.
     ///
     /// A message reads it to write a scalar the way it writes a union (see
     /// [`AdtNames`]); no phase decides anything by it.
@@ -4574,6 +4575,27 @@ fn infer_annotated(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `TypeLiteral::declaration` and `scalar_literal` are two hand-written tables;
+    /// this is what ties them together: each literal's declaration reads back as that
+    /// literal. A new `TypeLiteral` variant has to be added to the list.
+    ///
+    /// Mutation-checked: pointing one `declaration` row at another scalar turns it red.
+    #[test]
+    fn a_literals_declaration_reads_back_as_the_literal() {
+        for literal in [
+            TypeLiteral::Int,
+            TypeLiteral::Float,
+            TypeLiteral::Char,
+            TypeLiteral::String,
+        ] {
+            assert_eq!(
+                scalar_literal(&literal.declaration()),
+                Some(literal.clone()),
+                "{literal:?}"
+            );
+        }
+    }
 
     // These terms are written by hand rather than translated from source, so they
     // have no position — `Term::bare`. What they pin is inference, which does not
