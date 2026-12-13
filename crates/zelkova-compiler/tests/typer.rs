@@ -1070,15 +1070,16 @@ fn a_module_declaring_its_own_bool_still_rejects_a_wrong_branch() {
 /// A module's own `Int` and `Basics`' `Int` are two types: an integer literal can
 /// be the second and is never the first.
 ///
-/// Mutation-checked by restoring the match on the unqualified half in
-/// `scalars::Scalar::declares`: the local `Int` becomes the literal `Int` and the
-/// module checks clean.
+/// That they are two types is mutation-checked by restoring the match on the
+/// unqualified half in `scalars::Scalar::declares`: the local `Int` becomes the
+/// literal `Int` and the module checks clean.
 ///
-/// The message it pins is a known ambiguity, not the intended output: it names two
-/// different types with one spelling, because `AdtNames::collide` never compares a
-/// union against a scalar of the same name, so neither side is qualified.
-/// `ERR-22` (`docs/tickets/err-22.md`) is the ticket that qualifies them; this
-/// assertion changes with it.
+/// The message names the module on both sides, because the module's `Int` and
+/// `Basics`' share a spelling and one word for two declarations says nothing.
+///
+/// Mutation-checked by removing the scalar's name from `Type::collect_adt_names`
+/// (the `Type::Literal` arm): `AdtNames::collide` no longer sees the pair, neither
+/// side is qualified, and the message is *cannot match `Int` with `Int`* again.
 #[test]
 fn a_module_declaring_its_own_int_does_not_get_the_scalar() {
     let source = indoc::indoc! {r#"
@@ -1090,8 +1091,39 @@ fn a_module_declaring_its_own_int_does_not_get_the_scalar() {
 
     assert_eq!(
         one_type_error(source).message(),
-        "cannot match `Int` with `Int`"
+        "cannot match `Test.Int` with `Basics.Int`"
     );
+}
+
+/// Every scalar the typer holds as a literal is told from a module's own type of the
+/// same name the way `Int` is, and written by the module that declares it: `Char`
+/// and `String` by their own modules, not `Basics`.
+///
+/// Mutation-checked with the one above: removing the `Type::Literal` arm of
+/// `Type::collect_adt_names` leaves each of the three bare.
+#[test]
+fn a_module_declaring_its_own_float_char_or_string_does_not_get_the_scalar() {
+    let cases = [
+        (
+            "Float",
+            "1.5",
+            "cannot match `Test.Float` with `Basics.Float`",
+        ),
+        ("Char", "'a'", "cannot match `Test.Char` with `Char.Char`"),
+        (
+            "String",
+            "\"a\"",
+            "cannot match `Test.String` with `String.String`",
+        ),
+    ];
+
+    for (name, literal, message) in cases {
+        let source = format!(
+            "module Test exposing (..)\ntype {name} = Mk{name}\nanswer : {name}\nanswer = {literal}\n"
+        );
+
+        assert_eq!(one_type_error(&source).message(), message, "for `{}`", name);
+    }
 }
 
 // ── `Bool` inside `Basics` ────────────────────────────────────────────────────
