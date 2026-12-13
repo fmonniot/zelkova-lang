@@ -54,8 +54,10 @@
 //! member inside it — `eq left right` in `instance Eq a => Eq (Box a)` — is a `TopLevel`
 //! reference to the binding's own qualified name, and is a call to whichever instance answers
 //! at the argument's type, which here is another. Whether a binding that
-//! does call itself through its class is covered by the chapter's "a call to the declaration
-//! the call is written in" is not settled by this pass, which reads the narrower answer.
+//! does call itself through its class at the same instance is covered by the chapter's "a call
+//! to the declaration the call is written in" is open
+//! ([`SPEC-43`](../../../docs/tickets/spec-43.md)); this pass reads the narrower answer, and
+//! such a binding is not promised constant stack.
 //!
 //! A `let` binding is not a declaration of the module, and a call to one is never marked.
 
@@ -113,8 +115,12 @@ impl<F: Fn(&Reference, &[Predicate]) -> bool> Walk<F> {
                 self.term(arg, false);
             }
             // A function value's body is evaluated when the value is applied, not as the
-            // declaration's value. `peel` has taken off the parameters' own nodes, and the
-            // language has no lambda, so none is reached today.
+            // declaration's value, so a call in it is never a tail call of the declaration.
+            // `peel` has taken off the declaration's own parameters; the `Fun` reached today is
+            // the value of a `let` binding written with parameters, which the `Let` arm below
+            // visits with the bit false, so this arm is not what keeps `go x = count acc x`
+            // unmarked yet. It is what will keep a lambda in tail position from carrying the
+            // bit into its body.
             TypedTermKind::Fun { body, .. } => self.term(body, false),
             TypedTermKind::If {
                 cond,

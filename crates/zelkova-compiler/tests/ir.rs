@@ -3867,6 +3867,75 @@ fn the_body_of_a_let_in_tail_position_is_a_self_tail_call() {
     assert_eq!(marked, vec!["count (Succ acc) m".to_string()]);
 }
 
+/// A call from inside a `let`-bound function is not a self tail call: the binding's body runs
+/// when `go` is applied, in a function of its own, so a jump to the top of `count` from there
+/// would leave `go`'s frame for `count`'s. The `let` binding written with a parameter is a
+/// `Fun` in the binding's value, which is how the walk reaches a `Fun` today.
+///
+/// Mutation-checked by passing `tail` instead of `false` to both a `Fun`'s body and a `let`
+/// binding's value in `Walk::term`: `count acc x` is marked. Either change alone leaves it
+/// green, since each rule hides the other's mistake while the language has no lambda: the
+/// `let` arm already hands the `Fun` a false bit, and the `Fun` arm already hands its body one.
+#[test]
+fn a_self_call_inside_a_let_bound_function_is_not_a_self_tail_call() {
+    let marked = marked_in(
+        indoc! {"
+            count : Nat -> Nat -> Nat
+            count acc n =
+              let
+                go x =
+                  count acc x
+              in
+              go n
+        "},
+        "count",
+    );
+
+    assert_eq!(marked, Vec::<String>::new());
+}
+
+/// A call through an operator bound to the enclosing declaration is a saturated call to that
+/// declaration, written infix or as `(op) a b`, and is marked in tail position: it is the
+/// operator's operands, not the operator's application, that are out of tail position.
+///
+/// Mutation-checked by seeding the bit `false` at the body in `tail::mark`: both marks are
+/// gone. The operator's application is the call and no other node is, so seeding the bit
+/// `true` for every child instead (the other mutation) would mark more than one node.
+#[test]
+fn a_self_call_through_an_operator_is_a_self_tail_call() {
+    let operator = indoc! {"
+        sumA : Nat -> Nat -> Nat
+        sumA a n =
+          case n of
+            Zero ->
+              a
+
+            Succ m ->
+              Succ a <+> m
+
+        infix left 5 (<+>) = sumA
+
+        sumB : Nat -> Nat -> Nat
+        sumB a n =
+          case n of
+            Zero ->
+              a
+
+            Succ m ->
+              (<++>) (Succ a) m
+
+        infix left 5 (<++>) = sumB
+    "};
+
+    for name in ["sumA", "sumB"] {
+        assert_eq!(
+            marked_in(operator, name),
+            vec![format!("{name} (Succ a) m")],
+            "{name}"
+        );
+    }
+}
+
 /// A saturated call in tail position to a *different* declaration is not marked, even when
 /// that declaration calls back: mutual tail recursion carries no guarantee.
 ///
