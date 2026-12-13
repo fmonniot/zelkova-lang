@@ -883,7 +883,6 @@ InstanceBody: InstanceBody = {
 Decl: Declaration = {
     "open block" <FunBinding> "close block" => Declaration::Function(<>),
     "open block" <FunType> "close block" => Declaration::FunctionType(<>),
-    "open block" <Import> "close block" => Declaration::Import(<>),
     "open block" <Infix> "close block" => Declaration::Infix(<>),
     "open block" <Union> "close block" => Declaration::Union(<>),
     "open block" <ClassDecl> "close block" => Declaration::Class(<>),
@@ -906,7 +905,16 @@ Decl: Declaration = {
 // instead reject the "open block" the layout pass puts before it, expecting nothing.
 
 // Every declaration of a chunk after the first.
+//
+// `Decl` has no `import` among its alternatives: an `import` is only read by `Imports`
+// below, which `parser::parse_chunks` hands a chunk only while no other declaration
+// has been seen. An `import` anywhere else reaches `Decls`, which rejects it as an
+// unexpected token (`docs/spec/modules.md`, *Where imports go*).
 pub Decls: Vec<Declaration> = <Decl+>;
+
+// An `import` chunk that comes before every other declaration. It is a repetition for
+// the reason `Decls` is one.
+pub Imports: Vec<Import> = <("open block" <Import> "close block")+>;
 
 // A module's first chunk: a source file always starts by declaring the module.
 // `parser::parse_recovering` hands the header's parts to `Module::from_declarations`

@@ -979,3 +979,163 @@ fn unsafe_is_an_identifier_away_from_a_signature() {
 
     parser::parse(&file).expect("`unsafe` is an ordinary identifier here");
 }
+
+// import placement (`LANG-5`)
+
+/// What `parse` makes of `source`, as a `Result`.
+fn parse_str(source: &str) -> Result<parser::Module, parser::Error> {
+    use codespan_reporting::files::SimpleFile;
+
+    parser::parse(&SimpleFile::new(
+        "imports.zel".to_owned(),
+        source.to_owned(),
+    ))
+}
+
+/// Every `import` between the header and the first other declaration is read, in the
+/// order written, however many there are.
+///
+/// Verified to fail by emptying the `Imports` entry point's result in `parse_chunks`.
+#[test]
+fn imports_before_the_first_declaration_are_read_in_order() {
+    let module = parse_str(indoc::indoc! {r#"
+        module Main exposing (x)
+
+        import Widget
+        import Other as O
+
+        x = 1
+    "#})
+    .expect("the imports are above every declaration");
+
+    let imported: Vec<_> = module.imports.iter().map(|i| i.name.to_string()).collect();
+    assert_eq!(imported, vec!["Widget".to_owned(), "Other".to_owned()]);
+    assert_eq!(module.functions.len(), 1);
+}
+
+/// An `import` written after a value declaration is a syntax error naming the `import`
+/// token, and it points at that `import`.
+///
+/// Verified to fail by letting `parse_chunks` read every `import` chunk with the
+/// `Imports` entry point whether or not a declaration came before it.
+#[test]
+fn an_import_after_a_value_is_an_unexpected_token() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (x)
+
+        x = 1
+
+        import Widget
+    "#};
+
+    match parse_str(source) {
+        Err(parser::Error::UnexpectedToken { token, .. }) => {
+            assert_eq!(token.value, tokenizer::Token::Import);
+            assert_eq!(token.span.start.0 as usize, source.find("import").unwrap());
+        }
+        other => panic!("expected an unexpected `import`, got {:?}", other),
+    }
+}
+
+/// The same holds after a type, an `infix` declaration and an annotation alone: each
+/// ends the run of imports.
+///
+/// Verified to fail by never setting `declared_something` in `parse_chunks`; the
+/// last case, a declaration that does not parse, is the one a parsed-only flag would miss.
+#[test]
+fn an_import_after_any_other_declaration_is_rejected() {
+    for declaration in [
+        "type T = A",
+        "infix left 6 (+++) = f",
+        "f : Int",
+        "f = 1",
+        "x = ",
+    ] {
+        let source = format!("module Main exposing ()\n\n{declaration}\n\nimport Widget\n");
+
+        let file =
+            codespan_reporting::files::SimpleFile::new("imports.zel".to_owned(), source.clone());
+        let error = parser::parse_recovering(&file)
+            .failures
+            .into_iter()
+            .find(|failure| failure.span.start.0 as usize == source.find("import").unwrap())
+            .unwrap_or_else(|| panic!("`import` after `{declaration}` was accepted"));
+
+        assert!(
+            matches!(
+                error.error,
+                parser::Error::UnexpectedToken { ref token, .. }
+                    if token.value == tokenizer::Token::Import
+            ),
+            "after `{declaration}`: {:?}",
+            error.error
+        );
+    }
+}
+
+/// The error for a misplaced `import` says what the rule is, not what a declaration may
+/// start with.
+///
+/// Verified to fail by deleting the `Token::Import` arm of `Error::diagnostic`.
+#[test]
+fn a_misplaced_import_is_explained() {
+    let error = parse_str("module Main exposing ()\n\nx = 1\n\nimport Widget\n")
+        .expect_err("the `import` is misplaced");
+    let diagnostic = error.diagnostic(());
+
+    assert_eq!(diagnostic.message, "an `import` is not allowed here");
+    assert!(
+        diagnostic
+            .notes
+            .iter()
+            .any(|note| note.contains("right after the module header")),
+        "{:?}",
+        diagnostic.notes
+    );
+}
+
+/// The diagnostic for an `import` the grammar rejects holds for an `import` that is
+/// between the header and the first declaration but does not begin a line, as well as for
+/// one below a declaration: its label must not claim the `import` is outside that stretch.
+///
+/// Verified to fail by restoring the label to "this `import` is not between the module
+/// header and the first declaration".
+#[test]
+fn the_import_diagnostic_does_not_misplace_a_well_placed_import() {
+    for source in [
+        "module Main exposing (x)\n\nimport Widget import Widget as W\n\nx = 1\n",
+        "module Main exposing (x) import Widget\n\nx = 1\n",
+        "module Main exposing (x)\n\nx = 1 import Widget\n",
+    ] {
+        let error = parse_str(source).expect_err("the second `import` cannot be read");
+        let diagnostic = error.diagnostic(());
+
+        assert_eq!(diagnostic.message, "an `import` is not allowed here");
+        let label = &diagnostic.labels[0];
+        assert_eq!(
+            label.message,
+            "an `import` can only begin a line, between the module header and the first declaration",
+            "{source:?}"
+        );
+        assert_eq!(&source[label.range.clone()], "import", "{source:?}");
+    }
+}
+
+/// A misplaced `import` is one failed chunk: the declarations around it survive.
+///
+/// Verified to fail by the same change as `an_import_after_a_value_is_an_unexpected_token`.
+#[test]
+fn a_misplaced_import_fails_only_its_own_chunk() {
+    use codespan_reporting::files::SimpleFile;
+
+    let source = "module Main exposing ()\n\nx = 1\n\nimport Widget\n\ny = 2\n";
+    let parsed = parser::parse_recovering(&SimpleFile::new(
+        "imports.zel".to_owned(),
+        source.to_owned(),
+    ));
+    let module = parsed.module.expect("the header parsed");
+
+    assert_eq!(parsed.failures.len(), 1);
+    assert_eq!(module.imports.len(), 0);
+    assert_eq!(module.functions.len(), 2);
+}

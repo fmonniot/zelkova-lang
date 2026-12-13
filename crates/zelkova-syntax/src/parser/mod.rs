@@ -41,7 +41,7 @@ lalrpop_mod!(
 /// order. Every caller that only wants to know whether a file parses, and why not, keeps
 /// that meaning.
 pub fn parse(source_file: &SimpleFile<String, String>) -> Result<Module, Error> {
-    let (header, declarations, failures) = parse_chunks(source_file.source());
+    let (header, imports, declarations, failures) = parse_chunks(source_file.source());
 
     match (header, failures.into_iter().next()) {
         (Err(failure), _) | (Ok(_), Some(failure)) => Err(failure.error),
@@ -50,6 +50,7 @@ pub fn parse(source_file: &SimpleFile<String, String>) -> Result<Module, Error> 
             name,
             exposing,
             exposing_span,
+            imports,
             declarations,
             vec![],
         )),
@@ -109,7 +110,7 @@ pub struct Failed {
 /// rule a whole module followed before the cut. The other chunks are parsed regardless,
 /// for their declarations or their errors.
 pub fn parse_recovering(source_file: &SimpleFile<String, String>) -> Parsed {
-    let (header, declarations, failures) = parse_chunks(source_file.source());
+    let (header, imports, declarations, failures) = parse_chunks(source_file.source());
 
     match header {
         Ok((modifier, name, exposing, exposing_span)) => Parsed {
@@ -118,6 +119,7 @@ pub fn parse_recovering(source_file: &SimpleFile<String, String>) -> Parsed {
                 name,
                 exposing,
                 exposing_span,
+                imports,
                 declarations,
                 failures
                     .iter()
@@ -140,14 +142,32 @@ pub fn parse_recovering(source_file: &SimpleFile<String, String>) -> Parsed {
 /// `Module::from_declarations` takes before the declarations.
 type Header = (Option<tokenizer::Token>, Name, Exposing, NodeSpan);
 
-/// Cut `source` into chunks and parse each: the header, the declarations that parsed in
-/// source order, and the failures among the chunks after the header, in source order.
-fn parse_chunks(source: &str) -> (Result<Header, Failure>, Vec<Declaration>, Vec<Failure>) {
+/// What [`parse_chunks`] makes of a source.
+type Chunked = (
+    Result<Header, Failure>,
+    Vec<Import>,
+    Vec<Declaration>,
+    Vec<Failure>,
+);
+
+/// Cut `source` into chunks and parse each: the header, the imports and the other
+/// declarations that parsed, each in source order, and the failures among the chunks
+/// after the header, in source order.
+///
+/// Every `import` sits between the header and the first other declaration
+/// (`docs/spec/modules.md`, *Where imports go*). A chunk opening on `import` is read with
+/// the `Imports` entry point until a chunk that does not open on one has been seen, and
+/// with `Decls` after it, which has no `import` among its alternatives and rejects it
+/// as an unexpected token. A chunk counts as "another declaration" whether or not it
+/// parsed, so an `import` after a broken declaration is still misplaced.
+fn parse_chunks(source: &str) -> Chunked {
     let end = chunk::end_of(source);
     let tokens = tokenizer::make_tokenizer(source).map(|r| r.map_err(Error::from));
     let mut chunks = chunk::Chunks::new(tokens, end);
+    let mut imports = vec![];
     let mut declarations = vec![];
     let mut failures = vec![];
+    let mut declared_something = false;
 
     // A source with no tokens at all still has a header to fail, at its end.
     let header_chunk = chunks.next().unwrap_or_else(|| chunk::Chunk::empty(end));
@@ -155,6 +175,7 @@ fn parse_chunks(source: &str) -> (Result<Header, Failure>, Vec<Declaration>, Vec
         grammar::HeaderParser::new().parse(tokens)
     }) {
         Ok((header, header_declarations)) => {
+            declared_something = !header_declarations.is_empty();
             declarations.extend(header_declarations);
             Ok(header)
         }
@@ -166,17 +187,31 @@ fn parse_chunks(source: &str) -> (Result<Header, Failure>, Vec<Declaration>, Vec
     };
 
     for chunk in chunks {
-        match parse_chunk(&chunk, |tokens| grammar::DeclsParser::new().parse(tokens)) {
-            Ok(chunk_declarations) => declarations.extend(chunk_declarations),
-            Err(error) => failures.push(Failure {
+        let result = if chunk.opens_import() && !declared_something {
+            parse_chunk(&chunk, |tokens| grammar::ImportsParser::new().parse(tokens)).map(
+                |chunk_imports| {
+                    imports.extend(chunk_imports);
+                },
+            )
+        } else {
+            declared_something |= !chunk.opens_import();
+            parse_chunk(&chunk, |tokens| grammar::DeclsParser::new().parse(tokens)).map(
+                |chunk_declarations| {
+                    declarations.extend(chunk_declarations);
+                },
+            )
+        };
+
+        if let Err(error) = result {
+            failures.push(Failure {
                 span: chunk.span(),
                 error,
                 declares: chunk.declares(),
-            }),
+            });
         }
     }
 
-    (header, declarations, failures)
+    (header, imports, declarations, failures)
 }
 
 /// The tokens a grammar entry point reads: the layout pass's output.
@@ -402,12 +437,12 @@ impl Module {
         name: Name,
         exposing: Exposing,
         exposing_span: NodeSpan,
+        imports: Vec<Import>,
         declarations: Vec<Declaration>,
         failed: Vec<Failed>,
     ) -> Module {
         let binding_foreign = matches!(modifier, Some(tokenizer::Token::Foreign));
 
-        let mut imports = vec![];
         let mut types = vec![];
         let mut infixes = vec![];
         let mut classes = vec![];
@@ -430,7 +465,6 @@ impl Module {
                     // TODO Error if more than function type is defined
                     parts.annotation = Some(annotation);
                 }
-                Declaration::Import(i) => imports.push(i),
                 Declaration::Infix(i) => infixes.push(i),
                 Declaration::Union(t) => types.push(t),
                 Declaration::Class(c) => classes.push(c),
@@ -615,7 +649,6 @@ pub enum Privacy {
 pub enum Declaration {
     Function(FunBinding),
     FunctionType(FunType),
-    Import(Import),
     /// Union types are also called custom types in Elm
     Union(UnionType),
     Infix(Infix),

@@ -457,14 +457,8 @@ y = Widget.label
 
 ### Where imports go
 
-**Not implemented:** every `import` in a file sits between the module header and the
-first other declaration. An import after a value, type or `infix` declaration is a syntax
-error. The list of what a module depends on is a property of the module rather than of
-the point it is written at.
-
-**Known gap:** the grammar treats `import` as an ordinary top-level declaration and
-accepts one anywhere among the others, which is what the second block below shows
-([`docs/tickets/lang-5.md`](../tickets/lang-5.md)).
+Every `import` in a file sits between the module header and the first other declaration. An
+`import` after a value, type or `infix` declaration is a syntax error.
 
 ```zel expect=ok package=position
 module Widget exposing (Size)
@@ -474,6 +468,16 @@ type Size
 ```
 
 ```zel expect=ok package=position
+module Main exposing ()
+
+import Widget
+
+x = 1
+```
+
+An `import` below `x = 1` is rejected:
+
+```zel expect=parse-error:UnexpectedToken
 module Main exposing ()
 
 x = 1
