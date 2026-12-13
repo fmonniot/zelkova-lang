@@ -462,13 +462,13 @@ pub(crate) fn new_environment(
 
     // The list as a whole is checked before any one entry is resolved: each of the four
     // problems is a property of two lines together, which `process_import` never sees.
-    // An import it rejects is not resolved, so the scope lacks what it would have
-    // brought in and the error just collected is what says so.
-    let (list_errors, rejected) = check_import_list(module_name, imports);
-    if !list_errors.is_empty() {
+    // An import it rejects is not resolved, so the scope may lack what it would have
+    // brought in, and when it may, the error just collected is what says so.
+    let (list_errors, rejected, list_incomplete) = check_import_list(module_name, imports);
+    if list_incomplete {
         env.incomplete = true;
-        errors.extend(list_errors);
     }
+    errors.extend(list_errors);
 
     let tagged = implicit
         .iter()
@@ -507,7 +507,8 @@ pub(crate) fn new_environment(
 
 /// Checks the `import` lines a module wrote as a list, and reports each line that breaks
 /// [*One module, one import*](../../../docs/spec/modules.md#one-module-one-import), beside
-/// a flag per line (in `imports`' order) that is `true` for one that must not be resolved.
+/// a flag per line (in `imports`' order) that is `true` for one that must not be resolved,
+/// and whether the scope is incomplete for lack of one of them.
 ///
 /// Lines are read top to bottom, and the first to claim a module name or an alias is
 /// the one a later claim is measured against. A line is reported at most once, as the
@@ -524,18 +525,25 @@ pub(crate) fn new_environment(
 ///    ever have meant `Widget`.
 ///
 /// A rejected line claims nothing, so a later line is never reported against it.
-/// Rejecting a line leaves the first one in force, which is why a repeated `import A`
-/// costs the module nothing the first did not already bring in, apart from what its
-/// own `exposing` list asked for.
 ///
-/// The imports the compiler adds on its own are not part of this list: they carry no
-/// source text to report against (see [`default_imports`]).
+/// The scope is reported incomplete when a rejected line may have brought in something
+/// the scope now lacks, which is what makes a not-found error that restates it
+/// redundant. Every rejected line may, except a [`EnvError::DuplicateImport`] whose line
+/// has no alias and an empty `exposing` list: the first line of that module is in
+/// force and the repeat would have added nothing to it. A repeat that does have an alias
+/// or an `exposing` list is counted without being compared to the first line's, so an
+/// identical one sets the flag too.
+///
+/// The imports the compiler adds on its own are not part of this list, so a written
+/// alias is not compared against their module names
+/// ([`LANG-94`](../../../docs/tickets/lang-94.md)).
 fn check_import_list(
     module_name: &ModuleName,
     imports: &[parser::Import],
-) -> (Vec<EnvError>, Vec<bool>) {
+) -> (Vec<EnvError>, Vec<bool>, bool) {
     let mut errors = Vec::new();
     let mut rejected = Vec::with_capacity(imports.len());
+    let mut incomplete = false;
     let mut by_module: HashMap<&Name, &parser::Import> = HashMap::new();
     let mut by_alias: HashMap<&Name, &parser::Import> = HashMap::new();
 
@@ -578,7 +586,19 @@ fn check_import_list(
 
         rejected.push(error.is_some());
         match error {
-            Some(error) => errors.push(error),
+            Some(error) => {
+                incomplete |= match error {
+                    EnvError::DuplicateImport(..) => {
+                        import.alias.is_some()
+                            || !matches!(
+                                &import.exposing,
+                                parser::Exposing::Explicit(entries) if entries.is_empty()
+                            )
+                    }
+                    _ => true,
+                };
+                errors.push(error);
+            }
             None => {
                 by_module.insert(&import.name, import);
                 if let Some(alias) = &import.alias {
@@ -588,7 +608,7 @@ fn check_import_list(
         }
     }
 
-    (errors, rejected)
+    (errors, rejected, incomplete)
 }
 
 fn process_import(

@@ -12032,3 +12032,91 @@ fn every_import_list_problem_is_reported_and_none_resolves_twice() {
         ]
     );
 }
+
+/// Whether canonicalizing `source` reports a not-found error beside its import-list
+/// error, which it asserts is reported too.
+fn import_list_reports_not_found(source: &str) -> bool {
+    let errors = canonicalize_with_interfaces(source, &import_list_interfaces())
+        .expect_err("the import list is invalid");
+    assert!(
+        errors
+            .iter()
+            .any(|error| matches!(error, canonical::Error::EnvironmentErrors(_))),
+        "expected an import-list error, got {:?}",
+        errors
+    );
+    errors.iter().any(|error| {
+        matches!(
+            error,
+            canonical::Error::VariableNotFound(..) | canonical::Error::ModuleNotImported(..)
+        )
+    })
+}
+
+/// A repeated import with no alias and no `exposing` list adds nothing to the scope, so
+/// an unrelated name that does not resolve is still reported beside the duplicate.
+///
+/// Mutation-checked by making `check_import_list` report every rejected line as
+/// incomplete: the not-found error is dropped as restated and the assertion goes red.
+#[test]
+fn a_plain_repeated_import_does_not_hide_an_unrelated_not_found() {
+    let source = indoc::indoc! {"
+        module Test exposing ()
+
+        import Maybe
+        import Maybe
+
+        x = undefinedThing
+    "};
+    assert!(import_list_reports_not_found(source));
+}
+
+/// A rejected line that could have brought something in leaves a scope that may lack it,
+/// so a not-found error is taken to restate that and is dropped. One test per kind of
+/// line: an alias nothing now claims, a repeat that asked for an alias or an `exposing`
+/// list, and a self-import.
+///
+/// Mutation-checked by making a `DuplicateImport` never mark the scope incomplete, and
+/// by making every other kind of rejected line never do so: an assertion goes red in
+/// each case.
+#[test]
+fn a_rejected_line_that_could_have_added_to_the_scope_hides_a_not_found() {
+    let shared_alias = indoc::indoc! {"
+        module Test exposing ()
+
+        import Maybe as M
+        import Char as M
+
+        x = M.ord
+    "};
+    assert!(!import_list_reports_not_found(shared_alias));
+
+    let repeat_with_alias = indoc::indoc! {"
+        module Test exposing ()
+
+        import Maybe
+        import Maybe as M
+
+        x = M.withDefault
+    "};
+    assert!(!import_list_reports_not_found(repeat_with_alias));
+
+    let repeat_with_exposing = indoc::indoc! {"
+        module Test exposing ()
+
+        import Maybe
+        import Maybe exposing (withDefault)
+
+        x = withDefault
+    "};
+    assert!(!import_list_reports_not_found(repeat_with_exposing));
+
+    let self_import = indoc::indoc! {"
+        module Test exposing ()
+
+        import Test exposing (y)
+
+        x = y
+    "};
+    assert!(!import_list_reports_not_found(self_import));
+}
