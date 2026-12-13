@@ -104,7 +104,8 @@ two kinds, and no more:
 There is no scope outside the module: a name is in scope because this module declares it or
 imports it, and being declared in a neighbouring module — or in a dependency — is not being in
 scope. The [default imports](modules.md#the-default-imports) are the one thing a module gets
-without writing anything, and they are imports like any other.
+without writing anything, and they are imports like any other, except that [a declaration may
+replace a name only they supply](#a-top-level-name-comes-from-exactly-one-place).
 
 **Not implemented:** [lambdas](expressions.md#lambdas)
 ([`docs/tickets/lang-34.md`](../tickets/lang-34.md)) add a binding position of the same kind:
@@ -199,10 +200,6 @@ declares `label` and also imports `label` unqualified is rejected. Neither shado
 The fix is to pick one — drop the entry from the `exposing` list and write `Widget.label` where
 the imported value is wanted, or rename the declaration.
 
-**Known gap:** the module's own declaration silently wins today, for values and for types
-alike. Both blocks below are accepted, and in each of them the imported name is dead without
-anything saying so ([`docs/tickets/lang-29.md`](../tickets/lang-29.md)).
-
 ```zel expect=ok package=clash
 module Widget exposing (Size(..), label)
 
@@ -214,7 +211,7 @@ label =
   Small
 ```
 
-```zel expect=ok package=clash
+```zel expect=canonical-error:DeclarationClashesWithImport package=clash
 module Main exposing (x)
 
 import Widget exposing (Size, label)
@@ -231,11 +228,12 @@ x =
   label
 ```
 
-The rule holds for `exposing (..)`, which collides the same way a named entry does; the error
-is reported on the `import` line, there being no entry to point at. So a module gaining an
-export can break a file that imports it openly.
+The error names the colliding name and labels the declaration beside the `exposing` entry
+that imports it. The rule holds for `exposing (..)`, which collides the same way a named
+entry does; the error labels the `import` line, there being no entry to point at. So a module
+gaining an export can break a file that imports it openly.
 
-```zel expect=ok package=clash
+```zel expect=canonical-error:DeclarationClashesWithImport package=clash
 module Other exposing (y)
 
 import Widget exposing (..)
@@ -247,6 +245,30 @@ label =
 y : Size
 y =
   label
+```
+
+A name that only [the default imports](modules.md#the-default-imports) supply is replaced by a
+declaration of it, as [a module's own `Int`](types.md#scalar-types) replaces the language's.
+
+```zel expect=ok
+module Example exposing (always)
+
+always : Int -> Int
+always n =
+  n
+```
+
+A written import of one of the eight [replaces the implicit one](modules.md#the-default-imports)
+and is an ordinary import for this rule: a declaration of a name it exposes is an error.
+
+```zel expect=canonical-error:DeclarationClashesWithImport
+module Example exposing (always)
+
+import Basics exposing (..)
+
+always : Int -> Int
+always n =
+  n
 ```
 
 ### A name is declared at most once
