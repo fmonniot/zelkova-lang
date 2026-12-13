@@ -1,8 +1,8 @@
 module App exposing (main)
 
-import Effect exposing (Task(..))
+import Effect
 
 
-main : Task ()
+main : Effect.Task ()
 main =
-  Task ()
+  Effect.Task ()

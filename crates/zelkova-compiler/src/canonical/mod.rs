@@ -50,8 +50,8 @@ pub use environment::ImportOrigin;
 pub use environment::InfixDeclaration;
 pub use environment::PrefixMiss;
 use environment::{
-    EnvError, Environment, InfixEntry, InfixFunction, RootEnvironment, ValueType, new_environment,
-    suggest_name, unimported_prefix,
+    EnvError, Environment, InfixEntry, InfixFunction, Provided, RootEnvironment, ValueType,
+    new_environment, suggest_name, unimported_prefix,
 };
 
 // Some elements which are common to both AST
@@ -634,6 +634,14 @@ impl Type {
                     .collect::<Result<Vec<_>, Error>>()?;
 
                 match env.find_type(name) {
+                    // Two imports expose this spelling, so there is no one type to
+                    // build: the name is reported with each of them, and the arguments
+                    // are not compared with an arity none of them is singled out for.
+                    Some(ambiguous @ Provided::Many(_)) => Err(Error::AmbiguousTypes(
+                        name.clone(),
+                        ambiguous.candidates(),
+                        tpe.span,
+                    )),
                     // `name` resolves to a declared type: `args` is what was
                     // written after it, and has to match the declaration's own
                     // arity (`BUG-17`) — nothing else here re-derives that check.
@@ -641,15 +649,19 @@ impl Type {
                     // written: `Lib.Option`, `Option` and an alias' `L.Option` are
                     // three spellings of one entry, and every one of them records
                     // the module that declared it.
-                    Some(declared) if declared.arity() == args.len() => {
+                    Some(Provided::Own(declared) | Provided::One(declared, _))
+                        if declared.arity() == args.len() =>
+                    {
                         Ok(Type::Type(declared.name.clone(), args))
                     }
-                    Some(declared) => Err(Error::TypeArityMismatch(
-                        name.clone(),
-                        declared.arity(),
-                        args.len(),
-                        tpe.span,
-                    )),
+                    Some(Provided::Own(declared) | Provided::One(declared, _)) => {
+                        Err(Error::TypeArityMismatch(
+                            name.clone(),
+                            declared.arity(),
+                            args.len(),
+                            tpe.span,
+                        ))
+                    }
                     // `name` resolves to nothing, so there is no type here to
                     // build one out of. The name is reported as written, dotted
                     // prefix and all: a written `W.Thing` says which *route* was
@@ -1020,7 +1032,17 @@ impl Pattern {
                 // `p.span` covers the constructor and its arguments, which is the
                 // text a "no such constructor" caret should sit under.
                 let ctor = match env.find_type_constructor(name) {
-                    Some(ctor) => Some(ctor.clone()),
+                    Some(Provided::Own(ctor) | Provided::One(ctor, _)) => Some(ctor.clone()),
+                    // Reported where it is written, as an unresolved name is, so the
+                    // arguments are still read and what they bind stays in scope.
+                    Some(ambiguous @ Provided::Many(_)) => {
+                        unresolved.push(Error::AmbiguousVariants(
+                            name.clone(),
+                            ambiguous.candidates(),
+                            p.span,
+                        ));
+                        None
+                    }
                     None => {
                         if let Some((module, miss)) = unimported_prefix(name, env) {
                             unresolved.push(Error::ModuleNotImported(module, p.span, miss));
@@ -1638,18 +1660,30 @@ impl Expression {
                 }
             }
             parser::ExpressionKind::TypeConstructor(name) => {
-                let Some(ctor) = env.find_type_constructor(name) else {
-                    if let Some((module, miss)) = unimported_prefix(name, env) {
-                        unresolved.push(Error::ModuleNotImported(module, e.span, miss));
+                let ctor = match env.find_type_constructor(name) {
+                    Some(Provided::Own(ctor) | Provided::One(ctor, _)) => ctor,
+                    Some(ambiguous @ Provided::Many(_)) => {
+                        unresolved.push(Error::AmbiguousVariants(
+                            name.clone(),
+                            ambiguous.candidates(),
+                            e.span,
+                        ));
                         return Ok(Expression::new(e.span, ExpressionKind::Hole));
                     }
-                    let suggestion = suggest_name(name, env.type_constructor_names().into_iter());
-                    unresolved.push(Error::VariantNotFound(
-                        env.module_name().qualify_name(name),
-                        e.span,
-                        suggestion,
-                    ));
-                    return Ok(Expression::new(e.span, ExpressionKind::Hole));
+                    None => {
+                        if let Some((module, miss)) = unimported_prefix(name, env) {
+                            unresolved.push(Error::ModuleNotImported(module, e.span, miss));
+                            return Ok(Expression::new(e.span, ExpressionKind::Hole));
+                        }
+                        let suggestion =
+                            suggest_name(name, env.type_constructor_names().into_iter());
+                        unresolved.push(Error::VariantNotFound(
+                            env.module_name().qualify_name(name),
+                            e.span,
+                            suggestion,
+                        ));
+                        return Ok(Expression::new(e.span, ExpressionKind::Hole));
+                    }
                 };
 
                 let tpe = if ctor.type_parameters.is_empty() {
@@ -2047,6 +2081,7 @@ fn refutable_part(pattern: &Pattern, env: &dyn Environment) -> Option<NodeSpan> 
                 .type_constructor_names()
                 .iter()
                 .filter_map(|name| env.find_type_constructor(name))
+                .flat_map(Provided::entries)
                 .filter(|other| other.tpe == ctor.tpe)
                 .map(|other| other.name.clone())
                 .collect();
@@ -2138,7 +2173,9 @@ struct ResolvedInfixOp {
 /// a key spelled like one, since a function's own name always comes from
 /// `VarIdent`, a distinct token from `Op`. So `find_infix` failing is exactly
 /// "no operator by that name is in scope", and gets the `VariableNotFound` a
-/// reader would expect for a name they wrote and nothing declares.
+/// reader would expect for a name they wrote and nothing declares. An operator two
+/// imports expose is [`Error::AmbiguousOperators`]; it has no qualified spelling, so the
+/// error's note sends the reader to their `import` lines.
 ///
 /// The function behind the operator is resolved from the entry
 /// ([`InfixFunction`]) rather than looked up in the scope the operator is *used*
@@ -2154,10 +2191,24 @@ fn resolve_infix_operator(
     span: NodeSpan,
     env: &dyn Environment,
 ) -> Result<ResolvedInfixOp, Error> {
-    let entry = env.find_infix(name).cloned().ok_or_else(|| {
-        let suggestion = suggest_name(name, env.value_names().into_iter());
-        Error::VariableNotFound(env.module_name().qualify_name(name), span, suggestion)
-    })?;
+    let entry = match env.find_infix(name) {
+        Some(Provided::Own(entry) | Provided::One(entry, _)) => entry.clone(),
+        Some(ambiguous @ Provided::Many(_)) => {
+            return Err(Error::AmbiguousOperators(
+                name.clone(),
+                ambiguous.candidates(),
+                span,
+            ));
+        }
+        None => {
+            let suggestion = suggest_name(name, env.value_names().into_iter());
+            return Err(Error::VariableNotFound(
+                env.module_name().qualify_name(name),
+                span,
+                suggestion,
+            ));
+        }
+    };
 
     let function_name = &entry.infix.function_name;
     let kind = match &entry.function {
@@ -2420,12 +2471,30 @@ pub enum Error {
     /// declares, where it was written, and an optional "did you mean …?"
     /// suggestion (`ERR-7`).
     VariantNotFound(QualName, NodeSpan, Option<Name>),
-    /// Nothing constructs this today — `Environment::find_type_constructor` returns
-    /// at most one constructor per name, so it has no way to report an ambiguity.
-    /// It is the designated rejection path once it can, and carries the span the
-    /// construction site would have, alongside each candidate's declaration
-    /// location — see [`Error::AmbiguousVariables`].
+    /// A constructor exposed unqualified by more than one imported module, and where it
+    /// was written, in an expression or a pattern. Each candidate is paired as in
+    /// [`Error::AmbiguousVariables`]; the declaration a constructor is located by is the
+    /// `type` declaration it is a variant of, since a variant has no span of its own.
     AmbiguousVariants(
+        Name,
+        Vec<(ModuleName, Option<super::SourceSpan>, ImportOrigin)>,
+        NodeSpan,
+    ),
+    /// A type exposed unqualified by more than one imported module, and where it was
+    /// written, in a type expression or the head of an instance. Each candidate is paired as
+    /// in [`Error::AmbiguousVariables`], with the span of its `type` declaration.
+    AmbiguousTypes(
+        Name,
+        Vec<(ModuleName, Option<super::SourceSpan>, ImportOrigin)>,
+        NodeSpan,
+    ),
+    /// An operator exposed by more than one imported module, and where it was written. Each
+    /// candidate is paired as in [`Error::AmbiguousVariables`], with the span of its `infix`
+    /// declaration.
+    ///
+    /// An operator has no qualified spelling, so this is the one ambiguity whose fix is
+    /// an edit to an `import` line, and the diagnostic says so.
+    AmbiguousOperators(
         Name,
         Vec<(ModuleName, Option<super::SourceSpan>, ImportOrigin)>,
         NodeSpan,
@@ -3021,6 +3090,14 @@ impl PhaseError for Error {
                 "the type constructor `{}` is exposed by several imported modules",
                 name
             ),
+            Error::AmbiguousTypes(name, _, _) => format!(
+                "the type `{}` is exposed by several imported modules",
+                name
+            ),
+            Error::AmbiguousOperators(name, _, _) => format!(
+                "the operator `{}` is exposed by several imported modules",
+                name
+            ),
             Error::InvalidTupleSize(size) => format!(
                 "a tuple has two or three elements, this one has {}",
                 size
@@ -3596,6 +3673,16 @@ impl PhaseError for Error {
                 labels.extend(ambiguous_candidates(candidates));
                 labels
             }
+            Error::AmbiguousTypes(_, candidates, span) => {
+                let mut labels = primary(span, "this type is ambiguous");
+                labels.extend(ambiguous_candidates(candidates));
+                labels
+            }
+            Error::AmbiguousOperators(_, candidates, span) => {
+                let mut labels = primary(span, "this operator is ambiguous");
+                labels.extend(ambiguous_candidates(candidates));
+                labels
+            }
             Error::BindingPatternsInvalidLen(span) => primary(span, "declared here"),
             Error::NoBindings(span) => primary(span, "this annotation has no body"),
             Error::MultipleBindingsUnsupported(_, span) => primary(span, "declared here"),
@@ -4094,8 +4181,33 @@ impl PhaseError for Error {
                 "an alias replaces the module's own name as the qualifier: write `{}.` where `{}.` is written",
                 alias, module
             )],
-            Error::AmbiguousVariables(_, candidates, _)
-            | Error::AmbiguousVariants(_, candidates, _) => vec![ambiguous_note(candidates)],
+            Error::AmbiguousVariables(_, candidates, _) => vec![ambiguous_note(candidates)],
+            Error::AmbiguousVariants(_, candidates, _) | Error::AmbiguousTypes(_, candidates, _) => {
+                vec![
+                    ambiguous_note(candidates),
+                    "write the name with the qualifier of the module it is meant from, or name it in the `exposing` list of one `import` only"
+                        .to_owned(),
+                ]
+            }
+            Error::AmbiguousOperators(_, candidates, _) => {
+                let mut notes = vec![
+                    ambiguous_note(candidates),
+                    "an operator has no qualified spelling, so the only fix is to edit an `import` line: leave this operator out of the `exposing` list of all but one of them"
+                        .to_owned(),
+                ];
+                // An implicit import has no `exposing` list to edit. Writing the import
+                // replaces it ([*The default imports*](../../docs/spec/modules.md#the-default-imports)).
+                for (module, _, _) in candidates
+                    .iter()
+                    .filter(|(_, _, origin)| *origin == ImportOrigin::Default)
+                {
+                    notes.push(format!(
+                        "`{0}` is imported implicitly, so it has no `exposing` list to edit: write `import {0} exposing (…)` listing what this module uses from it, without this operator",
+                        module.name()
+                    ));
+                }
+                notes
+            }
             Error::RefutableLetPattern(..) => vec![
                 "a `let` has nowhere to go when its pattern does not match, so match on the value with `case … of` instead"
                     .to_owned(),
@@ -4136,15 +4248,15 @@ fn suggestion_suffix(suggestion: &Option<Name>) -> String {
     }
 }
 
-/// The `it is exposed by: …` note shared by `Error::AmbiguousVariables` and
-/// `Error::AmbiguousVariants` — one clause for the contributors the module wrote
+/// The `it is exposed by: …` note shared by `Error::AmbiguousVariables`,
+/// `Error::AmbiguousVariants`, `Error::AmbiguousTypes` and `Error::AmbiguousOperators` — one clause for the contributors the module wrote
 /// an `import` for, one for those supplied by [the default import
 /// list](../../docs/spec/modules.md#the-default-imports) because it wrote
 /// none. Naming the latter as implicit is what removes the surprise a module can
 /// otherwise get from colliding with an import it never wrote (`SPEC-32`).
 ///
-/// Every candidate this ever runs over comes from `ValueType::Foreigns`, so
-/// `written`/`implicit` are never both empty in practice — `Foreigns` has at
+/// Every candidate this ever runs over comes from `ValueType::Foreigns` or `Provided::Many`,
+/// so `written`/`implicit` are never both empty in practice — each has at
 /// least two entries and each is one or the other — but the match is written to
 /// say something sensible even if that stopped holding.
 fn ambiguous_note(candidates: &[(ModuleName, Option<super::SourceSpan>, ImportOrigin)]) -> String {
@@ -4584,7 +4696,7 @@ pub fn canonicalize_recovering(
     // declared name can be compared with it: everything registered below replaces an
     // entry an import made. The declaration keeps the name, so this is all that is said
     // about it.
-    errors.extend(clashes::import_clashes(&env, interfaces, source));
+    errors.extend(clashes::import_clashes(&env, source));
 
     // A declaration that failed to parse has already been reported as a syntax error.
     // One that names a value puts the name in scope, so a reference to it resolves, and
@@ -6178,9 +6290,11 @@ fn do_exports(
 /// Whether `name` is a type this module declares, as opposed to one an import brought
 /// into scope under that spelling: the [`TypeArity`](environment::TypeArity) a lookup
 /// finds records the declaration's qualified name, so it is this module's when the module
-/// that name carries is this one.
+/// that name carries is this one. A spelling two imports expose is no declaration of this
+/// module's.
 fn declares_type(env: &RootEnvironment, name: &Name) -> bool {
     env.find_type(name)
+        .and_then(Provided::single)
         .is_some_and(|declared| classes::declaring_module(&declared.name) == *env.module_name())
 }
 
@@ -6196,17 +6310,22 @@ fn imported_value_module(env: &RootEnvironment, name: &Name) -> Option<ModuleNam
 
 /// The module declaring the type `name` when that is not this module, which is then the
 /// module an import took it from: a module exposes only what it declares, so an interface
-/// never re-exports a type.
+/// never re-exports a type. `None` too when two imports expose it, as for a value.
 fn imported_type_module(env: &RootEnvironment, name: &Name) -> Option<ModuleName> {
     env.find_type(name)
+        .and_then(Provided::single)
         .map(|declared| classes::declaring_module(&declared.name))
         .filter(|module| module != env.module_name())
 }
 
 /// The module an import took the operator `name` from, or `None` when no import brought
-/// it in.
+/// it in, and when two did, as for a value.
 fn imported_infix_module(env: &RootEnvironment, name: &Name) -> Option<ModuleName> {
-    match env.find_infix(name).map(|entry| &entry.function) {
+    match env
+        .find_infix(name)
+        .and_then(Provided::single)
+        .map(|entry| &entry.function)
+    {
         Some(InfixFunction::Imported(module, _) | InfixFunction::ImportedUntyped(module)) => {
             Some(module.clone())
         }
@@ -6220,6 +6339,7 @@ fn imported_infix_module(env: &RootEnvironment, name: &Name) -> Option<ModuleNam
 /// `ImportedUntyped`.
 fn declared_infix<'a>(env: &'a RootEnvironment, name: &Name) -> Option<&'a InfixEntry> {
     env.find_infix(name)
+        .and_then(Provided::single)
         .filter(|entry| matches!(entry.function, InfixFunction::Local))
 }
 

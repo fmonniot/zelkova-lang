@@ -13000,3 +13000,479 @@ fn a_rejected_line_that_could_have_added_to_the_scope_hides_a_not_found() {
     "};
     assert!(!import_list_reports_not_found(self_import));
 }
+
+// ── A name two imports expose, in every namespace (`LANG-30`) ───────────────
+
+/// `Widget` and `Gadget`, each declaring a `Size` with a constructor `Small` and an
+/// operator `(+)`, plus a `one` of its own, so that every namespace has a spelling two
+/// imports expose.
+fn interfaces_with_widget_and_gadget() -> HashMap<zelkova_compiler::name::Name, Interface> {
+    let mut interfaces = scalar_interfaces();
+    publish(
+        indoc::indoc! {r#"
+            module Widget exposing (Size(..), one, (+), add)
+
+            type Size
+              = Small
+
+            one : Size
+            one = Small
+
+            add : Size -> Size -> Size
+            add a b = a
+
+            infix left 6 (+) = add
+        "#},
+        &mut interfaces,
+    );
+    publish(
+        indoc::indoc! {r#"
+            module Gadget exposing (Size(..), two, (+), mul)
+
+            type Size
+              = Small
+
+            two : Size
+            two = Small
+
+            mul : Size -> Size -> Size
+            mul a b = a
+
+            infix left 6 (+) = mul
+        "#},
+        &mut interfaces,
+    );
+    interfaces
+}
+
+/// The one error `source` is rejected with against [`interfaces_with_widget_and_gadget`].
+fn sole_error_with_widget_and_gadget(source: &str) -> canonical::Error {
+    let canonical::Canonicalized { mut errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget_and_gadget());
+    assert_eq!(errors.len(), 1, "expected one error, got {:?}", errors);
+    errors.remove(0)
+}
+
+/// The modules an ambiguity error names, with whether each import was written.
+fn ambiguous_modules(
+    candidates: &[(
+        zelkova_compiler::ModuleName,
+        Option<zelkova_compiler::SourceSpan>,
+        canonical::ImportOrigin,
+    )],
+) -> Vec<(String, canonical::ImportOrigin)> {
+    candidates
+        .iter()
+        .map(|(module, _, origin)| (module.name().to_string(), *origin))
+        .collect()
+}
+
+/// A type two unqualified imports expose is ambiguous where it is written, and the error
+/// names both modules and underlines the name. Writing the imports in the other order
+/// names the same two.
+///
+/// Mutation-checked by making `Type::from_parser_type` build the type from the first entry
+/// of a `Provided::Many`: the module canonicalizes and this goes red.
+#[test]
+fn a_type_two_imports_expose_is_ambiguous() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (y)
+
+        import Widget exposing (Size)
+        import Gadget exposing (Size)
+
+        y : Size -> Int
+        y s = 1
+    "#};
+
+    let error = sole_error_with_widget_and_gadget(source);
+    let canonical::Error::AmbiguousTypes(name, candidates, _) = &error else {
+        panic!("expected AmbiguousTypes, got {:?}", error);
+    };
+    assert_eq!(name.as_str(), "Size");
+    assert_eq!(
+        ambiguous_modules(candidates),
+        vec![
+            ("Widget".to_owned(), canonical::ImportOrigin::Written),
+            ("Gadget".to_owned(), canonical::ImportOrigin::Written),
+        ]
+    );
+    assert_eq!(sole_label(&error), nth_range(source, "Size", 2));
+
+    use zelkova_compiler::PhaseError;
+    assert_eq!(
+        error.message(),
+        "the type `Size` is exposed by several imported modules"
+    );
+
+    let reversed = source
+        .replace("import Widget exposing (Size)", "import TMP")
+        .replace(
+            "import Gadget exposing (Size)",
+            "import Widget exposing (Size)",
+        )
+        .replace("import TMP", "import Gadget exposing (Size)");
+    let canonical::Error::AmbiguousTypes(_, swapped, _) =
+        sole_error_with_widget_and_gadget(&reversed)
+    else {
+        panic!("expected AmbiguousTypes");
+    };
+    let mut names: Vec<_> = ambiguous_modules(&swapped)
+        .into_iter()
+        .map(|(m, _)| m)
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["Gadget", "Widget"]);
+}
+
+/// An imported type is as ambiguous as a written one when the other provider is a default
+/// import, which the note calls implicit: `Gadget`'s `Char` against the one `Char` brings.
+///
+/// Mutation-checked as the test above is: resolving a `Provided::Many` type to its first
+/// entry canonicalizes the module and this goes red.
+#[test]
+fn a_type_a_written_import_shares_with_a_default_import_is_ambiguous() {
+    let mut interfaces = scalar_interfaces();
+    publish(
+        indoc::indoc! {r#"
+            module Gadget exposing (Char)
+
+            type Char
+              = Letter
+        "#},
+        &mut interfaces,
+    );
+    let source = indoc::indoc! {r#"
+        module Main exposing (c)
+
+        import Gadget exposing (Char)
+
+        c : Char -> Int
+        c x = 1
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    let [error @ canonical::Error::AmbiguousTypes(name, candidates, _)] = errors.as_slice() else {
+        panic!("expected one AmbiguousTypes, got {:?}", errors);
+    };
+    assert_eq!(name.as_str(), "Char");
+    assert_eq!(
+        ambiguous_modules(candidates),
+        vec![
+            ("Char".to_owned(), canonical::ImportOrigin::Default),
+            ("Gadget".to_owned(), canonical::ImportOrigin::Written),
+        ]
+    );
+
+    use zelkova_compiler::PhaseError;
+    assert!(
+        error
+            .notes()
+            .iter()
+            .any(|note| note.contains("it is exposed by: Gadget, and implicitly by Char")),
+        "got {:?}",
+        error.notes()
+    );
+}
+
+/// A constructor two imports expose is ambiguous where it is written in an expression,
+/// even when its type is spelled to say which module it is from.
+///
+/// Mutation-checked by resolving a `Provided::Many` to its first candidate in
+/// `Expression::from_parser`'s `TypeConstructor` arm: the module canonicalizes and this
+/// goes red.
+#[test]
+fn a_constructor_two_imports_expose_is_ambiguous_in_an_expression() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (y)
+
+        import Widget exposing (Size(..))
+        import Gadget exposing (Size(..))
+
+        y : Widget.Size
+        y = Small
+    "#};
+
+    let error = sole_error_with_widget_and_gadget(source);
+    let canonical::Error::AmbiguousVariants(name, candidates, _) = &error else {
+        panic!("expected AmbiguousVariants, got {:?}", error);
+    };
+    assert_eq!(name.as_str(), "Small");
+    assert_eq!(
+        ambiguous_modules(candidates),
+        vec![
+            ("Widget".to_owned(), canonical::ImportOrigin::Written),
+            ("Gadget".to_owned(), canonical::ImportOrigin::Written),
+        ]
+    );
+    assert_eq!(sole_label(&error), nth_range(source, "Small", 0));
+}
+
+/// The same in a pattern, where the unresolved constructor is a hole and what its
+/// arguments bind stays in scope.
+///
+/// Mutation-checked by resolving a `Provided::Many` to its first candidate in
+/// `Pattern::from_parser`'s `Constructor` arm: the module canonicalizes and this goes red.
+#[test]
+fn a_constructor_two_imports_expose_is_ambiguous_in_a_pattern() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (f)
+
+        import Widget exposing (Size(..))
+        import Gadget exposing (Size(..))
+
+        f : Widget.Size -> Int
+        f s =
+          case s of
+            Small ->
+              1
+    "#};
+
+    let error = sole_error_with_widget_and_gadget(source);
+    let canonical::Error::AmbiguousVariants(name, _, _) = &error else {
+        panic!("expected AmbiguousVariants, got {:?}", error);
+    };
+    assert_eq!(name.as_str(), "Small");
+    assert_eq!(sole_label(&error), nth_range(source, "Small", 0));
+}
+
+/// An operator two imports expose is ambiguous where it is used, and the diagnostic says
+/// that only an `import` line fixes it: an operator has no qualified spelling.
+///
+/// Mutation-checked by resolving a `Provided::Many` to its second entry in
+/// `resolve_infix_operator`: the module canonicalizes and this goes red.
+#[test]
+fn an_operator_two_imports_expose_is_ambiguous() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (z)
+
+        import Widget exposing (Size, one, (+))
+        import Gadget exposing ((+))
+
+        z : Size
+        z = one + one
+    "#};
+
+    let error = sole_error_with_widget_and_gadget(source);
+    let canonical::Error::AmbiguousOperators(name, candidates, _) = &error else {
+        panic!("expected AmbiguousOperators, got {:?}", error);
+    };
+    assert_eq!(name.as_str(), "+");
+    assert_eq!(
+        ambiguous_modules(candidates),
+        vec![
+            ("Widget".to_owned(), canonical::ImportOrigin::Written),
+            ("Gadget".to_owned(), canonical::ImportOrigin::Written),
+        ]
+    );
+    assert_eq!(sole_label(&error), nth_range(source, "+", 2));
+
+    use zelkova_compiler::PhaseError;
+    assert_eq!(
+        error.message(),
+        "the operator `+` is exposed by several imported modules"
+    );
+    assert!(
+        error
+            .notes()
+            .iter()
+            .any(|note| note.contains("no qualified spelling") && note.contains("`import` line")),
+        "got {:?}",
+        error.notes()
+    );
+}
+
+/// An instance head naming a type two imports expose is ambiguous at the head's own type,
+/// not resolved to either: the head is read through its own lookup, apart from an
+/// annotation's.
+///
+/// Mutation-checked by replacing the `Provided::Many` arm of `instance_head_type` with
+/// `Some(v) => Some(&v[0].0)`: the instance canonicalizes and this goes red.
+#[test]
+fn an_instance_head_naming_a_type_two_imports_expose_is_ambiguous() {
+    let mut interfaces = interfaces_with_widget_and_gadget();
+    publish(
+        indoc::indoc! {r#"
+            module Named exposing (Named)
+
+            class Named a where
+              describe : a -> a
+        "#},
+        &mut interfaces,
+    );
+    let source = indoc::indoc! {r#"
+        module Main exposing ()
+
+        import Named exposing (Named)
+        import Widget exposing (Size)
+        import Gadget exposing (Size)
+
+        instance Named Size where
+          describe x =
+            x
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    let [error @ canonical::Error::AmbiguousTypes(name, candidates, _)] = errors.as_slice() else {
+        panic!("expected one AmbiguousTypes, got {:?}", errors);
+    };
+    assert_eq!(name.as_str(), "Size");
+    assert_eq!(
+        ambiguous_modules(candidates),
+        vec![
+            ("Widget".to_owned(), canonical::ImportOrigin::Written),
+            ("Gadget".to_owned(), canonical::ImportOrigin::Written),
+        ]
+    );
+    // The head's `Size` is the third: the two `exposing` entries come first.
+    assert_eq!(sole_label(error), nth_range(source, "Size", 2));
+}
+
+/// A type the module declares that two imports also expose is one clash naming both
+/// imports, and not an ambiguity: the declaration is the name's one place, and the clash is
+/// the thing to fix.
+///
+/// Mutation-checked by making `type_providers` return no provider for a `Provided::Many`:
+/// the clash is not reported and this goes red.
+#[test]
+fn declaring_a_type_two_imports_expose_is_one_clash_naming_both() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Size(..))
+
+        import Widget exposing (Size)
+        import Gadget exposing (Size)
+
+        type Size
+          = Big
+
+        y : Size
+        y = Big
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget_and_gadget());
+
+    let (name, kind, _, imports) = sole_clash(&errors);
+    assert_eq!(name, "Size");
+    assert_eq!(kind, canonical::ClashKind::Type);
+    let modules: Vec<_> = imports
+        .iter()
+        .map(|import| import.module.name().to_string())
+        .collect();
+    assert_eq!(modules, vec!["Widget", "Gadget"]);
+}
+
+/// An operator an implicit import and a written one expose is ambiguous, and since the
+/// implicit import has no `exposing` list to edit, the note says how to replace it.
+///
+/// Mutation-checked by dropping the loop over the default candidates in the
+/// `AmbiguousOperators` notes: the second assertion goes red.
+#[test]
+fn an_operator_a_default_import_exposes_is_ambiguous_and_the_note_says_how_to_drop_it() {
+    let mut interfaces = interfaces_with_widget_and_gadget();
+    // A `Basics` of this test's own, which the default import list brings in, exposing the
+    // operator `Widget` also does.
+    publish(
+        indoc::indoc! {r#"
+            module Basics exposing (Num(..), (+), plus)
+
+            type Num
+              = N
+
+            plus : Num -> Num -> Num
+            plus a b = a
+
+            infix left 6 (+) = plus
+        "#},
+        &mut interfaces,
+    );
+    let source = indoc::indoc! {r#"
+        module Main exposing (z)
+
+        import Widget exposing (Size, one, (+))
+
+        z : Size
+        z = one + one
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    let [error @ canonical::Error::AmbiguousOperators(_, candidates, _)] = errors.as_slice() else {
+        panic!("expected one AmbiguousOperators, got {:?}", errors);
+    };
+    assert!(
+        ambiguous_modules(candidates)
+            .contains(&("Basics".to_owned(), canonical::ImportOrigin::Default)),
+        "got {:?}",
+        candidates
+    );
+
+    use zelkova_compiler::PhaseError;
+    assert!(
+        error.notes().iter().any(|note| {
+            note.contains("`Basics` is imported implicitly")
+                && note.contains("import Basics exposing")
+        }),
+        "got {:?}",
+        error.notes()
+    );
+}
+
+/// Naming one module's operator and not the other's leaves it unambiguous, and so does a
+/// name one module exposes twice over: `Size` and `Size(..)` in one list are one provider.
+///
+/// Mutation-checked by dropping the same-module arm of `insert_imported`: the second entry
+/// of `Widget`'s list makes `Size` ambiguous with itself and this goes red.
+#[test]
+fn one_provider_is_not_ambiguous() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (z)
+
+        import Widget exposing (Size, Size(..), one, (+))
+        import Gadget exposing (two)
+
+        z : Size
+        z = one + Small
+    "#};
+
+    canonicalize_with_interfaces(source, &interfaces_with_widget_and_gadget())
+        .expect("one module exposing each name is no ambiguity");
+}
+
+/// A qualified spelling picks one of two ambiguous unqualified ones, for a type and for a
+/// constructor, and resolves to that module's declaration.
+///
+/// Mutation-checked by making `insert_foreign_union_type` register every spelling under the
+/// unqualified name: `Widget.Size` and `Gadget.Small` are no longer found.
+#[test]
+fn a_qualified_spelling_resolves_when_the_unqualified_one_is_ambiguous() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (x, w)
+
+        import Widget exposing (Size(..))
+        import Gadget exposing (Size(..))
+
+        x : Widget.Size
+        x = Widget.Small
+
+        w : Gadget.Size
+        w = Gadget.Small
+    "#};
+
+    let module = canonicalize_with_interfaces(source, &interfaces_with_widget_and_gadget())
+        .expect("a qualified name is not ambiguous");
+
+    let declared = |name: &str| match module.values.get(&name.into()) {
+        Some(canonical::Value::TypedValue { tpe, .. }) => tpe.clone(),
+        other => panic!("expected a typed value, got {:?}", other),
+    };
+    assert_eq!(
+        declared("x"),
+        canonical::Type::Type(test_qual("Widget.Size"), vec![])
+    );
+    assert_eq!(
+        declared("w"),
+        canonical::Type::Type(test_qual("Gadget.Size"), vec![])
+    );
+}

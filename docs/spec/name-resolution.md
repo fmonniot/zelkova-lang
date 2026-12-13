@@ -271,6 +271,12 @@ always n =
   n
 ```
 
+**Known gap:** the rule is enforced for a value, a class member and a type. A constructor, an
+operator and a class a module declares still replace an import's of the same spelling with no
+error; [`LANG-96`](../tickets/lang-96.md) tracks it. A module declaring `type Mine = Small`
+while importing `Size(..)` from a module whose `Size` has a `Small` should be rejected and is
+accepted.
+
 ### A name is declared at most once
 
 Within one module, each type is declared once and each operator carries [one `infix`
@@ -460,12 +466,11 @@ x =
 The same rule holds in every namespace: two imports, one spelling, no reason to prefer either.
 `Widget.Size` and `Widget.Small` are the fixes for a type and for a constructor.
 
-**Known gap:** ambiguity is detected for values only. A type, a constructor or an operator
-arriving from two imports is taken from whichever `import` line is written last, silently, so
-the meaning of the next two blocks depends on the order of two lines that look
-interchangeable ([`docs/tickets/lang-30.md`](../tickets/lang-30.md)).
+**Known gap:** a class is in the types namespace and is still taken from the last import: two
+imports exposing a class `Cls` should make `Cls` ambiguous wherever it is written, and it
+resolves to the later import's with no error. [`LANG-95`](../tickets/lang-95.md) tracks it.
 
-```zel expect=ok package=ambiguous
+```zel expect=canonical-error:AmbiguousTypes package=ambiguous
 module Other exposing (y)
 
 import Widget exposing (Size(..))
@@ -476,12 +481,25 @@ y =
   Small
 ```
 
+The constructor is ambiguous where it is written as well, whatever the annotation says:
+
+```zel expect=canonical-error:AmbiguousVariants package=ambiguous
+module Spelled exposing (y)
+
+import Widget exposing (Size(..))
+import Gadget exposing (Size(..))
+
+y : Widget.Size
+y =
+  Small
+```
+
 An operator is the one case with no qualified spelling to fall back on —
 [`Widget.(+)` is not writable](modules.md#operators) — so the fix there is an edit to an
-`import` line: name what the file wants. Here the last import wins `+`, so `+` is `Gadget`'s
-while `one` is `Widget`'s, and `z` is a type error.
+`import` line: name what the file wants. Here both imports expose `+`, so `+` is ambiguous in
+`z`.
 
-```zel expect=type-error:UnificationFailed package=ambiguous
+```zel expect=canonical-error:AmbiguousOperators package=ambiguous
 module Third exposing (z)
 
 import Widget exposing (..)

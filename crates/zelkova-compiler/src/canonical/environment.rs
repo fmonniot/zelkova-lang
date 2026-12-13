@@ -47,6 +47,108 @@ pub enum ImportOrigin {
     Default,
 }
 
+/// One import that exposes a name: the module it took the name from, where that module
+/// declared it (`None` when its [`Interface`] cannot say), and whether the file wrote the
+/// `import` or the default import list supplied it.
+///
+/// The same triple [`ValueType::Foreigns`] carries, and what
+/// [`Error::AmbiguousVariables`](super::Error::AmbiguousVariables) and its siblings report.
+pub(crate) type Provider = (ModuleName, Option<SourceSpan>, ImportOrigin);
+
+/// What a table of unqualified names holds for one spelling, in the namespaces whose entries
+/// carry data of their own: types, constructors and operators. Values keep [`ValueType`],
+/// which has a case for each way a binding is introduced.
+///
+/// Two imports exposing one spelling make it ambiguous at each place it is written
+/// ([*Ambiguous rather than
+/// unresolved*](../../../docs/spec/name-resolution.md#ambiguous-rather-than-unresolved)), so
+/// a table cannot hold one entry per name. A lookup answers [`Own`](Provided::Own) or
+/// [`One`](Provided::One) when exactly one declaration is in reach, and the caller reads it
+/// with [`single`](Provided::single); on [`Many`](Provided::Many) it raises the namespace's
+/// ambiguity error, from the candidates, and reads no entry.
+///
+/// A declaration of the module under check is never one of the candidates: it is
+/// [`Own`](Provided::Own), registered after the imports and replacing whatever one of them put
+/// under the name. For a type, [`import_clashes`](super::clashes::import_clashes) has already
+/// reported an import that exposes the same name; it does not read the constructor or operator
+/// tables, so a declared constructor or `infix` silently replaces an imported one
+/// ([`LANG-96`](../../../docs/tickets/lang-96.md)).
+#[derive(Debug, Clone)]
+pub(crate) enum Provided<T> {
+    /// Declared by the module under check.
+    Own(T),
+    /// Exposed by exactly one import.
+    One(T, Provider),
+    /// Exposed by several imports, each paired with the entry it would have given. The
+    /// modules are pairwise distinct: one module reaching a name twice (`Size` and
+    /// `Size(..)` in one `exposing` list) is one provider.
+    Many(Vec<(T, Provider)>),
+}
+
+impl<T> Provided<T> {
+    /// The entry, when exactly one declaration answers the name.
+    pub(crate) fn single(&self) -> Option<&T> {
+        match self {
+            Provided::Own(entry) | Provided::One(entry, _) => Some(entry),
+            Provided::Many(_) => None,
+        }
+    }
+
+    /// Every entry the name could mean: the one of [`single`](Self::single), or each
+    /// candidate's. For a reader that has to account for every declaration in reach rather
+    /// than pick one.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = &T> {
+        let (single, many): (Option<&T>, &[(T, Provider)]) = match self {
+            Provided::Own(entry) | Provided::One(entry, _) => (Some(entry), &[]),
+            Provided::Many(candidates) => (None, candidates),
+        };
+        single
+            .into_iter()
+            .chain(many.iter().map(|(entry, _)| entry))
+    }
+
+    /// Each import that exposes the name; empty for the module's own declaration.
+    pub(crate) fn candidates(&self) -> Vec<Provider> {
+        match self {
+            Provided::Own(_) => Vec::new(),
+            Provided::One(_, candidate) => vec![candidate.clone()],
+            Provided::Many(candidates) => candidates
+                .iter()
+                .map(|(_, candidate)| candidate.clone())
+                .collect(),
+        }
+    }
+}
+
+/// Record that `candidate`'s module exposes `name` unqualified, as `entry`.
+///
+/// A second module for a name already imported makes it [`Provided::Many`]; the same module
+/// again changes nothing. The way [`insert_foreign_value`] treats a value, for a table that
+/// holds [`Provided`].
+///
+/// The module's own declarations are registered after every import, so no table holds a
+/// [`Provided::Own`] here; the arm that keeps one is only what makes the match total.
+fn insert_imported<T>(
+    table: &mut HashMap<Name, Provided<T>>,
+    name: Name,
+    entry: T,
+    candidate: Provider,
+) {
+    let provided = match table.remove(&name) {
+        None => Provided::One(entry, candidate),
+        Some(own @ Provided::Own(_)) => own,
+        Some(Provided::One(first, from)) if from.0 == candidate.0 => Provided::One(first, from),
+        Some(Provided::One(first, from)) => Provided::Many(vec![(first, from), (entry, candidate)]),
+        Some(Provided::Many(mut providers)) => {
+            if !providers.iter().any(|(_, from)| from.0 == candidate.0) {
+                providers.push((entry, candidate));
+            }
+            Provided::Many(providers)
+        }
+    };
+    table.insert(name, provided);
+}
+
 /// An operator's `infix` declaration as the environment holds it: what it declares,
 /// where that declaration was written, and how the function it names resolves.
 ///
@@ -181,8 +283,11 @@ impl InfixDeclaration {
 /// its module is the module under check for a declaration and another module for an
 /// import. A third source of entries is `new_environment`'s seeding of the scalar
 /// types in `zelkova-core`, under the qualified names `scalars::SCALARS` holds; each
-/// records the module that declares that scalar, so the same reading holds. `do_exports` reads it that way (`declares_type`), as it reads a class's
-/// qualified name — where `ValueType` needs variants, a type's entry carries the answer.
+/// records the module that declares that scalar, so the same reading holds. `do_exports`
+/// reads it that way (`declares_type`), as it reads a class's qualified name.
+///
+/// The table holds it as a [`Provided`], which says which import supplied the entry and
+/// holds several when two imports expose one spelling.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TypeArity {
     pub name: QualName,
@@ -203,13 +308,13 @@ impl TypeArity {
 /// Environment in later phases. We still need one to translate the parser AST.
 /// The good news being, it can be local to the canonicalization function.
 pub(crate) trait Environment<'parent>: std::fmt::Debug {
-    fn find_type(&self, name: &Name) -> Option<&TypeArity>;
+    fn find_type(&self, name: &Name) -> Option<&Provided<TypeArity>>;
 
     fn module_name(&self) -> &ModuleName;
 
     fn find_value(&self, name: &Name) -> Option<&ValueType>;
 
-    fn find_type_constructor(&self, name: &Name) -> Option<&TypeConstructor>;
+    fn find_type_constructor(&self, name: &Name) -> Option<&Provided<TypeConstructor>>;
 
     /// The value names resolvable from this scope right now, for building a
     /// "did you mean …?" suggestion once `find_value` has already failed
@@ -263,7 +368,7 @@ pub(crate) trait Environment<'parent>: std::fmt::Debug {
     /// The [`InfixEntry`] an operator resolves to from this scope — its declared
     /// precedence and associativity, which module declared it and where, and the
     /// backing function it names — or `None` when no `infix` declaration for it
-    /// is in scope.
+    /// is in scope. Two imports exposing the operator make it a [`Provided::Many`].
     ///
     /// Canonicalization's infix re-association is the only caller
     /// (`resolve_infix_operator` in `canonical/mod.rs`), and this is the whole
@@ -273,7 +378,7 @@ pub(crate) trait Environment<'parent>: std::fmt::Debug {
     /// So a lookup that fails here is an operator nothing in scope declares, and
     /// `resolve_infix_operator` reports it with the same `VariableNotFound` a
     /// plain unresolvable variable would get.
-    fn find_infix(&self, name: &Name) -> Option<&InfixEntry>;
+    fn find_infix(&self, name: &Name) -> Option<&Provided<InfixEntry>>;
 
     #[allow(dead_code)]
     fn insert_local_value(&mut self, name: &Name);
@@ -449,12 +554,24 @@ pub(crate) fn new_environment(
     // back into the cycle the default imports are dropped to avoid.
     if is_core {
         for scalar in scalars::SCALARS {
+            // Provided by the module that declares the scalar, as though by the
+            // `Basics` import this package does not receive, so an `import` that
+            // brings in the same declaration is the same provider.
+            let declared = scalar.qual_name();
+            let provider = (
+                super::classes::declaring_module(&declared),
+                None,
+                ImportOrigin::Default,
+            );
             env.types.insert(
                 Name::new(scalar.name),
-                TypeArity {
-                    name: scalar.qual_name(),
-                    variables: vec![],
-                },
+                Provided::One(
+                    TypeArity {
+                        name: declared,
+                        variables: vec![],
+                    },
+                    provider,
+                ),
             );
         }
     }
@@ -723,14 +840,7 @@ fn process_import(
     }
 
     for (union_name, union) in &interface.unions {
-        insert_foreign_union_type(
-            env,
-            Some(prefix),
-            &interface.module_name,
-            union_name,
-            &union.variables,
-            union.variants.iter(),
-        );
+        insert_foreign_union_type(env, Some(prefix), interface, union_name, union, origin);
     }
 
     // TODO Infix ?
@@ -752,8 +862,7 @@ fn process_import(
             }
 
             for (op_name, infix) in &interface.infixes {
-                env.infixes
-                    .insert(op_name.clone(), imported_infix(interface, infix));
+                insert_foreign_infix(env, op_name.clone(), interface, infix, origin);
             }
 
             for (class_name, signature) in &interface.classes {
@@ -764,14 +873,7 @@ fn process_import(
 
             // We need to insert the type without any qualifier, including variants
             for (union_name, union) in &interface.unions {
-                insert_foreign_union_type(
-                    env,
-                    None,
-                    &interface.module_name,
-                    union_name,
-                    &union.variables,
-                    union.variants.iter(),
-                );
+                insert_foreign_union_type(env, None, interface, union_name, union, origin);
             }
         }
 
@@ -858,12 +960,18 @@ fn process_import(
                         // variables: an opaque `Option` is still `Option a`, and
                         // every later application of it is measured against this
                         // arity.
-                        env.types.insert(
+                        insert_imported(
+                            &mut env.types,
                             type_name.clone(),
                             TypeArity {
                                 name: interface.module_name.qualify_name(type_name),
                                 variables: union.variables.clone(),
                             },
+                            (
+                                interface.module_name.clone(),
+                                interface.source_span(union.span),
+                                origin,
+                            ),
                         );
                     }
                     parser::ExposedKind::Upper(type_name, parser::Privacy::Public) => {
@@ -898,14 +1006,7 @@ fn process_import(
                             ));
                         }
 
-                        insert_foreign_union_type(
-                            env,
-                            None,
-                            &interface.module_name,
-                            type_name,
-                            &union.variables,
-                            union.variants.iter(),
-                        );
+                        insert_foreign_union_type(env, None, interface, type_name, union, origin);
                     }
                     parser::ExposedKind::Operator(variable_name) => {
                         let Some(infix) = interface.infixes.get(variable_name) else {
@@ -926,8 +1027,7 @@ fn process_import(
                         // and associativity, so naming the operator here is
                         // enough on its own. Nothing is inserted into
                         // `env.variables` — an operator is not a value name.
-                        env.infixes
-                            .insert(variable_name.clone(), imported_infix(interface, infix));
+                        insert_foreign_infix(env, variable_name.clone(), interface, infix, origin);
                     }
                 };
 
@@ -995,38 +1095,76 @@ fn imported_infix(interface: &Interface, infix: &Infix) -> InfixEntry {
 /// importing module reaches it by (the module's own name, or the alias it wrote),
 /// or `None` for the unqualified spelling an `exposing` list adds.
 ///
-/// `declaring_module` is a separate parameter precisely because it is not the
-/// qualifier: the key a lookup uses is the spelling, and the [`TypeArity`] it
-/// finds records the declaration. `import Widget as W` inserts `W.Size` as a key
-/// and `Widget.Size` as the name, so an annotation written `W.Size` canonicalizes
-/// to the type `Widget` declared (`AST-4`).
-fn insert_foreign_union_type<'a, I: Iterator<Item = &'a TypeConstructor>>(
+/// `interface` is the declaring module and is a separate parameter precisely because
+/// its name is not the qualifier: the key a lookup uses is the spelling, and the
+/// [`TypeArity`] it finds records the declaration. `import Widget as W` inserts `W.Size`
+/// as a key and `Widget.Size` as the name, so an annotation written `W.Size`
+/// canonicalizes to the type `Widget` declared (`AST-4`).
+///
+/// The type and each of its constructors are registered with [`insert_imported`], so a
+/// second module exposing the same unqualified spelling makes it ambiguous. Both are
+/// reported against the `type` declaration, a constructor having no span of its own.
+fn insert_foreign_union_type(
     env: &mut RootEnvironment,
     qualifier: Option<&Name>,
-    declaring_module: &ModuleName,
+    interface: &Interface,
     union_name: &Name,
-    variables: &[Name],
-    variants: I,
+    union: &UnionType,
+    origin: ImportOrigin,
 ) {
     // If there is a given qualifier use it, otherwise use the name as is
     let qualify = |n: &Name| match qualifier {
         Some(q) => n.clone().qualify_with(q.to_string()),
         None => n.clone(),
     };
+    let candidate = || {
+        (
+            interface.module_name.clone(),
+            interface.source_span(union.span),
+            origin,
+        )
+    };
 
-    env.types.insert(
+    insert_imported(
+        &mut env.types,
         qualify(union_name),
         TypeArity {
-            name: declaring_module.qualify_name(union_name),
-            variables: variables.to_vec(),
+            name: interface.module_name.qualify_name(union_name),
+            variables: union.variables.clone(),
         },
+        candidate(),
     );
 
-    for variant in variants {
+    for variant in &union.variants {
         // Variant are not qualified, which means we have to alias/qualify them as needed
-        env.constructors
-            .insert(qualify(&variant.name), variant.clone());
+        insert_imported(
+            &mut env.constructors,
+            qualify(&variant.name),
+            variant.clone(),
+            candidate(),
+        );
     }
+}
+
+/// Register an operator `interface` exposes, which an `exposing` list brings in unqualified
+/// and under no other spelling: an operator has no qualified form.
+///
+/// A second module exposing the same operator makes it ambiguous, and since there is no
+/// qualified spelling to pick one with, an `import` line is the only thing that can.
+fn insert_foreign_infix(
+    env: &mut RootEnvironment,
+    name: Name,
+    interface: &Interface,
+    infix: &Infix,
+    origin: ImportOrigin,
+) {
+    let entry = imported_infix(interface, infix);
+    let candidate = (
+        interface.module_name.clone(),
+        interface.source_span(infix.span),
+        origin,
+    );
+    insert_imported(&mut env.infixes, name, entry, candidate);
 }
 
 /// Register a class `interface` exposes under one spelling, as
@@ -1372,9 +1510,9 @@ impl PhaseError for EnvError {
 #[derive(Debug)]
 pub(crate) struct RootEnvironment {
     module_name: ModuleName,
-    infixes: HashMap<Name, InfixEntry>,
-    types: HashMap<Name, TypeArity>,
-    constructors: HashMap<Name, TypeConstructor>,
+    infixes: HashMap<Name, Provided<InfixEntry>>,
+    types: HashMap<Name, Provided<TypeArity>>,
+    constructors: HashMap<Name, Provided<TypeConstructor>>,
     variables: HashMap<Name, ValueType>,
     /// Every class name in scope, under each spelling that reaches it, to the class's
     /// declaration. A class shares the types namespace and is kept apart from `types`,
@@ -1422,11 +1560,11 @@ impl RootEnvironment {
 
         self.infixes.insert(
             name,
-            InfixEntry {
+            Provided::Own(InfixEntry {
                 infix,
                 declaration,
                 function: InfixFunction::Local,
-            },
+            }),
         );
     }
 
@@ -1457,10 +1595,10 @@ impl RootEnvironment {
 
         self.types.insert(
             name.clone(),
-            TypeArity {
+            Provided::Own(TypeArity {
                 name: qualified,
                 variables,
-            },
+            }),
         );
     }
 
@@ -1518,7 +1656,8 @@ impl RootEnvironment {
         self.insert_declared_type(&name, union.variables);
 
         for tctor in union.variants {
-            self.constructors.insert(tctor.name.clone(), tctor.clone());
+            self.constructors
+                .insert(tctor.name.clone(), Provided::Own(tctor.clone()));
         }
     }
 }
@@ -1528,7 +1667,7 @@ impl<'p> Environment<'p> for RootEnvironment {
         &self.module_name
     }
 
-    fn find_type(&self, name: &Name) -> Option<&TypeArity> {
+    fn find_type(&self, name: &Name) -> Option<&Provided<TypeArity>> {
         self.types.get(name)
     }
 
@@ -1541,7 +1680,7 @@ impl<'p> Environment<'p> for RootEnvironment {
         self.variables.get(name)
     }
 
-    fn find_type_constructor(&self, name: &Name) -> Option<&TypeConstructor> {
+    fn find_type_constructor(&self, name: &Name) -> Option<&Provided<TypeConstructor>> {
         self.constructors.get(name)
     }
 
@@ -1574,7 +1713,7 @@ impl<'p> Environment<'p> for RootEnvironment {
             .cloned()
     }
 
-    fn find_infix(&self, name: &Name) -> Option<&InfixEntry> {
+    fn find_infix(&self, name: &Name) -> Option<&Provided<InfixEntry>> {
         self.infixes.get(name)
     }
 
@@ -1603,7 +1742,7 @@ pub(crate) struct ScopedEnvironment<'root, 'parent> {
 }
 
 impl<'root, 'parent> Environment<'parent> for ScopedEnvironment<'root, 'parent> {
-    fn find_type(&self, name: &Name) -> Option<&TypeArity> {
+    fn find_type(&self, name: &Name) -> Option<&Provided<TypeArity>> {
         self.parent.find_type(name)
     }
 
@@ -1623,7 +1762,7 @@ impl<'root, 'parent> Environment<'parent> for ScopedEnvironment<'root, 'parent> 
         self.variables.get(name).or(self.parent.find_value(name))
     }
 
-    fn find_type_constructor(&self, name: &Name) -> Option<&TypeConstructor> {
+    fn find_type_constructor(&self, name: &Name) -> Option<&Provided<TypeConstructor>> {
         self.parent.find_type_constructor(name)
     }
 
@@ -1656,7 +1795,7 @@ impl<'root, 'parent> Environment<'parent> for ScopedEnvironment<'root, 'parent> 
         self.parent.imported_as(module)
     }
 
-    fn find_infix(&self, name: &Name) -> Option<&InfixEntry> {
+    fn find_infix(&self, name: &Name) -> Option<&Provided<InfixEntry>> {
         self.parent.find_infix(name)
     }
 
@@ -2058,7 +2197,10 @@ mod tests {
         );
         let env = resolved(&js_basics, &interfaces, &[])?;
 
-        let int = env.find_type(&"Int".into()).expect("Int should be seeded");
+        let int = env
+            .find_type(&"Int".into())
+            .and_then(Provided::single)
+            .expect("Int should be seeded");
         assert_eq!(
             int.name,
             QualName::parse(PackageName::core(), "Basics.Int").unwrap()
@@ -2067,6 +2209,7 @@ mod tests {
 
         let float = env
             .find_type(&"Float".into())
+            .and_then(Provided::single)
             .expect("Float should be seeded");
         assert_eq!(
             float.name,
@@ -2075,6 +2218,7 @@ mod tests {
 
         let bool_ = env
             .find_type(&"Bool".into())
+            .and_then(Provided::single)
             .expect("Bool should be seeded");
         assert_eq!(
             bool_.name,
@@ -2083,6 +2227,7 @@ mod tests {
 
         let char_ = env
             .find_type(&"Char".into())
+            .and_then(Provided::single)
             .expect("Char should be seeded");
         assert_eq!(
             char_.name,
@@ -2091,6 +2236,7 @@ mod tests {
 
         let string = env
             .find_type(&"String".into())
+            .and_then(Provided::single)
             .expect("String should be seeded");
         assert_eq!(
             string.name,
