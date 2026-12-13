@@ -183,6 +183,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-28](err-28.md) | task | — | open | A module-name mismatch's "declare `module X`" note suggests a name no module can have |
 | [ERR-29](err-29.md) | task | — | open | A field access on a number is rejected by the typer for `1.name` and by the tokenizer for `1.5.name` |
 | [ERR-30](err-30.md) | task | — | open | An exposed name that two imports both brought in is reported with no "imported from" note |
+| [ERR-31](err-31.md) | task | — | open | A declaration-versus-import note advises a qualified spelling the module's own name cannot give when the import is aliased |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |
@@ -320,7 +321,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [LANG-93](lang-93.md) | task | — | open | A declaration's head patterns are never checked for coverage |
 | [LANG-94](lang-94.md) | task | — | open | An alias that collides with a default import's module name is not rejected |
 | LANG-95 | task | — | closed 2026-12-13 | Two imports exposing one class are not reported as ambiguous; the last import wins |
-| [LANG-96](lang-96.md) | task | — | open | A declared constructor, operator or class silently replaces an import's |
+| LANG-96 | task | — | closed 2026-12-13 | A declared constructor, operator or class silently replaces an import's |
 | SITE-1 | task | — | closed 2026-09-11 | Publish a landing page and the rendered spec alongside the rustdoc on GitHub Pages |
 | [SITE-2](site-2.md) | task | — | open | An image reference in a chapter is not rewritten, and has nowhere to land |
 | [SITE-3](site-3.md) | task | — | open | A doc comment's link into `docs/` resolves nowhere, and nothing checks it |

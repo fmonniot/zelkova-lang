@@ -13665,3 +13665,440 @@ fn one_module_exposing_a_class_twice_is_not_ambiguous() {
     canonicalize_with_interfaces(source, &interfaces_with_two_classes())
         .expect("one module exposing the class is no ambiguity");
 }
+
+// ── A declared constructor, operator or class against an import (`LANG-96`) ──
+
+/// A `Widget` that exposes a type `Size` with a constructor `Small`, an operator `(+)` and a
+/// class `Cls`, which is one of each table `import_clashes` reads beyond values and types.
+fn interfaces_with_widget_of_every_table() -> HashMap<zelkova_compiler::name::Name, Interface> {
+    let mut interfaces = scalar_interfaces();
+    publish(
+        indoc::indoc! {r#"
+            module Widget exposing (Size(..), (+), Cls)
+
+            type Size
+              = Small
+
+            add : Size -> Size -> Size
+            add a b = a
+
+            infix left 6 (+) = add
+
+            class Cls a where
+              widgetShow : a -> a
+        "#},
+        &mut interfaces,
+    );
+    interfaces
+}
+
+/// A constructor an `exposing` entry brings in is an error where the module declares one of
+/// the same spelling, at the variant, with the `Size(..)` entry as the secondary label. The
+/// type `Mine` is not the clash, so the error is a constructor's.
+///
+/// Mutation-checked by making `import_clashes` read no providers for `ClashKind::Constructor`
+/// (returning an empty `Vec` in place of `provided_by(env.find_type_constructor(name))`): the
+/// module canonicalizes without an error and this goes red.
+#[test]
+fn declaring_a_constructor_an_import_exposes_is_an_error() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Mine(..))
+
+        import Widget exposing (Size(..))
+
+        type Mine
+          = Small
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget_of_every_table());
+
+    let (name, kind, declaration, imports) = sole_clash(&errors);
+    assert_eq!(name, "Small");
+    assert_eq!(kind, canonical::ClashKind::Constructor);
+    assert_eq!(range_of_span(declaration), nth_range(source, "Small", 0));
+    let [import] = imports else {
+        panic!("expected one import, got {:?}", imports);
+    };
+    assert_eq!(import.module.name().as_str(), "Widget");
+    let canonical::ImportedVia::Constructors(entry) = import.via else {
+        panic!("expected the type's entry, got {:?}", import.via);
+    };
+    assert_eq!(range_of_span(entry), nth_range(source, "Size(..)", 0));
+
+    use zelkova_compiler::PhaseError;
+    assert_eq!(
+        errors[0].message(),
+        "the type constructor `Small` is declared in this module and also imported unqualified"
+    );
+    assert_eq!(
+        label_ranges(&errors[0]),
+        vec![
+            (true, nth_range(source, "Small", 0)),
+            (false, nth_range(source, "Size(..)", 0)),
+        ]
+    );
+    assert!(
+        errors[0]
+            .notes()
+            .iter()
+            .any(|note| note.contains("a type's constructors come in with it")),
+        "{:?}",
+        errors[0].notes()
+    );
+}
+
+/// An operator an `exposing` entry brings in is an error where the module gives an `infix`
+/// to the same operator, at the declaration, with the `(+)` entry as the secondary label.
+/// The note does not offer a qualified spelling, which an operator has none of.
+///
+/// Mutation-checked by making `import_clashes` read no providers for `ClashKind::Operator`
+/// (returning an empty `Vec` in place of `provided_by(env.find_infix(name))`): the module
+/// canonicalizes without an error and this goes red.
+#[test]
+fn declaring_an_operator_an_import_exposes_is_an_error() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Mine(..))
+
+        import Widget exposing ((+))
+
+        type Mine
+          = Big
+
+        plus2 : Mine -> Mine -> Mine
+        plus2 a b =
+          a
+
+        infix left 6 (+) = plus2
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget_of_every_table());
+
+    let (name, kind, declaration, imports) = sole_clash(&errors);
+    assert_eq!(name, "+");
+    assert_eq!(kind, canonical::ClashKind::Operator);
+    assert_eq!(
+        range_of_span(declaration),
+        nth_range(source, "infix left 6 (+) = plus2", 0)
+    );
+    let [import] = imports else {
+        panic!("expected one import, got {:?}", imports);
+    };
+    assert_eq!(import.module.name().as_str(), "Widget");
+    let canonical::ImportedVia::Entry(entry) = import.via else {
+        panic!("expected the entry, got {:?}", import.via);
+    };
+    assert_eq!(range_of_span(entry), nth_range(source, "(+)", 0));
+
+    use zelkova_compiler::PhaseError;
+    assert_eq!(
+        errors[0].message(),
+        "the operator `+` is declared in this module and also imported unqualified"
+    );
+    let notes = errors[0].notes();
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("an operator has no qualified spelling")),
+        "{:?}",
+        notes
+    );
+    assert!(
+        !notes.iter().any(|note| note.contains("Widget.+")),
+        "{:?}",
+        notes
+    );
+}
+
+/// A class an `exposing` entry brings in is an error where the module declares a class of
+/// the same name, at the `class` head, with the `Cls` entry as the secondary label. The
+/// local class's own member `localShow` is not a clash.
+///
+/// Mutation-checked by making `import_clashes` read no providers for `ClashKind::Class`
+/// (returning an empty `Vec` in place of `provided_by(env.find_class(name))`): the module
+/// canonicalizes without an error and this goes red.
+#[test]
+fn declaring_a_class_an_import_exposes_is_an_error() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Cls)
+
+        import Widget exposing (Cls)
+
+        class Cls a where
+          localShow : a -> a
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget_of_every_table());
+
+    let (name, kind, declaration, imports) = sole_clash(&errors);
+    assert_eq!(name, "Cls");
+    assert_eq!(kind, canonical::ClashKind::Class);
+    assert_eq!(
+        range_of_span(declaration),
+        nth_range(source, "class Cls a where", 0)
+    );
+    let [import] = imports else {
+        panic!("expected one import, got {:?}", imports);
+    };
+    assert_eq!(import.module.name().as_str(), "Widget");
+    let canonical::ImportedVia::Entry(entry) = import.via else {
+        panic!("expected the entry, got {:?}", import.via);
+    };
+    // The first `Cls` is the header's, the second the import's.
+    assert_eq!(range_of_span(entry), nth_range(source, "Cls", 1));
+
+    use zelkova_compiler::PhaseError;
+    assert_eq!(
+        errors[0].message(),
+        "the class `Cls` is declared in this module and also imported unqualified"
+    );
+}
+
+/// `exposing (..)` brings in the constructor, the operator and the class with no entry to
+/// point at, so each clash labels the `import` line; a type that collides only through its
+/// constructor is a constructor clash and not a type's, and one that collides through both
+/// its name and a constructor is both.
+///
+/// Mutation-checked by making `via` return `None` for `Exposing::Open`: no clash is reported
+/// and this goes red.
+#[test]
+fn an_open_import_clashes_with_a_declared_constructor_operator_and_class() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Mine(..), Size(..), Cls)
+
+        import Widget exposing (..)
+
+        type Mine
+          = Small
+
+        type Size
+          = Huge
+
+        plus2 : Mine -> Mine -> Mine
+        plus2 a b =
+          a
+
+        infix left 6 (+) = plus2
+
+        class Cls a where
+          localShow : a -> a
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget_of_every_table());
+
+    let clashes: Vec<_> = errors
+        .iter()
+        .map(|error| match error {
+            canonical::Error::DeclarationClashesWithImport {
+                name,
+                kind,
+                imports,
+                ..
+            } => {
+                let [import] = imports.as_slice() else {
+                    panic!("expected one import, got {:?}", imports);
+                };
+                assert!(
+                    matches!(import.via, canonical::ImportedVia::Line(_)),
+                    "{:?}",
+                    import.via
+                );
+                (name.as_str().to_owned(), *kind)
+            }
+            other => panic!("expected only clashes, got {:?}", other),
+        })
+        .collect();
+    assert_eq!(
+        clashes,
+        vec![
+            ("Size".to_owned(), canonical::ClashKind::Type),
+            ("Small".to_owned(), canonical::ClashKind::Constructor),
+            ("+".to_owned(), canonical::ClashKind::Operator),
+            ("Cls".to_owned(), canonical::ClashKind::Class),
+        ]
+    );
+}
+
+/// A constructor an import exposes opaquely is not in the scope: `Size` named without `(..)`
+/// brings in the type and none of its constructors, so a declared `Small` is free.
+///
+/// Mutation-checked by registering the constructors in the `Privacy::Private` arm of
+/// `process_import`'s `Explicit` list (calling `insert_foreign_union_type` there): the declared
+/// `Small` is reported and this goes red.
+#[test]
+fn declaring_a_constructor_an_import_leaves_opaque_is_not_an_error() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Mine(..))
+
+        import Widget exposing (Size)
+
+        type Mine
+          = Small
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget_of_every_table());
+
+    assert!(errors.is_empty(), "got {:?}", errors);
+}
+
+/// A class shares the types namespace, so a type this module declares clashes with a class an
+/// `exposing` entry brings in, and is reported as the type's declaration with the `Cls`
+/// entry as the secondary label.
+///
+/// Mutation-checked by dropping `class_providers` from the `ClashKind::Type` arm of
+/// `import_clashes`: the module canonicalizes without an error and this goes red.
+#[test]
+fn declaring_a_type_over_an_imported_class_is_an_error() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Cls(..))
+
+        import Widget exposing (Cls)
+
+        type Cls
+          = Wrapped
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget_of_every_table());
+
+    let (name, kind, declaration, imports) = sole_clash(&errors);
+    assert_eq!(name, "Cls");
+    assert_eq!(kind, canonical::ClashKind::Type);
+    assert_eq!(
+        range_of_span(declaration),
+        nth_range(source, "type Cls\n  = Wrapped", 0)
+    );
+    let [import] = imports else {
+        panic!("expected one import, got {:?}", imports);
+    };
+    assert_eq!(import.module.name().as_str(), "Widget");
+    let canonical::ImportedVia::Entry(entry) = import.via else {
+        panic!("expected the entry, got {:?}", import.via);
+    };
+    // The first `Cls` is the header's, the second the import's.
+    assert_eq!(range_of_span(entry), nth_range(source, "Cls", 1));
+}
+
+/// A class this module declares clashes with a type an `exposing` entry brings in, the
+/// other direction of the shared types namespace.
+///
+/// Mutation-checked by dropping `type_providers` from the `ClashKind::Class` arm of
+/// `import_clashes`: the module canonicalizes without an error and this goes red.
+#[test]
+fn declaring_a_class_over_an_imported_type_is_an_error() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Size)
+
+        import Widget exposing (Size)
+
+        class Size a where
+          localShow : a -> a
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget_of_every_table());
+
+    let (name, kind, declaration, imports) = sole_clash(&errors);
+    assert_eq!(name, "Size");
+    assert_eq!(kind, canonical::ClashKind::Class);
+    assert_eq!(
+        range_of_span(declaration),
+        nth_range(source, "class Size a where", 0)
+    );
+    let [import] = imports else {
+        panic!("expected one import, got {:?}", imports);
+    };
+    assert_eq!(import.module.name().as_str(), "Widget");
+    let canonical::ImportedVia::Entry(entry) = import.via else {
+        panic!("expected the entry, got {:?}", import.via);
+    };
+    assert_eq!(range_of_span(entry), nth_range(source, "Size", 1));
+}
+
+/// The names an import reaches only under its qualifier are not in the unqualified scope: a
+/// bare `import Widget` leaves the constructor, the operator, the class and the type free
+/// to declare, and the cross-kind declarations of the shared types namespace with them.
+///
+/// Mutation-checked by making `process_import` treat every `exposing` list as `(..)`: the
+/// constructor, the operator and the types are reported and this goes red.
+#[test]
+fn declaring_a_name_an_import_reaches_only_qualified_is_not_an_error() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Mine(..), Size(..), Cls)
+
+        import Widget
+
+        type Mine
+          = Small
+
+        type Size
+          = Huge
+
+        plus2 : Mine -> Mine -> Mine
+        plus2 a b =
+          a
+
+        infix left 6 (+) = plus2
+
+        type Cls
+          = Wrapped
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget_of_every_table());
+
+    assert!(errors.is_empty(), "got {:?}", errors);
+}
+
+/// A constructor, an operator and a class the default imports supply are replaced by a
+/// declaration as a value and a type are: only an `import` the module wrote is one the
+/// declaration clashes with. `Basics` is given a type with a constructor, an operator and
+/// a class for it, as the default import `Basics (..)` exposes them.
+///
+/// Mutation-checked by treating a `via` of no line as `ImportedVia::Line` of the default
+/// import's span: the three declarations are reported and this goes red.
+#[test]
+fn declaring_a_constructor_operator_or_class_the_default_imports_supply_is_not_an_error() {
+    let mut interfaces = scalar_interfaces();
+    let mut donor = scalar_interfaces();
+    publish(
+        indoc::indoc! {r#"
+            module Donor exposing (Size(..), (+), Cls)
+
+            type Size
+              = Small
+
+            add : Size -> Size -> Size
+            add a b = a
+
+            infix left 6 (+) = add
+
+            class Cls a where
+              widgetShow : a -> a
+        "#},
+        &mut donor,
+    );
+    let donor = &donor[&"Donor".into()];
+    if let Some(basics) = interfaces.get_mut(&"Basics".into()) {
+        basics.unions.extend(donor.unions.clone());
+        basics.infixes.extend(donor.infixes.clone());
+        basics.infix_functions.extend(donor.infix_functions.clone());
+        basics.classes.extend(donor.classes.clone());
+    }
+
+    let source = indoc::indoc! {r#"
+        module Main exposing (Mine(..), Cls)
+
+        type Mine
+          = Small
+
+        plus2 : Mine -> Mine -> Mine
+        plus2 a b =
+          a
+
+        infix left 6 (+) = plus2
+
+        class Cls a where
+          localShow : a -> a
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    assert!(errors.is_empty(), "got {:?}", errors);
+}
