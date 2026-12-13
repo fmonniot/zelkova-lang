@@ -239,7 +239,7 @@ round trip on its first turn.
 > 10. Open the PR: `gh pr create --repo fmonniot/zelkova-lang --base main --head
 >     <branch-prefix>/<id-lower>-<slug>` with a title referencing `<ID>` and a body covering
 >     root cause / approach, the fix, and how it was verified. End the body with a
->     **Decisions the ticket did not make** section: each choice you made that the ticket's
+>     **Agent judgment calls** section: each choice you made that the ticket's
 >     text did not dictate, however small — a name, where a check sits, which error variant —
 >     one line each with the alternative you passed over, or `None.` The reviewer checks this
 >     list against the diff, so a choice left off it is a finding.

@@ -70,7 +70,7 @@ the contract below.
    The fix is usually ordinary; the cost of it being subtly incomplete is not.
 4. **The ticket left a decision unmade and the PR made it** — trigger 1, seen from the other
    side. The reviewer has to tell whether the call was the right one, and audits the PR body's
-   *Decisions the ticket did not make* list whichever tier it runs at.
+   *Agent judgment calls* list whichever tier it runs at.
 
 Round 2 and later is always `standard`: it reviews a bounded delta against findings that are
 already written down and replied to.
@@ -103,7 +103,7 @@ Paste into the agent's prompt:
 > question is a good outcome; a merged PR that quietly decided the question is not.
 
 The contract only fires on a decision the agent notices it is making. For the ones it does not,
-a `work-ticket` PR body ends with a **Decisions the ticket did not make** section — each choice
+a `work-ticket` PR body ends with an **Agent judgment calls** section — each choice
 the agent made that the ticket's text did not dictate, however small, or `None.` — and the
 round-1 reviewer checks that list against the diff: an entry that is really a language decision,
 or a decision in the diff that is missing from the list, is a finding.
