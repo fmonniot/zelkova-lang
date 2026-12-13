@@ -658,6 +658,22 @@ fn exposing_an_operator_of_the_default_basics_import_is_an_error() {
         })
         .collect();
     assert_eq!(refused, vec!["+", "|>"]);
+
+    // The note names the module the default import brought each operator in from.
+    let notes: Vec<Vec<String>> = errors.iter().map(PhaseError::notes).collect();
+    assert_eq!(
+        notes,
+        vec![
+            vec![
+                "`+` is imported from `Basics`; a module exposes only what it declares itself"
+                    .to_owned()
+            ],
+            vec![
+                "`|>` is imported from `Basics`; a module exposes only what it declares itself"
+                    .to_owned()
+            ],
+        ]
+    );
 }
 
 /// `LANG-63`: `std/test`, the `zelkova-test` package, compiles on its own — the same
