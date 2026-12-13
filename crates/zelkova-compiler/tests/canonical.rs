@@ -13594,8 +13594,8 @@ fn a_class_two_imports_expose_is_ambiguous_in_an_instance_head() {
     assert_eq!(sole_label(&error), nth_range(source, "Cls Foo", 0));
 }
 
-/// A class the module declares replaces the imports' entries, and a qualified spelling picks
-/// one of two ambiguous unqualified ones; neither is ambiguous.
+/// A qualified spelling picks one of two ambiguous unqualified ones, so neither spelling is
+/// ambiguous.
 ///
 /// Mutation-checked by making `insert_foreign_class` register the qualified spelling under
 /// the unqualified name: `Widget.Cls` is then ambiguous and this goes red.
@@ -13618,6 +13618,31 @@ fn a_qualified_class_is_not_ambiguous() {
 
     canonicalize_with_interfaces(source, &interfaces_with_two_classes())
         .expect("a qualified class name is not ambiguous");
+}
+
+/// A module header exposing a class two imports expose is `ExportNotFound`, with no module
+/// named (there is no one to name), and the label is under the exposed name.
+///
+/// Mutation-checked by making the arm of `do_exports` that reads `find_class` answer
+/// `Ok((name.clone(), ExportType::Class))` for an ambiguous class: the header is accepted
+/// and this goes red.
+#[test]
+fn exposing_a_class_two_imports_expose_is_export_not_found() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Cls)
+
+        import Widget exposing (Cls)
+        import Gadget exposing (Cls)
+    "#};
+
+    let error = sole_error_with_two_classes(source);
+    let canonical::Error::ExportNotFound(name, canonical::ExportType::Class, module, _) = &error
+    else {
+        panic!("expected ExportNotFound for a class, got {:?}", error);
+    };
+    assert_eq!(name.as_str(), "Cls");
+    assert!(module.is_none(), "got {:?}", module);
+    assert_eq!(sole_label(&error), nth_range(source, "Cls", 0));
 }
 
 /// One module exposing a class twice over is not two providers: `Cls` named by two `exposing`
