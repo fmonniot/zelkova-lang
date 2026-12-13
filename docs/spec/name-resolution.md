@@ -447,12 +447,7 @@ x =
 The same rule holds in every namespace: two imports, one spelling, no reason to prefer either.
 `Widget.Size` and `Widget.Small` are the fixes for a type and for a constructor.
 
-**Known gap:** ambiguity is detected for values only. A type, a constructor or an operator
-arriving from two imports is taken from whichever `import` line is written last, silently, so
-the meaning of the next two blocks depends on the order of two lines that look
-interchangeable ([`docs/tickets/lang-30.md`](../tickets/lang-30.md)).
-
-```zel expect=ok package=ambiguous
+```zel expect=canonical-error:AmbiguousTypes package=ambiguous
 module Other exposing (y)
 
 import Widget exposing (Size(..))
@@ -463,12 +458,25 @@ y =
   Small
 ```
 
+The constructor is ambiguous where it is written as well, whatever the annotation says:
+
+```zel expect=canonical-error:AmbiguousVariants package=ambiguous
+module Spelled exposing (y)
+
+import Widget exposing (Size(..))
+import Gadget exposing (Size(..))
+
+y : Widget.Size
+y =
+  Small
+```
+
 An operator is the one case with no qualified spelling to fall back on —
 [`Widget.(+)` is not writable](modules.md#operators) — so the fix there is an edit to an
-`import` line: name what the file wants. Here the last import wins `+`, so `+` is `Gadget`'s
-while `one` is `Widget`'s, and `z` is a type error.
+`import` line: name what the file wants. Here both imports expose `+`, so `+` is ambiguous in
+`z`.
 
-```zel expect=type-error:UnificationFailed package=ambiguous
+```zel expect=canonical-error:AmbiguousOperators package=ambiguous
 module Third exposing (z)
 
 import Widget exposing (..)

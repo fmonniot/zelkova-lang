@@ -43,21 +43,17 @@
 //! entry to point at) or reached the name through an entry that is not its own — a class
 //! member comes in with its class.
 
-use super::environment::{Environment, RootEnvironment, ValueType};
+use super::environment::{Environment, Provided, RootEnvironment, ValueType};
 use super::{ClashKind, Error, ImportedName, ImportedVia};
 use crate::name::Name;
-use crate::{Interface, ModuleName, SourceSpan};
-use std::collections::{HashMap, HashSet};
+use crate::{ModuleName, SourceSpan};
+use std::collections::HashSet;
 use zelkova_syntax::parser;
 
 /// One error for each value, class member or type this module declares that an import also
 /// brings in unqualified, in the order the module declares them: values, then members,
 /// then types. A name declared twice is reported once, against its first declaration.
-pub(super) fn import_clashes(
-    env: &RootEnvironment,
-    interfaces: &HashMap<Name, Interface>,
-    source: &parser::Module,
-) -> Vec<Error> {
+pub(super) fn import_clashes(env: &RootEnvironment, source: &parser::Module) -> Vec<Error> {
     let mut errors = Vec::new();
     let mut seen: HashSet<(ClashKind, &Name)> = HashSet::new();
 
@@ -88,7 +84,7 @@ pub(super) fn import_clashes(
         }
         let providers = match kind {
             ClashKind::Value => value_providers(env, name),
-            ClashKind::Type => type_providers(env, interfaces, name),
+            ClashKind::Type => type_providers(env, name),
         };
         if providers.is_empty() {
             continue;
@@ -133,35 +129,24 @@ fn value_providers(env: &RootEnvironment, name: &Name) -> Vec<(ModuleName, Optio
     }
 }
 
-/// The module the scope's unqualified type `name` was imported from, with where that module
-/// declared it, or nothing when no import put it there.
+/// The module each import that exposes the type `name` unqualified took it from, with where
+/// that module declared it.
 ///
-/// The scope keeps one entry for a type name however many imports exposed it, so there is
-/// at most one provider — the last to be processed, which is the one an unqualified use of
-/// the name would have got. An entry that names this module's own declaration is the
-/// scalar a `zelkova-core` module is given without writing an import, and is not a
-/// provider.
-fn type_providers(
-    env: &RootEnvironment,
-    interfaces: &HashMap<Name, Interface>,
-    name: &Name,
-) -> Vec<(ModuleName, Option<SourceSpan>)> {
-    let Some(arity) = env.find_type(name) else {
-        return Vec::new();
-    };
-    if arity.name == env.module_name().qualify_name(name) {
-        return Vec::new();
+/// An entry that names this module's own declaration is the scalar a `zelkova-core` module
+/// is given without writing an import, and is not a provider. One the scope holds as
+/// ambiguous is every provider, as for a value.
+fn type_providers(env: &RootEnvironment, name: &Name) -> Vec<(ModuleName, Option<SourceSpan>)> {
+    match env.find_type(name) {
+        Some(Provided::One(arity, _)) if arity.name == env.module_name().qualify_name(name) => {
+            Vec::new()
+        }
+        Some(found @ (Provided::One(..) | Provided::Many(_))) => found
+            .candidates()
+            .into_iter()
+            .map(|(module, declared, _)| (module, declared))
+            .collect(),
+        Some(Provided::Own(_)) | None => Vec::new(),
     }
-    let Some(interface) = interfaces.get(&arity.name.module_name()) else {
-        return Vec::new();
-    };
-    // The provider is looked up by the declaration's own name, which is what the scope's
-    // entry records whatever spelling reached it.
-    let declared = interface
-        .unions
-        .get(&arity.name.unqualified_name())
-        .and_then(|union| interface.source_span(union.span));
-    vec![(interface.module_name.clone(), declared)]
 }
 
 /// How the module's text brought `name` in from `module`: the `exposing` entry naming it,

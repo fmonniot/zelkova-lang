@@ -18,7 +18,7 @@
 //! shapes it works in and the checks that do not depend on a derivation.
 
 use super::derivation::{Candidate, Derived, WrittenInstance, derive_all};
-use super::environment::{Environment, RootEnvironment, suggest_name, unimported_prefix};
+use super::environment::{Environment, Provided, RootEnvironment, suggest_name, unimported_prefix};
 use super::{
     Error, InstanceHeadProblem, NameTakenBy, Type, Value, binding_value, validate_context,
 };
@@ -693,7 +693,18 @@ fn instance_head_type(
 ) -> Result<InstanceHead, Vec<Error>> {
     match &argument.kind {
         parser::TypeKind::Unqualified(name, args) => {
-            let Some(declared) = env.find_type(name) else {
+            let found = match env.find_type(name) {
+                Some(Provided::Own(declared) | Provided::One(declared, _)) => Some(declared),
+                Some(ambiguous @ Provided::Many(_)) => {
+                    return Err(vec![Error::AmbiguousTypes(
+                        name.clone(),
+                        ambiguous.candidates(),
+                        argument.span,
+                    )]);
+                }
+                None => None,
+            };
+            let Some(declared) = found else {
                 // The same split `Type::from_parser_type` makes: a prefix no import
                 // qualifies is reported as a problem with the prefix, not as a missing
                 // type (`ERR-26`).

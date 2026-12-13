@@ -254,7 +254,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-27 | task | — | closed 2026-12-12 | An operator may carry more than one `infix` declaration, and the last silently wins |
 | [LANG-28](lang-28.md) | task | — | open | An `infix` declaration's function is never checked to take two arguments |
 | LANG-29 | task | — | closed 2026-12-13 | A top-level declaration silently shadows a name imported unqualified |
-| [LANG-30](lang-30.md) | task | — | open | Ambiguity is detected for values only; a type, constructor or operator is taken from the last import |
+| LANG-30 | task | — | closed 2026-12-13 | Ambiguity is detected for values only; a type, constructor or operator is taken from the last import |
 | LANG-31 | task | — | closed 2026-12-12 | A variant may use a type variable its declaration does not bind |
 | LANG-32 | task | — | closed 2026-12-12 | A module may declare one type twice, and the second silently replaces the first |
 | LANG-33 | task | — | closed 2026-12-09 | There is no `let … in` production, so a local binding cannot be written |
