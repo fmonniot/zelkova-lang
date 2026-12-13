@@ -339,6 +339,17 @@ x =
   Widget.label
 ```
 
+The same holds for a qualified type: `Widget.Size` in a type annotation, where `Widget` is
+not imported, is an error about the import.
+
+```zel expect=canonical-error:ModuleNotImported package=notimported
+module Typed exposing (f)
+
+f : Widget.Size -> Int
+f w =
+  1
+```
+
 A prefix that does name an import, whose module exposes nothing of that name, is a missing
 value:
 

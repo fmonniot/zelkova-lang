@@ -1886,21 +1886,32 @@ fn an_unresolved_qualified_type_suggests_a_near_miss_under_its_own_prefix() {
 
 /// The inverse: a qualified spelling is never corrected to a bare name. With only `Size`
 /// in scope unqualified, `W.Sizee` is not suggested `Size`, because that would send the
-/// reader to a different module's type than the one the `W.` says they meant.
+/// reader to a different module's type than the one the `W.` says they meant. `W` is a
+/// live qualifier here, so the miss is a missing type and not a missing import.
 ///
 /// Mutation-checked by dropping the `rsplit_once('.')` split in `suggest_name` so that
 /// every target is measured over the bare candidates: `Size` is suggested and the
 /// assertion goes red.
 #[test]
 fn an_unresolved_qualified_type_is_not_suggested_a_bare_name() {
+    let gadget = canonicalize_standalone(indoc::indoc! {r#"
+        module Widget exposing (Gadget(..))
+        type Gadget = Gadget
+    "#})
+    .expect("Widget should canonicalize");
+    let mut interfaces = scalar_interfaces();
+    interfaces.insert(gadget.name.name().clone(), gadget.to_interface(None));
+
     let source = indoc::indoc! {r#"
         module Test exposing (f)
+        import Widget as W
         type Size = Size
         f : W.Sizee -> Int
         f x = 1
     "#};
 
-    let errors = canonicalize_with_scalars(source).expect_err("`W.Sizee` names no declaration");
+    let errors = canonicalize_with_interfaces(source, &interfaces)
+        .expect_err("`W.Sizee` names no declaration");
 
     match errors.as_slice() {
         [canonical::Error::TypeNotFound(name, _, suggestion)] => {
@@ -1927,6 +1938,263 @@ fn an_unresolved_instance_head_type_suggests_a_near_miss() {
         }
         other => panic!("expected one TypeNotFound, got {:?}", other),
     }
+}
+
+// ── ERR-26: a qualified type whose prefix qualifies no import ────────────────
+
+/// The interfaces a test of a qualified type needs: the scalars, and a `Widget` module
+/// declaring `Size`.
+fn widget_size_interfaces() -> HashMap<zelkova_compiler::name::Name, Interface> {
+    let widget = canonicalize_standalone(indoc::indoc! {r#"
+        module Widget exposing (Size(..))
+        type Size = Size
+    "#})
+    .expect("Widget should canonicalize");
+    let mut interfaces = scalar_interfaces();
+    interfaces.insert(widget.name.name().clone(), widget.to_interface(None));
+    interfaces
+}
+
+/// A qualified type whose module the file never imports is reported as the missing
+/// import, with the caret under the whole dotted name, and not as a missing type called
+/// `Widget.Size`.
+///
+/// Mutation-checked by deleting the `unimported_prefix` call from `Type::from_parser_type`'s
+/// `Unqualified` arm: the error comes back as `TypeNotFound` and this test goes red.
+#[test]
+fn qualified_type_of_an_unimported_module_reports_the_missing_import() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        f : Widget.Size -> Int
+        f x = 1
+    "#};
+
+    let errors = canonicalize_with_interfaces(source, &widget_size_interfaces())
+        .expect_err("`Widget` is not imported, so `Widget.Size` names nothing");
+
+    match errors.as_slice() {
+        [canonical::Error::ModuleNotImported(module, span, miss)] => {
+            assert_eq!(module.as_str(), "Widget");
+            assert_eq!(*miss, canonical::PrefixMiss::NotImported(None));
+            let start = source.find("Widget.Size").unwrap();
+            assert_eq!(
+                span.span().map(|s| s.to_range()),
+                Some(start..start + "Widget.Size".len())
+            );
+        }
+        other => panic!("expected one ModuleNotImported, got {:?}", other),
+    }
+
+    assert_eq!(errors[0].message(), "no module named `Widget` is imported");
+    let labels = errors[0].labels();
+    assert_eq!(labels.len(), 1, "got {:?}", labels);
+    assert_eq!(labels[0].message, "the module `Widget` is not imported");
+    assert!(
+        errors[0]
+            .notes()
+            .iter()
+            .any(|n| n.contains("import Widget")),
+        "the note should name the import to add, got {:?}",
+        errors[0].notes()
+    );
+}
+
+/// A misspelt qualifier on a type suggests the qualifier in scope that was probably meant.
+///
+/// Mutation-checked by passing an empty candidate set to `suggest` in `unimported_prefix`:
+/// the suggestion becomes `None` and this test goes red.
+#[test]
+fn misspelt_module_prefix_on_a_type_suggests_the_imported_module() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        import Widget
+        f : Widgt.Size -> Int
+        f x = 1
+    "#};
+
+    let errors = canonicalize_with_interfaces(source, &widget_size_interfaces())
+        .expect_err("`Widgt` is no qualifier");
+
+    match errors.as_slice() {
+        [canonical::Error::ModuleNotImported(module, _, miss)] => {
+            assert_eq!(module.as_str(), "Widgt");
+            assert_eq!(
+                *miss,
+                canonical::PrefixMiss::NotImported(Some("Widget".into()))
+            );
+        }
+        other => panic!("expected one ModuleNotImported, got {:?}", other),
+    }
+    assert!(
+        errors[0].labels()[0]
+            .message
+            .contains("did you mean `Widget`?"),
+        "got {:?}",
+        errors[0].labels()
+    );
+}
+
+/// A type written with the real name of a module that is imported under an alias is
+/// told to use the alias.
+///
+/// Mutation-checked by deleting the `unimported_prefix` call from `Type::from_parser_type`'s
+/// `Unqualified` arm: the error comes back as `TypeNotFound` and this test goes red.
+#[test]
+fn qualified_type_written_with_the_module_name_under_an_alias_is_told_the_alias() {
+    use zelkova_compiler::PhaseError;
+
+    let aliased = indoc::indoc! {r#"
+        module Test exposing (f)
+        import Widget as W
+        f : W.Size -> Int
+        f x = 1
+    "#};
+    canonicalize_with_interfaces(aliased, &widget_size_interfaces()).expect("`W` is the qualifier");
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        import Widget as W
+        f : Widget.Size -> Int
+        f x = 1
+    "#};
+    let errors = canonicalize_with_interfaces(source, &widget_size_interfaces())
+        .expect_err("`Widget` is not a qualifier once the import is aliased");
+
+    match errors.as_slice() {
+        [canonical::Error::ModuleNotImported(
+            module,
+            span,
+            canonical::PrefixMiss::ImportedAs(alias),
+        )] => {
+            assert_eq!(module.as_str(), "Widget");
+            assert_eq!(alias.as_str(), "W");
+            let start = source.find("Widget.Size").unwrap();
+            assert_eq!(
+                span.span().map(|s| s.to_range()),
+                Some(start..start + "Widget.Size".len())
+            );
+        }
+        other => panic!(
+            "expected one ModuleNotImported(ImportedAs), got {:?}",
+            other
+        ),
+    }
+    assert_eq!(
+        errors[0].message(),
+        "`Widget` is imported as `W`, not as `Widget`"
+    );
+    assert_eq!(
+        errors[0].labels()[0].message,
+        "write `W` where `Widget` is written"
+    );
+}
+
+/// A type written with the name of the module being checked is not a missing import: a
+/// module's own types are written unqualified.
+///
+/// Mutation-checked by deleting the `unimported_prefix` call from `Type::from_parser_type`'s
+/// `Unqualified` arm: the error comes back as `TypeNotFound` and this test goes red.
+#[test]
+fn qualified_type_with_the_modules_own_name_is_not_a_missing_import() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        type Size = Size
+        f : Test.Size -> Int
+        f x = 1
+    "#};
+
+    let errors = canonicalize_with_scalars(source)
+        .expect_err("a module does not import itself, so `Test.Size` names nothing");
+
+    match errors.as_slice() {
+        [canonical::Error::ModuleNotImported(module, span, canonical::PrefixMiss::OwnModule)] => {
+            assert_eq!(module.as_str(), "Test");
+            let start = source.find("Test.Size").unwrap();
+            assert_eq!(
+                span.span().map(|s| s.to_range()),
+                Some(start..start + "Test.Size".len())
+            );
+        }
+        other => panic!("expected one ModuleNotImported(OwnModule), got {:?}", other),
+    }
+    assert!(
+        errors[0]
+            .notes()
+            .iter()
+            .any(|n| n.contains("without `Test.`")),
+        "got {:?}",
+        errors[0].notes()
+    );
+}
+
+/// A qualified type whose prefix is live and whose module lacks the type stays a missing
+/// type, with the suggestion drawn from that qualifier.
+///
+/// Mutation-checked by making `unimported_prefix` return `Some` unconditionally: the error
+/// becomes `ModuleNotImported` and this test goes red.
+#[test]
+fn qualified_type_missing_from_an_imported_module_is_still_a_missing_type() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        import Widget as W
+        f : W.Sizee -> Int
+        f x = 1
+    "#};
+
+    let errors = canonicalize_with_interfaces(source, &widget_size_interfaces())
+        .expect_err("`W.Sizee` names no declaration");
+
+    match errors.as_slice() {
+        [canonical::Error::TypeNotFound(name, _, suggestion)] => {
+            assert_eq!(name.as_str(), "W.Sizee");
+            assert_eq!(suggestion.as_ref().map(|n| n.as_str()), Some("W.Size"));
+        }
+        other => panic!("expected one TypeNotFound, got {:?}", other),
+    }
+    assert!(
+        errors[0].labels()[0]
+            .message
+            .contains("did you mean `W.Size`?"),
+        "got {:?}",
+        errors[0].labels()
+    );
+}
+
+/// An instance head goes through the same split: a qualified type of a module the file
+/// never imports is the missing import, with the caret under the written name.
+///
+/// Mutation-checked by deleting the `unimported_prefix` call from `instance_head_type`: the
+/// error comes back as `TypeNotFound` and this test goes red.
+#[test]
+fn qualified_instance_head_type_of_an_unimported_module_reports_the_missing_import() {
+    use zelkova_compiler::PhaseError;
+
+    let source = with_instance("instance Eq (Widget.Size) where\n  eq x y =\n    True\n");
+
+    let errors = class_errors(&source);
+    match errors.as_slice() {
+        [canonical::Error::ModuleNotImported(module, span, miss)] => {
+            assert_eq!(module.as_str(), "Widget");
+            assert_eq!(*miss, canonical::PrefixMiss::NotImported(None));
+            assert_eq!(
+                span.span().map(|s| s.to_range()),
+                Some(nth_range(&source, "Widget.Size", 0))
+            );
+        }
+        other => panic!("expected one ModuleNotImported, got {:?}", other),
+    }
+    assert_eq!(
+        errors[0].labels()[0].message,
+        "the module `Widget` is not imported"
+    );
 }
 
 // ── BUG-16: a type name that resolves to nothing is an error ─────────────────

@@ -18,7 +18,7 @@
 //! shapes it works in and the checks that do not depend on a derivation.
 
 use super::derivation::{derive_all, Candidate, Derived, WrittenInstance};
-use super::environment::{suggest_name, Environment, RootEnvironment};
+use super::environment::{suggest_name, unimported_prefix, Environment, RootEnvironment};
 use super::{
     binding_value, validate_context, Error, InstanceHeadProblem, NameTakenBy, Type, Value,
 };
@@ -690,11 +690,16 @@ fn instance_head_type(
     match &argument.kind {
         parser::TypeKind::Unqualified(name, args) => {
             let Some(declared) = env.find_type(name) else {
-                return Err(vec![Error::TypeNotFound(
-                    name.clone(),
-                    argument.span,
-                    suggest_name(name, env.type_names().into_iter()),
-                )]);
+                // The same split `Type::from_parser_type` makes: a prefix no import
+                // qualifies is a missing `import`, not a missing type (`ERR-26`).
+                return Err(vec![match unimported_prefix(name, env) {
+                    Some((module, miss)) => Error::ModuleNotImported(module, argument.span, miss),
+                    None => Error::TypeNotFound(
+                        name.clone(),
+                        argument.span,
+                        suggest_name(name, env.type_names().into_iter()),
+                    ),
+                }]);
             };
             if declared.arity() != args.len() {
                 return Err(vec![Error::TypeArityMismatch(
