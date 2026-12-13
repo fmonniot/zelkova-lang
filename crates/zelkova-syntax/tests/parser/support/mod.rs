@@ -144,6 +144,11 @@ pub fn expr_infix_chain(first: Box<Expression>, rest: Vec<(Name, Expression)>) -
     ))
 }
 
+/// An operator named as a value, `(+)` — see `ExpressionKind::Operator`.
+pub fn expr_operator(op: Name) -> Expression {
+    Expression::bare(ExpressionKind::Operator(op))
+}
+
 pub fn expr_tuple(tuple: Tuple<Expression>) -> Expression {
     Expression::bare(ExpressionKind::Tuple(tuple))
 }

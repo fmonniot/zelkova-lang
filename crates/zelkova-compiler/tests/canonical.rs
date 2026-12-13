@@ -14362,3 +14362,150 @@ fn declaring_a_constructor_operator_or_class_the_default_imports_supply_is_not_a
 
     assert!(errors.is_empty(), "got {:?}", errors);
 }
+
+/// The body of the unannotated value `name`.
+fn value_body<'a>(module: &'a canonical::Module, name: &str) -> &'a canonical::Expression {
+    match module.values.get(&name.into()) {
+        Some(canonical::Value::Value { body, .. } | canonical::Value::TypedValue { body, .. }) => {
+            body
+        }
+        other => panic!("`{}` is a value of the module, got {:?}", name, other),
+    }
+}
+
+/// An operator in parentheses is a reference to the function its `infix` declaration
+/// names, at the position it is written and bound to a name or applied: `plus = (+)`
+/// is `add`, and `two = (+) 1 1` is `add` applied twice. The name is the function's,
+/// qualified with the module that declared the operator, not the symbol.
+///
+/// Mutation-checked by making the `Operator` arm resolve the operator and then yield
+/// `ExpressionKind::Hole`: the reference assertions go red.
+#[test]
+fn an_operator_in_parentheses_is_the_function_it_is_bound_to() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        add : Int -> Int -> Int
+        add a _ =
+          a
+
+        infix left 6 (+) = add
+
+        plus = (+)
+
+        two = (+) 1 1
+    "#};
+    let module = canonicalize_with_interfaces(source, &scalar_interfaces())
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+
+    let plus = value_body(&module, "plus");
+    assert!(
+        matches!(&plus.kind, canonical::ExpressionKind::VarTopLevel(q) if q == &test_qual("Test.add")),
+        "`(+)` is a reference to `add`, got {:?}",
+        plus.kind
+    );
+    assert_eq!(
+        range_of_span(plus.span),
+        nth_range(source, "(+)", 1),
+        "the reference covers the parentheses"
+    );
+
+    let canonical::ExpressionKind::Apply(outer, _) = &value_body(&module, "two").kind else {
+        panic!("`(+) 1 1` is an application");
+    };
+    let canonical::ExpressionKind::Apply(callee, _) = &outer.kind else {
+        panic!("`(+) 1` is an application");
+    };
+    assert!(
+        matches!(&callee.kind, canonical::ExpressionKind::VarTopLevel(q) if q == &test_qual("Test.add")),
+        "the callee is `add`, got {:?}",
+        callee.kind
+    );
+}
+
+/// A parenthesised operator an import brought in resolves to the function the exporting
+/// module's `infix` names — `Widget.join` — though the importer exposes only the operator
+/// and so cannot name that function itself.
+///
+/// Mutation-checked by building the `Imported` arm's reference from the operator's symbol
+/// rather than `entry.infix.function_name`: the name is `Widget.+++` and this goes red.
+#[test]
+fn an_imported_operator_in_parentheses_is_the_exporters_function() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        import Widget exposing ((+++))
+
+        joined = (+++)
+    "#};
+    let module = canonicalize_with_interfaces(source, &interfaces_with_infix_widget())
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+
+    let joined = value_body(&module, "joined");
+    let canonical::ExpressionKind::VarForeign(name, _, _) = &joined.kind else {
+        panic!("expected a foreign reference, got {:?}", joined.kind);
+    };
+    assert_eq!(name.to_name().as_str(), "Widget.join");
+}
+
+/// `(-)` is the subtraction function and `(-x)` a negation, which is `0 - x`: the first
+/// is a reference to the function `-` is bound to, the second an application of it.
+///
+/// Mutation-checked by removing the grammar's `"(" <Op> ")"` alternative: `(-)` fails to
+/// parse and `parse_source` panics, red; and by resolving `(-)` to a hole, which fails the
+/// `minus` assertion.
+#[test]
+fn parenthesised_minus_is_subtraction_and_not_negation() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        sub : Int -> Int -> Int
+        sub a _ =
+          a
+
+        infix left 6 (-) = sub
+
+        minus = (-)
+
+        negated x = (-x)
+    "#};
+    let module = canonicalize_with_interfaces(source, &scalar_interfaces())
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+
+    assert!(
+        matches!(&value_body(&module, "minus").kind, canonical::ExpressionKind::VarTopLevel(q) if q == &test_qual("Test.sub"))
+    );
+
+    // `(-x)` is `sub 0 x`.
+    assert_eq!(
+        infix_shape(value_body(&module, "negated")),
+        Shape::Op(
+            "sub".to_string(),
+            Box::new(Shape::Lit(0)),
+            Box::new(Shape::Var("x".to_string())),
+        )
+    );
+}
+
+/// An operator in parentheses that no `infix` declaration in scope names is a
+/// `VariableNotFound` under the whole `(+++)`, parentheses included, and the module is
+/// rejected.
+///
+/// Mutation-checked by handing `resolve_infix_operator` `NodeSpan::none()` in place of the
+/// node's span: the label loses its range and this goes red.
+#[test]
+fn an_undeclared_operator_in_parentheses_is_reported_under_the_parentheses() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        plus = (+++)
+    "#};
+    let errors = canonicalize_with_interfaces(source, &scalar_interfaces())
+        .expect_err("no operator `+++` is declared");
+
+    let [error @ canonical::Error::VariableNotFound(missing, _, _)] = errors.as_slice() else {
+        panic!("expected one VariableNotFound, got {:?}", errors);
+    };
+    assert_eq!(missing.to_name().as_str(), "Test.+++");
+    assert_eq!(sole_label(error), range_of(source, "(+++)"));
+}

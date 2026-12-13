@@ -1737,6 +1737,15 @@ impl Expression {
 
                 reassociated.kind
             }
+            // `(+)` is the operator on its own, so it resolves exactly as one position of
+            // an `InfixChain` does and becomes the same reference to the function its
+            // `infix` declaration names. No node of its own survives, so nothing after
+            // this phase reads an operator as a value. The span handed to the lookup is
+            // the node's, parentheses included, which is where a `VariableNotFound` or
+            // an `AmbiguousOperators` puts its caret.
+            parser::ExpressionKind::Operator(name) => {
+                resolve_infix_operator(name, e.span, env)?.expr.kind
+            }
             parser::ExpressionKind::Tuple(tuple) => ExpressionKind::Tuple(
                 tuple.try_map(|e| Expression::from_parser(e, env, unresolved))?,
             ),

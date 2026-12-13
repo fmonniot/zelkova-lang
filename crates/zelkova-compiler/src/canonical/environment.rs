@@ -368,10 +368,10 @@ pub(crate) trait Environment<'parent>: std::fmt::Debug {
     /// backing function it names — or `None` when no `infix` declaration for it
     /// is in scope. Two imports exposing the operator make it a [`Provided::Many`].
     ///
-    /// Canonicalization's infix re-association is the only caller
-    /// (`resolve_infix_operator` in `canonical/mod.rs`), and this is the whole
-    /// of how an operator resolves: the entry decides both how a flat run of
-    /// operator applications (`ExpressionKind::InfixChain`) nests into
+    /// `resolve_infix_operator` in `canonical/mod.rs` is the only caller, for an operator
+    /// position of an `ExpressionKind::InfixChain` and for an operator named on its own
+    /// (`ExpressionKind::Operator`), and this is the whole of how an operator resolves:
+    /// the entry decides both how a flat run of operator applications nests into
     /// `Application` nodes, and what each operator position becomes as a value.
     /// So a lookup that fails here is an operator nothing in scope declares, and
     /// `resolve_infix_operator` reports it with the same `VariableNotFound` a

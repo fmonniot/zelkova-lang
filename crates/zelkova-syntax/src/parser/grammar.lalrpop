@@ -276,6 +276,19 @@ Accessible: Expression = {
     // expression is returned keeping the position of the text inside the parentheses.
     "(" <e: Expr> ")" => e,
 
+    // An operator named as a value, `(+)`: the function it is bound to. The node spans
+    // the parentheses as well as the operator, because `(+)` is what was written and a
+    // diagnostic about it should underline all of it.
+    //
+    // `-` is both an `Op` and the head of a prefix negation, so after `( -` the parser
+    // has to choose between this production and a grouping that starts with `OperandExpr`'s
+    // negation. The token after the `-` decides it, and LR(1) has exactly that: a `)`
+    // reduces the `-` to an `Op` (`(-)` is subtraction), and anything else shifts it as
+    // the start of a negation (`(-x)`). No other `Op` begins an expression, so none of
+    // them is in conflict.
+    <l:@L> "(" <op: Op> ")" <r:@R> =>
+        Expression::new(NodeSpan::new(l, r), ExpressionKind::Operator(op)),
+
     // The unit value. Nothing between the parentheses, so it is neither a grouping
     // nor a tuple — `Tuple` has no arity for it — and it gets a node of its own.
     <l:@L> "(" ")" <r:@R> => Expression::new(NodeSpan::new(l, r), ExpressionKind::Unit),

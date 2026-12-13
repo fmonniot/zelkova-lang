@@ -116,6 +116,135 @@ test_parse_ok!(
     ))
 );
 
+// An operator in parentheses is an expression of its own, and applies like any other
+// atomic expression.
+test_parse_ok!(
+    operator_as_a_value,
+    r#"
+    module Main exposing (..)
+
+    main = (+)
+    "#,
+    module(expr_operator(name("+")))
+);
+
+test_parse_ok!(
+    operator_as_a_function_applied,
+    r#"
+    module Main exposing (..)
+
+    main = (+) 1 2
+    "#,
+    module(expr_app(
+        Box::new(expr_app(
+            Box::new(expr_operator(name("+"))),
+            Box::new(expr_lit(Literal::Int(1))),
+        )),
+        Box::new(expr_lit(Literal::Int(2))),
+    ))
+);
+
+// `-` is an operator and the head of a prefix negation. After `(-` the token that
+// follows decides: `)` is the subtraction function, anything else starts a negation.
+test_parse_ok!(
+    parenthesised_minus_is_the_subtraction_function,
+    r#"
+    module Main exposing (..)
+
+    main = (-)
+    "#,
+    module(expr_operator(name("-")))
+);
+
+// A grouped negation is a grouping around the negation `0 - x`, which the grammar
+// writes as a one-operator `InfixChain`, and not an operator node.
+test_parse_ok!(
+    parenthesised_negation_is_a_grouping,
+    r#"
+    module Main exposing (..)
+
+    main = (-x)
+    "#,
+    module(expr_infix_chain(
+        Box::new(expr_lit(Literal::Int(0))),
+        vec![(name("-"), expr_var(name("x")))],
+    ))
+);
+
+test_parse_ok!(
+    subtraction_function_applied_and_negation_side_by_side,
+    r#"
+    module Main exposing (..)
+
+    main = ((-) 1 (-2))
+    "#,
+    module(expr_app(
+        Box::new(expr_app(
+            Box::new(expr_operator(name("-"))),
+            Box::new(expr_lit(Literal::Int(1))),
+        )),
+        Box::new(expr_infix_chain(
+            Box::new(expr_lit(Literal::Int(0))),
+            vec![(name("-"), expr_lit(Literal::Int(2)))],
+        )),
+    ))
+);
+
+// Every operator spelling the tokenizer reads as an `Op` can be named, not only the
+// ones the examples above use.
+test_parse_ok!(
+    longer_operator_as_a_value,
+    r#"
+    module Main exposing (..)
+
+    main = (<|)
+    "#,
+    module(expr_operator(name("<|")))
+);
+
+/// An operator named as a value spans the parentheses as well as the symbol, which
+/// is what a diagnostic about it underlines. `NodeSpan`'s `PartialEq` is blind, so the
+/// span is asserted directly.
+///
+/// Mutation-checked by building the `(` Op `)` production's node with the operator's
+/// own span (`@L`/`@R` taken inside the parentheses): the range loses its two
+/// parentheses and this goes red.
+#[test]
+fn operator_span_covers_the_parentheses() {
+    use codespan_reporting::files::SimpleFile;
+    use zelkova_syntax::position::{BytePos, Span};
+
+    let source = indoc::indoc! {r#"
+        module Main exposing (..)
+
+        main = f (+) (-)
+    "#};
+
+    let file = SimpleFile::new("Main.zel".to_string(), source.to_string());
+    let module = zelkova_syntax::parser::parse(&file).expect("should parse");
+
+    let at = |needle: &str| {
+        let start = source.find(needle).expect("source contains the fragment");
+        Some(Span {
+            start: BytePos(start as u32),
+            end: BytePos((start + needle.len()) as u32),
+        })
+    };
+
+    let body = &module.functions[0].bindings[0].body;
+    let ExpressionKind::Application(applied, minus) = &body.kind else {
+        panic!("expected an application, got {:?}", body.kind);
+    };
+    let ExpressionKind::Application(_, plus) = &applied.kind else {
+        panic!("expected an application, got {:?}", applied.kind);
+    };
+
+    assert!(matches!(&plus.kind, ExpressionKind::Operator(op) if op.as_str() == "+"));
+    assert_eq!(plus.span.span(), at("(+)"));
+    assert!(matches!(&minus.kind, ExpressionKind::Operator(op) if op.as_str() == "-"));
+    assert_eq!(minus.span.span(), at("(-)"));
+}
+
 test_parse_ok!(
     tuple_declaration,
     r#"

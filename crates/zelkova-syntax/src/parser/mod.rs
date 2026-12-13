@@ -1035,6 +1035,14 @@ pub enum ExpressionKind {
     /// once it has resolved every operator through the infix environment. See
     /// `canonical::Expression::from_parser`'s `InfixChain` arm.
     InfixChain(Box<Expression>, Vec<(Name, NodeSpan, Expression)>),
+    /// An operator named as a value, `(+)`: the operator's symbol, with the expression's
+    /// own span covering the parentheses as well.
+    ///
+    /// The operator is not a value name, so canonicalization resolves it through the
+    /// infix environment, as it does an operator of an [`InfixChain`](ExpressionKind::InfixChain),
+    /// and what comes out is an ordinary reference to the function its `infix`
+    /// declaration names.
+    Operator(Name),
     /// A record, `{ label = expr, … }`. The grammar never builds one with no field.
     ///
     /// The fields stay in the order they were written, here and in the canonical
