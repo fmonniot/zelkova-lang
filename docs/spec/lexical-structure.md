@@ -402,14 +402,36 @@ module Example exposing ()
 letter = 'a'
 ```
 
-```zel expect=unimplemented
-module Example exposing (newline)
+```zel expect=ok
+module Example exposing ()
 
 newline = '\n'
 ```
 
-**Not implemented:** a character literal recognises no escape sequence. It must currently hold
-exactly one character between the quotes, so `'\n'` is rejected as an unclosed literal.
+```zel expect=ok
+module Example exposing ()
+
+carriageReturn = '\r'
+
+tab = '\t'
+
+backslash = '\\'
+
+singleQuote = '\''
+
+doubleQuote = '\"'
+
+smiley = '\u{1F600}'
+```
+
+A backslash always begins an escape sequence. `'\'` is therefore an unclosed literal, since
+its `\'` is the escaped single quote.
+
+```zel expect=parse-error:CharNotClosedError
+module Example exposing ()
+
+backslash = '\'
+```
 
 A character literal holds one [Unicode scalar value](types.md#scalar-types). `'\u{1F600}'` is a
 single character.
