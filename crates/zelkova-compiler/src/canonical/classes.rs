@@ -691,7 +691,8 @@ fn instance_head_type(
         parser::TypeKind::Unqualified(name, args) => {
             let Some(declared) = env.find_type(name) else {
                 // The same split `Type::from_parser_type` makes: a prefix no import
-                // qualifies is a missing `import`, not a missing type (`ERR-26`).
+                // qualifies is reported as a problem with the prefix, not as a missing
+                // type (`ERR-26`).
                 return Err(vec![match unimported_prefix(name, env) {
                     Some((module, miss)) => Error::ModuleNotImported(module, argument.span, miss),
                     None => Error::TypeNotFound(

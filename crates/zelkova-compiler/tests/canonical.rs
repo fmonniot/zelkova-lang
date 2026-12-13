@@ -1851,12 +1851,17 @@ fn an_unresolved_type_in_a_let_annotation_suggests_a_near_miss() {
 }
 
 /// A qualified spelling is suggested in its own qualifier: `W.Sizee` under
-/// `import Widget as W` is one edit from `W.Size`, and the suggestion keeps the alias.
+/// `import Widget as W` is one edit from `W.Size`, and the suggestion keeps the alias. The
+/// prefix is live, so this stays a missing type and not a missing import (`ERR-26`).
 ///
 /// Mutation-checked by making `RootEnvironment::type_names` return only the keys with no
-/// `.` in them: `suggestion` becomes `None` and the assertion goes red.
+/// `.` in them: `suggestion` becomes `None` and the assertion goes red. Also by making
+/// `unimported_prefix` return `Some` unconditionally: the error becomes `ModuleNotImported`
+/// and the `match` goes red.
 #[test]
 fn an_unresolved_qualified_type_suggests_a_near_miss_under_its_own_prefix() {
+    use zelkova_compiler::PhaseError;
+
     let widget = canonicalize_standalone(indoc::indoc! {r#"
         module Widget exposing (Size(..))
         type Size = Size
@@ -1882,6 +1887,13 @@ fn an_unresolved_qualified_type_suggests_a_near_miss_under_its_own_prefix() {
         }
         other => panic!("expected one TypeNotFound, got {:?}", other),
     }
+    assert!(
+        errors[0].labels()[0]
+            .message
+            .contains("did you mean `W.Size`?"),
+        "got {:?}",
+        errors[0].labels()
+    );
 }
 
 /// The inverse: a qualified spelling is never corrected to a bare name. With only `Size`
@@ -2130,41 +2142,6 @@ fn qualified_type_with_the_modules_own_name_is_not_a_missing_import() {
             .any(|n| n.contains("without `Test.`")),
         "got {:?}",
         errors[0].notes()
-    );
-}
-
-/// A qualified type whose prefix is live and whose module lacks the type stays a missing
-/// type, with the suggestion drawn from that qualifier.
-///
-/// Mutation-checked by making `unimported_prefix` return `Some` unconditionally: the error
-/// becomes `ModuleNotImported` and this test goes red.
-#[test]
-fn qualified_type_missing_from_an_imported_module_is_still_a_missing_type() {
-    use zelkova_compiler::PhaseError;
-
-    let source = indoc::indoc! {r#"
-        module Test exposing (f)
-        import Widget as W
-        f : W.Sizee -> Int
-        f x = 1
-    "#};
-
-    let errors = canonicalize_with_interfaces(source, &widget_size_interfaces())
-        .expect_err("`W.Sizee` names no declaration");
-
-    match errors.as_slice() {
-        [canonical::Error::TypeNotFound(name, _, suggestion)] => {
-            assert_eq!(name.as_str(), "W.Sizee");
-            assert_eq!(suggestion.as_ref().map(|n| n.as_str()), Some("W.Size"));
-        }
-        other => panic!("expected one TypeNotFound, got {:?}", other),
-    }
-    assert!(
-        errors[0].labels()[0]
-            .message
-            .contains("did you mean `W.Size`?"),
-        "got {:?}",
-        errors[0].labels()
     );
 }
 

@@ -351,7 +351,7 @@ f w =
 ```
 
 A prefix that does name an import, whose module exposes nothing of that name, is a missing
-value:
+value, or for a qualified type a missing type (`W.Sizee` under `import Widget as W`):
 
 ```zel expect=ok package=missingmember
 module Widget exposing (Size, label)

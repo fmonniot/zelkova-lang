@@ -657,11 +657,12 @@ impl Type {
                     // module to attribute it to, and quoting the spelling back is
                     // what lets the reader find it in their own source.
                     //
-                    // A qualified `name` whose prefix qualifies no import is a
-                    // missing `import`, not a missing type, and is reported as the
-                    // one it is (`ERR-26`); the type environment is keyed by the
-                    // spelling as written, so the lookup above cannot tell the two
-                    // apart.
+                    // A qualified `name` whose prefix qualifies no import is reported
+                    // as a problem with the prefix (`ModuleNotImported`, whose
+                    // `PrefixMiss` says whether an `import` is missing, the module is
+                    // this one, or an alias hides the name), not as a missing type
+                    // (`ERR-26`); the type environment is keyed by the spelling as
+                    // written, so the lookup above cannot tell the two apart.
                     //
                     // Otherwise the suggestion is drawn from every type name in
                     // scope, and `suggest_name` keeps a qualified `name` to
