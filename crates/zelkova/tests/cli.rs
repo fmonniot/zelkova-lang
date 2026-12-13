@@ -20,6 +20,10 @@ fn zelkova_bin() -> PathBuf {
 
 /// Root of one of the small package fixtures under `tests/fixtures/`, the same
 /// directories `crates/zelkova/tests/pipeline.rs::fixture_package` uses.
+///
+/// A command that writes `build/` must not be run on this path, but on a copy
+/// ([`scratch_package`]); a test runs one in place only if the command fails before it writes
+/// anything, as `package_type_error`'s does.
 fn fixture_package(name: &str) -> PathBuf {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set");
     Path::new(&manifest)
@@ -34,6 +38,52 @@ fn run(cwd: &Path, args: &[&str]) -> Output {
         .current_dir(cwd)
         .output()
         .expect("failed to run the zelkova binary")
+}
+
+/// A copy of the fixture `fixture` under its own directory, its `std/` paths made absolute so
+/// the copy can sit anywhere.
+///
+/// Every test of this file that runs a command which writes `build/` beside the manifest
+/// (`compile`, `test` and `run`, whenever the package compiles) runs it on a copy from here,
+/// never on the fixture under `tests/fixtures/`. The tests of this file run in parallel, as
+/// processes the in-process `WRITE_LOCK` of `zelkova-js`'s `output.rs` does not cover, and two
+/// processes writing one `build/` prune each other's files; a test that cleaned up a shared
+/// fixture's `build/` afterwards would also delete the other test's output. The one fixture a
+/// test still runs in place is `package_type_error`, whose compile fails before anything is
+/// written.
+///
+/// `name` keeps each test's directory its own, so it is unique per test and not per fixture.
+///
+/// What is copied is `src/` and `tests/`, and the manifest with the one relative path the
+/// fixtures that depend on `std/` write, `../../../std`, made absolute. A fixture whose
+/// manifest names another relative path (`package_type_error`'s `../dep_core`) is not
+/// copyable with this and is not run through it.
+#[cfg(unix)]
+fn scratch_package(fixture: &str, name: &str) -> PathBuf {
+    let fixture = fixture_package(fixture);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("package-scratch-{}", name));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("failed to create the scratch package");
+    for tree in ["src", "tests"] {
+        if !fixture.join(tree).exists() {
+            continue;
+        }
+        let copied = Command::new("cp")
+            .arg("-R")
+            .arg(fixture.join(tree))
+            .arg(dir.join(tree))
+            .status()
+            .expect("failed to run `cp`");
+        assert!(copied.success(), "failed to copy `{}`", tree);
+    }
+    let std_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("std");
+    let manifest = std::fs::read_to_string(fixture.join("zelkova.toml"))
+        .expect("failed to read the fixture's manifest")
+        .replace("../../../std", &std_root.display().to_string());
+    std::fs::write(dir.join("zelkova.toml"), manifest).expect("failed to write the manifest");
+    dir
 }
 
 /// A bare `zelkova`, with no subcommand, must not silently succeed — it is the
@@ -70,10 +120,12 @@ fn bare_invocation_exits_non_zero_and_prints_usage() {
 /// `#[arg(default_value = "/nonexistent-zelkova-cli-test-dir")]` in `crates/zelkova/src/main.rs`.
 /// This test went red (exit code 1, "No such file or directory" instead of "parsed 1
 /// modules" on stderr) under that change, confirming it is that default that makes a
-/// `zelkova compile` run from inside `package_checks` compile `package_checks`.
+/// `zelkova compile` run from inside `package_checks` compile `package_checks`. It runs in a
+/// copy of the fixture ([`scratch_package`]), which is the current directory.
+#[cfg(unix)]
 #[test]
 fn compile_defaults_to_current_directory() {
-    let package_dir = fixture_package("package_checks");
+    let package_dir = scratch_package("package_checks", "compile-default-dir");
     let output = run(&package_dir, &["compile"]);
 
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -88,10 +140,10 @@ fn compile_defaults_to_current_directory() {
         "expected the default `.` to compile `package_checks` itself, got: {}",
         stderr
     );
-
-    // Compiling wrote `build/` beside the fixture's manifest; it is gitignored, but
-    // clean it up so the fixture tree does not accumulate stale output between runs.
-    let _ = std::fs::remove_dir_all(package_dir.join("build"));
+    assert!(
+        package_dir.join("build/out/js").exists(),
+        "the compile wrote its build beside the copy's manifest"
+    );
 }
 
 /// An explicit `zelkova compile DIR` routes `DIR` to `compile_package` — not, say, a
@@ -100,16 +152,24 @@ fn compile_defaults_to_current_directory() {
 /// Neutralised by changing the match arm in `crates/zelkova/src/main.rs` from
 /// `Command::Compile { dir } => zelkova::compile_package(&dir)` to
 /// `Command::Compile { .. } => zelkova::compile_package(Path::new("tests/fixtures/package_type_error"))`
-/// — ignoring the parsed `dir` — while running from the repository root with
-/// `compile tests/fixtures/package_checks` as the argument. This test went red
+/// — ignoring the parsed `dir` — while running from the repository root with the copy of
+/// `package_checks` ([`scratch_package`]) as the argument. This test went red
 /// (exit code 1, an `Int`/`Char` mismatch on stderr instead of "parsed 1 modules")
 /// under that change, confirming it is the parsed `dir` — not a fixed path — that
 /// reaches `compile_package`.
+///
+/// It runs from the repository root, not from the copy, so the argument is the only way the
+/// command can find the package.
+#[cfg(unix)]
 #[test]
 fn compile_routes_explicit_dir_to_compile_package() {
+    let package_dir = scratch_package("package_checks", "compile-explicit-dir");
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set");
     let repo_root = PathBuf::from(&manifest).join("../..");
-    let output = run(&repo_root, &["compile", "tests/fixtures/package_checks"]);
+    let output = run(
+        &repo_root,
+        &["compile", package_dir.to_str().expect("a UTF-8 path")],
+    );
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -123,8 +183,10 @@ fn compile_routes_explicit_dir_to_compile_package() {
         "expected the explicit dir argument to reach compile_package, got: {}",
         stderr
     );
-
-    let _ = std::fs::remove_dir_all(repo_root.join("tests/fixtures/package_checks/build"));
+    assert!(
+        package_dir.join("build/out/js").exists(),
+        "the compile wrote its build beside the named package's manifest"
+    );
 }
 
 /// A package that fails to compile makes `zelkova compile` exit non-zero, with the
@@ -204,9 +266,10 @@ fn test_on_a_package_that_does_not_compile_exits_1_without_running_node() {
 /// Neutralised by deleting the `if modules.iter().all(..)` early return in
 /// `zelkova_test_runner::run`. This test went red (the run wrote an entry point and failed to find
 /// `node`) under that change.
+#[cfg(unix)]
 #[test]
 fn test_on_a_package_with_no_tests_exits_0_without_running_node() {
-    let package_dir = fixture_package("package_no_tests");
+    let package_dir = scratch_package("package_no_tests", "test-no-tests");
     let output = run_without_node(&package_dir, &["test"]);
 
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -217,23 +280,22 @@ fn test_on_a_package_with_no_tests_exits_0_without_running_node() {
         stderr
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "no tests found\n");
-
-    let _ = std::fs::remove_dir_all(package_dir.join("build"));
 }
 
 /// When `node` cannot be started, `zelkova test` says so by name and exits non-zero. It
 /// never reports success for tests that did not run.
 ///
-/// Run from inside the fixture with no directory argument, so this also pins that
+/// Run from inside the copy with no directory argument, so this also pins that
 /// `Test { dir }` defaults to `.`. The fixture holds two tests, so the run does reach the
 /// `node` step.
 ///
 /// Neutralised by replacing the `map_err(..)?` on `Command::status` in `zelkova_test_runner::run`
 /// with an `unwrap_or_else` that falls back to the status of `true`. This test went red
 /// (exit code 0) under that change.
+#[cfg(unix)]
 #[test]
 fn test_without_node_on_path_fails_naming_node() {
-    let package_dir = fixture_package("package_test_run");
+    let package_dir = scratch_test_run_package("test-no-node");
     let output = run_without_node(&package_dir, &["test"]);
 
     assert!(
@@ -247,8 +309,6 @@ fn test_without_node_on_path_fails_naming_node() {
         "expected an error naming `node`, got: {}",
         stderr
     );
-
-    let _ = std::fs::remove_dir_all(package_dir.join("build"));
 }
 
 /// A directory holding one executable named `node` that runs `script`, for a test to put on
@@ -267,40 +327,6 @@ fn stub_node_dir(name: &str, script: &str) -> PathBuf {
     std::fs::write(&node, format!("#!/bin/sh\n{}\n", script)).expect("failed to write the stub");
     std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755))
         .expect("failed to make the stub executable");
-    dir
-}
-
-/// A copy of the fixture `fixture` under its own directory, its `std/` paths made absolute so
-/// the copy can sit anywhere. The tests that put a stub `node` on `PATH` each get their own,
-/// because running `zelkova` writes `build/` beside the manifest and the tests of this file
-/// run in parallel: two processes writing one `build/` prune each other's files.
-///
-/// `name` keeps each test's directory its own, so it is unique per test and not per fixture.
-#[cfg(unix)]
-fn scratch_package(fixture: &str, name: &str) -> PathBuf {
-    let fixture = fixture_package(fixture);
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("package-scratch-{}", name));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("failed to create the scratch package");
-    for tree in ["src", "tests"] {
-        if !fixture.join(tree).exists() {
-            continue;
-        }
-        let copied = Command::new("cp")
-            .arg("-R")
-            .arg(fixture.join(tree))
-            .arg(dir.join(tree))
-            .status()
-            .expect("failed to run `cp`");
-        assert!(copied.success(), "failed to copy `{}`", tree);
-    }
-    let std_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("std");
-    let manifest = std::fs::read_to_string(fixture.join("zelkova.toml"))
-        .expect("failed to read the fixture's manifest")
-        .replace("../../../std", &std_root.display().to_string());
-    std::fs::write(dir.join("zelkova.toml"), manifest).expect("failed to write the manifest");
     dir
 }
 
