@@ -397,6 +397,12 @@ fn class_head(head: &parser::Type) -> Option<(&Name, &Name)> {
     }
 }
 
+/// The name a class declaration gives the class, or `None` when its head is not a name
+/// applied to one variable (which canonicalization reports as `InvalidClassHead`).
+pub(super) fn class_name(class: &parser::ClassDecl) -> Option<&Name> {
+    class_head(&class.head).map(|(name, _)| name)
+}
+
 /// The member names a class declaration writes, each with where its signature was
 /// written, in source order. Read off the declaration as parsed, so a class that fails
 /// to canonicalize still says which names it would have declared.

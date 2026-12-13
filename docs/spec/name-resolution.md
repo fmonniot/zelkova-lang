@@ -271,11 +271,61 @@ always n =
   n
 ```
 
-**Known gap:** the rule is enforced for a value, a class member and a type. A constructor, an
-operator and a class a module declares still replace an import's of the same spelling with no
-error; [`LANG-96`](../tickets/lang-96.md) tracks it. A module declaring `type Mine = Small`
-while importing `Size(..)` from a module whose `Size` has a `Small` should be rejected and is
-accepted.
+The rule holds in each namespace an import can put an unqualified name in: a value, which
+includes a class member, a type, a type constructor, an operator and a class. A type
+constructor is brought in by the `T(..)` entry of its type, and the error labels that entry;
+a type that collides only through one of its constructors is reported as that constructor,
+the type's own name being free. An operator has no qualified spelling, so only dropping the
+entry or renaming the declaration resolves its clash.
+
+```zel expect=ok package=clash-tables
+module Widget exposing (Size(..), (+), Cls)
+
+type Size
+  = Small
+
+add : Size -> Size -> Size
+add a b =
+  a
+
+infix left 6 (+) = add
+
+class Cls a where
+  show : a -> a
+```
+
+```zel expect=canonical-error:DeclarationClashesWithImport package=clash-tables
+module Constructor exposing (Mine(..))
+
+import Widget exposing (Size(..))
+
+type Mine
+  = Small
+```
+
+```zel expect=canonical-error:DeclarationClashesWithImport package=clash-tables
+module Operator exposing (Mine(..))
+
+import Widget exposing ((+))
+
+type Mine
+  = Big
+
+plus2 : Mine -> Mine -> Mine
+plus2 a b =
+  a
+
+infix left 6 (+) = plus2
+```
+
+```zel expect=canonical-error:DeclarationClashesWithImport package=clash-tables
+module Class exposing (Cls)
+
+import Widget exposing (Cls)
+
+class Cls a where
+  display : a -> a
+```
 
 ### A name is declared at most once
 

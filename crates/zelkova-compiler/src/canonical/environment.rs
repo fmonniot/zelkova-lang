@@ -69,10 +69,8 @@ pub(crate) type Provider = (ModuleName, Option<SourceSpan>, ImportOrigin);
 ///
 /// A declaration of the module under check is never one of the candidates: it is
 /// [`Own`](Provided::Own), registered after the imports and replacing whatever one of them put
-/// under the name. For a type, [`import_clashes`](super::clashes::import_clashes) has already
-/// reported an import that exposes the same name; it does not read the constructor, operator or class
-/// tables, so a declared constructor, `infix` or `class` silently replaces an imported one
-/// ([`LANG-96`](../../../docs/tickets/lang-96.md)).
+/// under the name. [`import_clashes`](super::clashes::import_clashes) has already reported an
+/// import that exposes the same name, in each of these tables.
 #[derive(Debug, Clone)]
 pub(crate) enum Provided<T> {
     /// Declared by the module under check.

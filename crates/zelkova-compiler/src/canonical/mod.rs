@@ -2693,15 +2693,16 @@ pub enum Error {
     /// canonicalized. A name declared three times gives two of these, each naming the
     /// first.
     TypeDeclaredTwice(Name, NodeSpan, NodeSpan),
-    /// A value or a type this module declares that one or more of its imports also bring in
-    /// unqualified ([*A top-level name comes from exactly one
+    /// A value, type, constructor, operator or class this module declares that one or more
+    /// of its imports also bring in unqualified ([*A top-level name comes from exactly one
     /// place*](../../docs/spec/name-resolution.md#a-top-level-name-comes-from-exactly-one-place)):
-    /// the name, whether it is a value or a type, the declaration's span, and every
-    /// import that supplies it.
+    /// the name, which of those it is, the declaration's span, and every import that
+    /// supplies it.
     ///
-    /// A class member is a value of this module, and is reported as one. `imports` is never
-    /// empty, and has more than one entry when several imports expose the name — a value
-    /// only: the scope keeps one provider per type. Only an `import` the module wrote is
+    /// A class member is a value of this module, and is reported as one. A constructor is
+    /// reported against its variant, and a type whose own name is free is not reported for
+    /// the constructor it has that collides. `imports` is never empty, and has more than one
+    /// entry when several imports expose the name. Only an `import` the module wrote is
     /// one of them: a name the default import list supplies is replaced by the declaration
     /// without an error. The module keeps its own declaration, so a use of the name
     /// resolves to it and this is the only error the name causes.
@@ -2926,14 +2927,21 @@ pub enum InvalidConstraintKind {
     Record,
 }
 
-/// Whether a name that [clashes with an import](Error::DeclarationClashesWithImport) is
-/// a value or a type: the two tables an unqualified import can put a name in.
+/// Which kind of name a declaration that [clashes with an
+/// import](Error::DeclarationClashesWithImport) gives: the five tables an unqualified import
+/// can put a name in.
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
 pub enum ClashKind {
     /// A function or a class member.
     Value,
     /// A `type` declaration.
     Type,
+    /// A variant of a `type` declaration.
+    Constructor,
+    /// An operator an `infix` declaration gives a precedence.
+    Operator,
+    /// A `class` declaration.
+    Class,
 }
 
 /// One import that brings a clashing name in — see
@@ -2960,6 +2968,9 @@ pub enum ImportedVia {
     /// An `import` line whose list has no entry for the name, because a class the list
     /// does name brought it in: a class's members arrive with the class.
     Class(NodeSpan),
+    /// The `T(..)` entry of a type that has the constructor: an entry that does not spell
+    /// the constructor, but brings in it and every other constructor of `T` with the type.
+    Constructors(NodeSpan),
 }
 
 /// What had a class's name first — see [`Error::ClassNameTaken`].
@@ -3384,6 +3395,9 @@ impl PhaseError for Error {
                 match kind {
                     ClashKind::Value => format!("`{}`", name),
                     ClashKind::Type => format!("the type `{}`", name),
+                    ClashKind::Constructor => format!("the type constructor `{}`", name),
+                    ClashKind::Operator => format!("the operator `{}`", name),
+                    ClashKind::Class => format!("the class `{}`", name),
                 }
             ),
             Error::InvalidScalarDeclaration(name, _) => format!(
@@ -3966,7 +3980,9 @@ impl PhaseError for Error {
                                 import.module.name()
                             ),
                         ),
-                        ImportedVia::Line(span) | ImportedVia::Class(span) => (
+                        ImportedVia::Line(span)
+                        | ImportedVia::Class(span)
+                        | ImportedVia::Constructors(span) => (
                             span,
                             format!(
                                 "this import brings in `{}` from `{}`",
@@ -4158,13 +4174,30 @@ impl PhaseError for Error {
                 "a facade signature names the types the code behind it really handles, so the constraint belongs on an ordinary function that calls the facade at those types"
                     .to_owned(),
             ],
-            Error::DeclarationClashesWithImport { name, imports, .. } => {
+            Error::DeclarationClashesWithImport {
+                name,
+                kind,
+                imports,
+                ..
+            } => {
                 let mut notes = vec![
                     "a module's own declarations and the names its imports expose unqualified are one scope, so neither shadows the other"
                         .to_owned(),
                 ];
                 notes.extend(imports.iter().map(|import| {
                     let module = import.module.name();
+                    // An operator has no qualified spelling, so the only fixes are to leave
+                    // it out of the `import` or to rename the declaration.
+                    if *kind == ClashKind::Operator {
+                        return match import.via {
+                            ImportedVia::Entry(_) => format!(
+                                "drop `({name})` from the `exposing` list of `import {module}`, or rename the declaration: an operator has no qualified spelling to reach the imported one by"
+                            ),
+                            _ => format!(
+                                "list in `import {module}` only the names this module needs, leaving out `({name})`, or rename the declaration: an operator has no qualified spelling to reach the imported one by"
+                            ),
+                        };
+                    }
                     match import.via {
                         ImportedVia::Entry(_) => format!(
                             "drop `{name}` from the `exposing` list of `import {module}` and write `{module}.{name}` where the imported one is meant, or rename the declaration"
@@ -4174,6 +4207,9 @@ impl PhaseError for Error {
                         ),
                         ImportedVia::Class(_) => format!(
                             "`{name}` is a member of a class that `import {module}` lists, and a class's members come in with it: drop that class from the `exposing` list and write `{module}.{name}` where the imported one is meant, or rename the declaration"
+                        ),
+                        ImportedVia::Constructors(_) => format!(
+                            "`{name}` is a constructor of a type that `import {module}` lists with `(..)`, and a type's constructors come in with it: list the type without `(..)` or drop it from the `exposing` list, and write `{module}.{name}` where the imported one is meant, or rename the declaration"
                         ),
                     }
                 }));

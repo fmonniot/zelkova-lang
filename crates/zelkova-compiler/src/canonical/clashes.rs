@@ -25,10 +25,18 @@
 //! ([*Scalar types*](../../../docs/spec/types.md#scalar-types)), which is also why a
 //! `zelkova-core` module can declare the scalar it is given without an import.
 //!
-//! Values and types, which is what the scope's two tables hold under an unqualified
-//! spelling an import can reach: a function's name, a class member's name (a member is a
-//! top-level value), and a `type` declaration's name. Constructors, operators and classes
-//! are tables of their own and are not read here.
+//! Each of the scope's five tables of unqualified names an import can reach, against what
+//! the module declares for it:
+//!
+//! - values: a function's name, and a class member's name (a member is a top-level value);
+//! - types: a `type` declaration's name;
+//! - constructors: each variant of a `type` declaration;
+//! - operators: an `infix` declaration's operator;
+//! - classes: a `class` declaration's name.
+//!
+//! A type that collides only through one of its constructors is reported as a clash of that
+//! constructor and not of the type: the type's own name is free, and the note advises on the
+//! constructor. One that collides through both its name and a constructor is two errors.
 //!
 //! A name an import brings in under a qualifier (`Widget.label`) is never in conflict,
 //! since no declaration has a dot in its name. What the scope holds unqualified for a
@@ -38,11 +46,13 @@
 //! # Where the import is
 //!
 //! The scope does not remember which `import` line a name came through, so each clash finds
-//! it again: [`ImportedName::via`] is the `exposing` entry that names the value or type
-//! when the line wrote one, and the line itself when it wrote `exposing (..)` (there is no
-//! entry to point at, [`ImportedVia::Line`]) or reached the name through an entry that is not
-//! its own — a class member comes in with its class ([`ImportedVia::Class`]), which the note
-//! tells apart because its advice differs.
+//! it again: [`ImportedName::via`] is the `exposing` entry that names the value, type,
+//! operator or class when the line wrote one, and the line itself when it wrote
+//! `exposing (..)` (there is no entry to point at, [`ImportedVia::Line`]). A name the entry
+//! that brings it in does not itself spell is reached through that entry, which the note
+//! tells apart because its advice differs: a class member comes in with its class
+//! ([`ImportedVia::Class`]), and a constructor with its type's `T(..)` entry
+//! ([`ImportedVia::Constructors`]).
 
 use super::environment::{Environment, Provided, RootEnvironment, ValueType};
 use super::{ClashKind, Error, ImportedName, ImportedVia};
@@ -51,9 +61,10 @@ use crate::{ModuleName, SourceSpan};
 use std::collections::HashSet;
 use zelkova_syntax::parser;
 
-/// One error for each value, class member or type this module declares that an import also
-/// brings in unqualified, in the order the module declares them: values, then members,
-/// then types. A name declared twice is reported once, against its first declaration.
+/// One error for each value, class member, type, constructor, operator or class this module
+/// declares that an import also brings in unqualified, in the order values, members, types,
+/// constructors, operators, classes, and within each in the order the module declares them.
+/// A name declared twice is reported once, against its first declaration.
 pub(super) fn import_clashes(env: &RootEnvironment, source: &parser::Module) -> Vec<Error> {
     let mut errors = Vec::new();
     let mut seen: HashSet<(ClashKind, &Name)> = HashSet::new();
@@ -69,6 +80,20 @@ pub(super) fn import_clashes(env: &RootEnvironment, source: &parser::Module) -> 
         (&function.name, span)
     });
     let members = source.classes.iter().flat_map(super::classes::member_names);
+    let constructors = source.types.iter().flat_map(|tpe| {
+        // A variant that is not `Unqualified` is a declaration the type's own
+        // canonicalization reports, and has no constructor to compare.
+        tpe.variants
+            .iter()
+            .filter_map(|variant| match &variant.kind {
+                parser::TypeKind::Unqualified(name, _) => Some((name, variant.span)),
+                _ => None,
+            })
+    });
+    let classes = source
+        .classes
+        .iter()
+        .filter_map(|class| Some((super::classes::class_name(class)?, class.span)));
     let declared = values
         .chain(members)
         .map(|(name, span)| (ClashKind::Value, name, span))
@@ -77,7 +102,15 @@ pub(super) fn import_clashes(env: &RootEnvironment, source: &parser::Module) -> 
                 .types
                 .iter()
                 .map(|tpe| (ClashKind::Type, &tpe.name, tpe.span)),
-        );
+        )
+        .chain(constructors.map(|(name, span)| (ClashKind::Constructor, name, span)))
+        .chain(
+            source
+                .infixes
+                .iter()
+                .map(|infix| (ClashKind::Operator, &infix.operator, infix.span)),
+        )
+        .chain(classes.map(|(name, span)| (ClashKind::Class, name, span)));
 
     for (kind, name, span) in declared {
         if !seen.insert((kind, name)) {
@@ -86,6 +119,9 @@ pub(super) fn import_clashes(env: &RootEnvironment, source: &parser::Module) -> 
         let providers = match kind {
             ClashKind::Value => value_providers(env, name),
             ClashKind::Type => type_providers(env, name),
+            ClashKind::Constructor => provided_by(env.find_type_constructor(name)),
+            ClashKind::Operator => provided_by(env.find_infix(name)),
+            ClashKind::Class => provided_by(env.find_class(name)),
         };
         if providers.is_empty() {
             continue;
@@ -97,7 +133,7 @@ pub(super) fn import_clashes(env: &RootEnvironment, source: &parser::Module) -> 
             .into_iter()
             .filter_map(|(module, declared)| {
                 Some(ImportedName {
-                    via: via(source, &module, kind, name)?,
+                    via: via(env, source, &module, kind, name)?,
                     module,
                     declared,
                 })
@@ -150,12 +186,28 @@ fn type_providers(env: &RootEnvironment, name: &Name) -> Vec<(ModuleName, Option
     }
 }
 
+/// The module each import that exposes the entry of a table that holds [`Provided`] took it
+/// from, with where that module declared it. A table that holds the module's own declaration
+/// has none: [`import_clashes`] reads it before one is registered.
+fn provided_by<T>(found: Option<&Provided<T>>) -> Vec<(ModuleName, Option<SourceSpan>)> {
+    found
+        .map(|found| {
+            found
+                .candidates()
+                .into_iter()
+                .map(|(module, declared, _)| (module, declared))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// How the module's text brought `name` in from `module`: the `exposing` entry naming it,
 /// or the `import` line when it names no entry for it. `None` when the file wrote no line
 /// for `module`, which is to say the default import list supplied it.
 ///
 /// A module's imports are one line per module name, so the line is found by that name.
 fn via(
+    env: &RootEnvironment,
     source: &parser::Module,
     module: &ModuleName,
     kind: ClashKind,
@@ -170,14 +222,33 @@ fn via(
         parser::Exposing::Explicit(entries) => {
             let entry = entries.iter().find(|entry| match (&entry.kind, kind) {
                 (parser::ExposedKind::Lower(entry_name), ClashKind::Value) => entry_name == name,
-                (parser::ExposedKind::Upper(entry_name, _), ClashKind::Type) => entry_name == name,
+                (parser::ExposedKind::Upper(entry_name, _), ClashKind::Type | ClashKind::Class) => {
+                    entry_name == name
+                }
+                (parser::ExposedKind::Operator(entry_name), ClashKind::Operator) => {
+                    entry_name == name
+                }
+                // A constructor is brought in by the `T(..)` entry of a type of that module
+                // that has it, and by no entry that spells it.
+                (
+                    parser::ExposedKind::Upper(entry_name, parser::Privacy::Public),
+                    ClashKind::Constructor,
+                ) => env
+                    .find_union(&module.qualify_name(entry_name))
+                    .is_some_and(|union| {
+                        union.variants.iter().any(|variant| variant.name == *name)
+                    }),
                 _ => false,
             });
-            match entry {
-                Some(entry) => ImportedVia::Entry(entry.span),
+            match (entry, kind) {
+                (Some(entry), ClashKind::Constructor) => ImportedVia::Constructors(entry.span),
+                (Some(entry), _) => ImportedVia::Entry(entry.span),
                 // Reached through something else the line wrote — a class's members come
                 // with the class — so the line is the finest place there is.
-                None => ImportedVia::Class(line.span),
+                (None, ClashKind::Value) => ImportedVia::Class(line.span),
+                // Every other name an import reaches is spelled by an entry, so this is
+                // not reached; the line is still the finest place there is.
+                (None, _) => ImportedVia::Line(line.span),
             }
         }
     })
