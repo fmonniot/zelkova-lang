@@ -737,8 +737,8 @@ the general rule lives, including what shadows what.
 A module may be imported at most once in a file, an alias may name at most one module,
 and an alias may not collide with the name of another imported module. Each of the three
 would otherwise let one prefix mean two things at once. A module cannot import itself.
-Each is an error at the `import` line that repeats or collides with an earlier one, and a
-file with several of them has every one reported.
+Each is an error at the `import` line that breaks it, and a file with several of them has
+every one reported.
 
 ```zel expect=ok package=duplicates
 module Widget exposing (Size, label)
@@ -803,6 +803,23 @@ module Alone exposing ()
 import Alone
 
 x = 1
+```
+
+**Not implemented:** an alias may not collide with the name of a [default
+import](#the-default-imports) either, since a default entry participates in ambiguity exactly
+as a written import does. `import Widget as Basics` should be rejected as the lines above
+are, and is accepted: `Basics.label` reaches `Widget` and `Basics.not` reaches the `Basics`
+module, both through the one prefix
+([`docs/tickets/lang-94.md`](../tickets/lang-94.md)).
+
+```zel expect=ok package=duplicates
+module Merged exposing ()
+
+import Widget as Basics
+
+x = Basics.label
+
+y = Basics.not
 ```
 
 ### Imports may not form a cycle

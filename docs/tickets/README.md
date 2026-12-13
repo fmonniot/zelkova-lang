@@ -317,6 +317,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [LANG-91](lang-91.md) | task | — | open | A lone surrogate passes the `Char` and `String` boundary checks, and `Comparable` misorders it |
 | [LANG-92](lang-92.md) | task | — | open | A `let` binding's annotation may not name a type variable or a context |
 | [LANG-93](lang-93.md) | task | — | open | A declaration's head patterns are never checked for coverage |
+| [LANG-94](lang-94.md) | task | — | open | An alias that collides with a default import's module name is not rejected |
 | SITE-1 | task | — | closed 2026-09-11 | Publish a landing page and the rendered spec alongside the rustdoc on GitHub Pages |
 | [SITE-2](site-2.md) | task | — | open | An image reference in a chapter is not rewritten, and has nowhere to land |
 | [SITE-3](site-3.md) | task | — | open | A doc comment's link into `docs/` resolves nowhere, and nothing checks it |
