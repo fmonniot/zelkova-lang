@@ -2699,7 +2699,9 @@ pub enum Error {
     /// the name, which of those it is, the declaration's span, and every import that
     /// supplies it.
     ///
-    /// A class member is a value of this module, and is reported as one. A constructor is
+    /// A class member is a value of this module, and is reported as one. A class shares the
+    /// types namespace, so a declared type is also checked against an imported class and a
+    /// declared class against an imported type, and is reported under its own kind. A constructor is
     /// reported against its variant, and a type whose own name is free is not reported for
     /// the constructor it has that collides. `imports` is never empty, and has more than one
     /// entry when several imports expose the name. Only an `import` the module wrote is

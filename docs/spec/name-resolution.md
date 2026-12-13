@@ -271,12 +271,13 @@ always n =
   n
 ```
 
-The rule holds in each namespace an import can put an unqualified name in: a value, which
-includes a class member, a type, a type constructor, an operator and a class. A type
-constructor is brought in by the `T(..)` entry of its type, and the error labels that entry;
-a type that collides only through one of its constructors is reported as that constructor,
-the type's own name being free. An operator has no qualified spelling, so only dropping the
-entry or renaming the declaration resolves its clash.
+The rule holds in each namespace an import can put an unqualified name in: values, which
+include a class member, types, which include a class, constructors and operators. A type and
+a class share a namespace, so a declared type clashes with an imported class of its name and a
+declared class with an imported type. A type constructor is brought in by the `T(..)` entry of
+its type, so declaring a constructor of that spelling is an error even where the type's own
+name is free. An operator has no qualified spelling, so only dropping the entry or renaming
+the declaration resolves its clash.
 
 ```zel expect=ok package=clash-tables
 module Widget exposing (Size(..), (+), Cls)
@@ -324,6 +325,24 @@ module Class exposing (Cls)
 import Widget exposing (Cls)
 
 class Cls a where
+  display : a -> a
+```
+
+```zel expect=canonical-error:DeclarationClashesWithImport package=clash-tables
+module TypeOverClass exposing (Cls(..))
+
+import Widget exposing (Cls)
+
+type Cls
+  = Wrapped
+```
+
+```zel expect=canonical-error:DeclarationClashesWithImport package=clash-tables
+module ClassOverType exposing (Size)
+
+import Widget exposing (Size)
+
+class Size a where
   display : a -> a
 ```
 

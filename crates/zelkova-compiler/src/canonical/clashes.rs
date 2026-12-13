@@ -34,6 +34,10 @@
 //! - operators: an `infix` declaration's operator;
 //! - classes: a `class` declaration's name.
 //!
+//! A class shares the types namespace, so a declared type is also checked against an imported
+//! class and a declared class against an imported type, and either is reported under the
+//! declaration's own kind.
+//!
 //! A type that collides only through one of its constructors is reported as a clash of that
 //! constructor and not of the type: the type's own name is free, and the note advises on the
 //! constructor. One that collides through both its name and a constructor is two errors.
@@ -118,10 +122,10 @@ pub(super) fn import_clashes(env: &RootEnvironment, source: &parser::Module) -> 
         }
         let providers = match kind {
             ClashKind::Value => value_providers(env, name),
-            ClashKind::Type => type_providers(env, name),
+            ClashKind::Type => [type_providers(env, name), class_providers(env, name)].concat(),
             ClashKind::Constructor => provided_by(env.find_type_constructor(name)),
             ClashKind::Operator => provided_by(env.find_infix(name)),
-            ClashKind::Class => provided_by(env.find_class(name)),
+            ClashKind::Class => [class_providers(env, name), type_providers(env, name)].concat(),
         };
         if providers.is_empty() {
             continue;
@@ -184,6 +188,13 @@ fn type_providers(env: &RootEnvironment, name: &Name) -> Vec<(ModuleName, Option
             .collect(),
         Some(Provided::Own(_)) | None => Vec::new(),
     }
+}
+
+/// The module each import that exposes the class `name` unqualified took it from. A class
+/// shares the types namespace, so [`import_clashes`] reads this beside [`type_providers`] for
+/// a declared type and for a declared class alike.
+fn class_providers(env: &RootEnvironment, name: &Name) -> Vec<(ModuleName, Option<SourceSpan>)> {
+    provided_by(env.find_class(name))
 }
 
 /// The module each import that exposes the entry of a table that holds [`Provided`] took it
