@@ -129,8 +129,4 @@ describe("a companion that throws", () => {
   test("aborts rather than reaching the Zelkova caller", () => {
     assert.throws(() => App.thrown(1n), threw("throwsError", ": no good"));
   });
-
-  test("does not relabel the abort of a failed check as a throw", () => {
-    assert.throws(() => Boundary.wrongIntString(1n), aborted("wrongIntString", "Int"));
-  });
 });

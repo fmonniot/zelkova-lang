@@ -634,11 +634,11 @@ const RESERVED: &[&str] = &[
 /// so that it cannot be one this function returns, nor one another item here returns:
 ///
 /// - the runtime's helpers, `$curry`, `$abort` and `$effect`, the `$scrutinee` a `case`
-///   binds, the `$k` an effectful facade's `Task` is handed, and
-///   the names a boundary check binds — `$returned`, the value a companion handed back,
-///   `$thrown`, the value a function's companion threw, and inside a union predicate `$v0`, `$v1`, … for the value under test and `$p0`,
-///   `$p1`, … for the predicates of the union's type variables: a `$` and a word that is
-///   not in [`RESERVED`], and no other `$`;
+///   binds, the `$k` an effectful facade's `Task` is handed, and the names a boundary
+///   check binds — `$returned`, the value a companion handed back; `$thrown`, the value
+///   a function's companion threw; and, inside a union predicate, `$v0`, `$v1`, … for
+///   the value under test and `$p0`, `$p1`, … for the predicates of the union's type
+///   variables: a `$` and a word that is not in [`RESERVED`], and no other `$`;
 /// - a union predicate, [`predicate`]: `$is`, then the same segments as a hoisted
 ///   constructor's, so its second segment is a package — lowercase, where the second
 ///   segment of a hoisted constructor, even of a package named `is`, is a module's and
