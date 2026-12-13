@@ -354,6 +354,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | GEN-25 | task | — | closed 2026-10-02 | A record, a field access, an update, an accessor and a record pattern are not emitted |
 | [GEN-26](gen-26.md) | task | — | open | A `case` over a tuple of constructors emits code exponential in its number of branches |
 | [GEN-27](gen-27.md) | task | — | open | A `let` expression is not emitted |
+| [GEN-28](gen-28.md) | task | — | open | A companion module that throws as it loads does not abort naming its export |
 | AST-1 | task | — | closed 2026-08-25 | Remove `Box<Vec<_>>` from the parser AST |
 | AST-2 | task | — | closed 2026-08-26 | Unify the tuple representation across the parser and canonical ASTs |
 | AST-3 | task | — | closed 2026-08-26 | Unify the typer's tuple representation with `Tuple<T>` |
