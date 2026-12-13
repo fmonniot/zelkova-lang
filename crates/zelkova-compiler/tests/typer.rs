@@ -7331,9 +7331,10 @@ fn an_operator_in_parentheses_has_its_functions_type() {
 /// `Int`; `1 + if d then c else 3` has the `if`'s type as its right operand's, so its
 /// condition has to be a `Bool`.
 ///
-/// Mutation-checked twice: turning `InfixExpr`'s right operands back into `AppExpr` makes
-/// the negation sources parse errors, and deleting its `TailExpr` alternative does the
-/// same for the `if` ones. `parse_source` reports a parse error as a panic (red).
+/// Mutation-checked twice: turning both of `InfixExpr`'s right-operand repetitions back
+/// into `AppExpr` (one alone is a LALRPOP error, a build failure) makes the negation
+/// sources parse errors, and deleting its `TailExpr` alternative does the same for the
+/// `if` ones. `parse_source` reports a parse error as a panic (red).
 #[test]
 fn a_negation_and_an_if_as_right_operands_are_checked_as_such() {
     let declarations = |signature: &str, body: &str| {

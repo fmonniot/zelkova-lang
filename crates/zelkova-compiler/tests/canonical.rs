@@ -4468,9 +4468,10 @@ fn repeated_prefix_negation_nests() {
 // re-associated like one: `0 - e` binds as tightly to the operator after it as any
 // other operand does.
 //
-// The three tests below are mutation-checked by turning `InfixExpr`'s repetition back
-// into `(<SpannedOp> <AppExpr>)`: each source is then a parse error, which
-// `canonicalize_standalone`'s `expect` reports as a panic (red).
+// The three tests below are mutation-checked by turning both of `InfixExpr`'s
+// `(<SpannedOp> <OperandExpr>)` repetitions back into `(<SpannedOp> <AppExpr>)` (one
+// alone is a LALRPOP error, a build failure, not a red test): each source is then a
+// parse error, which `canonicalize_standalone`'s `expect` reports as a panic (red).
 
 #[test]
 fn negation_after_an_operator_is_that_operators_right_operand() {

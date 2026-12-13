@@ -569,14 +569,13 @@ f g v =
 ```
 
 **Known gap:** that should be `expect=ok`. A `case` cannot be parenthesised at all today, in
-any position — the closing `)` arrives while the branch block is still open — so a `case` is
-usable only as a whole declaration body, a whole `if` arm, a whole branch body, or the last
-right operand of an operator. It cannot be an argument, a tuple element, an operator's left or
-middle operand, or another `case`'s scrutinee. [`LANG-21`](../tickets/lang-21.md) is the
-ticket.
+any position — the closing `)` arrives while the branch block is still open — so it cannot be
+an argument, a tuple element, an operator's left or middle operand, or another `case`'s
+scrutinee. [`LANG-21`](../tickets/lang-21.md) is the ticket.
 
-Where it is the last right operand of an operator, a `case` extends as far to the right as it
-can, as an `if` does:
+A `case` may be the last right operand of an operator, with its branches indented past the
+line the operator ends. The last branch's body extends as far to the right as any branch
+body does, so `3 + 4` is the whole of the last branch's body here:
 
 ```zel expect=ok
 module Example exposing ()
@@ -597,7 +596,7 @@ f v =
         2
 
       Off ->
-        3
+        3 + 4
 ```
 
 A `case` in the `then` arm of an `if` ends where the `else` begins, the same as any other

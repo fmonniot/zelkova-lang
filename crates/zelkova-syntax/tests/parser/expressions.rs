@@ -273,6 +273,66 @@ fn operator_span_covers_the_parentheses() {
     assert_eq!(minus.span.span(), at("(-)"));
 }
 
+/// The source text the body of the module's one declaration spans. `NodeSpan`'s
+/// `PartialEq` is blind, so a span is read as the text its byte range covers.
+fn body_text(source: &str) -> &str {
+    use codespan_reporting::files::SimpleFile;
+
+    let file = SimpleFile::new("Main.zel".to_string(), source.to_string());
+    let module = zelkova_syntax::parser::parse(&file).expect("should parse");
+    let body = &module.functions[0].bindings[0].body;
+    assert!(
+        matches!(body.kind, ExpressionKind::InfixChain(..)),
+        "expected an infix chain, got {:?}",
+        body.kind
+    );
+    let span = body.span.span().expect("the run has a span");
+    &source[span.start.0 as usize..span.end.0 as usize]
+}
+
+/// A run ending in an `if` spans from its first operand to the end of the `if`'s `else`
+/// branch. The canonical pass hands this span to the outermost `Apply`, and a
+/// diagnostic underlines it.
+///
+/// Mutation-checked by building the tail alternative's node with `NodeSpan::new(l, l)` in
+/// `grammar.lalrpop`: the range collapses to the run's first byte and this goes red.
+#[test]
+fn a_run_ending_in_an_if_spans_to_the_end_of_the_if() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (..)
+
+        main = 1 + if c then 2 else 3
+    "#};
+
+    assert_eq!(body_text(source), "1 + if c then 2 else 3");
+}
+
+/// A run ending in a `case`, as the last declaration of the file, ends at the end of the
+/// last branch's body. An `@R` taken after the `case` would instead land past the layout
+/// token that closes it (`CaseExpr` in the grammar says why).
+///
+/// Mutation-checked as `a_run_ending_in_an_if_spans_to_the_end_of_the_if` is.
+#[test]
+fn a_run_ending_in_a_case_spans_to_the_end_of_its_last_branch() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (..)
+
+        main =
+          1 +
+            case v of
+              On ->
+                2
+
+              Off ->
+                3
+    "#};
+
+    assert_eq!(
+        body_text(source),
+        "1 +\n    case v of\n      On ->\n        2\n\n      Off ->\n        3"
+    );
+}
+
 test_parse_ok!(
     tuple_declaration,
     r#"
@@ -395,8 +455,10 @@ test_parse_ok!(
 // `LANG-22`: an operator's right operand is read the way its left one is. The tests
 // below assert the grouping — which node is inside which — and not only that the source
 // parses. Each names what it was mutation-checked against; "widening" is
-// `InfixExpr`'s `(<SpannedOp> <OperandExpr>)` repetition and "tail" is its alternative
-// ending in `TailExpr`, in `grammar.lalrpop`.
+// `InfixExpr`'s `(<SpannedOp> <OperandExpr>)` repetition, which the production states in
+// both of its alternatives and which has to be reverted in both at once (reverting one
+// alone is a LALRPOP error, a build failure with no test to go red), and "tail" is the
+// alternative ending in `TailExpr`, in `grammar.lalrpop`.
 
 /// Prefix negation as the parser writes it: `0 - operand`, a one-operator chain.
 fn negation(operand: Expression) -> Expression {
@@ -407,8 +469,8 @@ fn negation(operand: Expression) -> Expression {
 }
 
 // `a - -b` is `a` minus the negation of `b`: the second `-` has no left operand, so it
-// negates. Mutation-checked by turning the widening back into `<AppExpr>`, which
-// rejects the source with `UnexpectedToken` on the second `-` (red).
+// negates. Mutation-checked by turning the widening, in both alternatives, back into
+// `<AppExpr>`, which rejects the source with `UnexpectedToken` on the second `-` (red).
 test_parse_ok!(
     negation_after_a_binary_minus,
     r#"
