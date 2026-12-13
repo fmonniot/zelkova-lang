@@ -46,8 +46,10 @@ irrefutability check makes unreachable from source.
    plain n-ary JavaScript function ([`DEC-18`](../decisions/dec-18.md)); a `let` binding has
    no such field yet, so a call to one either goes through the runtime's curried application
    or the IR grows the same fact for local bindings.
-4. **Interaction with [`GEN-6`](gen-6.md).** The expression after `in` of a `let` in tail
-   position is in tail position, so the tail-call mark has to look through a `let`.
+4. **Interaction with `GEN-6`, closed.** The expression after `in` of a `let` in tail
+   position is in tail position, and the tail-call mark already looks through a `let`
+   (`crates/zelkova-compiler/src/ir/tail.rs`): a self call there carries it, and so the
+   loop [`GEN-11`](gen-11.md) emits has to reach into a `let` emitted here.
 
 **Acceptance:** `a_let_is_refused_by_name` is replaced by tests of the emitted text, including a
 destructuring binding and two mutually recursive functions; a fixture under `tests/fixtures/`

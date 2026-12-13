@@ -226,6 +226,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | SPEC-40 | task | — | closed 2026-10-06 | No chapter says how `Comparable` orders a `Char`, a `String` or a `nan` |
 | SPEC-41 | task | — | closed 2026-12-12 | No chapter says whether an exposed operator's backing function must be annotated |
 | [SPEC-42](spec-42.md) | task | — | open | The spec's tagged blocks are used as a test suite, and no convention says when a chapter needs one |
+| [SPEC-43](spec-43.md) | task | — | open | Whether the constant-stack guarantee covers an instance binding that recurses through its class member |
 | LANG-1 | task | — | closed 2026-10-01 | Remove the `true`/`false` keywords; booleans are ordinary constructors |
 | LANG-2 | task | — | closed 2026-09-13 | `javascript` is reserved outright, unlike the other three soft keywords — subsumed by LANG-54 |
 | LANG-3 | task | — | closed 2026-12-12 | The tokenizer accepts a titlecase-initial identifier and a float with no digit after the point |
@@ -330,7 +331,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | GEN-3 | task | — | closed 2026-09-21 | The typer hands back the types it solved |
 | GEN-4 | task | — | closed 2026-09-21 | The backend IR |
 | GEN-5 | task | — | closed 2026-09-23 | A `case` becomes a decision tree in the IR |
-| [GEN-6](gen-6.md) | task | — | open | A self tail call is marked in the IR |
+| GEN-6 | task | — | closed 2026-12-13 | A self tail call is marked in the IR |
 | GEN-7 | task | — | closed 2026-09-22 | Parameterless bindings get an initialisation order |
 | GEN-8 | task | — | closed 2026-09-22 | The JavaScript runtime module |
 | GEN-9 | task | — | closed 2026-09-22 | Emit a module |

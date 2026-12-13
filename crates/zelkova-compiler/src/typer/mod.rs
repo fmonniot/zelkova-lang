@@ -3914,10 +3914,12 @@ impl Substitution {
                 fun,
                 arg,
                 saturation,
+                self_tail_call,
             } => TypedTermKind::Apply {
                 fun: Box::new(self.apply_term(*fun)),
                 arg: Box::new(self.apply_term(*arg)),
                 saturation,
+                self_tail_call,
             },
             TypedTermKind::If {
                 cond,

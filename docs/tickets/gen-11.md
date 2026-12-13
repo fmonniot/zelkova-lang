@@ -3,7 +3,7 @@
 **Sizing:** small. One alternative shape for a declaration's body, plus the argument-assignment
 care the **Approach** names.
 
-**Depends on:** [`GEN-6`](gen-6.md) (the mark) and `GEN-9`, closed (the emitter, `crates/zelkova-js/src/lib.rs`).
+**Depends on:** `GEN-6`, closed (the mark, `self_tail_call` on `ir::TypedTermKind::Apply`) and `GEN-9`, closed (the emitter, `crates/zelkova-js/src/lib.rs`).
 
 **Part of:** [`GEN-1`](gen-1.md).
 
@@ -13,8 +13,11 @@ emitted.
 **Decided ([`docs/spec/evaluation-semantics.md`](../spec/evaluation-semantics.md#recursion-and-tail-calls)):**
 **a self tail call runs in constant stack**, compiled as a jump back to the top of the
 declaration with new arguments — so a recursion written that way is as deep as the compiler's
-stack allows. [`GEN-6`](gen-6.md) has already decided which calls those are; this ticket emits
-them.
+stack allows. `GEN-6` has already decided which calls those are; this ticket emits
+them. The module doc comment of `crates/zelkova-compiler/src/ir/tail.rs` is the account: a
+marked call is always to the very function it is written in, so in a specialisation it is a
+call to that same copy, and the members of an instance are never marked.
+Whether they should be is [`SPEC-43`](spec-43.md)'s question.
 
 **Problem:** recursion is the only way to iterate in Zelkova. A self call emitted as a call
 grows the stack however it is written, so without this rewrite every loop in every Zelkova

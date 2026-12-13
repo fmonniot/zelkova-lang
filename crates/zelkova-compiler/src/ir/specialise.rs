@@ -518,7 +518,7 @@ impl<'a> World<'a> {
             let Some(source) = self.declaration(location) else {
                 continue;
             };
-            let declaration = self.read_copy(
+            let mut declaration = self.read_copy(
                 using,
                 location,
                 source,
@@ -527,6 +527,17 @@ impl<'a> World<'a> {
                 &mut used,
                 errors,
             );
+            // A copy's self tail calls are its calls to itself, which is this place in the
+            // module's specialisations; what the declaration it copies marked named the
+            // declaration. An instance member's copy is not walked, as no member is: see the
+            // `tail` module.
+            if let (Some(copy), Subject::Declaration(_)) =
+                (declaration.as_mut(), &used.specs[index].subject)
+            {
+                super::tail::mark(copy, |reference, _| {
+                    reference.kind == ReferenceKind::Specialised(index)
+                });
+            }
             used.specs[index].declaration = declaration;
         }
 
@@ -827,7 +838,7 @@ impl Reader<'_, '_> {
     /// arity for it — a member is not a declaration of any module — so a head that resolves to
     /// one is where the spine's saturation is worked out: the node that supplies the member's
     /// last parameter is the direct call, as for any other declaration. Every other spine
-    /// keeps the flags it was given.
+    /// keeps the saturation it was given, and every node its self-tail-call mark.
     fn application(&mut self, term: &TypedTerm) -> TypedTerm {
         let mut spine = Vec::new();
         let mut head = term;
@@ -835,9 +846,10 @@ impl Reader<'_, '_> {
             fun,
             arg,
             saturation,
+            self_tail_call,
         } = &head.kind
         {
-            spine.push((head, arg.as_ref(), *saturation));
+            spine.push((head, arg.as_ref(), *saturation, *self_tail_call));
             head = fun;
         }
         spine.reverse();
@@ -845,7 +857,9 @@ impl Reader<'_, '_> {
         let mut built = self.term(head);
         let member_arity = self.member_arity(&built);
 
-        for (position, (node, argument, saturation)) in spine.into_iter().enumerate() {
+        for (position, (node, argument, saturation, self_tail_call)) in
+            spine.into_iter().enumerate()
+        {
             let argument = self.term(argument);
             let saturation = match member_arity {
                 Some(arity) if arity == position + 1 => Saturation::Saturated,
@@ -859,6 +873,11 @@ impl Reader<'_, '_> {
                     fun: Box::new(built),
                     arg: Box::new(argument),
                     saturation,
+                    // Kept as it was: right for a root, whose self call is the same
+                    // `TopLevel` name after as before, and worked out again for a copy by
+                    // `read_module`, since a copy is a different function from what it is a
+                    // copy of.
+                    self_tail_call,
                 },
             };
         }

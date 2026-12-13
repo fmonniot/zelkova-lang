@@ -68,6 +68,7 @@ pub(super) fn annotate(term: Term, types: &mut Types) -> Result<TypedTerm, Error
                     fun,
                     arg,
                     saturation,
+                    self_tail_call: false,
                 },
             )
         }
