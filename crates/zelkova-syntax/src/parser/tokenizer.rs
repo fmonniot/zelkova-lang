@@ -5,6 +5,7 @@
 
 use crate::position::{BytePos, Position, Spanned, spanned};
 use log::trace; // Location in RustPython
+use std::fmt;
 use std::str::FromStr;
 use unic_ucd_category::GeneralCategory;
 
@@ -109,6 +110,77 @@ pub enum Token {
     CloseBlock,
 }
 
+/// A token as a user would name it in a diagnostic: the spelling it has in source where
+/// it has one, and a short description where it has none.
+///
+/// A name prints as its text and a symbol or keyword as the characters that write it. A
+/// literal prints its *value*, since the tokenizer keeps no more: an integer as its
+/// digits, a float with a decimal point (`1.0`, not `1`), a character between `'` and a
+/// string between `"`, with neither written back as escapes, so a string containing a
+/// newline prints that newline. The three `.` tokens all print `.`; the difference
+/// between them is the tokenizer's, not the user's. [`EndOfFile`](Token::EndOfFile),
+/// [`OpenBlock`](Token::OpenBlock) and [`CloseBlock`](Token::CloseBlock) have no
+/// spelling — the last two are injected by the layout pass — and print a description
+/// instead; [`Token::is_written`] tells the two kinds apart, so a caller can quote one
+/// and not the other.
+///
+/// The match has no wildcard arm on purpose: a new token has to be given its spelling
+/// here.
+impl fmt::Display for Token {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Token::UpperIdentifier(name) | Token::LowerIdentifier(name) => f.write_str(name),
+            Token::Integer { value } => write!(f, "{value}"),
+            // `{:?}` keeps the point of a whole float, which `{}` drops.
+            Token::Float { value } => write!(f, "{value:?}"),
+            Token::Char { value } => write!(f, "'{value}'"),
+            Token::String { value } => write!(f, "\"{value}\""),
+            Token::Operator(operator) => f.write_str(operator),
+            Token::EndOfFile => f.write_str("the end of the file"),
+            Token::LPar => f.write_str("("),
+            Token::RPar => f.write_str(")"),
+            Token::LBracket => f.write_str("["),
+            Token::RBracket => f.write_str("]"),
+            Token::LBrace => f.write_str("{"),
+            Token::RBrace => f.write_str("}"),
+            Token::Comma => f.write_str(","),
+            Token::Arrow => f.write_str("->"),
+            Token::FatArrow => f.write_str("=>"),
+            Token::Dot | Token::AccessorDot | Token::SpacedDot => f.write_str("."),
+            Token::DotDot => f.write_str(".."),
+            Token::Underscore => f.write_str("_"),
+            Token::Colon => f.write_str(":"),
+            Token::Pipe => f.write_str("|"),
+            Token::Equal => f.write_str("="),
+            Token::Minus => f.write_str("-"),
+            Token::Module => f.write_str("module"),
+            Token::Exposing => f.write_str("exposing"),
+            Token::Import => f.write_str("import"),
+            Token::As => f.write_str("as"),
+            Token::Infix => f.write_str("infix"),
+            Token::Type => f.write_str("type"),
+            Token::Case => f.write_str("case"),
+            Token::Of => f.write_str("of"),
+            Token::If => f.write_str("if"),
+            Token::Then => f.write_str("then"),
+            Token::Else => f.write_str("else"),
+            Token::Let => f.write_str("let"),
+            Token::In => f.write_str("in"),
+            Token::Class => f.write_str("class"),
+            Token::Instance => f.write_str("instance"),
+            Token::Left => f.write_str("left"),
+            Token::Right => f.write_str("right"),
+            Token::Non => f.write_str("non"),
+            Token::Foreign => f.write_str("foreign"),
+            Token::Unsafe => f.write_str("unsafe"),
+            Token::Where => f.write_str("where"),
+            Token::Derived => f.write_str("derived"),
+            Token::OpenBlock => f.write_str("the start of an indented block"),
+            Token::CloseBlock => f.write_str("the end of the block"),
+        }
+    }
+}
+
 impl Token {
     /// Whether the grammar's `VarIdent` reads this token as a lowercase name: an
     /// ordinary identifier, or a soft keyword in a position where it is one. The layout
@@ -125,6 +197,64 @@ impl Token {
                 | Token::Where
                 | Token::Derived
         )
+    }
+
+    /// Whether the user wrote this token, so that its [`Display`](fmt::Display) is source
+    /// text and can be quoted as such. False for the three tokens that print a description
+    /// instead: the end of the file and the two the layout pass injects.
+    ///
+    /// The match has no wildcard arm on purpose: a new token has to be placed here.
+    pub fn is_written(&self) -> bool {
+        match self {
+            Token::EndOfFile | Token::OpenBlock | Token::CloseBlock => false,
+            Token::UpperIdentifier(_)
+            | Token::LowerIdentifier(_)
+            | Token::Integer { .. }
+            | Token::Float { .. }
+            | Token::Char { .. }
+            | Token::String { .. }
+            | Token::Operator(_)
+            | Token::LPar
+            | Token::RPar
+            | Token::LBracket
+            | Token::RBracket
+            | Token::LBrace
+            | Token::RBrace
+            | Token::Comma
+            | Token::Arrow
+            | Token::FatArrow
+            | Token::Dot
+            | Token::AccessorDot
+            | Token::SpacedDot
+            | Token::DotDot
+            | Token::Underscore
+            | Token::Colon
+            | Token::Pipe
+            | Token::Equal
+            | Token::Minus
+            | Token::Module
+            | Token::Exposing
+            | Token::Import
+            | Token::As
+            | Token::Infix
+            | Token::Type
+            | Token::Case
+            | Token::Of
+            | Token::If
+            | Token::Then
+            | Token::Else
+            | Token::Let
+            | Token::In
+            | Token::Class
+            | Token::Instance
+            | Token::Left
+            | Token::Right
+            | Token::Non
+            | Token::Foreign
+            | Token::Unsafe
+            | Token::Where
+            | Token::Derived => true,
+        }
     }
 
     /// Whether an expression can end with this token, which is to say whether a `.`
@@ -1487,6 +1617,141 @@ mod tests {
     };
     use crate::position::BytePos;
     use indoc::indoc;
+
+    // spelling
+
+    /// What `ERR-18` wants a diagnostic to say for `token`. The match has no wildcard arm,
+    /// so a new `Token` variant does not compile here until it has a spelling, and the
+    /// `Display` impl's own match is held to the same rule.
+    fn spelling(token: &Token) -> String {
+        match token {
+            Token::UpperIdentifier(name) | Token::LowerIdentifier(name) => name.clone(),
+            Token::Integer { value } => value.to_string(),
+            Token::Float { value } => format!("{value:?}"),
+            Token::Char { value } => format!("'{value}'"),
+            Token::String { value } => format!("\"{value}\""),
+            Token::Operator(operator) => operator.clone(),
+            Token::EndOfFile => "the end of the file".to_string(),
+            Token::LPar => "(".to_string(),
+            Token::RPar => ")".to_string(),
+            Token::LBracket => "[".to_string(),
+            Token::RBracket => "]".to_string(),
+            Token::LBrace => "{".to_string(),
+            Token::RBrace => "}".to_string(),
+            Token::Comma => ",".to_string(),
+            Token::Arrow => "->".to_string(),
+            Token::FatArrow => "=>".to_string(),
+            Token::Dot | Token::AccessorDot | Token::SpacedDot => ".".to_string(),
+            Token::DotDot => "..".to_string(),
+            Token::Underscore => "_".to_string(),
+            Token::Colon => ":".to_string(),
+            Token::Pipe => "|".to_string(),
+            Token::Equal => "=".to_string(),
+            Token::Minus => "-".to_string(),
+            Token::Module => "module".to_string(),
+            Token::Exposing => "exposing".to_string(),
+            Token::Import => "import".to_string(),
+            Token::As => "as".to_string(),
+            Token::Infix => "infix".to_string(),
+            Token::Type => "type".to_string(),
+            Token::Case => "case".to_string(),
+            Token::Of => "of".to_string(),
+            Token::If => "if".to_string(),
+            Token::Then => "then".to_string(),
+            Token::Else => "else".to_string(),
+            Token::Let => "let".to_string(),
+            Token::In => "in".to_string(),
+            Token::Class => "class".to_string(),
+            Token::Instance => "instance".to_string(),
+            Token::Left => "left".to_string(),
+            Token::Right => "right".to_string(),
+            Token::Non => "non".to_string(),
+            Token::Foreign => "foreign".to_string(),
+            Token::Unsafe => "unsafe".to_string(),
+            Token::Where => "where".to_string(),
+            Token::Derived => "derived".to_string(),
+            Token::OpenBlock => "the start of an indented block".to_string(),
+            Token::CloseBlock => "the end of the block".to_string(),
+        }
+    }
+
+    /// One token of every variant (`Dot` stands for the three `.` tokens, each listed),
+    /// printed as `ERR-18` says a diagnostic names it. Verified to fail by changing the
+    /// `Token::LBrace` arm of `Display` to print `LBrace`.
+    #[test]
+    fn every_token_displays_as_its_source_spelling() {
+        let tokens = vec![
+            Token::UpperIdentifier("Maybe".to_string()),
+            Token::LowerIdentifier("alias".to_string()),
+            Token::Integer { value: 42 },
+            Token::Float { value: 1.0 },
+            Token::Float { value: 2.5 },
+            Token::Char { value: 'x' },
+            Token::String {
+                value: "hi".to_string(),
+            },
+            Token::Operator("++".to_string()),
+            Token::EndOfFile,
+            Token::LPar,
+            Token::RPar,
+            Token::LBracket,
+            Token::RBracket,
+            Token::LBrace,
+            Token::RBrace,
+            Token::Comma,
+            Token::Arrow,
+            Token::FatArrow,
+            Token::Dot,
+            Token::AccessorDot,
+            Token::SpacedDot,
+            Token::DotDot,
+            Token::Underscore,
+            Token::Colon,
+            Token::Pipe,
+            Token::Equal,
+            Token::Minus,
+            Token::Module,
+            Token::Exposing,
+            Token::Import,
+            Token::As,
+            Token::Infix,
+            Token::Type,
+            Token::Case,
+            Token::Of,
+            Token::If,
+            Token::Then,
+            Token::Else,
+            Token::Let,
+            Token::In,
+            Token::Class,
+            Token::Instance,
+            Token::Left,
+            Token::Right,
+            Token::Non,
+            Token::Foreign,
+            Token::Unsafe,
+            Token::Where,
+            Token::Derived,
+            Token::OpenBlock,
+            Token::CloseBlock,
+        ];
+
+        for token in tokens {
+            assert_eq!(token.to_string(), spelling(&token), "{token:?}");
+        }
+        assert_eq!(Token::Float { value: 1.0 }.to_string(), "1.0");
+    }
+
+    /// Only the tokens that print a description are not quoted as source. Verified to
+    /// fail by making `is_written` true for `CloseBlock`.
+    #[test]
+    fn only_the_tokens_without_a_spelling_are_not_written() {
+        assert!(!Token::EndOfFile.is_written());
+        assert!(!Token::OpenBlock.is_written());
+        assert!(!Token::CloseBlock.is_written());
+        assert!(Token::LBrace.is_written());
+        assert!(Token::LowerIdentifier("a".to_string()).is_written());
+    }
 
     // utilities
 

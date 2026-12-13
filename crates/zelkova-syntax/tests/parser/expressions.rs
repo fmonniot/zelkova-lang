@@ -391,3 +391,61 @@ test_parse_ok!(
         )),
     ))
 );
+
+/// The message of the diagnostic `source` is rejected with.
+fn rejection_message(source: &str) -> String {
+    use codespan_reporting::files::SimpleFile;
+
+    let file = SimpleFile::new("Main.zel".to_string(), source.to_string());
+    match parse(&file) {
+        Ok(module) => panic!("expected a syntax error, got {:?}", module),
+        Err(error @ Error::UnexpectedToken { .. }) => error.diagnostic(()).message,
+        Err(other) => panic!("expected an unexpected token, got {:?}", other),
+    }
+}
+
+/// `ERR-18`: a stray `}` is named as the user wrote it, not as the tokenizer's `RBrace`.
+/// Verified to fail by printing `{:?}` of the token in `Error::diagnostic` again.
+#[test]
+fn stray_close_brace_is_named_as_written() {
+    assert_eq!(
+        rejection_message("module Main exposing (..)\n\nf = 1 }\n"),
+        "unexpected token: `}`"
+    );
+}
+
+/// `ERR-18`: the trailing-comma record `{ a = 1, }` is rejected at its `}`, and the message
+/// quotes the `}`. Verified to fail the same way as the stray `}` above.
+#[test]
+fn trailing_comma_record_is_rejected_at_the_close_brace_as_written() {
+    assert_eq!(
+        rejection_message("module Main exposing (..)\n\nf = { a = 1, }\n"),
+        "unexpected token: `}`"
+    );
+}
+
+/// `ERR-18`: a stray `,`, and a soft keyword's word in a position that wants a type name
+/// (`type alias ...`, where `alias` is an ordinary lowercase name), print their text.
+#[test]
+fn stray_comma_and_name_are_named_as_written() {
+    assert_eq!(
+        rejection_message("module Main exposing (..)\n\nf = (1,, 2)\n"),
+        "unexpected token: `,`"
+    );
+    assert_eq!(
+        rejection_message("module Main exposing (..)\n\ntype alias Pair = Int\n"),
+        "unexpected token: `alias`"
+    );
+}
+
+/// `ERR-18`: a token the layout pass injected has no spelling, so the message describes
+/// it and does not quote it as source. `f : (Int, Int, Int, Int)` is rejected at the
+/// `CloseBlock` before the next declaration (`ERR-21`).
+/// Verified to fail by quoting every token in `describe_token`.
+#[test]
+fn injected_layout_token_is_described_not_quoted() {
+    assert_eq!(
+        rejection_message("module Main exposing (..)\n\nf : (Int, Int, Int, Int)\nf = 1\n"),
+        "unexpected token: the end of the block"
+    );
+}

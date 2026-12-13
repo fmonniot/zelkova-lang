@@ -14,14 +14,14 @@ f : (Int, Int, Int, Int)
 f = 1
 ```
 
-reports ``unexpected token: `CloseBlock` `` with the caret under the `f` of the next line, and the note that it was expecting `["=>"]`;
+reports `unexpected token: the end of the block` with the caret under the `f` of the next line, and the note that it was expecting `["=>"]`;
 
 ```zel
 f : (Int, Int, Int, Int) -> Int
 f = 1
 ```
 
-reports ``unexpected token: `Arrow` `` under the `->`, again expecting `=>`. Both tell a user who wrote too long a tuple type to write a constraint arrow, and the first points at a different line. The rule itself still holds: `types.md`'s `quad : (Size, Size, Size, Size) -> Size` block is bare `expect=parse-error` and stays green. Only the diagnostic regressed. A four-element tuple in a non-leading position (`Int -> (Int, Int, Int, Int)`) is still rejected at the fourth `,`.
+reports ``unexpected token: `->` `` under the `->`, again expecting `=>`. Both tell a user who wrote too long a tuple type to write a constraint arrow, and the first points at a different line. The rule itself still holds: `types.md`'s `quad : (Size, Size, Size, Size) -> Size` block is bare `expect=parse-error` and stays green. Only the diagnostic regressed. A four-element tuple in a non-leading position (`Int -> (Int, Int, Int, Int)`) is still rejected at the fourth `,`.
 
 **Approach:** the ticket does not pick; this has not been probed in a build.
 1. A sibling production for the same token run *not* followed by `=>`, with a fallible action (`=>?`) that returns a tuple-arity error at the fourth element. It may not be placeable without a conflict with the `=>` production, since the parser still has to decide at `)`; that is the first thing to try.
