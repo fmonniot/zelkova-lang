@@ -9,7 +9,7 @@
 use std::fmt;
 
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd};
-use spec_doc::{extract_zel_blocks, header_anchors, Block, Expect};
+use spec_doc::{Block, Expect, extract_zel_blocks, header_anchors};
 
 const GITHUB_BLOB_BASE: &str = "https://github.com/fmonniot/zelkova-lang/blob/main/";
 

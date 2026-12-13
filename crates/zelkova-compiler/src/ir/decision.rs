@@ -323,10 +323,10 @@ mod tests {
     //! `crates/zelkova-compiler/tests/ir.rs` builds the same kind of tree from source.
 
     use super::*;
+    use crate::PackageName;
     use crate::ir::{SubPattern, TypedTermKind};
     use crate::name::QualName;
     use crate::typer::TypeLiteral;
-    use crate::PackageName;
     use zelkova_syntax::position::NodeSpan;
     use zelkova_syntax::tuple::Tuple;
 

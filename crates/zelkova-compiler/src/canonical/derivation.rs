@@ -98,10 +98,10 @@
 use super::classes::mentions;
 use super::environment::{Environment, RootEnvironment};
 use super::{
-    binding_value, CaseBranch, ClassSignature, Constraint, DeclarationSite, Derivation,
-    DerivationBindings, DerivationRole, Error, Expression, ExpressionKind, Field, HeadName,
-    InstanceHead, LetBinding, Member, Pattern, PatternField, PatternKind, Type, TypeConstructor,
-    UnionType, Value,
+    CaseBranch, ClassSignature, Constraint, DeclarationSite, Derivation, DerivationBindings,
+    DerivationRole, Error, Expression, ExpressionKind, Field, HeadName, InstanceHead, LetBinding,
+    Member, Pattern, PatternField, PatternKind, Type, TypeConstructor, UnionType, Value,
+    binding_value,
 };
 use crate::name::{Name, QualName};
 use crate::scalars;
@@ -940,19 +940,11 @@ fn type_text(tpe: &Type) -> String {
                     .chain(args.iter().map(|arg| go(arg, true)))
                     .collect::<Vec<_>>()
                     .join(" ");
-                if nested {
-                    format!("({})", text)
-                } else {
-                    text
-                }
+                if nested { format!("({})", text) } else { text }
             }
             Type::Arrow(parameter, result) => {
                 let text = format!("{} -> {}", go(parameter, true), go(result, false));
-                if nested {
-                    format!("({})", text)
-                } else {
-                    text
-                }
+                if nested { format!("({})", text) } else { text }
             }
             Type::Tuple(tuple) => format!(
                 "({})",

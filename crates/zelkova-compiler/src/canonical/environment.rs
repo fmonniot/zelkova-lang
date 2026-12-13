@@ -1,8 +1,8 @@
 //! env module
 
-use super::{parser, Pattern, PatternKind};
 use super::{ClassSignature, PublishedInstance};
 use super::{Infix, Interface, ModuleName, Name, QualName, Type, TypeConstructor, UnionType};
+use super::{Pattern, PatternKind, parser};
 use crate::default_imports;
 use crate::scalars;
 use crate::utils::{collect_accumulate, suggest};
@@ -665,9 +665,7 @@ fn process_import(
 
     trace!(
         "process_import(imported_module_name={:?}, alias={:?}, exposing: {:?})",
-        imported_module_name,
-        alias,
-        exposing
+        imported_module_name, alias, exposing
     );
 
     // A name this module's importers look for here may be one it declares and could not

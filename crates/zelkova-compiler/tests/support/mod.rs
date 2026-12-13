@@ -14,7 +14,7 @@ use zelkova_compiler::canonical;
 use zelkova_compiler::dependencies::{ModuleWalker, Outcome};
 use zelkova_compiler::name::{Name, QualName};
 use zelkova_compiler::{
-    check_module_recovering, CheckedModule, CompilationError, Interface, ModuleName, PackageName,
+    CheckedModule, CompilationError, Interface, ModuleName, PackageName, check_module_recovering,
 };
 use zelkova_syntax::parser;
 use zelkova_syntax::position::NodeSpan;

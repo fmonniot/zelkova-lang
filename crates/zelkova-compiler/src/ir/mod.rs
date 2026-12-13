@@ -127,12 +127,12 @@ use zelkova_syntax::position::NodeSpan;
 use zelkova_syntax::tuple::Tuple;
 
 mod decision;
-pub use decision::{build as decision_tree, Binding, Decision, Occurrence, Outcome, Step};
+pub use decision::{Binding, Decision, Occurrence, Outcome, Step, build as decision_tree};
 
 mod specialise;
 pub use specialise::{
-    initialisation_items, mentioned_by_copies, specialise, Error as SpecialiseError, Item,
-    ModuleErrors, SPECIALISATION_LIMIT,
+    Error as SpecialiseError, Item, ModuleErrors, SPECIALISATION_LIMIT, initialisation_items,
+    mentioned_by_copies, specialise,
 };
 
 // ── A module ──────────────────────────────────────────────────────────────────

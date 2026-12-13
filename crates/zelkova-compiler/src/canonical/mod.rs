@@ -13,16 +13,16 @@
 //! want to have cheap access to the different components of a `Module`.
 //!
 //! TODO Rename this to core ? I feel it's going to be te main internal representation of the language.
-use super::resolve::CORE_PACKAGE;
-use super::scalars;
 use super::Interface;
 use super::PhaseError;
 use super::SpanLabel;
+use super::resolve::CORE_PACKAGE;
+use super::scalars;
 use super::{ModuleName, PackageName};
 use crate::utils::{collect_accumulate, collect_partial};
 use log::{debug, trace};
-use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::Direction;
+use petgraph::graph::{DiGraph, NodeIndex};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -49,8 +49,8 @@ pub use environment::ImportOrigin;
 pub use environment::InfixDeclaration;
 pub use environment::PrefixMiss;
 use environment::{
-    new_environment, suggest_name, unimported_prefix, EnvError, Environment, InfixEntry,
-    InfixFunction, RootEnvironment, ValueType,
+    EnvError, Environment, InfixEntry, InfixFunction, RootEnvironment, ValueType, new_environment,
+    suggest_name, unimported_prefix,
 };
 
 // Some elements which are common to both AST
@@ -1632,7 +1632,7 @@ impl Expression {
                             name.clone(),
                             candidates.clone(),
                             e.span,
-                        ))
+                        ));
                     }
                 }
             }
@@ -1974,7 +1974,7 @@ fn let_value(
             return Err(Error::UnsafeOutsideFacade(
                 entry.name.clone(),
                 annotation.span,
-            ))
+            ));
         }
         Some(annotation)
             if annotation.context.is_some()
@@ -1983,7 +1983,7 @@ fn let_value(
             return Err(Error::LetAnnotationVariable(
                 entry.name.clone(),
                 annotation.span,
-            ))
+            ));
         }
         Some(annotation) => Some((
             Type::from_parser_type(scope, &annotation.tpe)?,
@@ -2180,7 +2180,7 @@ fn resolve_infix_operator(
                 module.qualify_name(function_name),
                 span,
                 None,
-            ))
+            ));
         }
     };
 
@@ -2236,7 +2236,7 @@ fn reassociate_infix_chain(
                                     AmbiguousOperator::new(&op),
                                     AmbiguousOperator::new(next_op),
                                     op.span.merge(next_op.span),
-                                ))
+                                ));
                             }
                         }
                     } else {
@@ -3554,35 +3554,42 @@ impl PhaseError for Error {
                 labels
             }
             Error::ClassNotFound(_, span) => primary(span, "no class of this name is in scope"),
-            Error::ConstraintNotOnVariable(span) => {
-                primary(span, "this constrains something other than one type variable")
-            }
-            Error::ConstraintVariableUnbound(_, span) => {
-                primary(span, "not bound by the head")
-            }
+            Error::ConstraintNotOnVariable(span) => primary(
+                span,
+                "this constrains something other than one type variable",
+            ),
+            Error::ConstraintVariableUnbound(_, span) => primary(span, "not bound by the head"),
             Error::ConstraintVariableNotInType(_, span) => {
                 primary(span, "not mentioned by the type after `=>`")
             }
-            Error::MemberConstrained(_, span) => primary(span, "a constraint on a member signature"),
+            Error::MemberConstrained(_, span) => {
+                primary(span, "a constraint on a member signature")
+            }
             Error::MemberUnsafe(_, span) => primary(span, "marked `unsafe` here"),
             Error::MemberMissesClassVariable(_, _, variable, span) => primary(
                 span,
                 &format!("this signature does not mention `{}`", variable),
             ),
             Error::MemberDeclaredTwice(name, span, first) => {
-                let mut labels = primary(span, &format!("`{}` is declared a second time here", name));
-                labels.extend(secondary(first, format!("`{}` is first declared here", name)));
+                let mut labels =
+                    primary(span, &format!("`{}` is declared a second time here", name));
+                labels.extend(secondary(
+                    first,
+                    format!("`{}` is first declared here", name),
+                ));
                 labels
             }
             Error::MemberNameTaken(name, _, _, span, other) => {
                 let mut labels = primary(span, &format!("the member `{}` is declared here", name));
-                labels.extend(secondary(other, format!("`{}` is also declared here", name)));
+                labels.extend(secondary(
+                    other,
+                    format!("`{}` is also declared here", name),
+                ));
                 labels
             }
-            Error::MemberExposedAlone(_, class, span) => primary(
-                span,
-                &format!("expose `{}` to expose this member", class),
-            ),
+            Error::MemberExposedAlone(_, class, span) => {
+                primary(span, &format!("expose `{}` to expose this member", class))
+            }
             Error::ClassExposedWithConstructors(_, span) => {
                 primary(span, "a class has no constructors")
             }
@@ -3590,7 +3597,9 @@ impl PhaseError for Error {
                 span,
                 match problem {
                     InstanceHeadProblem::NotAClass => "not a class applied to a type",
-                    InstanceHeadProblem::ClassApplied(_) => "a class applied to other than one type",
+                    InstanceHeadProblem::ClassApplied(_) => {
+                        "a class applied to other than one type"
+                    }
                     InstanceHeadProblem::Variable(_) => "a type variable, where a type belongs",
                     InstanceHeadProblem::Function => "a function type",
                     InstanceHeadProblem::Record => "a record type",
@@ -3601,12 +3610,17 @@ impl PhaseError for Error {
             Error::InstanceBindingNotMember(_, class, span) => {
                 primary(span, &format!("not a member of `{}`", class))
             }
-            Error::InstanceMemberMissing(name, _, span) => {
-                primary(span, &format!("this instance has no definition of `{}`", name))
-            }
+            Error::InstanceMemberMissing(name, _, span) => primary(
+                span,
+                &format!("this instance has no definition of `{}`", name),
+            ),
             Error::InstanceMemberBoundTwice(name, span, first) => {
-                let mut labels = primary(span, &format!("`{}` is defined a second time here", name));
-                labels.extend(secondary(first, format!("`{}` is first defined here", name)));
+                let mut labels =
+                    primary(span, &format!("`{}` is defined a second time here", name));
+                labels.extend(secondary(
+                    first,
+                    format!("`{}` is first defined here", name),
+                ));
                 labels
             }
             Error::OrphanInstance(instance, span) => primary(
@@ -3636,12 +3650,17 @@ impl PhaseError for Error {
                     instance.head.describe()
                 ),
             ),
-            Error::DerivationForNonMember(member, class, span) => {
-                primary(span, &format!("`{}` is not a member of `{}`", member, class))
-            }
+            Error::DerivationForNonMember(member, class, span) => primary(
+                span,
+                &format!("`{}` is not a member of `{}`", member, class),
+            ),
             Error::DerivationRepeated(member, span, first) => {
-                let mut labels = primary(span, &format!("`{}` is derived a second time here", member));
-                labels.extend(secondary(first, format!("`{}` is first derived here", member)));
+                let mut labels =
+                    primary(span, &format!("`{}` is derived a second time here", member));
+                labels.extend(secondary(
+                    first,
+                    format!("`{}` is first derived here", member),
+                ));
                 labels
             }
             Error::DerivationSignature(_, problem, span, signature) => {
@@ -3655,7 +3674,10 @@ impl PhaseError for Error {
                         DerivationSignatureProblem::Shape => "not a shape a derivation walks",
                     },
                 );
-                labels.extend(secondary(signature, "the signature of the member".to_owned()));
+                labels.extend(secondary(
+                    signature,
+                    "the signature of the member".to_owned(),
+                ));
                 labels
             }
             Error::DerivationBindingMissing(binding, _, span) => {
@@ -3665,22 +3687,26 @@ impl PhaseError for Error {
                 primary(span, &format!("`{}` is not taken here", binding))
             }
             Error::DerivationBindingRepeated(binding, _, span, first) => {
-                let mut labels = primary(span, &format!("`{}` is defined a second time here", binding));
-                labels.extend(secondary(first, format!("`{}` is first defined here", binding)));
+                let mut labels = primary(
+                    span,
+                    &format!("`{}` is defined a second time here", binding),
+                );
+                labels.extend(secondary(
+                    first,
+                    format!("`{}` is first defined here", binding),
+                ));
                 labels
             }
             Error::DerivationBindingTakesTooMany(_, _, most, span) => primary(
                 span,
                 &format!("more than the {} the walk supplies", parameter_count(*most)),
             ),
-            Error::DerivationIncomplete(_, left_out, span) => primary(
-                span,
-                &format!("no derivation for {}", name_list(left_out)),
-            ),
-            Error::DerivedInstanceNotDerivable(class, span) => primary(
-                span,
-                &format!("`{}` does not say how it is derived", class),
-            ),
+            Error::DerivationIncomplete(_, left_out, span) => {
+                primary(span, &format!("no derivation for {}", name_list(left_out)))
+            }
+            Error::DerivedInstanceNotDerivable(class, span) => {
+                primary(span, &format!("`{}` does not say how it is derived", class))
+            }
             Error::DerivedInstanceNoShape(_, span) => primary(span, "nothing to walk"),
             Error::DerivedInstanceContextTooNarrow(gap, context, derived) => {
                 let mut labels = primary(
@@ -3696,7 +3722,10 @@ impl PhaseError for Error {
             Error::DerivedInstanceRequires(requirement, span) => {
                 let mut labels = primary(
                     span,
-                    &format!("this instance needs `{}` of `{}`", requirement.class, requirement.missing),
+                    &format!(
+                        "this instance needs `{}` of `{}`",
+                        requirement.class, requirement.missing
+                    ),
                 );
                 labels.extend(
                     requirement
@@ -3745,8 +3774,12 @@ impl PhaseError for Error {
                 &format!("`{}` is not a parameter of the declaration", variable),
             ),
             Error::TypeDeclaredTwice(name, span, first) => {
-                let mut labels = primary(span, &format!("`{}` is declared a second time here", name));
-                labels.extend(secondary(first, format!("`{}` is first declared here", name)));
+                let mut labels =
+                    primary(span, &format!("`{}` is declared a second time here", name));
+                labels.extend(secondary(
+                    first,
+                    format!("`{}` is first declared here", name),
+                ));
                 labels
             }
             Error::InvalidScalarDeclaration(name, span) => primary(
@@ -3778,7 +3811,8 @@ impl PhaseError for Error {
                 },
             ),
             Error::RepeatedLabel(label, _, repeat, first) => {
-                let mut labels = primary(repeat, &format!("`{}` is given a second time here", label));
+                let mut labels =
+                    primary(repeat, &format!("`{}` is given a second time here", label));
                 if let Some(span) = first.span() {
                     labels.push(SpanLabel {
                         span,
@@ -3809,7 +3843,9 @@ impl PhaseError for Error {
                 span,
                 "this signature names `Task` outside the one position it may occupy",
             ),
-            Error::FacadeConstrained(_, span) => primary(span, "a constraint on a facade signature"),
+            Error::FacadeConstrained(_, span) => {
+                primary(span, "a constraint on a facade signature")
+            }
             Error::SelfDependency(members) => members
                 .iter()
                 .enumerate()
@@ -4287,7 +4323,7 @@ fn check_facade_signature(function: &parser::Function, tpe: &Type) -> Result<(),
                     return Err(Error::FacadeResultNotEffect(
                         function.name.clone(),
                         function.annotation_span,
-                    ))
+                    ));
                 }
             }
         } else if contains_task(result) {
@@ -4575,7 +4611,7 @@ pub fn canonicalize_recovering(
                         function,
                         None,
                         vec![Error::NoTypeInBinding(function.name.clone(), function.span)],
-                    ))
+                    ));
                 }
             };
 
@@ -4586,7 +4622,7 @@ pub fn canonicalize_recovering(
                         function,
                         Some((tpe, Vec::new())),
                         vec![error],
-                    ))
+                    ));
                 }
             }
 

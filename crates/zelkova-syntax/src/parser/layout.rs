@@ -4,7 +4,7 @@
 use super::chunk::can_start_declaration;
 use super::error::Error;
 use super::tokenizer::Token;
-use crate::position::{spanned, BytePos, Position, Span, Spanned};
+use crate::position::{BytePos, Position, Span, Spanned, spanned};
 use log::trace;
 use std::cmp::Ordering;
 use std::iter::FusedIterator;
@@ -935,9 +935,7 @@ where
 
             trace!(
                 "step 2: {:?}, token:{:?}, context:{:?}",
-                offside.context,
-                token_column,
-                context_column
+                offside.context, token_column, context_column
             );
 
             match &offside.context {

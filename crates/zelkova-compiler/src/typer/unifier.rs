@@ -17,8 +17,8 @@
 use log::debug;
 
 use super::{
-    occurs, Binder, Constraint, ErrorKind, FieldConstraint, Side, Substitution, Supplier, Type,
-    TypeLiteral, TypeVariable,
+    Binder, Constraint, ErrorKind, FieldConstraint, Side, Substitution, Supplier, Type,
+    TypeLiteral, TypeVariable, occurs,
 };
 use std::collections::HashSet;
 use zelkova_syntax::tuple::Tuple;

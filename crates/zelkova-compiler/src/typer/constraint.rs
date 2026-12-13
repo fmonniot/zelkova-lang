@@ -27,8 +27,8 @@
 
 use super::classes::Obligation;
 use super::{
-    bool_type, CaseForm, Constraint, FieldConstraint, Reason, RecordUse, SubPattern, TermPattern,
-    TermPatternKind, Type, TypeLiteral, TypedLetTerm, TypedTerm, TypedTermKind,
+    CaseForm, Constraint, FieldConstraint, Reason, RecordUse, SubPattern, TermPattern,
+    TermPatternKind, Type, TypeLiteral, TypedLetTerm, TypedTerm, TypedTermKind, bool_type,
 };
 use zelkova_syntax::tuple::Tuple;
 

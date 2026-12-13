@@ -69,8 +69,8 @@
 //! nothing. Each starts working on the day its module compiles — `String`'s and
 //! `Task`'s already do, since `LANG-73` and `LANG-74`.
 
-use super::name::Name;
 use super::Interface;
+use super::name::Name;
 use std::collections::HashMap;
 use zelkova_syntax::parser;
 use zelkova_syntax::position::NodeSpan;

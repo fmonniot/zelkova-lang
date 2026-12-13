@@ -13,7 +13,7 @@ use std::ops::Range;
 
 use zelkova_compiler::ir::{Solved, TypedTerm, TypedTermKind};
 use zelkova_compiler::name::Name;
-use zelkova_compiler::{check_module, typer, CompilationError, PhaseError, SpanLabel};
+use zelkova_compiler::{CompilationError, PhaseError, SpanLabel, check_module, typer};
 
 mod support;
 
@@ -3947,12 +3947,14 @@ fn an_integer_literal_is_not_a_float() {
     "#});
     assert_eq!(error.message(), "cannot match `Float` with `Int`");
 
-    assert!(run(indoc::indoc! {r#"
+    assert!(
+        run(indoc::indoc! {r#"
         module Test exposing (..)
         x : Float
         x = 1.0
     "#})
-    .is_ok());
+        .is_ok()
+    );
 }
 
 /// The error for an integer literal at the wrong type names `Int`, a spelling no
@@ -4303,11 +4305,13 @@ fn an_unannotated_declaration_needing_a_class_needs_an_annotation() {
     );
 
     // The type is determined, and `Eq Int` is discharged where it stands.
-    assert!(run(&with_eq(indoc::indoc! {r#"
+    assert!(
+        run(&with_eq(indoc::indoc! {r#"
         isZero n =
           eq n 0
     "#}))
-    .is_ok());
+        .is_ok()
+    );
 }
 
 /// A declaration with no annotation states every constraint it needs, each once and over
@@ -4413,10 +4417,12 @@ fn an_instance_binding_of_the_wrong_type_is_an_error() {
         error.kind
     );
     assert_eq!(error.message(), "cannot match `Bool` with `Int`");
-    assert!(error
-        .notes()
-        .iter()
-        .any(|note| note.contains("in the binding of `eq` in the instance `Eq Colour`")));
+    assert!(
+        error
+            .notes()
+            .iter()
+            .any(|note| note.contains("in the binding of `eq` in the instance `Eq Colour`"))
+    );
     assert_eq!(
         ranges(&error.labels()),
         vec![
@@ -4760,10 +4766,12 @@ fn a_constraint_on_a_member_signature_variable_cannot_be_added_to_the_instance()
         "{:?}",
         error.notes()
     );
-    assert!(error
-        .notes()
-        .iter()
-        .any(|note| note.contains("no context of the instance can constrain it")));
+    assert!(
+        error
+            .notes()
+            .iter()
+            .any(|note| note.contains("no context of the instance can constrain it"))
+    );
     assert_eq!(
         ranges(&error.labels()),
         vec![range_within(&source, "eq x y", "eq")]
@@ -4961,14 +4969,16 @@ fn an_operator_naming_a_member_raises_its_obligation() {
         vec![range_within(&source, "x == y", "==")]
     );
 
-    assert!(run(&with_eq(indoc::indoc! {r#"
+    assert!(
+        run(&with_eq(indoc::indoc! {r#"
         infix left 4 (==) = eq
 
         same : Colour -> Colour -> Bool
         same x y =
           x == y
     "#}))
-    .is_ok());
+        .is_ok()
+    );
 }
 
 /// An annotation's variable is rigid, so a constrained one cannot be solved to a type to

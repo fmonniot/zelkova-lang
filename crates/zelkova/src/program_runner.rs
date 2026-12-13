@@ -39,9 +39,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{compile_package, BuildError, BUILD_DIRECTORY};
+use crate::{BUILD_DIRECTORY, BuildError, compile_package};
 use zelkova_compiler::name::Name;
-use zelkova_compiler::{manifest, CompilationError, PackageName, PhaseError};
+use zelkova_compiler::{CompilationError, PackageName, PhaseError, manifest};
 
 /// The entry point's file name, at the root of `build/out/js/`, beside the runtime.
 pub const MAIN_FILE: &str = "main.mjs";

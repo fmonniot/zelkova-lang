@@ -143,7 +143,7 @@ use std::sync::OnceLock;
 use std::collections::{HashMap, HashSet};
 
 use codespan_reporting::files::SimpleFile;
-use spec_doc::{extract_zel_blocks, header_anchors, prose_lines, slugify, Block, Expect};
+use spec_doc::{Block, Expect, extract_zel_blocks, header_anchors, prose_lines, slugify};
 use zelkova_compiler::canonical;
 use zelkova_compiler::dependencies::{ModuleWalker, Outcome};
 use zelkova_compiler::exhaustiveness;
@@ -567,7 +567,10 @@ fn evaluate(block: &Block) -> Verdict {
                 .to_string(),
         ),
         Expect::Ok => match parse(&block.source) {
-            Err(e) => Verdict::Fail(format!("expected `ok`, but the parser rejected it: {:?}", e)),
+            Err(e) => Verdict::Fail(format!(
+                "expected `ok`, but the parser rejected it: {:?}",
+                e
+            )),
             Ok(module) => {
                 let interfaces = block_interfaces(&module);
                 match canonicalize(&module, &interfaces) {
@@ -798,7 +801,7 @@ fn evaluate_group(blocks: &[&Block]) -> Vec<Verdict> {
                     "{}:{} has a tag this harness cannot read ({}), so the package \
                      could not be compiled",
                     block.file, block.line, reason
-                ))
+                ));
             }
         }
     }
@@ -835,7 +838,7 @@ fn evaluate_group(blocks: &[&Block]) -> Vec<Verdict> {
                     "{}:{} failed to parse, so the whole package could not be \
                      compiled: {:?}",
                     block.file, block.line, e
-                ))
+                ));
             }
         }
     }
@@ -873,7 +876,7 @@ fn evaluate_group(blocks: &[&Block]) -> Vec<Verdict> {
                         err
                     )),
                 })
-                .collect()
+                .collect();
         }
     };
 

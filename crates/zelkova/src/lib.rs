@@ -39,12 +39,12 @@ use log::debug;
 use codespan_reporting::diagnostic::Diagnostic;
 use zelkova_compiler::ir::SpecialiseError;
 use zelkova_compiler::name::Name;
-use zelkova_compiler::source::files::SourceFileId;
 use zelkova_compiler::source::Overlay;
+use zelkova_compiler::source::files::SourceFileId;
 
 use zelkova_compiler::{
-    phase_diagnostic, plain_diagnostic, CheckedModule, CheckedSource, CompilationError, Interface,
-    ModuleName, PackageCheck, PhaseError, Status,
+    CheckedModule, CheckedSource, CompilationError, Interface, ModuleName, PackageCheck,
+    PhaseError, Status, phase_diagnostic, plain_diagnostic,
 };
 use zelkova_js::output;
 

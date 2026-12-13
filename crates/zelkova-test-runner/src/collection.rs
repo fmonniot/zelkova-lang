@@ -101,8 +101,8 @@ pub fn collect(modules: &[Interface]) -> Vec<ModuleTests> {
 mod tests {
     use super::*;
     use std::collections::HashMap;
-    use zelkova_compiler::canonical::ValueSignature;
     use zelkova_compiler::PackageName;
+    use zelkova_compiler::canonical::ValueSignature;
     use zelkova_syntax::position::NodeSpan;
 
     fn interface(package: &str, module: &str, values: Vec<(&str, Type)>) -> Interface {

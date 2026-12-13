@@ -3,7 +3,7 @@
 //! Directly inspired by the great work on the RustPython team
 //! <https://github.com/RustPython/RustPython/blob/master/parser/src/lexer.rs>
 
-use crate::position::{spanned, BytePos, Position, Spanned};
+use crate::position::{BytePos, Position, Spanned, spanned};
 use log::trace; // Location in RustPython
 use std::str::FromStr;
 use unic_ucd_category::GeneralCategory;
@@ -488,8 +488,7 @@ where
 
         trace!(
             "next_char: lookahead={:?}, position={:?}",
-            self.lookahead,
-            self.position
+            self.lookahead, self.position
         );
 
         current
@@ -789,8 +788,7 @@ where
 
         trace!(
             "Comment skipped: lookahead={:?}, position={:?}",
-            self.lookahead,
-            self.position
+            self.lookahead, self.position
         );
         Ok(())
     }
@@ -803,8 +801,7 @@ where
     fn consume_char(&mut self) -> Result<()> {
         trace!(
             "consume_char: lookahead={:?}, position={:?}",
-            self.lookahead,
-            self.position
+            self.lookahead, self.position
         );
 
         if let Some(c) = self.lookahead.0 {
@@ -1151,8 +1148,7 @@ where
     fn consume_identifier(&mut self) -> Result<Spanned<Position, Token>> {
         trace!(
             "consume_identifier: lookahead={:?}, position={:?}",
-            self.lookahead,
-            self.position
+            self.lookahead, self.position
         );
         let mut name = String::new();
 
@@ -1299,8 +1295,7 @@ where
     fn consume_number(&mut self) -> Result<Spanned<Position, Token>> {
         trace!(
             "consume_number: lookahead={:?}, position={:?}",
-            self.lookahead,
-            self.position
+            self.lookahead, self.position
         );
         let start_pos = self.position;
 
@@ -1436,8 +1431,8 @@ where
 mod tests {
 
     use super::{
-        make_tokenizer, spanned, NewlineCollapser, Position, Result as TokenizerResult, Spanned,
-        Token, TokenizerError, TokenizerErrorType,
+        NewlineCollapser, Position, Result as TokenizerResult, Spanned, Token, TokenizerError,
+        TokenizerErrorType, make_tokenizer, spanned,
     };
     use crate::position::BytePos;
     use indoc::indoc;

@@ -13,7 +13,7 @@ use std::path::Path;
 
 use codespan_reporting::diagnostic::{LabelStyle, Severity};
 use codespan_reporting::files::SimpleFile;
-use zelkova::{compile_package, compile_package_with_tests, BuildError, BUILD_DIRECTORY};
+use zelkova::{BUILD_DIRECTORY, BuildError, compile_package, compile_package_with_tests};
 use zelkova_compiler::canonical;
 use zelkova_compiler::dependencies::Outcome;
 use zelkova_compiler::dependencies::{self, ModuleWalker};
@@ -22,12 +22,12 @@ use zelkova_compiler::manifest;
 use zelkova_compiler::name::Name;
 use zelkova_compiler::resolve;
 use zelkova_compiler::source::{
-    load_package_sources, load_package_sources_into, Overlay, SourceFiles, SourceRoot,
+    Overlay, SourceFiles, SourceRoot, load_package_sources, load_package_sources_into,
 };
 use zelkova_compiler::typer;
 use zelkova_compiler::{
-    check_module, check_module_recovering, check_package, check_package_with_tests, CheckedModule,
-    CompilationError, Interface, PackageName, PhaseError,
+    CheckedModule, CompilationError, Interface, PackageName, PhaseError, check_module,
+    check_module_recovering, check_package, check_package_with_tests,
 };
 use zelkova_syntax::parser;
 use zelkova_syntax::position::BytePos;
@@ -6490,9 +6490,11 @@ fn a_main_of_another_type_is_an_error_at_its_annotation() {
         CompilationError::Program(program_errors, module) => {
             assert_eq!(module, &Name::from("App"));
             match program_errors.as_slice() {
-                [zelkova_compiler::program::Error::MainNotTask {
-                    found: Some(found), ..
-                }] => assert_eq!(found.to_string(), "Int"),
+                [
+                    zelkova_compiler::program::Error::MainNotTask {
+                        found: Some(found), ..
+                    },
+                ] => assert_eq!(found.to_string(), "Int"),
                 other => panic!("expected one MainNotTask, got {:?}", other),
             }
         }
@@ -8156,9 +8158,11 @@ fn a_build_writes_the_specialisations_of_both_trees() {
     // The tree of `src/` is the one a program runs from, and is written too, with the same copy.
     // `tests/` is not in it.
     assert_eq!(read("out", "Report.mjs"), report);
-    assert!(!build_dir
-        .join("out/js/package-classes/ClassTests.mjs")
-        .exists());
+    assert!(
+        !build_dir
+            .join("out/js/package-classes/ClassTests.mjs")
+            .exists()
+    );
 
     let classes = read("out", "Classes.mjs");
     assert!(!classes.contains("$spec$"), "{}", classes);

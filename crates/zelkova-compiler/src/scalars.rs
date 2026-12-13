@@ -27,9 +27,9 @@
 //! beside the phases for the same reason
 //! [`default_imports`](super::default_imports) does.
 
+use super::PackageName;
 use super::name::QualName;
 use super::resolve::CORE_PACKAGE;
-use super::PackageName;
 
 /// One scalar type: the module of `zelkova-core` its declaration lives in, and the name
 /// that declaration writes.
