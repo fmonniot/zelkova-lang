@@ -49,8 +49,8 @@ this ticket.
 
 1. Extend `import_clashes` to read the `constructors`, `infixes` and `classes` tables. The
    constructor and operator tables hold `Provided`, so `Provider`s come from
-   `Provided::candidates`; the `classes` table is a plain map until [`LANG-95`](lang-95.md)
-   moves it, so this either follows that ticket or reads the plain entry's module.
+   `Provided::candidates`; the `classes` table is a `Provided` too since [`LANG-95`](README.md),
+   so a class's providers come the same way.
 2. Add the three kinds to `ClashKind`, and settle how `via` finds the `exposing` entry for a
    constructor (inside `Size(..)` or `Size(Small)`) and an operator (`(+)`). The ticket does not
    pick the wording of the note.

@@ -13476,3 +13476,167 @@ fn a_qualified_spelling_resolves_when_the_unqualified_one_is_ambiguous() {
         canonical::Type::Type(test_qual("Gadget.Size"), vec![])
     );
 }
+
+// ── A class two imports expose (`LANG-95`) ──────────────────────────────────
+
+/// `Widget` and `Gadget`, each declaring a class `Cls` with a member `show` of its own.
+fn interfaces_with_two_classes() -> HashMap<zelkova_compiler::name::Name, Interface> {
+    let mut interfaces = scalar_interfaces();
+    publish(
+        indoc::indoc! {r#"
+            module Widget exposing (Cls)
+
+            class Cls a where
+              widgetShow : a -> a
+        "#},
+        &mut interfaces,
+    );
+    publish(
+        indoc::indoc! {r#"
+            module Gadget exposing (Cls)
+
+            class Cls a where
+              gadgetShow : a -> a
+        "#},
+        &mut interfaces,
+    );
+    interfaces
+}
+
+/// The one error `source` is rejected with against [`interfaces_with_two_classes`].
+fn sole_error_with_two_classes(source: &str) -> canonical::Error {
+    let canonical::Canonicalized { mut errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_two_classes());
+    assert_eq!(errors.len(), 1, "expected one error, got {:?}", errors);
+    errors.remove(0)
+}
+
+/// A class two unqualified imports expose is ambiguous in the context of an annotation, and
+/// the error names both modules and underlines the constraint.
+///
+/// Mutation-checked by making `constraints` resolve a `Provided::Many` class to its first
+/// candidate: the module canonicalizes and this goes red.
+#[test]
+fn a_class_two_imports_expose_is_ambiguous_in_a_constraint() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (f)
+
+        import Widget exposing (Cls)
+        import Gadget exposing (Cls)
+
+        f : Cls a => a -> a
+        f x =
+          x
+    "#};
+
+    let error = sole_error_with_two_classes(source);
+    let canonical::Error::AmbiguousClasses(name, candidates, _) = &error else {
+        panic!("expected AmbiguousClasses, got {:?}", error);
+    };
+    assert_eq!(name.as_str(), "Cls");
+    assert_eq!(
+        ambiguous_modules(candidates),
+        vec![
+            ("Widget".to_owned(), canonical::ImportOrigin::Written),
+            ("Gadget".to_owned(), canonical::ImportOrigin::Written),
+        ]
+    );
+    assert_eq!(sole_label(&error), nth_range(source, "Cls a", 0));
+
+    use zelkova_compiler::PhaseError;
+    assert_eq!(
+        error.message(),
+        "the class `Cls` is exposed by several imported modules"
+    );
+    assert!(
+        error
+            .notes()
+            .iter()
+            .any(|note| note.contains("it is exposed by: Widget, Gadget")),
+        "got {:?}",
+        error.notes()
+    );
+}
+
+/// The head of an instance names a class two imports expose: ambiguous, with the caret
+/// under the head, and no second error for the bindings.
+///
+/// Mutation-checked by making `instance_head` resolve a `Provided::Many` class to its first
+/// candidate: the instance binds to `Widget`'s class and this goes red.
+#[test]
+fn a_class_two_imports_expose_is_ambiguous_in_an_instance_head() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Foo)
+
+        import Widget exposing (Cls)
+        import Gadget exposing (Cls)
+
+        type Foo
+          = Foo
+
+        instance Cls Foo where
+          widgetShow x =
+            x
+    "#};
+
+    let error = sole_error_with_two_classes(source);
+    let canonical::Error::AmbiguousClasses(name, candidates, _) = &error else {
+        panic!("expected AmbiguousClasses, got {:?}", error);
+    };
+    assert_eq!(name.as_str(), "Cls");
+    assert_eq!(
+        ambiguous_modules(candidates),
+        vec![
+            ("Widget".to_owned(), canonical::ImportOrigin::Written),
+            ("Gadget".to_owned(), canonical::ImportOrigin::Written),
+        ]
+    );
+    assert_eq!(sole_label(&error), nth_range(source, "Cls Foo", 0));
+}
+
+/// A class the module declares replaces the imports' entries, and a qualified spelling picks
+/// one of two ambiguous unqualified ones; neither is ambiguous.
+///
+/// Mutation-checked by making `insert_foreign_class` register the qualified spelling under
+/// the unqualified name: `Widget.Cls` is then ambiguous and this goes red.
+#[test]
+fn a_qualified_class_is_not_ambiguous() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (f)
+
+        import Widget exposing (Cls)
+        import Gadget exposing (Cls)
+
+        f : Widget.Cls a => a -> a
+        f x =
+          x
+
+        g : Gadget.Cls a => a -> a
+        g x =
+          x
+    "#};
+
+    canonicalize_with_interfaces(source, &interfaces_with_two_classes())
+        .expect("a qualified class name is not ambiguous");
+}
+
+/// One module exposing a class twice over is not two providers: `Cls` named by two `exposing`
+/// entries of one `import` stays unambiguous.
+///
+/// Mutation-checked by dropping the same-module arm of `insert_imported`: `Cls` is then
+/// ambiguous with itself and this goes red.
+#[test]
+fn one_module_exposing_a_class_twice_is_not_ambiguous() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (f)
+
+        import Widget exposing (Cls, Cls)
+
+        f : Cls a => a -> a
+        f x =
+          x
+    "#};
+
+    canonicalize_with_interfaces(source, &interfaces_with_two_classes())
+        .expect("one module exposing the class is no ambiguity");
+}

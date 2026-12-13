@@ -606,10 +606,21 @@ pub(super) fn constraints(
     let mut errors = Vec::new();
 
     for ((class, args), written) in shaped.into_iter().zip(context.constraints.iter()) {
-        let resolved = env.find_class(class).cloned();
-        if resolved.is_none() {
-            errors.push(Error::ClassNotFound(class.clone(), written.span));
-        }
+        let resolved = match env.find_class(class) {
+            Some(Provided::Own(declared) | Provided::One(declared, _)) => Some(declared.clone()),
+            Some(ambiguous @ Provided::Many(_)) => {
+                errors.push(Error::AmbiguousClasses(
+                    class.clone(),
+                    ambiguous.candidates(),
+                    written.span,
+                ));
+                None
+            }
+            None => {
+                errors.push(Error::ClassNotFound(class.clone(), written.span));
+                None
+            }
+        };
 
         let variable = match args {
             [
@@ -670,10 +681,21 @@ fn instance_head(
 
     let mut errors = Vec::new();
     let written = class;
-    let class = env.find_class(written).cloned();
-    if class.is_none() {
-        errors.push(Error::ClassNotFound(written.clone(), head.span));
-    }
+    let class = match env.find_class(written) {
+        Some(Provided::Own(declared) | Provided::One(declared, _)) => Some(declared.clone()),
+        Some(ambiguous @ Provided::Many(_)) => {
+            errors.push(Error::AmbiguousClasses(
+                written.clone(),
+                ambiguous.candidates(),
+                head.span,
+            ));
+            None
+        }
+        None => {
+            errors.push(Error::ClassNotFound(written.clone(), head.span));
+            None
+        }
+    };
 
     let tpe = instance_head_type(env, argument);
     match (class, tpe) {
