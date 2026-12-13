@@ -437,6 +437,7 @@ pub(crate) fn new_environment(
         incomplete: false,
     };
     let mut errors = vec![];
+    let mut imported = ImportedValues::default();
 
     let is_core = module_name.package().is_core();
 
@@ -491,7 +492,16 @@ pub(crate) fn new_environment(
         origin,
     ) in tagged
     {
-        match process_import(&mut env, interfaces, name, alias, exposing, *span, origin) {
+        match process_import(
+            &mut env,
+            &mut imported,
+            interfaces,
+            name,
+            alias,
+            exposing,
+            *span,
+            origin,
+        ) {
             Ok(_) => (),
             Err(err) => {
                 // A name the import would have brought in may be missing from the
@@ -501,6 +511,11 @@ pub(crate) fn new_environment(
             }
         }
     }
+
+    // Every import has registered its values; the module's own names are added to the
+    // table after this returns, which is the first moment a `Local` or `TopLevel`
+    // entry can exist.
+    env.variables = imported.into_variables();
 
     (env, errors)
 }
@@ -611,8 +626,10 @@ fn check_import_list(
     (errors, rejected, incomplete)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn process_import(
     env: &mut RootEnvironment,
+    imported: &mut ImportedValues,
     interfaces: &HashMap<Name, Interface>,
     imported_module_name: &Name,
     alias: &Option<Name>,
@@ -685,12 +702,20 @@ fn process_import(
     // A class and its members are reachable qualified whatever the import exposes, as
     // a value and a type are.
     for (class_name, signature) in &interface.classes {
-        insert_foreign_class(env, Some(prefix), interface, class_name, signature, origin);
+        insert_foreign_class(
+            env,
+            imported,
+            Some(prefix),
+            interface,
+            class_name,
+            signature,
+            origin,
+        );
     }
 
     for (value_name, signature) in &interface.values {
         insert_foreign_value(
-            env,
+            imported,
             value_name.clone().qualify_with(prefix.to_string()),
             signature.tpe.clone(),
             interface.source_span(signature.span),
@@ -719,7 +744,7 @@ fn process_import(
 
             for (value_name, signature) in &interface.values {
                 insert_foreign_value(
-                    env,
+                    imported,
                     value_name.clone(),
                     signature.tpe.clone(),
                     interface.source_span(signature.span),
@@ -734,7 +759,9 @@ fn process_import(
             }
 
             for (class_name, signature) in &interface.classes {
-                insert_foreign_class(env, None, interface, class_name, signature, origin);
+                insert_foreign_class(
+                    env, imported, None, interface, class_name, signature, origin,
+                );
             }
 
             // We need to insert the type without any qualifier, including variants
@@ -765,7 +792,7 @@ fn process_import(
                                 .find(|member| &member.name == value_name)
                             {
                                 insert_foreign_value(
-                                    env,
+                                    imported,
                                     value_name.clone(),
                                     member.tpe.clone(),
                                     interface.source_span(member.span),
@@ -790,7 +817,7 @@ fn process_import(
                         };
 
                         insert_foreign_value(
-                            env,
+                            imported,
                             value_name.clone(),
                             signature.tpe.clone(),
                             interface.source_span(signature.span),
@@ -812,7 +839,7 @@ fn process_import(
                         let Some(union) = interface.unions.get(type_name) else {
                             if let Some(signature) = interface.classes.get(type_name) {
                                 insert_foreign_class(
-                                    env, None, interface, type_name, signature, origin,
+                                    env, imported, None, interface, type_name, signature, origin,
                                 );
                                 return Ok(());
                             }
@@ -1014,6 +1041,7 @@ fn insert_foreign_union_type<'a, I: Iterator<Item = &'a TypeConstructor>>(
 /// instead: each is its signature with the class's constraint in front.
 fn insert_foreign_class(
     env: &mut RootEnvironment,
+    imported: &mut ImportedValues,
     qualifier: Option<&Name>,
     interface: &Interface,
     class_name: &Name,
@@ -1031,7 +1059,7 @@ fn insert_foreign_class(
 
     for member in &signature.members {
         insert_foreign_value(
-            env,
+            imported,
             qualify(&member.name),
             member.tpe.clone(),
             interface.source_span(member.span),
@@ -1041,35 +1069,72 @@ fn insert_foreign_class(
     }
 }
 
+/// The values the imports bring into scope, kept apart from
+/// [`RootEnvironment::variables`] while [`new_environment`] registers them.
+///
+/// An import's values are all that exist at that point: the module's own names are
+/// inserted into the environment's table afterwards. So this table holds only what an
+/// import can produce — a value found through one import or through several — and
+/// [`insert_foreign_value`] has no `Local` or `TopLevel` entry to be handed.
+/// [`into_variables`](Self::into_variables) moves the entries into the
+/// environment's table, as [`ValueType::Foreign`] and [`ValueType::Foreigns`].
+#[derive(Debug, Default)]
+struct ImportedValues(HashMap<Name, ImportedValue>);
+
+/// What [`ImportedValues`] holds for one name: [`ValueType::Foreign`] or
+/// [`ValueType::Foreigns`], and nothing else.
+#[derive(Debug)]
+enum ImportedValue {
+    One(ModuleName, Option<SourceSpan>, Type, ImportOrigin),
+    Many(Vec<(ModuleName, Option<SourceSpan>, ImportOrigin)>),
+}
+
+impl ImportedValues {
+    fn into_variables(self) -> HashMap<Name, ValueType> {
+        self.0
+            .into_iter()
+            .map(|(name, value)| {
+                let value_type = match value {
+                    ImportedValue::One(module, source, tpe, origin) => {
+                        ValueType::Foreign(module, source, tpe, origin)
+                    }
+                    ImportedValue::Many(candidates) => ValueType::Foreigns(candidates),
+                };
+                (name, value_type)
+            })
+            .collect()
+    }
+}
+
 fn insert_foreign_value(
-    env: &mut RootEnvironment,
+    imported: &mut ImportedValues,
     name: Name,
     tpe: Type,
     source: Option<SourceSpan>,
     module_name: &ModuleName,
     origin: ImportOrigin,
 ) {
-    let vt = ValueType::Foreign(module_name.clone(), source, tpe.clone(), origin);
-
     // Can it be done more efficiently by using get_mut ?
-    match env.variables.remove(&name) {
-        Some(ValueType::Foreign(module, prev_source, _, prev_origin)) => {
-            env.variables.insert(
+    match imported.0.remove(&name) {
+        Some(ImportedValue::One(module, prev_source, _, prev_origin)) => {
+            imported.0.insert(
                 name,
-                ValueType::Foreigns(vec![
+                ImportedValue::Many(vec![
                     (module_name.clone(), source, origin),
                     (module, prev_source, prev_origin),
                 ]),
             );
         }
-        Some(ValueType::Foreigns(mut vec)) => {
+        Some(ImportedValue::Many(mut vec)) => {
             vec.push((module_name.clone(), source, origin));
-            env.variables.insert(name, ValueType::Foreigns(vec));
+            imported.0.insert(name, ImportedValue::Many(vec));
         }
         None => {
-            env.variables.insert(name, vt);
+            imported.0.insert(
+                name,
+                ImportedValue::One(module_name.clone(), source, tpe, origin),
+            );
         }
-        _ => todo!("find out what to do in those cases"),
     }
 }
 
@@ -1367,7 +1432,10 @@ impl RootEnvironment {
         );
     }
 
-    // TODO Use insert_foreign_value (and rename to remove the foreign part)
+    /// Register a top-level value of the module under check.
+    ///
+    /// The entry replaces whatever an unqualified import already put under the
+    /// same name, without an error; `LANG-29` is the ticket for that.
     // TODO Return an error if declaration already exists
     pub(crate) fn insert_top_level_value(&mut self, name: Name) {
         self.variables.insert(name, ValueType::TopLevel);
