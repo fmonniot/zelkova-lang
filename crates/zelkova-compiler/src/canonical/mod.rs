@@ -4661,9 +4661,14 @@ pub fn canonicalize_recovering(
 
         let incomplete = env.is_incomplete();
         let (types, type_errors) = do_types(&env, &source.types);
-        if !type_errors.is_empty() {
+        if type_errors
+            .iter()
+            .any(|error| !matches!(error, Error::TypeDeclaredTwice(..)))
+        {
             // The constructors the declaration would have named are missing from the
-            // scope, and so is the type from the interface.
+            // scope, and so is the type from the interface. A repeat is no such error:
+            // the first declaration of its name is kept, with its constructors, so
+            // nothing is missing, and setting the flag would drop an unrelated not-found.
             env.set_incomplete();
         }
         errors.extend(without_restated(type_errors, incomplete));
