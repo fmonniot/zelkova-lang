@@ -520,16 +520,25 @@ where
 
     /// Indicates whether the given `char` is fit to start an identifier
     ///
-    /// An Elm identifier must beging with a character from the unicode categories:
+    /// An identifier begins with a character from exactly two unicode categories:
     /// - Uppercase letter (Lu) (modules, types)
     /// - Lowercase letter (Ll) (functions, variables)
-    /// - Titlecase letter (Lt) (modules, types)
+    ///
+    /// Titlecase (Lt) is a cased letter but neither of these, and does not begin an
+    /// identifier: the first letter decides whether a name is a type or a value, and
+    /// there are only the two readings. That is also what makes `first.is_uppercase()`
+    /// in [`Self::consume_identifier`] an exact classification: every character this
+    /// admits is either uppercase (`Lu`) or lowercase (`Ll`). `Lt` remains a legal
+    /// continuation character; see [`Self::is_identifier_continuation`].
     fn is_identifier_start(&self, c: char) -> bool {
         // Fast check on ASCII characters, assuming that's the common case
         match c {
             'A'..='Z' => true,
             'a'..='z' => true,
-            _ => GeneralCategory::of(c).is_cased_letter(),
+            _ => matches!(
+                GeneralCategory::of(c),
+                GeneralCategory::UppercaseLetter | GeneralCategory::LowercaseLetter
+            ),
         }
     }
 
@@ -1278,10 +1287,10 @@ where
     /// `.` — and turn it into an `Integer` or `Float` token.
     ///
     /// The accumulation loop only ever puts ASCII digits and at most one `.` into
-    /// `buf`. Rust's float grammar accepts every such string, trailing `.` included
-    /// (see the "Known gap" on `1.` in `docs/spec/lexical-structure.md`), so
-    /// `f64::from_str` cannot fail on it; `i64::from_str` still can, on sheer
-    /// magnitude. Both `from_str` calls at the end nevertheless report their failure
+    /// `buf`, and a `.` only when an ASCII digit follows it, so `buf` never ends in
+    /// one (`docs/spec/lexical-structure.md`, *Floats*). Rust's float grammar accepts
+    /// every such string, so `f64::from_str` cannot fail on it; `i64::from_str` still
+    /// can, on sheer magnitude. Both `from_str` calls at the end nevertheless report their failure
     /// as an error: before this tightened the loop to `is_ascii_digit`,
     /// `char::is_numeric` let a second `.` or a non-ASCII numeric character (an
     /// Arabic-Indic digit, say) into `buf` and both calls panicked on it (`BUG-12`),
@@ -1304,6 +1313,12 @@ where
             if c.is_ascii_digit() {
                 buf.push(c);
             } else if c == '.' {
+                // A float has a digit on each side of its point. Without one after
+                // it the `.` is not part of this literal: it is left in the input
+                // as punctuation, and the integer ends here.
+                if !is_float && !self.lookahead.1.is_some_and(|next| next.is_ascii_digit()) {
+                    break;
+                }
                 if is_float {
                     // A second decimal point: `1.2.3` is not a number under any
                     // reading, so we stop right here instead of accumulating
@@ -1615,6 +1630,112 @@ mod tests {
                 TokenizerErrorType::NonAsciiDigit { digit: '\u{0661}' }
             ))
         );
+    }
+
+    /// A titlecase letter (`Lt`) cannot begin an identifier (`LANG-3`): `ǅ`, U+01C5, is
+    /// reported as an `UnrecognizedToken` naming that character, once, and the rest of the
+    /// word is read on its own as `oo`. Before the fix it was admitted by the cased-letter
+    /// test and, not being `is_uppercase`, became the *lowercase* identifier `ǅoo`.
+    ///
+    /// Verified to fail by restoring `is_identifier_start`'s fallback arm to
+    /// `GeneralCategory::of(c).is_cased_letter()`: the error disappears and the single
+    /// token is `LowerIdentifier("ǅoo")`.
+    #[test]
+    fn titlecase_letter_does_not_begin_an_identifier() {
+        let items = drain_capped("\u{01C5}oo", 20);
+        assert_eq!(
+            errors_of(&items),
+            vec![&TokenizerError::new(
+                BytePos(0),
+                BytePos(2),
+                TokenizerErrorType::UnrecognizedToken { tok: '\u{01C5}' }
+            )],
+            "got {:?}",
+            items
+        );
+        assert_eq!(tokens_of(&items), vec![&ident_token("oo")]);
+    }
+
+    /// Titlecase stays a legal *continuation* character, so `x` followed by `ǅ` is one
+    /// lowercase identifier (`LANG-3`; `is_identifier_continuation` is deliberately
+    /// untouched). Guards the other direction: a fix that tightened continuation as well
+    /// would split this into `x` and an `UnrecognizedToken`.
+    ///
+    /// Verified to fail by making `is_identifier_continuation` reject `Lt`.
+    #[test]
+    fn titlecase_letter_continues_an_identifier() {
+        assert_eq!(
+            tokenize("x\u{01C5}oo"),
+            vec![Token::LowerIdentifier("x\u{01C5}oo".to_string())]
+        );
+    }
+
+    /// A float has a digit after its point (`LANG-3`): `1.` is the integer `1` and then a
+    /// separate `.`, not the float `1.0`. The `.` is left in the input as punctuation, so
+    /// the integer is followed by exactly one [`Token::SpacedDot`] and nothing else: a
+    /// variant that consumed the `.` and dropped it would leave the integer alone, and one
+    /// that read `1.` as a float would leave no integer.
+    ///
+    /// Verified to fail by deleting the `lookahead.1` guard at the top of
+    /// `consume_number`'s `'.'` arm: the tokens are then `Float { value: 1.0 }` alone.
+    /// Also verified by making the guard `break` and then `next_char()` past the point:
+    /// the `SpacedDot` is gone.
+    #[test]
+    fn trailing_point_is_not_part_of_a_number() {
+        for source in ["1.", "1. ", "1.\n"] {
+            assert_eq!(
+                tokenize(source),
+                vec![int_token(1), Token::SpacedDot],
+                "source {:?}",
+                source
+            );
+        }
+    }
+
+    /// Neighbouring spellings of a point after an integer, which the rule above decides
+    /// without anyone having asked (`LANG-3`): the guard looks only at the character
+    /// after the *first* `.`, so `1.name` is the integer `1`, a [`Token::Dot`] and `name`
+    /// (the grammar then reads a field access on a literal), and `1..2` is `1`, `..` and
+    /// `2` rather than a `MultipleDecimalPoints` error. `1.5.name` is untouched: the
+    /// guard has already let its first `.` through, so the second still ends in
+    /// `MultipleDecimalPoints`.
+    ///
+    /// Verified to fail by deleting the `lookahead.1` guard at the top of
+    /// `consume_number`'s `'.'` arm: `1.name` then reads as `Float { value: 1.0 }` and
+    /// `name`, and the first assertion goes red. The `1.5.name` assertion pins behaviour
+    /// the guard does not touch, so it is not affected by that mutation.
+    #[test]
+    fn point_after_an_integer_is_decided_by_the_next_character() {
+        assert_eq!(
+            tokenize("1.name"),
+            vec![int_token(1), Token::Dot, ident_token("name")]
+        );
+        assert_eq!(
+            tokenize("1..2"),
+            vec![int_token(1), Token::DotDot, int_token(2)]
+        );
+
+        let items = drain_capped("1.5.name", 20);
+        assert_eq!(
+            errors_of(&items),
+            vec![&TokenizerError::new(
+                BytePos(0),
+                BytePos(4),
+                TokenizerErrorType::MultipleDecimalPoints
+            )],
+            "got {:?}",
+            items
+        );
+    }
+
+    /// The other half of the rule: a digit on each side is still a float.
+    ///
+    /// Verified to fail by making the guard reject every `.`: `1.0` then reads as `1`
+    /// followed by a `.`.
+    #[test]
+    fn point_between_digits_is_still_a_float() {
+        assert_eq!(tokenize("1.0"), vec![float_token(1.0)]);
+        assert_eq!(tokenize("10.25"), vec![float_token(10.25)]);
     }
 
     /// Each of the three malformed literals raises its error **once** and leaves the rest

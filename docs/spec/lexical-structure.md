@@ -158,18 +158,19 @@ Titlecase letters (`Lt` — `ǅ`, `ǈ`, `ǋ`, `ǲ`) are a third case, and Zelkov
 They may not begin an identifier either, for the same reason, and are ordinary continuation
 characters.
 
-```zel expect=ok
+```zel expect=parse-error:UnrecognizedToken
 module Example exposing ()
 
 ǅoo = 1
-
-f = ǅoo
 ```
 
-**Known gap:** that block should be rejected. Today an identifier may begin with any cased
-letter, titlecase included, and a titlecase-initial name is classified as *lowercase* — so
-`ǅoo` is accepted and names a value. [`docs/tickets/lang-3.md`](../tickets/lang-3.md) tracks
-it.
+```zel expect=ok
+module Example exposing ()
+
+xǅoo = 1
+
+f = xǅoo
+```
 
 ### The underscore is not a letter
 
@@ -372,15 +373,13 @@ float literal *denotes* — the binary64 value it rounds to, and what becomes of
 does not fit — is [Evaluation semantics](evaluation-semantics.md#numbers)'s rule, not this
 section's.
 
-```zel expect=ok
+`f = 1.` is an error:
+
+```zel expect=parse-error
 module Example exposing ()
 
 f = 1.
 ```
-
-**Known gap:** that block should be rejected — `1.` has no digit after the point. The
-tokenizer accepts a trailing point today. [`docs/tickets/lang-3.md`](../tickets/lang-3.md)
-tracks it, along with the titlecase rule above.
 
 ### Characters
 
