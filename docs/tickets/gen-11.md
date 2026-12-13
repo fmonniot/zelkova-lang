@@ -17,6 +17,7 @@ stack allows. `GEN-6` has already decided which calls those are; this ticket emi
 them. The module doc comment of `crates/zelkova-compiler/src/ir/tail.rs` is the account: a
 marked call is always to the very function it is written in, so in a specialisation it is a
 call to that same copy, and the members of an instance are never marked.
+Whether they should be is [`SPEC-43`](spec-43.md)'s question.
 
 **Problem:** recursion is the only way to iterate in Zelkova. A self call emitted as a call
 grows the stack however it is written, so without this rewrite every loop in every Zelkova
