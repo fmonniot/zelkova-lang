@@ -746,8 +746,8 @@ fn type_annotation_spans_cover_each_component() {
 /// types above.
 ///
 /// Mutation-checked two ways, each red on its own: making the two-element tuple
-/// `Pattern` production emit `NodeSpan::none()`, and making the `Pattern`
-/// `VarIdent` production do the same.
+/// production of `NonVariablePatternAtom` emit `NodeSpan::none()`, and making the
+/// `PatternAtom` `VarIdent` production do the same.
 #[test]
 fn tuple_pattern_span_covers_the_parentheses() {
     use codespan_reporting::files::SimpleFile;

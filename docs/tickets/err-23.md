@@ -34,16 +34,14 @@ application around it.
    position and `Pattern::from_parser` passes that to `Error::VariantNotFound`. Exact in every
    position. It is a change to a node `canonical/mod.rs` and the parser tests all match on.
 2. Derive the name's span from the pattern's: it starts where the pattern does and is as long
-   as the name's text, which holds no whitespace. This needs nothing from the grammar, and it is
-   wrong wherever a pattern's span starts before its name, which today is a parenthesised
-   applied constructor. [`LANG-89`](lang-89.md) removes that case, so this shape depends on it.
-
-**Depends on:** [`LANG-89`](lang-89.md), soft, and only for the second approach.
+   as the name's text, which holds no whitespace. This needs nothing from the grammar. It would
+   be wrong wherever a pattern's span starts before its name, and since [`LANG-89`](README.md)
+   no pattern's does: a parenthesised applied constructor has the inner pattern's span.
 
 **Acceptance:** a test in `crates/zelkova-compiler/tests/canonical.rs` asserts that
 `diagnostic.labels[0].range` for `Circl n ->` and for `Circle (Circl m) ->` is the text `Circl`
 alone, and for `S.Circl n ->` the text `S.Circl`, each seen red against today's span.
 `cargo test --workspace` is green.
 
-**Found:** deciding the span question [`LANG-89`](lang-89.md) had left open. Left unfixed there
+**Found:** deciding the span question [`LANG-89`](README.md) had left open. Left unfixed there
 because it is a diagnostics change and that ticket is a grammar one.

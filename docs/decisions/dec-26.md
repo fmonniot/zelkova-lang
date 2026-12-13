@@ -53,7 +53,7 @@ module might write.
 The cost is a grammar change. The single pattern production becomes the usual tiers — an atom,
 an application, a cons, an as-pattern — and the production a `case` branch had to itself, which
 existed to take an applied constructor bare, becomes the whole-pattern tier every delimited
-position uses. [`LANG-89`](../tickets/lang-89.md) is that work, and
+position uses. [`LANG-89`](../tickets/README.md) made that change, and
 [`LANG-45`](../tickets/lang-45.md) writes its cons production into the same tiers.
 
 ## 2 — An as-pattern follows the same rule, as the loosest tier

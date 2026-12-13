@@ -512,7 +512,7 @@ fn the_shorthand_is_its_label_bound_as_a_variable() {
 /// `label = pattern` keeps its pattern, and the entries stay in the order written —
 /// `b` before `a` — beside a shorthand entry of the same pattern.
 ///
-/// Mutation-checked twice: deleting `Pattern`'s record production (the source is then
+/// Mutation-checked twice: deleting the record production of `NonVariablePatternAtom` (the source is then
 /// rejected at its `{`), and sorting `fields` by label in it (the assertion then sees
 /// `a` first).
 #[test]
@@ -536,8 +536,9 @@ fn a_record_pattern_keeps_its_entries_in_written_order() {
 /// applied constructor's argument inside a tuple element, with no parentheses around the
 /// record itself.
 ///
-/// Mutation-checked by moving the record production from `Pattern` to `CasePattern`:
-/// every position here is a `Pattern`, so the source is then rejected at the first `{`.
+/// Mutation-checked by moving the record production from `NonVariablePatternAtom` to
+/// `Pattern`: a constructor's argument is an atom, so the source is then rejected at the
+/// `{` after `Reading`.
 #[test]
 fn a_record_pattern_nests_in_both_directions() {
     let patterns = parameters(indoc::indoc! {r#"
@@ -570,9 +571,9 @@ fn a_record_pattern_nests_in_both_directions() {
 /// A record pattern is the argument of a constructor written bare at a `case` branch's
 /// head, and a branch head of its own.
 ///
-/// Mutation-checked with the test above, by moving the record production from `Pattern`
-/// to `CasePattern`: the first branch's argument is a `Pattern`, so the source is then
-/// rejected at its `{`.
+/// Mutation-checked with the test above, by moving the record production from
+/// `NonVariablePatternAtom` to `Pattern`: the first branch's argument is an atom, so the
+/// source is then rejected at its `{`.
 #[test]
 fn a_record_pattern_is_a_branch_head_and_a_bare_constructors_argument() {
     assert_eq!(
@@ -621,7 +622,7 @@ fn a_record_pattern_of_no_entry_or_a_trailing_comma_is_rejected() {
 /// rejected at the `}` where its pattern should be, `{ X }` at the uppercase name, and
 /// `{ x y }` at the second name, which no separator divides from the first.
 ///
-/// Mutation-checked by deleting `Pattern`'s record production: each source is then
+/// Mutation-checked by deleting the record production of `NonVariablePatternAtom`: each source is then
 /// rejected at its `{` and the positions go red.
 #[test]
 fn a_malformed_record_pattern_entry_is_rejected_where_it_goes_wrong() {

@@ -333,7 +333,7 @@ depth r =
 An entry's pattern ends at the `,` or the `}` after it, so it is written
 [without parentheses](patterns.md#where-a-pattern-is-parenthesised) whatever its form:
 
-```zel expect=unimplemented
+```zel expect=ok
 module Example exposing (Count, Celsius, degrees)
 
 type Count
@@ -349,10 +349,6 @@ degrees reading =
     { taken = Celsius n } ->
       n
 ```
-
-**Not implemented:** an entry's pattern is read as an argument position is, so an applied
-constructor there is a syntax error and `{ taken = (Celsius n) }` is the spelling that parses.
-[`docs/tickets/lang-89.md`](../tickets/lang-89.md) is the ticket.
 
 A record pattern has **one or more entries**, as a record has at least one field, and a trailing
 comma is an error, as it is in a record expression. `{}` is therefore not a pattern, and neither

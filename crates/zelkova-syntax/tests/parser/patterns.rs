@@ -1,6 +1,7 @@
-//! Patterns nested inside other patterns (`docs/spec/patterns.md`, *Patterns nest*):
-//! a constructor as a tuple element, an applied constructor as a constructor argument,
-//! and a parenthesised constructor at the head of a `case` branch. Each test asserts the
+//! Patterns nested inside other patterns (`docs/spec/patterns.md`, *Patterns nest* and
+//! *Where a pattern is parenthesised*): a constructor as a tuple element or a record
+//! pattern's entry, an applied constructor as a constructor argument, and a parenthesised
+//! constructor at the head of a `case` branch. Each test asserts the
 //! `PatternKind` the source parses to, not only that it parsed; the spans are read
 //! directly, since `NodeSpan`'s `PartialEq` is blind.
 
@@ -61,7 +62,7 @@ fn word_at(source: &str, context: &str, word: &str) -> Option<Span<BytePos>> {
 /// `(On, On)`: a nullary constructor as each element of a tuple pattern, each spanning
 /// its own name.
 ///
-/// Mutation-checked by deleting `Pattern`'s nullary `QualTypeIdent` alternative from
+/// Mutation-checked by deleting `NonVariablePatternAtom`'s nullary `QualTypeIdent` alternative from
 /// `grammar.lalrpop`: the source no longer parses, and the test goes red.
 #[test]
 fn a_nullary_constructor_is_a_tuple_element() {
@@ -95,13 +96,13 @@ fn a_nullary_constructor_is_a_tuple_element() {
 }
 
 /// `Wrapper (Circle n)`: an applied constructor as the argument of a bare one at a
-/// branch's head. The inner constructor spans its parentheses, its name and its
-/// argument, which is the text `canonical::Error::VariantNotFound`'s caret sits under
-/// when `Circle` does not resolve.
+/// branch's head. The parentheses group and build no node, so the inner constructor
+/// spans its name and its argument, `Circle n`, which is the text
+/// `canonical::Error::VariantNotFound`'s caret sits under when `Circle` does not resolve.
 ///
-/// Mutation-checked two ways, each red on its own: deleting `Pattern`'s
-/// parenthesised-applied-constructor alternative (the source no longer parses), and
-/// making that alternative's span `NodeSpan::new(l, l)` (the span assertion fails).
+/// Mutation-checked by making `NonVariablePatternAtom`'s `"(" <p: Pattern> ")"`
+/// alternative build a node spanning its parentheses
+/// (`Pattern::new(NodeSpan::new(l, r), p.kind)`): the span assertion goes red.
 #[test]
 fn an_applied_constructor_is_a_constructor_argument() {
     let source = indoc::indoc! {"
@@ -128,16 +129,17 @@ fn an_applied_constructor_is_a_constructor_argument() {
     let PatternKind::Constructor(_, args) = &patterns[0].kind else {
         panic!("expected a constructor pattern, got {:?}", patterns[0].kind);
     };
-    assert_eq!(args[0].span.span(), at(source, "(Circle n)"));
+    assert_eq!(args[0].span.span(), at(source, "Circle n"));
     assert_eq!(patterns[0].span.span(), at(source, "Wrapper (Circle n)"));
 }
 
 /// `(Circle n)` at a branch's head: a parenthesised applied constructor reads the same
-/// as the bare one, and `Dot` after it is still a nullary constructor.
+/// as the bare one, with the span of the text `Circle n`, and `Dot` after it is still a
+/// nullary constructor.
 ///
-/// Mutation-checked two ways, each red on its own: deleting `Pattern`'s
-/// parenthesised-applied-constructor alternative (the source no longer parses), and
-/// making that alternative's span `NodeSpan::new(l, l)` (the span assertion fails).
+/// Mutation-checked by making `NonVariablePatternAtom`'s `"(" <p: Pattern> ")"`
+/// alternative build a node spanning its parentheses
+/// (`Pattern::new(NodeSpan::new(l, r), p.kind)`): the span assertion goes red.
 #[test]
 fn a_parenthesised_constructor_heads_a_case_branch() {
     let source = indoc::indoc! {"
@@ -158,7 +160,7 @@ fn a_parenthesised_constructor_heads_a_case_branch() {
         patterns[0].kind,
         PatternKind::Constructor(name("Circle"), vec![pattern_var("n")])
     );
-    assert_eq!(patterns[0].span.span(), at(source, "(Circle n)"));
+    assert_eq!(patterns[0].span.span(), at(source, "Circle n"));
     assert_eq!(
         patterns[1].kind,
         PatternKind::Constructor(name("Dot"), vec![])
@@ -166,12 +168,12 @@ fn a_parenthesised_constructor_heads_a_case_branch() {
 }
 
 /// A constructor nested two deep in a parameter, `Wrapper (Circle n)` itself
-/// parenthesised, and a parenthesised nullary constructor beside it, which is grouping
-/// and spans the name alone.
+/// parenthesised, and a parenthesised nullary constructor beside it. Both parentheses
+/// are grouping, so the parameters span `Wrapper (Circle n)` and `Dot`.
 ///
-/// Mutation-checked two ways, each red on its own: deleting `Pattern`'s
-/// parenthesised-applied-constructor alternative (the source no longer parses), and
-/// making that alternative's span `NodeSpan::new(l, l)` (the span assertion fails).
+/// Mutation-checked by making `NonVariablePatternAtom`'s `"(" <p: Pattern> ")"`
+/// alternative build a node spanning its parentheses
+/// (`Pattern::new(NodeSpan::new(l, r), p.kind)`): the span assertion goes red.
 #[test]
 fn constructors_nest_in_a_parameter() {
     let source = indoc::indoc! {"
@@ -196,6 +198,108 @@ fn constructors_nest_in_a_parameter() {
             pattern_ctor(name("Dot")),
         ]
     );
-    assert_eq!(patterns[0].span.span(), at(source, "(Wrapper (Circle n))"));
+    assert_eq!(patterns[0].span.span(), at(source, "Wrapper (Circle n)"));
     assert_eq!(patterns[1].span.span(), word_at(source, "Dot)", "Dot"));
+}
+
+/// `(Just x, y)`: an applied constructor as a tuple element is written without
+/// parentheses, since the `,` ends it. The element is one `Constructor` holding one
+/// argument, spanning `Just x`.
+///
+/// Mutation-checked by restoring the grammar from before the tiers were split, where a
+/// tuple's element is read as an argument position is: the source is rejected with
+/// ``unexpected token: `,` `` and the test goes red. (Pointing the elements at
+/// `PatternAtom` alone is no mutation: LALRPOP reports a conflict and the build fails.)
+#[test]
+fn an_applied_constructor_is_a_tuple_element() {
+    let source = indoc::indoc! {"
+        module Example exposing (first)
+
+        first pair =
+          case pair of
+            (Just x, y) ->
+              x
+
+            _ ->
+              One
+    "};
+
+    let patterns = branch_patterns(source);
+
+    assert_eq!(
+        patterns[0].kind,
+        PatternKind::Tuple(Tuple::two(
+            pattern_ctor_with("Just", vec![pattern_var("x")]),
+            pattern_var("y"),
+        ))
+    );
+    let PatternKind::Tuple(Tuple::Two(first, _)) = &patterns[0].kind else {
+        panic!("expected a two-element tuple, got {:?}", patterns[0].kind);
+    };
+    assert_eq!(first.span.span(), at(source, "Just x"));
+}
+
+/// `{ taken = Celsius t }`: an applied constructor as a record pattern's entry is
+/// written without parentheses, since the `}` ends it. The entry's value is one
+/// `Constructor` holding one argument, spanning `Celsius t`.
+///
+/// Mutation-checked by pointing `PatternField`'s value at `PatternAtom` in
+/// `grammar.lalrpop`: the source no longer parses, and the test goes red.
+#[test]
+fn an_applied_constructor_is_a_record_pattern_entry() {
+    let source = indoc::indoc! {"
+        module Example exposing (degrees)
+
+        degrees reading =
+          case reading of
+            { taken = Celsius t } ->
+              t
+    "};
+
+    let patterns = branch_patterns(source);
+
+    let PatternKind::Record(fields) = &patterns[0].kind else {
+        panic!("expected a record pattern, got {:?}", patterns[0].kind);
+    };
+    let [field] = fields.as_slice() else {
+        panic!("expected one entry, got {:?}", fields);
+    };
+    assert_eq!(field.label, name("taken"));
+    assert_eq!(
+        field.value.kind,
+        PatternKind::Constructor(name("Celsius"), vec![pattern_var("t")])
+    );
+    assert_eq!(field.value.span.span(), at(source, "Celsius t"));
+}
+
+/// `Wrapper Circle n` at a branch's head: a constructor's argument is an atom, so
+/// juxtaposition separates the arguments and `Wrapper` has two, `Circle` and `n`.
+///
+/// This pins a position that does not change, so it passes before and after the tiers
+/// are split. Mutation-checked by pointing `AppliedConstructorPattern`'s arguments at
+/// `Pattern` in `grammar.lalrpop`: `Circle n` would then be one argument, LALRPOP reports
+/// a conflict between that and two, and the build fails.
+#[test]
+fn a_constructor_argument_is_an_atom() {
+    let source = indoc::indoc! {"
+        module Example exposing (inner)
+
+        inner w =
+          case w of
+            Wrapper Circle n ->
+              n
+
+            _ ->
+              One
+    "};
+
+    let patterns = branch_patterns(source);
+
+    assert_eq!(
+        patterns[0].kind,
+        PatternKind::Constructor(
+            name("Wrapper"),
+            vec![pattern_ctor(name("Circle")), pattern_var("n")],
+        )
+    );
 }

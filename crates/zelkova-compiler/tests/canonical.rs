@@ -12334,8 +12334,11 @@ fn a_let_binding_is_out_of_scope_after_the_let() {
 /// A destructuring binding binds its pattern's variables, and a pattern that can fail is
 /// rejected at the part of it that can.
 ///
+/// The parenthesised `(Just a)` is grouping, so the error's span is `Just a`.
+///
 /// Neutralised by making `refutable_part` answer `None` for a constructor: the `Just`
-/// pattern is then accepted.
+/// pattern is then accepted. The span assertion was seen red by restoring the grammar's
+/// `"(" QualTypeIdent Pattern+ ")"` alternative, whose span includes the parentheses.
 #[test]
 fn a_destructuring_binding_must_be_irrefutable() {
     let mut interfaces = scalar_interfaces();
@@ -12382,10 +12385,11 @@ fn a_destructuring_binding_must_be_irrefutable() {
     let [canonical::Error::RefutableLetPattern(span)] = errors.as_slice() else {
         panic!("expected RefutableLetPattern, got {:?}", errors);
     };
-    let at = source.find("(Just a)").unwrap();
+    // Parentheses group and build no node, so the span is the inner pattern's.
+    let at = source.find("Just a").unwrap();
     assert_eq!(
         span.span().map(|s| s.to_range()),
-        Some(at..at + "(Just a)".len())
+        Some(at..at + "Just a".len())
     );
 }
 
@@ -12650,7 +12654,9 @@ fn a_constructor_pattern_with_too_many_arguments_is_an_arity_error() {
 /// under the inner pattern, and the name it binds stays in scope in the body.
 ///
 /// Mutation-checked as the first test above is: with the guard deleted the pattern is
-/// accepted and `canonicalize_standalone` returns `Ok`.
+/// accepted and `canonicalize_standalone` returns `Ok`. The caret assertion was seen red
+/// by restoring the grammar's `"(" QualTypeIdent Pattern+ ")"` alternative, whose span
+/// includes the parentheses.
 #[test]
 fn a_nested_constructor_pattern_of_the_wrong_arity_is_an_arity_error() {
     use zelkova_compiler::PhaseError;
@@ -12678,8 +12684,8 @@ fn a_nested_constructor_pattern_of_the_wrong_arity_is_an_arity_error() {
         errors[0]
     );
 
-    // A parenthesised pattern's span includes its parentheses.
-    let pattern = "(Rect w)";
+    // Parentheses group and build no node, so the span is the inner pattern's.
+    let pattern = "Rect w";
     let start = source.find(pattern).expect("source writes the pattern");
     assert_eq!(
         errors[0].labels()[0].span.to_range(),

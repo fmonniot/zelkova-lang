@@ -424,28 +424,37 @@ InfixExpr = {
     }
 }
 
-// A whole pattern, as every position inside another pattern takes one, and as a
-// function declaration's parameter is written.
+// A pattern is read in two tiers, `docs/spec/patterns.md`'s *Where a pattern is
+// parenthesised* (`DEC-26`).
 //
-// A constructor applied to arguments is written parenthesised here, as
-// `docs/spec/patterns.md`'s *Patterns nest* requires of every sub-pattern. For a
-// constructor's argument and a parameter that is because juxtaposition already
-// separates one pattern from the next. A tuple's element is not such a position —
-// commas separate tuple elements, so `(Just x, y)` has one reading and is rejected only
-// because the tuple alternatives below take their elements from this same production.
-// A nullary constructor is not parenthesised, since there is nothing for juxtaposition
-// to be ambiguous about. `CasePattern` and `LetPattern` below are the positions that
-// also take the applied form bare.
+// `PatternAtom` is what an argument position takes: a constructor's argument and a
+// declaration's parameter. Juxtaposition is the only thing that separates one argument
+// from the next, so an applied constructor there would swallow the arguments after it,
+// and it is written in parentheses. `Pattern` is the whole pattern, an atom or a
+// constructor applied to atoms, and is what every other position takes: a `case` branch's
+// head, a tuple's element, a record pattern's entry and the inside of a parenthesised
+// pattern. A token ends each of those (`->`, `,`, `)`, `}`), so the applied form is bare
+// there. A cons or as tier would sit between an atom and `Pattern`, as an applied
+// constructor does.
+//
+// Parentheses around a pattern are grouping and build no node, as in `AtomicExpr`:
+// `(Circle n)` has the span of `Circle n`.
 Pattern: Pattern = {
-    <l:@L> <n: VarIdent> <r:@R> => Pattern::new(NodeSpan::new(l, r), PatternKind::Variable(n)),
+    PatternAtom,
 
-    NonVariablePattern,
+    AppliedConstructorPattern,
 }
 
-// Every whole pattern but a lone variable. Split out of `Pattern` for `LetPattern`: a
-// `let` binding whose left-hand side is a lone name is a `FunBinding`, and admitting the
-// variable here too would give `x = e` two parses.
-NonVariablePattern: Pattern = {
+// An atom: a lone variable, or any atom but one. Split in two for `LetPattern`: a `let`
+// binding whose left-hand side is a lone name is a `FunBinding`, and admitting the
+// variable there too would give `x = e` two parses.
+PatternAtom: Pattern = {
+    <l:@L> <n: VarIdent> <r:@R> => Pattern::new(NodeSpan::new(l, r), PatternKind::Variable(n)),
+
+    NonVariablePatternAtom,
+}
+
+NonVariablePatternAtom: Pattern = {
     <l:@L> "_" <r:@R> => Pattern::new(NodeSpan::new(l, r), PatternKind::Anything),
 
     <l:@L> <lit: Lit> <r:@R> => Pattern::new(NodeSpan::new(l, r), PatternKind::Literal(lit)),
@@ -454,16 +463,9 @@ NonVariablePattern: Pattern = {
         Pattern::new(NodeSpan::new(l, r), PatternKind::Constructor(n, vec![])),
 
     // One production per tuple arity, as in `AtomicExpr` above. As there, the
-    // parenthesised form builds no node and keeps the inner pattern's span — a
-    // parenthesised nullary constructor included, which is this alternative's and not
-    // the applied one's below: that one takes at least one argument, so `(Dot)` has
-    // exactly one reading.
+    // parenthesised form builds no node and keeps the inner pattern's span, whatever the
+    // inner pattern is: `(Dot)` and `(Circle n)` alike.
     "(" <p: Pattern> ")" => p,
-
-    // The span covers the parentheses as well as the constructor and its arguments,
-    // the extent `canonical::Error::VariantNotFound`'s caret sits under.
-    <l:@L> "(" <n: QualTypeIdent> <p: Pattern+> ")" <r:@R> =>
-        Pattern::new(NodeSpan::new(l, r), PatternKind::Constructor(n, p)),
 
     // The unit pattern, a node of its own for the reason `AtomicExpr` gives.
     <l:@L> "(" ")" <r:@R> => Pattern::new(NodeSpan::new(l, r), PatternKind::Unit),
@@ -476,12 +478,17 @@ NonVariablePattern: Pattern = {
 
     // A record pattern, `{ label = pattern, … }`: at least one entry and no trailing
     // comma, the shape `CommaOne` gives a record's fields. Braces delimit it on both
-    // sides, so it is written bare in every position this production serves — a
-    // parameter, a constructor's argument, a tuple's element and a field of another
-    // record pattern. An entry's pattern is this production too, so it takes an applied
-    // constructor parenthesised, as a tuple's element does.
+    // sides, so it is an atom, written bare in an argument position. An entry's pattern
+    // is a whole pattern, ended by the `,` or `}` after it.
     <l:@L> "{" <fields: CommaOne<PatternField>> "}" <r:@R> =>
         Pattern::new(NodeSpan::new(l, r), PatternKind::Record(fields)),
+}
+
+// A constructor applied to at least one atom, so that a bare nullary constructor is
+// `PatternAtom`'s alone.
+AppliedConstructorPattern: Pattern = {
+    <l:@L> <n:QualTypeIdent> <p:PatternAtom+> <r:@R> =>
+        Pattern::new(NodeSpan::new(l, r), PatternKind::Constructor(n, p)),
 }
 
 // One entry of a record pattern: `label = pattern`, or the shorthand `label`, which is
@@ -503,26 +510,14 @@ PatternField: Field<Pattern> = {
     },
 }
 
-// The left-hand side of a `case` branch: a whole pattern, or an applied constructor
-// written without parentheses, since a branch's head is one pattern and nothing beside
-// it can be mistaken for another argument. At least one argument, so that a bare
-// nullary constructor is `Pattern`'s alone.
-CasePattern: Pattern = {
-    Pattern,
-
-    <l:@L> <n:QualTypeIdent> <p:Pattern+> <r:@R> =>
-        Pattern::new(NodeSpan::new(l, r), PatternKind::Constructor(n, p)),
-}
-
-// The left-hand side of a destructuring `let` binding: any pattern but a lone variable,
-// and an applied constructor bare as `CasePattern` takes it — the `=` after it ends the
-// pattern as a branch's `->` does, so juxtaposition has nothing to be ambiguous about.
-// Whether the pattern can fail is canonicalization's question, not the grammar's.
+// The left-hand side of a destructuring `let` binding: any whole pattern but a lone
+// variable. The `=` after it ends the pattern as a branch's `->` does, so an applied
+// constructor is bare. Whether the pattern can fail is canonicalization's question, not
+// the grammar's.
 LetPattern: Pattern = {
-    NonVariablePattern,
+    NonVariablePatternAtom,
 
-    <l:@L> <n:QualTypeIdent> <p:Pattern+> <r:@R> =>
-        Pattern::new(NodeSpan::new(l, r), PatternKind::Constructor(n, p)),
+    AppliedConstructorPattern,
 }
 
 // One binding of a `let`: the two productions a module's value declarations are read
@@ -545,7 +540,7 @@ LetBinding: LetBinding = {
 // and a nested `case` as the branch body would itself have consumed one already.
 // See `NodeSpan::to_end_of`.
 CaseBranch: CaseBranch = {
-    <l:@L> <pattern: CasePattern> "->" "open block" <expression: Expr> "close block" => {
+    <l:@L> <pattern: Pattern> "->" "open block" <expression: Expr> "close block" => {
         let span = NodeSpan::to_end_of(l, expression.span);
 
         CaseBranch { pattern, expression, span }
@@ -732,10 +727,10 @@ FunType: FunType = {
 // reachable without the parser reducing the word to a name in a state where the
 // modifier is still possible.
 FunBinding: FunBinding = {
-    <l:@L> <name:PlainVarIdent> <ml:@L> <patterns: Pattern*> "=" <expr:Expr> =>
+    <l:@L> <name:PlainVarIdent> <ml:@L> <patterns: PatternAtom*> "=" <expr:Expr> =>
         FunBinding::assemble(name, l, ml, patterns, expr),
 
-    <l:@L> "unsafe" <ml:@L> <patterns: Pattern*> "=" <expr:Expr> =>
+    <l:@L> "unsafe" <ml:@L> <patterns: PatternAtom*> "=" <expr:Expr> =>
         FunBinding::assemble(Name::new("unsafe"), l, ml, patterns, expr),
 };
 
