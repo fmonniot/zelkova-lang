@@ -56,7 +56,7 @@ describe("zelkova test over Tests that hold a Task", () => {
       "FAIL  TaskTest.eFailsOnThrew: Error: the check did not hold",
       "pass  TaskTest.fSlow",
       "pass  TaskTest.gAfterSlow",
-      "ERROR TaskTest.hAborts: aborted on 1",
+      "ERROR TaskTest.hAborts: `Effects.aborts`'s companion threw: aborted on 1",
       "FAIL  TaskTest.iNestedFails",
       "pass  TaskTest.jNestedPasses",
       "10 tests: 5 passed, 4 failed, 1 errored",
