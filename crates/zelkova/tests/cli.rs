@@ -58,6 +58,11 @@ fn run(cwd: &Path, args: &[&str]) -> Output {
 /// fixtures that depend on `std/` write, `../../../std`, made absolute. A fixture whose
 /// manifest names another relative path (`package_type_error`'s `../dep_core`) is not
 /// copyable with this and is not run through it.
+///
+/// The copy is made with `cp -R`, so this helper, and the tests that use it, exist on Unix
+/// targets only. That gate is a choice, not a necessity: a portable copy is a few lines of
+/// `std::fs`, but the manifest rewrite writes the `std/` path into a TOML string, which a
+/// Windows path's backslashes would break. CI runs on Linux only.
 #[cfg(unix)]
 fn scratch_package(fixture: &str, name: &str) -> PathBuf {
     let fixture = fixture_package(fixture);
@@ -290,8 +295,10 @@ fn test_on_a_package_with_no_tests_exits_0_without_running_node() {
 /// `node` step.
 ///
 /// Neutralised by replacing the `map_err(..)?` on `Command::status` in `zelkova_test_runner::run`
-/// with an `unwrap_or_else` that falls back to the status of `true`. This test went red
-/// (exit code 0) under that change.
+/// with `.or_else(|_| Command::new("/bin/true").status()).map_err(..)?`. This test went red
+/// (exit code 0) under that change. The path has to be absolute: the `zelkova` process runs
+/// with the nonexistent `PATH` of `run_without_node`, so a bare `true` is not found either, the
+/// error comes back as before, and every test stays green.
 #[cfg(unix)]
 #[test]
 fn test_without_node_on_path_fails_naming_node() {
