@@ -4189,11 +4189,25 @@ impl PhaseError for Error {
                         .to_owned(),
                 ]
             }
-            Error::AmbiguousOperators(_, candidates, _) => vec![
-                ambiguous_note(candidates),
-                "an operator has no qualified spelling, so the only fix is to edit an `import` line: leave this operator out of the `exposing` list of all but one of them"
-                    .to_owned(),
-            ],
+            Error::AmbiguousOperators(_, candidates, _) => {
+                let mut notes = vec![
+                    ambiguous_note(candidates),
+                    "an operator has no qualified spelling, so the only fix is to edit an `import` line: leave this operator out of the `exposing` list of all but one of them"
+                        .to_owned(),
+                ];
+                // An implicit import has no `exposing` list to edit. Writing the import
+                // replaces it ([*The default imports*](../../docs/spec/modules.md#the-default-imports)).
+                for (module, _, _) in candidates
+                    .iter()
+                    .filter(|(_, _, origin)| *origin == ImportOrigin::Default)
+                {
+                    notes.push(format!(
+                        "`{0}` is imported implicitly, so it has no `exposing` list to edit: write `import {0} exposing (…)` listing what this module uses from it, without this operator",
+                        module.name()
+                    ));
+                }
+                notes
+            }
             Error::RefutableLetPattern(..) => vec![
                 "a `let` has nowhere to go when its pattern does not match, so match on the value with `case … of` instead"
                     .to_owned(),

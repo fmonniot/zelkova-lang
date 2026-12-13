@@ -13283,6 +13283,142 @@ fn an_operator_two_imports_expose_is_ambiguous() {
     );
 }
 
+/// An instance head naming a type two imports expose is ambiguous at the head's own type,
+/// not resolved to either: the head is read through its own lookup, apart from an
+/// annotation's.
+///
+/// Mutation-checked by replacing the `Provided::Many` arm of `instance_head_type` with
+/// `Some(v) => Some(&v[0].0)`: the instance canonicalizes and this goes red.
+#[test]
+fn an_instance_head_naming_a_type_two_imports_expose_is_ambiguous() {
+    let mut interfaces = interfaces_with_widget_and_gadget();
+    publish(
+        indoc::indoc! {r#"
+            module Named exposing (Named)
+
+            class Named a where
+              describe : a -> a
+        "#},
+        &mut interfaces,
+    );
+    let source = indoc::indoc! {r#"
+        module Main exposing ()
+
+        import Named exposing (Named)
+        import Widget exposing (Size)
+        import Gadget exposing (Size)
+
+        instance Named Size where
+          describe x =
+            x
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    let [error @ canonical::Error::AmbiguousTypes(name, candidates, _)] = errors.as_slice() else {
+        panic!("expected one AmbiguousTypes, got {:?}", errors);
+    };
+    assert_eq!(name.as_str(), "Size");
+    assert_eq!(
+        ambiguous_modules(candidates),
+        vec![
+            ("Widget".to_owned(), canonical::ImportOrigin::Written),
+            ("Gadget".to_owned(), canonical::ImportOrigin::Written),
+        ]
+    );
+    // The head's `Size` is the third: the two `exposing` entries come first.
+    assert_eq!(sole_label(error), nth_range(source, "Size", 2));
+}
+
+/// A type the module declares that two imports also expose is one clash naming both
+/// imports, and not an ambiguity: the declaration is the name's one place, and the clash is
+/// the thing to fix.
+///
+/// Mutation-checked by making `type_providers` return no provider for a `Provided::Many`:
+/// the clash is not reported and this goes red.
+#[test]
+fn declaring_a_type_two_imports_expose_is_one_clash_naming_both() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Size(..))
+
+        import Widget exposing (Size)
+        import Gadget exposing (Size)
+
+        type Size
+          = Big
+
+        y : Size
+        y = Big
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget_and_gadget());
+
+    let (name, kind, _, imports) = sole_clash(&errors);
+    assert_eq!(name, "Size");
+    assert_eq!(kind, canonical::ClashKind::Type);
+    let modules: Vec<_> = imports
+        .iter()
+        .map(|import| import.module.name().to_string())
+        .collect();
+    assert_eq!(modules, vec!["Widget", "Gadget"]);
+}
+
+/// An operator an implicit import and a written one expose is ambiguous, and since the
+/// implicit import has no `exposing` list to edit, the note says how to replace it.
+///
+/// Mutation-checked by dropping the loop over the default candidates in the
+/// `AmbiguousOperators` notes: the second assertion goes red.
+#[test]
+fn an_operator_a_default_import_exposes_is_ambiguous_and_the_note_says_how_to_drop_it() {
+    let mut interfaces = interfaces_with_widget_and_gadget();
+    // A `Basics` of this test's own, which the default import list brings in, exposing the
+    // operator `Widget` also does.
+    publish(
+        indoc::indoc! {r#"
+            module Basics exposing (Num(..), (+), plus)
+
+            type Num
+              = N
+
+            plus : Num -> Num -> Num
+            plus a b = a
+
+            infix left 6 (+) = plus
+        "#},
+        &mut interfaces,
+    );
+    let source = indoc::indoc! {r#"
+        module Main exposing (z)
+
+        import Widget exposing (Size, one, (+))
+
+        z : Size
+        z = one + one
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    let [error @ canonical::Error::AmbiguousOperators(_, candidates, _)] = errors.as_slice() else {
+        panic!("expected one AmbiguousOperators, got {:?}", errors);
+    };
+    assert!(
+        ambiguous_modules(candidates)
+            .contains(&("Basics".to_owned(), canonical::ImportOrigin::Default)),
+        "got {:?}",
+        candidates
+    );
+
+    use zelkova_compiler::PhaseError;
+    assert!(
+        error.notes().iter().any(|note| {
+            note.contains("`Basics` is imported implicitly")
+                && note.contains("import Basics exposing")
+        }),
+        "got {:?}",
+        error.notes()
+    );
+}
+
 /// Naming one module's operator and not the other's leaves it unambiguous, and so does a
 /// name one module exposes twice over: `Size` and `Size(..)` in one list are one provider.
 ///
