@@ -56,8 +56,10 @@ notion of an infix declaration and does not resolve operator names at all today,
 placement needs that plumbing first. Either phase can be pinned in the spec:
 `expect=canonical-error:` and `expect=type-error:` both exist.
 
-Whichever lands, an operator's arity check is close to [LANG-23](lang-23.md) — an operator
-usable as a value needs its type on the same terms — and worth looking at together.
+Whichever lands, an operator is also usable as a value
+([*Naming an operator*](../spec/expressions.md#naming-an-operator)), so a function that takes
+fewer than two arguments can now reach an expression as `(+)`; the check has to hold there on
+the same terms.
 
 **Acceptance:** the *The function must take two arguments* paragraph in
 [`docs/spec/declarations.md`](../spec/declarations.md) gains a block showing an operator whose

@@ -7280,3 +7280,45 @@ fn a_binding_with_fewer_parameters_than_arrows_has_its_body_checked_against_the_
         error
     );
 }
+
+/// An operator named in parentheses has the type of the function it is bound to: a
+/// declaration annotated with that type checks, and one annotated with another is a type
+/// error.
+///
+/// Mutation-checked by making the canonical `Operator` arm yield `ExpressionKind::Hole`:
+/// the first half stops checking and goes red. The mismatch half goes red with the
+/// grammar alternative removed, which leaves the module unparseable.
+#[test]
+fn an_operator_in_parentheses_has_its_functions_type() {
+    let declarations = |annotation: &str| {
+        format!(
+            indoc::indoc! {r#"
+                module Test exposing (..)
+
+                add : Int -> Int -> Int
+                add a _ =
+                  a
+
+                infix left 6 (+) = add
+
+                plus : {}
+                plus = (+)
+            "#},
+            annotation
+        )
+    };
+
+    assert!(
+        run(&declarations("Int -> Int -> Int")).is_ok(),
+        "{:?}",
+        run(&declarations("Int -> Int -> Int")).err()
+    );
+
+    let source = declarations("Int -> Bool");
+    let error = one_type_error(&source);
+    assert!(
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "{:?}",
+        error
+    );
+}

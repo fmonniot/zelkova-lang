@@ -245,20 +245,21 @@ An operator wrapped in parentheses is an expression denoting the function it is 
 is the same spelling an `infix` declaration and an [`exposing`](modules.md) list use, so a
 module that exports `(+)` exports something an expression can name.
 
-```zel expect=unimplemented
+```zel expect=ok
 module Example exposing ((+), add, plus)
 
 infix left 6 (+) = add
 
+add : Int -> Int -> Int
 add a b =
   a
 
+plus : Int -> Int -> Int
 plus = (+)
 ```
 
-**Not implemented:** `(+)` in expression position is a parse error, so an exported operator
-can be used infix and in no other way — it cannot be passed to a higher-order function at all.
-[`LANG-23`](../tickets/lang-23.md) is the ticket.
+`(-)` names the function `-` is bound to, and `(-x)` is the [negation](#prefix-negation) of `x`
+in parentheses.
 
 ### Precedence and associativity
 
