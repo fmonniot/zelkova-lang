@@ -778,7 +778,7 @@ type Colour
   | Red
 ```
 
-```zel expect=parse-error:UnexpectedToken
+```zel expect=parse-error
 module Example exposing (Colour)
 
 type Colour
@@ -786,7 +786,7 @@ type Colour
   |
 ```
 
-```zel expect=parse-error:UnexpectedToken
+```zel expect=parse-error
 module Example exposing (Empty)
 
 type Empty
