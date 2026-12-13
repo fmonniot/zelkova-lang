@@ -24,7 +24,7 @@ ends at a `,` or a `)` and a record pattern's entry at a `,` or a `}`, so `(Full
 `{ taken = Celsius t }` each have one reading, and both are rejected:
 
 ```
-error: unexpected token: `Comma`
+error: unexpected token: `,`
   ┌─ App.zel:8:12
 8 │     (Full x, y) ->
   │            ^ unexpected token

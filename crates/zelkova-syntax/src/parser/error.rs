@@ -87,7 +87,10 @@ impl Error {
                 ]),
             Error::UnexpectedToken { token, expected } => {
                 Diagnostic::error()
-                    .with_message(format!("unexpected token: `{:?}`", token.value)) // TODO display instead of debug
+                    .with_message(format!(
+                        "unexpected token: {}",
+                        describe_token(&token.value)
+                    ))
                     .with_labels(vec![Label::primary(name, token.span.to_range())
                         .with_message("unexpected token")])
                     .with_notes(vec![format!(
@@ -361,6 +364,16 @@ fn non_empty(range: Range<usize>) -> Range<usize> {
         range
     } else {
         range.start..range.start + 1
+    }
+}
+
+/// A token as the `unexpected token` message names it: the text the user wrote, in
+/// backticks, or, for a token with no spelling (`Token::is_written`), its description bare.
+fn describe_token(token: &Token) -> String {
+    if token.is_written() {
+        format!("`{token}`")
+    } else {
+        token.to_string()
     }
 }
 

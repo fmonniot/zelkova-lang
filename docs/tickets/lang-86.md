@@ -22,7 +22,7 @@ by its bare name; [DEC-25](../decisions/dec-25.md) holds what those were chosen 
 **Not implemented:** the grammar reads `type` and then wants an uppercase name.
 
 ```
-error: unexpected token: `LowerIdentifier("alias")`
+error: unexpected token: `alias`
   ┌─ alias-repro:src/Example.zel:6:6
   │
 6 │ type alias Pair = (Size, Size)

@@ -5,6 +5,7 @@
 
 use crate::position::{BytePos, Position, Spanned, spanned};
 use log::trace; // Location in RustPython
+use std::fmt;
 use std::str::FromStr;
 use unic_ucd_category::GeneralCategory;
 
@@ -109,6 +110,122 @@ pub enum Token {
     CloseBlock,
 }
 
+/// A token as a user would name it in a diagnostic: the spelling it has in source where
+/// it has one, and a short description where it has none.
+///
+/// A name prints as its text and a symbol or keyword as the characters that write it. A
+/// literal prints its *value*, since the tokenizer keeps no more, written the way the
+/// language writes one: an integer as its digits; a float in plain decimal notation
+/// (never an exponent, which Zelkova has no literal for), with a decimal point (`1.0`,
+/// not `1`) — it is the parsed value, so `1.10` prints `1.1` and digits beyond what an
+/// `f64` holds are lost; a character between `'` and a string between `"`, each with its
+/// characters written back as the escapes of the lexical structure chapter (`\\`, the
+/// quote that delimits it, `\n`, `\r`, `\t`, and `\u{H}` for any other control
+/// character, or a line separator), so the text is always one line and a quote inside it does not look like the
+/// end. Whether the user wrote a character directly or as an escape is not kept, so a
+/// printable one is always written directly. The three `.` tokens all print `.`; the difference
+/// between them is the tokenizer's, not the user's. [`EndOfFile`](Token::EndOfFile),
+/// [`OpenBlock`](Token::OpenBlock) and [`CloseBlock`](Token::CloseBlock) have no
+/// spelling — the last two are injected by the layout pass — and print a description
+/// instead; [`Token::is_written`] tells the two kinds apart, so a caller can quote one
+/// and not the other.
+///
+/// The match has no wildcard arm on purpose: a new token has to be given its spelling
+/// here.
+impl fmt::Display for Token {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Token::UpperIdentifier(name) | Token::LowerIdentifier(name) => f.write_str(name),
+            Token::Integer { value } => write!(f, "{value}"),
+            Token::Float { value } => write_float(f, *value),
+            Token::Char { value } => {
+                f.write_str("'")?;
+                write_escaped(f, *value, '\'')?;
+                f.write_str("'")
+            }
+            Token::String { value } => {
+                f.write_str("\"")?;
+                for c in value.chars() {
+                    write_escaped(f, c, '"')?;
+                }
+                f.write_str("\"")
+            }
+            Token::Operator(operator) => f.write_str(operator),
+            Token::EndOfFile => f.write_str("the end of the file"),
+            Token::LPar => f.write_str("("),
+            Token::RPar => f.write_str(")"),
+            Token::LBracket => f.write_str("["),
+            Token::RBracket => f.write_str("]"),
+            Token::LBrace => f.write_str("{"),
+            Token::RBrace => f.write_str("}"),
+            Token::Comma => f.write_str(","),
+            Token::Arrow => f.write_str("->"),
+            Token::FatArrow => f.write_str("=>"),
+            Token::Dot | Token::AccessorDot | Token::SpacedDot => f.write_str("."),
+            Token::DotDot => f.write_str(".."),
+            Token::Underscore => f.write_str("_"),
+            Token::Colon => f.write_str(":"),
+            Token::Pipe => f.write_str("|"),
+            Token::Equal => f.write_str("="),
+            Token::Minus => f.write_str("-"),
+            Token::Module => f.write_str("module"),
+            Token::Exposing => f.write_str("exposing"),
+            Token::Import => f.write_str("import"),
+            Token::As => f.write_str("as"),
+            Token::Infix => f.write_str("infix"),
+            Token::Type => f.write_str("type"),
+            Token::Case => f.write_str("case"),
+            Token::Of => f.write_str("of"),
+            Token::If => f.write_str("if"),
+            Token::Then => f.write_str("then"),
+            Token::Else => f.write_str("else"),
+            Token::Let => f.write_str("let"),
+            Token::In => f.write_str("in"),
+            Token::Class => f.write_str("class"),
+            Token::Instance => f.write_str("instance"),
+            Token::Left => f.write_str("left"),
+            Token::Right => f.write_str("right"),
+            Token::Non => f.write_str("non"),
+            Token::Foreign => f.write_str("foreign"),
+            Token::Unsafe => f.write_str("unsafe"),
+            Token::Where => f.write_str("where"),
+            Token::Derived => f.write_str("derived"),
+            Token::OpenBlock => f.write_str("the start of an indented block"),
+            Token::CloseBlock => f.write_str("the end of the block"),
+        }
+    }
+}
+
+/// `value` in plain decimal notation with a decimal point. `{}` on an `f64` never uses an
+/// exponent, which `{:?}` does outside roughly `1e-5..1e16`; it drops the point of a
+/// whole number, which is put back. A non-finite value (a literal too long for an `f64`)
+/// prints as Rust spells it, since it has no source form at all.
+fn write_float(f: &mut fmt::Formatter<'_>, value: f64) -> fmt::Result {
+    let text = value.to_string();
+    f.write_str(&text)?;
+    if value.is_finite() && !text.contains('.') {
+        f.write_str(".0")?;
+    }
+    Ok(())
+}
+
+/// `c` as it is written inside a literal delimited by `quote`: the escape the language
+/// has for it where there is one, `\u{H}` for any other control character, and itself
+/// otherwise. The other kind of quote is written directly.
+fn write_escaped(f: &mut fmt::Formatter<'_>, c: char, quote: char) -> fmt::Result {
+    match c {
+        '\\' => f.write_str("\\\\"),
+        '\n' => f.write_str("\\n"),
+        '\r' => f.write_str("\\r"),
+        '\t' => f.write_str("\\t"),
+        c if c == quote => write!(f, "\\{c}"),
+        c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => {
+            write!(f, "\\u{{{:X}}}", c as u32)
+        }
+        c => write!(f, "{c}"),
+    }
+}
+
 impl Token {
     /// Whether the grammar's `VarIdent` reads this token as a lowercase name: an
     /// ordinary identifier, or a soft keyword in a position where it is one. The layout
@@ -125,6 +242,64 @@ impl Token {
                 | Token::Where
                 | Token::Derived
         )
+    }
+
+    /// Whether the user wrote this token, so that its [`Display`](fmt::Display) is source
+    /// text and can be quoted as such. False for the three tokens that print a description
+    /// instead: the end of the file and the two the layout pass injects.
+    ///
+    /// The match has no wildcard arm on purpose: a new token has to be placed here.
+    pub fn is_written(&self) -> bool {
+        match self {
+            Token::EndOfFile | Token::OpenBlock | Token::CloseBlock => false,
+            Token::UpperIdentifier(_)
+            | Token::LowerIdentifier(_)
+            | Token::Integer { .. }
+            | Token::Float { .. }
+            | Token::Char { .. }
+            | Token::String { .. }
+            | Token::Operator(_)
+            | Token::LPar
+            | Token::RPar
+            | Token::LBracket
+            | Token::RBracket
+            | Token::LBrace
+            | Token::RBrace
+            | Token::Comma
+            | Token::Arrow
+            | Token::FatArrow
+            | Token::Dot
+            | Token::AccessorDot
+            | Token::SpacedDot
+            | Token::DotDot
+            | Token::Underscore
+            | Token::Colon
+            | Token::Pipe
+            | Token::Equal
+            | Token::Minus
+            | Token::Module
+            | Token::Exposing
+            | Token::Import
+            | Token::As
+            | Token::Infix
+            | Token::Type
+            | Token::Case
+            | Token::Of
+            | Token::If
+            | Token::Then
+            | Token::Else
+            | Token::Let
+            | Token::In
+            | Token::Class
+            | Token::Instance
+            | Token::Left
+            | Token::Right
+            | Token::Non
+            | Token::Foreign
+            | Token::Unsafe
+            | Token::Where
+            | Token::Derived => true,
+        }
     }
 
     /// Whether an expression can end with this token, which is to say whether a `.`
@@ -1487,6 +1662,190 @@ mod tests {
     };
     use crate::position::BytePos;
     use indoc::indoc;
+
+    // spelling
+
+    /// What `ERR-18` wants a diagnostic to say for `token`. The match has no wildcard arm,
+    /// so a new `Token` variant does not compile here until it has a spelling, and the
+    /// `Display` impl's own match is held to the same rule.
+    fn spelling(token: &Token) -> String {
+        match token {
+            Token::UpperIdentifier(name) | Token::LowerIdentifier(name) => name.clone(),
+            Token::Integer { value } => value.to_string(),
+            Token::Float { value } => format!("{value:?}"),
+            Token::Char { value } => format!("'{value}'"),
+            Token::String { value } => format!("\"{value}\""),
+            Token::Operator(operator) => operator.clone(),
+            Token::EndOfFile => "the end of the file".to_string(),
+            Token::LPar => "(".to_string(),
+            Token::RPar => ")".to_string(),
+            Token::LBracket => "[".to_string(),
+            Token::RBracket => "]".to_string(),
+            Token::LBrace => "{".to_string(),
+            Token::RBrace => "}".to_string(),
+            Token::Comma => ",".to_string(),
+            Token::Arrow => "->".to_string(),
+            Token::FatArrow => "=>".to_string(),
+            Token::Dot | Token::AccessorDot | Token::SpacedDot => ".".to_string(),
+            Token::DotDot => "..".to_string(),
+            Token::Underscore => "_".to_string(),
+            Token::Colon => ":".to_string(),
+            Token::Pipe => "|".to_string(),
+            Token::Equal => "=".to_string(),
+            Token::Minus => "-".to_string(),
+            Token::Module => "module".to_string(),
+            Token::Exposing => "exposing".to_string(),
+            Token::Import => "import".to_string(),
+            Token::As => "as".to_string(),
+            Token::Infix => "infix".to_string(),
+            Token::Type => "type".to_string(),
+            Token::Case => "case".to_string(),
+            Token::Of => "of".to_string(),
+            Token::If => "if".to_string(),
+            Token::Then => "then".to_string(),
+            Token::Else => "else".to_string(),
+            Token::Let => "let".to_string(),
+            Token::In => "in".to_string(),
+            Token::Class => "class".to_string(),
+            Token::Instance => "instance".to_string(),
+            Token::Left => "left".to_string(),
+            Token::Right => "right".to_string(),
+            Token::Non => "non".to_string(),
+            Token::Foreign => "foreign".to_string(),
+            Token::Unsafe => "unsafe".to_string(),
+            Token::Where => "where".to_string(),
+            Token::Derived => "derived".to_string(),
+            Token::OpenBlock => "the start of an indented block".to_string(),
+            Token::CloseBlock => "the end of the block".to_string(),
+        }
+    }
+
+    /// One token of every variant (`Dot` stands for the three `.` tokens, each listed),
+    /// printed as `ERR-18` says a diagnostic names it. Verified to fail by changing the
+    /// `Token::LBrace` arm of `Display` to print `LBrace`.
+    #[test]
+    fn every_token_displays_as_its_source_spelling() {
+        let tokens = vec![
+            Token::UpperIdentifier("Maybe".to_string()),
+            Token::LowerIdentifier("alias".to_string()),
+            Token::Integer { value: 42 },
+            Token::Float { value: 1.0 },
+            Token::Float { value: 2.5 },
+            Token::Char { value: 'x' },
+            Token::String {
+                value: "hi".to_string(),
+            },
+            Token::Operator("++".to_string()),
+            Token::EndOfFile,
+            Token::LPar,
+            Token::RPar,
+            Token::LBracket,
+            Token::RBracket,
+            Token::LBrace,
+            Token::RBrace,
+            Token::Comma,
+            Token::Arrow,
+            Token::FatArrow,
+            Token::Dot,
+            Token::AccessorDot,
+            Token::SpacedDot,
+            Token::DotDot,
+            Token::Underscore,
+            Token::Colon,
+            Token::Pipe,
+            Token::Equal,
+            Token::Minus,
+            Token::Module,
+            Token::Exposing,
+            Token::Import,
+            Token::As,
+            Token::Infix,
+            Token::Type,
+            Token::Case,
+            Token::Of,
+            Token::If,
+            Token::Then,
+            Token::Else,
+            Token::Let,
+            Token::In,
+            Token::Class,
+            Token::Instance,
+            Token::Left,
+            Token::Right,
+            Token::Non,
+            Token::Foreign,
+            Token::Unsafe,
+            Token::Where,
+            Token::Derived,
+            Token::OpenBlock,
+            Token::CloseBlock,
+        ];
+
+        for token in tokens {
+            assert_eq!(token.to_string(), spelling(&token), "{token:?}");
+            // `is_written` is false exactly for the tokens whose `Display` is a description.
+            assert_eq!(
+                token.is_written(),
+                !matches!(
+                    token,
+                    Token::EndOfFile | Token::OpenBlock | Token::CloseBlock
+                ),
+                "{token:?}"
+            );
+        }
+        assert_eq!(Token::Float { value: 1.0 }.to_string(), "1.0");
+    }
+
+    /// A float never prints in exponent form, which Zelkova has no literal for, and a
+    /// whole one keeps its point. Verified to fail by printing the float with `{:?}` again.
+    #[test]
+    fn a_float_prints_in_plain_decimal_notation() {
+        for (value, expected) in [
+            (0.00001, "0.00001"),
+            (1.0e23, "100000000000000000000000.0"),
+            (1.10, "1.1"),
+            (2.5, "2.5"),
+            (0.0, "0.0"),
+        ] {
+            assert_eq!(Token::Float { value }.to_string(), expected);
+        }
+    }
+
+    /// A string or character prints with the escapes the language writes, so it stays on
+    /// one line and an inner quote is not mistaken for the end. Verified to fail by
+    /// writing the value back raw again.
+    #[test]
+    fn a_string_or_character_prints_with_its_escapes() {
+        let string = |value: &str| {
+            Token::String {
+                value: value.to_string(),
+            }
+            .to_string()
+        };
+        let character = |value: char| Token::Char { value }.to_string();
+
+        assert_eq!(string("a\"b"), r#""a\"b""#);
+        assert_eq!(string("a\nb\r\t"), r#""a\nb\r\t""#);
+        assert_eq!(string("a\\b"), r#""a\\b""#);
+        assert_eq!(string("it's"), r#""it's""#);
+        assert_eq!(string("\u{1}\u{2028}"), r#""\u{1}\u{2028}""#);
+        assert_eq!(string("\u{1F600}"), "\"\u{1F600}\"");
+        assert_eq!(character('\''), r"'\''");
+        assert_eq!(character('"'), r#"'"'"#);
+        assert_eq!(character('\n'), r"'\n'");
+        assert_eq!(character('\\'), r"'\\'");
+    }
+
+    /// Only the tokens that print a description are not quoted as source. Verified to
+    /// fail by making `is_written` true for `CloseBlock`.
+    #[test]
+    fn only_the_tokens_without_a_spelling_are_not_written() {
+        assert!(!Token::EndOfFile.is_written());
+        assert!(!Token::OpenBlock.is_written());
+        assert!(!Token::CloseBlock.is_written());
+        assert!(Token::LBrace.is_written());
+        assert!(Token::LowerIdentifier("a".to_string()).is_written());
+    }
 
     // utilities
 

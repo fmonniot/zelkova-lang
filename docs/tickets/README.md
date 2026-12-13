@@ -170,7 +170,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-15 | task | — | closed 2026-12-12 | `TypeNotFound` carries no "did you mean …?" suggestion |
 | ERR-16 | task | — | closed 2026-12-12 | `ModuleNameCollision` and `ReservedModuleName` have a file to point at and don't |
 | [ERR-17](err-17.md) | task | — | open | A mistyped bare identifier or constructor body gets no caret of its own |
-| [ERR-18](err-18.md) | task | — | open | An unexpected-token error names the token by its Rust variant, not as the user wrote it |
+| ERR-18 | task | — | closed 2026-12-13 | An unexpected-token error names the token by its Rust variant, not as the user wrote it |
 | [ERR-19](err-19.md) | task | — | open | A module name used as a constructor is reported as a missing constructor of the current module |
 | [ERR-20](err-20.md) | task | — | open | A body using a name a record pattern binds at the wrong type is reported at the pattern |
 | [ERR-21](err-21.md) | task | — | open | A four-element tuple type at the front of an annotation is reported as a missing `=>` |
@@ -184,6 +184,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-29](err-29.md) | task | — | open | A field access on a number is rejected by the typer for `1.name` and by the tokenizer for `1.5.name` |
 | ERR-30 | task | — | closed 2026-12-13 | An exposed name that two imports both brought in is reported with no "imported from" note |
 | ERR-31 | task | — | closed 2026-12-13 | A declaration-versus-import note advises a qualified spelling the module's own name cannot give when the import is aliased |
+| [ERR-32](err-32.md) | task | — | open | An unexpected-token error's "expected" note lists the grammar's terminal names, `Debug`-quoted |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |
