@@ -391,7 +391,7 @@ fn export_nonexistent_value_is_error() {
     assert_eq!(errors.len(), 1, "got {:?}", errors);
 
     match &errors[0] {
-        canonical::Error::ExportNotFound(name, kind, _) => {
+        canonical::Error::ExportNotFound(name, kind, _, _) => {
             assert_eq!(name.as_str(), "nonexistent");
             assert_eq!(*kind, canonical::ExportType::Value);
         }
@@ -433,7 +433,7 @@ fn export_nonexistent_type_is_error() {
     assert_eq!(errors.len(), 1, "got {:?}", errors);
 
     match &errors[0] {
-        canonical::Error::ExportNotFound(name, kind, _) => {
+        canonical::Error::ExportNotFound(name, kind, _, _) => {
             assert_eq!(name.as_str(), "Missing");
             assert_eq!(*kind, canonical::ExportType::UnionPrivate);
         }
@@ -493,7 +493,7 @@ fn exposing_an_imported_value_is_an_error() {
     let canonical::Canonicalized { module, errors } =
         canonicalize_recovering_with_interfaces(source, &interfaces_with_widget());
 
-    let [error @ canonical::Error::ExportNotFound(name, canonical::ExportType::Value, _)] =
+    let [error @ canonical::Error::ExportNotFound(name, canonical::ExportType::Value, _, _)] =
         errors.as_slice()
     else {
         panic!("expected one ExportNotFound for a value, got {:?}", errors);
@@ -536,7 +536,7 @@ fn exposing_a_value_two_imports_bring_in_is_an_error() {
     assert!(
         matches!(
             errors.as_slice(),
-            [canonical::Error::ExportNotFound(name, canonical::ExportType::Value, _)]
+            [canonical::Error::ExportNotFound(name, canonical::ExportType::Value, _, _)]
                 if name.as_str() == "label"
         ),
         "got {:?}",
@@ -561,7 +561,7 @@ fn exposing_an_imported_type_is_an_error() {
     "#};
     let canonical::Canonicalized { errors, .. } =
         canonicalize_recovering_with_interfaces(private, &interfaces);
-    let [error @ canonical::Error::ExportNotFound(name, canonical::ExportType::UnionPrivate, _)] =
+    let [error @ canonical::Error::ExportNotFound(name, canonical::ExportType::UnionPrivate, _, _)] =
         errors.as_slice()
     else {
         panic!("expected one ExportNotFound for a type, got {:?}", errors);
@@ -576,7 +576,7 @@ fn exposing_an_imported_type_is_an_error() {
     "#};
     let canonical::Canonicalized { errors, .. } =
         canonicalize_recovering_with_interfaces(public, &interfaces);
-    let [error @ canonical::Error::ExportNotFound(name, canonical::ExportType::UnionPublic, _)] =
+    let [error @ canonical::Error::ExportNotFound(name, canonical::ExportType::UnionPublic, _, _)] =
         errors.as_slice()
     else {
         panic!("expected one ExportNotFound for a type, got {:?}", errors);
@@ -663,7 +663,7 @@ fn exposing_an_imported_operator_is_an_error() {
         let canonical::Canonicalized { module, errors } =
             canonicalize_recovering_with_interfaces(&source, &interfaces);
 
-        let [error @ canonical::Error::ExportNotFound(name, canonical::ExportType::Infix, _)] =
+        let [error @ canonical::Error::ExportNotFound(name, canonical::ExportType::Infix, _, _)] =
             errors.as_slice()
         else {
             panic!(
@@ -703,7 +703,7 @@ fn exposing_a_declared_operator_is_still_accepted() {
     assert!(
         matches!(
             errors.as_slice(),
-            [canonical::Error::ExportNotFound(name, canonical::ExportType::Infix, _)]
+            [canonical::Error::ExportNotFound(name, canonical::ExportType::Infix, _, _)]
                 if name.as_str() == "+++"
         ),
         "only the imported operator is refused, got {:?}",
@@ -713,6 +713,188 @@ fn exposing_a_declared_operator_is_still_accepted() {
         .to_interface(None)
         .infixes
         .contains_key(&"<+>".into()));
+}
+
+/// The notes of `error`, which for an `ExportNotFound` is the one line naming the module an
+/// import took the name from, or none.
+fn export_notes(error: &canonical::Error) -> Vec<String> {
+    use zelkova_compiler::PhaseError;
+
+    error.notes()
+}
+
+/// A name an import brought in is refused with a note naming the module it came from
+/// (`ERR-24`): the label alone, "not declared anywhere in this module", reads as wrong
+/// beside the `import` line. One entry of each kind: a value named by the import, a value
+/// an open import brings in, both spellings of a type, a class and an operator.
+///
+/// Mutation-checked by deleting the `ExportNotFound` arm of `notes()`: every assertion on
+/// the note goes red. Making the raise sites pass `None` goes red the same way.
+#[test]
+fn exposing_an_imported_name_says_where_it_came_from() {
+    let interfaces = interfaces_with_widget();
+    let note = |name: &str| {
+        vec![format!(
+            "`{}` is imported from `Widget`; a module exposes only what it declares itself",
+            name
+        )]
+    };
+
+    let cases = [
+        // (header entry, import, name, kind)
+        (
+            "label",
+            "exposing (label)",
+            "label",
+            canonical::ExportType::Value,
+        ),
+        (
+            "label",
+            "exposing (..)",
+            "label",
+            canonical::ExportType::Value,
+        ),
+        (
+            "Size",
+            "exposing (Size)",
+            "Size",
+            canonical::ExportType::UnionPrivate,
+        ),
+        (
+            "Size",
+            "exposing (..)",
+            "Size",
+            canonical::ExportType::UnionPrivate,
+        ),
+        (
+            "Size(..)",
+            "exposing (Size(..))",
+            "Size",
+            canonical::ExportType::UnionPublic,
+        ),
+    ];
+    for (entry, import, name, kind) in cases {
+        let source = format!(
+            "module Facade exposing ({})\n\nimport Widget {}\n",
+            entry, import
+        );
+        let canonical::Canonicalized { errors, .. } =
+            canonicalize_recovering_with_interfaces(&source, &interfaces);
+        let [error @ canonical::Error::ExportNotFound(found, found_kind, Some(module), _)] =
+            errors.as_slice()
+        else {
+            panic!(
+                "`import Widget {}` exposing `{}`: got {:?}",
+                import, entry, errors
+            );
+        };
+        assert_eq!(found.as_str(), name);
+        assert_eq!(*found_kind, kind);
+        assert_eq!(module.name().to_string(), "Widget");
+        assert_eq!(
+            export_notes(error),
+            note(name),
+            "`{}` via `{}`",
+            entry,
+            import
+        );
+    }
+
+    // An operator is imported from the module that wrote its `infix`.
+    for import in ["exposing ((+++))", "exposing (..)"] {
+        let source = format!(
+            "module Facade exposing ((+++))\n\nimport Widget {}\n",
+            import
+        );
+        let canonical::Canonicalized { errors, .. } =
+            canonicalize_recovering_with_interfaces(&source, &interfaces_with_infix_widget());
+        let [error @ canonical::Error::ExportNotFound(_, canonical::ExportType::Infix, Some(_), _)] =
+            errors.as_slice()
+        else {
+            panic!("`import Widget {}`: got {:?}", import, errors);
+        };
+        assert_eq!(
+            export_notes(error),
+            note("+++"),
+            "`import Widget {}`",
+            import
+        );
+    }
+}
+
+/// A class an import brought in carries the same note, naming the module that declares it.
+///
+/// Mutation-checked by passing `None` for the module at the `Class` raise site in
+/// `do_exports`: the note disappears and this goes red.
+#[test]
+fn exposing_an_imported_class_says_where_it_came_from() {
+    let mut interfaces = scalar_interfaces();
+    publish(EQ, &mut interfaces);
+
+    let source = indoc::indoc! {r#"
+        module K exposing (Eq)
+
+        import E exposing (Eq)
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+    let [error @ canonical::Error::ExportNotFound(_, canonical::ExportType::Class, Some(_), _)] =
+        errors.as_slice()
+    else {
+        panic!("expected one ExportNotFound for a class, got {:?}", errors);
+    };
+    assert_eq!(
+        export_notes(error),
+        vec!["`Eq` is imported from `E`; a module exposes only what it declares itself"]
+    );
+}
+
+/// A name nothing brought in has no module to name, and neither has a value two imports
+/// both bring in: both are `ExportNotFound` with no note, the first because there is
+/// nothing to add to the label and the second because the error names a single module.
+///
+/// Mutation-checked by making `imported_value_module` answer the module of the first
+/// candidate of `ValueType::Foreigns`: the second case grows a note and this goes red.
+#[test]
+fn exposing_a_name_no_one_module_brought_in_has_no_note() {
+    let undeclared = indoc::indoc! {r#"
+        module Test exposing (nonexistent)
+        x = 42
+    "#};
+    let errors = canonicalize_standalone(undeclared).expect_err("an undeclared name");
+    let [error @ canonical::Error::ExportNotFound(_, _, None, _)] = errors.as_slice() else {
+        panic!(
+            "expected one ExportNotFound with no module, got {:?}",
+            errors
+        );
+    };
+    assert!(export_notes(error).is_empty());
+
+    let mut interfaces = interfaces_with_widget();
+    publish(
+        indoc::indoc! {r#"
+            module Gadget exposing (label)
+
+            label : Int
+            label = 1
+        "#},
+        &mut interfaces,
+    );
+    let ambiguous = indoc::indoc! {r#"
+        module Facade exposing (label)
+
+        import Widget exposing (label)
+        import Gadget exposing (label)
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(ambiguous, &interfaces);
+    let [error @ canonical::Error::ExportNotFound(_, _, None, _)] = errors.as_slice() else {
+        panic!(
+            "expected one ExportNotFound with no module, got {:?}",
+            errors
+        );
+    };
+    assert!(export_notes(error).is_empty());
 }
 
 // ── Scenario 7b: an exposed value with no annotation (`BUG-14`) ─────────────
@@ -6239,7 +6421,7 @@ fn an_export_that_fails_exposes_only_the_entries_that_resolved() {
     assert!(
         matches!(
             errors.as_slice(),
-            [canonical::Error::ExportNotFound(name, canonical::ExportType::Value, _)]
+            [canonical::Error::ExportNotFound(name, canonical::ExportType::Value, _, _)]
                 if name.as_str() == "missing"
         ),
         "got {:?}",
@@ -9388,7 +9570,7 @@ fn a_header_exposing_an_imported_class_is_an_error() {
     "#};
     let canonical::Canonicalized { module, errors } =
         canonicalize_recovering_with_interfaces(source, &interfaces);
-    let [error @ canonical::Error::ExportNotFound(name, canonical::ExportType::Class, _)] =
+    let [error @ canonical::Error::ExportNotFound(name, canonical::ExportType::Class, _, _)] =
         errors.as_slice()
     else {
         panic!("expected one ExportNotFound, got {:?}", errors);

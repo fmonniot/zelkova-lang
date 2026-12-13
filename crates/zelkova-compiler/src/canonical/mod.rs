@@ -2333,9 +2333,15 @@ pub struct CaseBranch {
 /// the reporter renders it as message-plus-notes with no caret.
 #[derive(Debug)]
 pub enum Error {
-    /// A name in the `module … exposing (…)` header that nothing in the module
-    /// declares, and where that name was written (`ERR-9`).
-    ExportNotFound(Name, ExportType, NodeSpan),
+    /// A name in the `module … exposing (…)` header that this module does not declare,
+    /// and where that name was written (`ERR-9`).
+    ///
+    /// The module is the one an import took the name from, when the name is in scope
+    /// through an import: `notes` says so, since the label alone ("not declared
+    /// anywhere in this module") reads as wrong beside the `import` line that names it
+    /// (`ERR-24`). It is `None` for a name nothing brought in, and for a value two
+    /// imports both bring in, which has no one module to name.
+    ExportNotFound(Name, ExportType, Option<ModuleName>, NodeSpan),
     /// A value exposed by this module — named explicitly in its `exposing` list,
     /// or implicitly by `exposing (..)` — whose declaration carries no type
     /// annotation (`SPEC-5`: an exposed declaration must be annotated).
@@ -2876,7 +2882,7 @@ pub enum FacadeRejectedKind {
 impl PhaseError for Error {
     fn message(&self) -> String {
         match self {
-            Error::ExportNotFound(name, tpe, _) => format!(
+            Error::ExportNotFound(name, tpe, _, _) => format!(
                 "`{}` is exposed by this module but no {} of that name is declared in it",
                 name,
                 export_type_noun(tpe)
@@ -3410,7 +3416,7 @@ impl PhaseError for Error {
             };
 
         match self {
-            Error::ExportNotFound(name, _, span) => primary(
+            Error::ExportNotFound(name, _, _, span) => primary(
                 span,
                 &format!("`{}` is not declared anywhere in this module", name),
             ),
@@ -3874,6 +3880,11 @@ impl PhaseError for Error {
 
     fn notes(&self) -> Vec<String> {
         match self {
+            Error::ExportNotFound(name, _, Some(module), _) => vec![format!(
+                "`{}` is imported from `{}`; a module exposes only what it declares itself",
+                name,
+                module.name()
+            )],
             Error::UnsafeOutsideFacade(..) => vec![
                 "`unsafe` asserts that the companion behind a facade signature is a function of its arguments and that it returns"
                     .to_owned(),
@@ -5904,6 +5915,7 @@ fn do_exports(
                         return Err(Error::ExportNotFound(
                             name.clone(),
                             ExportType::Value,
+                            imported_value_module(env, name),
                             exposed.span,
                         ));
                     }
@@ -5933,6 +5945,7 @@ fn do_exports(
                         Err(Error::ExportNotFound(
                             name.clone(),
                             ExportType::UnionPublic,
+                            imported_type_module(env, name),
                             exposed.span,
                         ))
                     }
@@ -5950,6 +5963,7 @@ fn do_exports(
                             Err(Error::ExportNotFound(
                                 name.clone(),
                                 ExportType::Class,
+                                Some(classes::declaring_module(class)),
                                 exposed.span,
                             ))
                         }
@@ -5957,6 +5971,7 @@ fn do_exports(
                         Err(Error::ExportNotFound(
                             name.clone(),
                             ExportType::UnionPrivate,
+                            imported_type_module(env, name),
                             exposed.span,
                         ))
                     }
@@ -5966,6 +5981,7 @@ fn do_exports(
                         return Err(Error::ExportNotFound(
                             name.clone(),
                             ExportType::Infix,
+                            imported_infix_module(env, name),
                             exposed.span,
                         ));
                     };
@@ -5999,6 +6015,36 @@ fn do_exports(
 fn declares_type(env: &RootEnvironment, name: &Name) -> bool {
     env.find_type(name)
         .is_some_and(|declared| classes::declaring_module(&declared.name) == *env.module_name())
+}
+
+/// The module an import took the value `name` from, for the note on the `ExportNotFound`
+/// that refuses to expose it. `None` when no import brought it in, and when two did: the
+/// error names one module.
+fn imported_value_module(env: &RootEnvironment, name: &Name) -> Option<ModuleName> {
+    match env.find_value(name) {
+        Some(ValueType::Foreign(module, ..)) => Some(module.clone()),
+        Some(ValueType::Foreigns(_) | ValueType::Local | ValueType::TopLevel) | None => None,
+    }
+}
+
+/// The module declaring the type `name` when that is not this module, which is then the
+/// module an import took it from: a module exposes only what it declares, so an interface
+/// never re-exports a type.
+fn imported_type_module(env: &RootEnvironment, name: &Name) -> Option<ModuleName> {
+    env.find_type(name)
+        .map(|declared| classes::declaring_module(&declared.name))
+        .filter(|module| module != env.module_name())
+}
+
+/// The module an import took the operator `name` from, or `None` when no import brought
+/// it in.
+fn imported_infix_module(env: &RootEnvironment, name: &Name) -> Option<ModuleName> {
+    match env.find_infix(name).map(|entry| &entry.function) {
+        Some(InfixFunction::Imported(module, _) | InfixFunction::ImportedUntyped(module)) => {
+            Some(module.clone())
+        }
+        Some(InfixFunction::Local) | None => None,
+    }
 }
 
 /// The entry of `name` when it is an operator this module declares an `infix` for, as

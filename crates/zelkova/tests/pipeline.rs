@@ -648,7 +648,7 @@ fn exposing_an_operator_of_the_default_basics_import_is_an_error() {
     let refused: Vec<&str> = errors
         .iter()
         .map(|error| match error {
-            canonical::Error::ExportNotFound(name, canonical::ExportType::Infix, _) => {
+            canonical::Error::ExportNotFound(name, canonical::ExportType::Infix, _, _) => {
                 name.as_str()
             }
             other => panic!(
