@@ -368,7 +368,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | TIDY-11 | task | — | closed 2026-10-05 | `BUG-20` and `Js/Utils.mjs` describe a tuple encoding and a test file that no longer match the tree |
 | [TIDY-12](tidy-12.md) | task | — | open | The compiler's crates are on edition 2018 |
 | TIDY-13 | task | — | closed 2026-12-12 | `CompilationError::Many` is never constructed |
-| [TIDY-15](tidy-15.md) | task | — | open | `insert_foreign_value` has a `todo!()` on a variable-table state its callers cannot produce |
+| TIDY-15 | task | — | closed 2026-12-13 | `insert_foreign_value` has a `todo!()` on a variable-table state its callers cannot produce |
 | [TIDY-16](tidy-16.md) | task | — | open | `ir::specialise` still tolerates a constrained variable that its assignment has nothing for, a case `LANG-12` closes |
 | [TIDY-17](tidy-17.md) | task | — | open | `Solved::Untranslatable` is unreachable from source, and the `Option` returns behind it are nearly so |
 | TIDY-14 | task | — | closed 2026-10-02 | CI's clippy job never lints test code, and test code already fails it |
