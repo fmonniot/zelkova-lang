@@ -1432,7 +1432,10 @@ impl RootEnvironment {
         );
     }
 
-    // TODO Use insert_foreign_value (and rename to remove the foreign part)
+    /// Register a top-level value of the module under check.
+    ///
+    /// The entry replaces whatever an unqualified import already put under the
+    /// same name, without an error; `LANG-29` is the ticket for that.
     // TODO Return an error if declaration already exists
     pub(crate) fn insert_top_level_value(&mut self, name: Name) {
         self.variables.insert(name, ValueType::TopLevel);
