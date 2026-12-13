@@ -46,6 +46,7 @@ use crate::ir::{
 use crate::name::{Name, QualName};
 use crate::{Interface, ModuleName, PhaseError, SpanLabel};
 use log::debug;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use zelkova_syntax::position::NodeSpan;
 use zelkova_syntax::tuple::Tuple;
@@ -3099,6 +3100,23 @@ pub enum TypeLiteral {
     String,
 }
 
+impl TypeLiteral {
+    /// The qualified name of the declaration this literal stands for: `Basics.Int`,
+    /// `Char.Char`, and so on, the inverse of `scalar_literal`.
+    ///
+    /// A message reads it to write a scalar the way it writes a union (see
+    /// [`AdtNames`]); no phase decides anything by it.
+    fn declaration(&self) -> QualName {
+        match self {
+            TypeLiteral::Int => scalars::INT,
+            TypeLiteral::Char => scalars::CHAR,
+            TypeLiteral::Float => scalars::FLOAT,
+            TypeLiteral::String => scalars::STRING,
+        }
+        .qual_name()
+    }
+}
+
 #[derive(Clone, Hash, PartialEq, Eq)]
 pub enum Type {
     Literal(TypeLiteral),
@@ -3157,11 +3175,14 @@ pub enum Type {
     Record(BTreeMap<Name, Type>),
 }
 
-/// How the name of a [`Type::Adt`] is written out.
+/// How the name of a [`Type::Adt`] or a [`Type::Literal`] is written out.
 ///
-/// A type is normally quoted the way the source spells it, which for a union is its
-/// bare name. That is ambiguous exactly when one message names two declarations that
-/// share a spelling, and [`ErrorKind::message`] switches to the qualified form there.
+/// A type is normally quoted the way the source spells it, which for a union or a
+/// scalar is its bare name. That is ambiguous exactly when one message names two
+/// declarations that share a spelling, and [`ErrorKind::message`] switches to the
+/// qualified form there. A scalar is a declaration like any other: a module's own
+/// `type Int = MkInt` and `Basics.Int` share a spelling, and the message that names
+/// both writes `Test.Int` against `Basics.Int`.
 #[derive(Debug, Clone, Copy)]
 enum AdtNames<'a> {
     /// `Size`.
@@ -3178,13 +3199,16 @@ impl AdtNames<'_> {
     /// The question is not whether the *types* are spelled alike — `A.Size` against
     /// `Lib.Size A.Size` renders as `Size` against `Size Size`, which differs as
     /// text while still using one word for three declarations. It is whether any two
-    /// of the unions named anywhere in those types are different declarations with
-    /// the same bare name; if so every union in the sentence is qualified, since
-    /// qualifying only the colliding pair would read as if the rest had no module.
+    /// of the unions and scalars named anywhere in those types are different
+    /// declarations with the same bare name; if so every union and scalar in the
+    /// sentence is qualified, since qualifying only the colliding pair would read as
+    /// if the rest had no module. A scalar counts by its own declaration
+    /// ([`TypeLiteral::declaration`]), which is how a module's own `Int` is told from
+    /// the `Int` of `Basics`; two scalars never share a bare name with each other.
     /// Two declarations may share their module's name too, when two packages each
     /// hold one, and they are still two: a [`QualName`] carries its package.
     fn collide<'t>(types: impl IntoIterator<Item = &'t Type>) -> bool {
-        let mut names: Vec<&QualName> = Vec::new();
+        let mut names: Vec<Cow<QualName>> = Vec::new();
 
         for tpe in types {
             tpe.collect_adt_names(&mut names);
@@ -3193,7 +3217,7 @@ impl AdtNames<'_> {
         names.iter().enumerate().any(|(i, name)| {
             names[i + 1..]
                 .iter()
-                .any(|other| *other != *name && other.unqualified_name() == name.unqualified_name())
+                .any(|other| other != name && other.unqualified_name() == name.unqualified_name())
         })
     }
 }
@@ -3317,15 +3341,19 @@ impl Type {
         WithNames(self, &names).to_string()
     }
 
-    /// Every union named anywhere in this type, outermost first, appended to `out`.
+    /// Every union and scalar named anywhere in this type, outermost first, appended
+    /// to `out`.
     ///
     /// A union's arguments are types in their own right and may name unions of their
     /// own, so this recurses rather than reading the head alone. [`AdtNames::collide`]
     /// is what it exists for: deciding how to write a type means looking at every
-    /// name the rendering will contain, not only the one at the top.
-    fn collect_adt_names<'a>(&'a self, out: &mut Vec<&'a QualName>) {
+    /// name the rendering will contain, not only the one at the top. A scalar is named
+    /// by the declaration it stands for, which the literal does not hold, so it is
+    /// built here and the names are owned where they have to be.
+    fn collect_adt_names<'a>(&'a self, out: &mut Vec<Cow<'a, QualName>>) {
         match self {
-            Type::Literal(_) | Type::Variable(_) | Type::Unit => {}
+            Type::Variable(_) | Type::Unit => {}
+            Type::Literal(literal) => out.push(Cow::Owned(literal.declaration())),
             Type::Fun {
                 param_tpe,
                 return_tpe,
@@ -3343,7 +3371,7 @@ impl Type {
                 c.collect_adt_names(out);
             }
             Type::Adt(name, args) => {
-                out.push(name);
+                out.push(Cow::Borrowed(name));
                 for arg in args {
                     arg.collect_adt_names(out);
                 }
@@ -3381,10 +3409,17 @@ impl Type {
         }
 
         match self {
-            Type::Literal(TypeLiteral::Int) => write!(f, "Int"),
-            Type::Literal(TypeLiteral::Char) => write!(f, "Char"),
-            Type::Literal(TypeLiteral::Float) => write!(f, "Float"),
-            Type::Literal(TypeLiteral::String) => write!(f, "String"),
+            Type::Literal(literal) => match names {
+                AdtNames::Unqualified => match literal {
+                    TypeLiteral::Int => write!(f, "Int"),
+                    TypeLiteral::Char => write!(f, "Char"),
+                    TypeLiteral::Float => write!(f, "Float"),
+                    TypeLiteral::String => write!(f, "String"),
+                },
+                AdtNames::Qualified(spellings) => {
+                    write!(f, "{}", spellings.spell(&literal.declaration()))
+                }
+            },
             Type::Variable(variable) => match variables.and_then(|names| names.get(variable)) {
                 Some(name) => write!(f, "{}", name),
                 None => write!(f, "{}", variable.spelling()),
@@ -5078,6 +5113,54 @@ mod tests {
             kind.message(&Spellings::default()),
             "circular type: a type variable would have to contain itself in \
              `Lib.Box A.Size B.Size`"
+        );
+    }
+
+    /// A sentence that has to qualify one scalar qualifies all of them, as it does a
+    /// union: the `Float` beside each `Int` collides with nothing and is still written
+    /// by its module, or it would read as a type with none.
+    ///
+    /// Written by hand because a unification failure is reported at the leaf where the
+    /// two types first differ, so no source today puts a colliding scalar and a
+    /// bystander in one message.
+    ///
+    /// Mutation-checked by writing a scalar bare in `Type::write` whatever the
+    /// `AdtNames` it is given: `Float` comes back unqualified.
+    #[test]
+    fn a_scalar_beside_a_colliding_one_is_qualified_too() {
+        let function = |int: Type| Type::Fun {
+            param_tpe: Box::new(int),
+            return_tpe: Box::new(Type::Literal(TypeLiteral::Float)),
+        };
+
+        let kind = ErrorKind::UnificationFailed {
+            left: Box::new(function(Type::Adt(qual("Test", "Int"), vec![]))),
+            right: Box::new(function(Type::Literal(TypeLiteral::Int))),
+            origin: Box::new(Origin::new(Reason::Annotation, NodeSpan::none())),
+        };
+
+        assert_eq!(
+            kind.message(&Spellings::default()),
+            "cannot match `Test.Int -> Basics.Float` with `Basics.Int -> Basics.Float`"
+        );
+    }
+
+    /// Two different scalars never share a bare name, so a message naming both is
+    /// not a collision and each is written the way the source spells it.
+    ///
+    /// Mutation-checked by making `AdtNames::collide` answer `true` whenever a scalar
+    /// is named: this goes red with `Basics.Int` and `Basics.Float`.
+    #[test]
+    fn two_different_scalars_stay_unqualified() {
+        let kind = ErrorKind::UnificationFailed {
+            left: Box::new(Type::Literal(TypeLiteral::Int)),
+            right: Box::new(Type::Literal(TypeLiteral::Float)),
+            origin: Box::new(Origin::new(Reason::Annotation, NodeSpan::none())),
+        };
+
+        assert_eq!(
+            kind.message(&Spellings::default()),
+            "cannot match `Int` with `Float`"
         );
     }
 
