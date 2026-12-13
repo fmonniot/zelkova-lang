@@ -2783,6 +2783,227 @@ fn qualified_constructor_an_import_does_not_expose_is_reported_as_written() {
     );
 }
 
+// ── ERR-23: an unknown constructor in a pattern is underlined alone ──────────
+
+/// The source text each error of `source` underlines with its first label, in the order the
+/// errors come, for a module canonicalized against `Widget` (`Size(..)`, no value).
+fn carets_against_widget(source: &str) -> Vec<String> {
+    use zelkova_compiler::PhaseError;
+
+    canonicalize_with_interfaces(source, &widget_size_interfaces())
+        .expect_err("the source names a constructor that does not resolve")
+        .iter()
+        .map(|e| {
+            let labels = e.labels();
+            assert!(!labels.is_empty(), "no label on {:?}", e);
+            source[labels[0].span.to_range()].to_string()
+        })
+        .collect()
+}
+
+fn assert_carets(source: &str, expected: &[&str]) {
+    assert_eq!(carets_against_widget(source), expected, "source:\n{source}");
+}
+
+/// A constructor that does not resolve is underlined by its name, whatever the pattern
+/// holds after it. The span of such a pattern covers the arguments too; the label's is the
+/// name's prefix of it. Here: an applied constructor in a `case` branch.
+///
+/// Mutation-checked by passing `p.span` in place of `name_span` to `Error::VariantNotFound`
+/// in `Pattern::from_parser`: the caret reads `Circl n` and this goes red, as do each of
+/// the next three and the tests after them.
+#[test]
+fn an_unknown_constructor_in_a_branch_is_underlined_without_its_arguments() {
+    assert_carets(
+        indoc::indoc! {r#"
+            module Test exposing (f)
+            type Shape = Dot | Circle Int
+            f : Shape -> Int
+            f s =
+              case s of
+                Circl n -> 1
+                _ -> 2
+        "#},
+        &["Circl"],
+    );
+}
+
+/// The same, nested as the argument of a constructor that does resolve.
+#[test]
+fn an_unknown_constructor_nested_in_a_pattern_is_underlined_without_its_arguments() {
+    assert_carets(
+        indoc::indoc! {r#"
+            module Test exposing (f)
+            type Shape = Dot | Circle Shape
+            f : Shape -> Int
+            f s =
+              case s of
+                Circle (Circl m) -> 1
+                _ -> 2
+        "#},
+        &["Circl"],
+    );
+}
+
+/// The same, qualified by an alias: the caret covers the whole dotted spelling and none of
+/// the arguments.
+#[test]
+fn an_unknown_aliased_constructor_is_underlined_without_its_arguments() {
+    assert_carets(
+        indoc::indoc! {r#"
+            module Test exposing (f)
+            import Widget as S
+            f : S.Size -> Int
+            f s =
+              case s of
+                S.Circl n -> 1
+                _ -> 2
+        "#},
+        &["S.Circl"],
+    );
+}
+
+/// The same, qualified by the module's own name.
+#[test]
+fn an_unknown_module_qualified_constructor_is_underlined_without_its_arguments() {
+    assert_carets(
+        indoc::indoc! {r#"
+            module Test exposing (f)
+            import Widget
+            f : Widget.Size -> Int
+            f s =
+              case s of
+                Widget.Circl n -> 1
+                _ -> 2
+        "#},
+        &["Widget.Circl"],
+    );
+}
+
+/// Every position a constructor pattern can occupy underlines the name alone: a
+/// declaration's parameter, parenthesised and doubly so, a tuple's element, a record
+/// pattern's entry, a `let` binding's head, a branch head in parentheses. The span of a
+/// parenthesised pattern is the inner one's, so none of these starts before the name.
+///
+/// Mutation-checked with the same revert as the test above: every case goes red.
+#[test]
+fn an_unknown_constructor_pattern_is_underlined_alone_in_every_position() {
+    let in_context = |pattern_site: &str| {
+        indoc::formatdoc! {r#"
+            module Test exposing (f)
+            type Shape = Dot | Circle Int
+            {pattern_site}
+        "#}
+    };
+
+    // A declaration's head pattern.
+    assert_carets(&in_context("f : Shape -> Int\nf (Circl n) = 1"), &["Circl"]);
+    assert_carets(
+        &in_context("f : Shape -> Int\nf ((Circl n)) = 1"),
+        &["Circl"],
+    );
+    // A parameter after another, and an argument of a constructor that does resolve.
+    assert_carets(
+        &in_context("f : Int -> Shape -> Int\nf k (Circl n) = 1"),
+        &["Circl"],
+    );
+    assert_carets(
+        &in_context("f : Shape -> Int\nf (Circle (Circl n)) = 1"),
+        &["Circl"],
+    );
+    // A tuple's elements, bare and parenthesised.
+    assert_carets(
+        &in_context("f : (Shape, Int) -> Int\nf (Circl n, k) = 1"),
+        &["Circl"],
+    );
+    assert_carets(
+        &in_context("f : (Int, Shape) -> Int\nf (k, (Circl n)) = 1"),
+        &["Circl"],
+    );
+    // A `case` branch head in parentheses, beside a second unknown constructor.
+    assert_carets(
+        &in_context(
+            "f : Shape -> Int\nf s =\n  case s of\n    (Circl n) -> 1\n    Squar a b -> 2\n    _ -> 3",
+        ),
+        &["Circl", "Squar"],
+    );
+    // Arguments on the lines after the name, and a comment between name and argument.
+    assert_carets(
+        &in_context("f : Shape -> Int\nf s =\n  case s of\n    Circl\n      n -> 1\n    _ -> 2"),
+        &["Circl"],
+    );
+    assert_carets(
+        &in_context("f : Shape -> Int\nf s =\n  case s of\n    Circl {- why -} n -> 1\n    _ -> 2"),
+        &["Circl"],
+    );
+}
+
+/// A record pattern's entry and a `let` binding's head are positions of their own in the
+/// grammar.
+///
+/// Mutation-checked with the same revert: it goes red.
+#[test]
+fn an_unknown_constructor_pattern_is_underlined_alone_in_a_record_and_a_let() {
+    assert_carets(
+        indoc::indoc! {r#"
+            module Test exposing (f)
+            type Shape = Dot | Circle Int
+            f : { a : Shape } -> Int
+            f { a = Circl n } = 1
+        "#},
+        &["Circl"],
+    );
+
+    assert_carets(
+        indoc::indoc! {r#"
+            module Test exposing (f)
+            type Shape = Dot | Circle Int
+            f : Shape -> Int
+            f s =
+              let
+                Circl n = s
+              in
+                1
+        "#},
+        &["Circl"],
+    );
+}
+
+/// A name that is not ASCII is measured in bytes, as a span is: `Çircl` is five characters
+/// and six bytes, and so is the qualified `Ü.Çircl` under an alias that is not ASCII either.
+///
+/// Mutation-checked by taking the prefix's length from `name.as_str().chars().count()`: the
+/// caret then stops a byte short (`Çirc`) and this goes red at its first assertion. The
+/// same revert as the first of these tests turns it red too.
+#[test]
+fn an_unknown_constructor_pattern_with_a_non_ascii_name_is_underlined_whole() {
+    assert_carets(
+        indoc::indoc! {r#"
+            module Test exposing (f)
+            type Shape = Dot | Circle Int
+            f : Shape -> Int
+            f s =
+              case s of
+                Çircl n -> 1
+                _ -> 2
+        "#},
+        &["Çircl"],
+    );
+
+    assert_carets(
+        indoc::indoc! {r#"
+            module Test exposing (f)
+            import Widget as Ü
+            f : Ü.Size -> Int
+            f s =
+              case s of
+                Ü.Çircl n -> 1
+                _ -> 2
+        "#},
+        &["Ü.Çircl"],
+    );
+}
+
 /// Under `import Widget as W` the spelling reported is the alias the user wrote, `W.label` and
 /// `W.Missing`, and not the module's own name: the reason the payload is a spelling (a `Name`)
 /// and not a resolved module.

@@ -206,6 +206,23 @@ impl NodeSpan {
         }
     }
 
+    /// The first `len` bytes of this span, or the whole span when it is shorter than that.
+    ///
+    /// For a caller that knows a node's text starts where the node does and how long the
+    /// text is, and wants the position of that text alone: a constructor pattern's name,
+    /// at the start of the pattern that holds its arguments too. The clamp keeps the
+    /// result inside the node whatever `len` is. A span-less node has no prefix.
+    pub fn prefix(self, len: usize) -> NodeSpan {
+        match self.0 {
+            Some(s) => {
+                let len = u32::try_from(len).unwrap_or(u32::MAX);
+                let end = s.start.0.saturating_add(len).min(s.end.0);
+                NodeSpan::new(s.start, BytePos(end))
+            }
+            None => NodeSpan::none(),
+        }
+    }
+
     /// The byte range a `codespan_reporting::Label` wants, when there is one.
     pub fn to_range(self) -> Option<std::ops::Range<usize>> {
         self.0.map(|s| s.to_range())
@@ -236,6 +253,19 @@ impl std::ops::AddAssign<u32> for BytePos {
 #[cfg(test)]
 mod tests {
     use super::Position;
+
+    #[test]
+    fn prefix_of_a_span_is_clamped_to_it() {
+        use super::{BytePos, NodeSpan};
+
+        let span = NodeSpan::new(BytePos(10), BytePos(17));
+        assert_eq!(span.prefix(5).to_range(), Some(10..15));
+        assert_eq!(span.prefix(7).to_range(), Some(10..17));
+        assert_eq!(span.prefix(40).to_range(), Some(10..17));
+        assert_eq!(span.prefix(usize::MAX).to_range(), Some(10..17));
+        assert_eq!(span.prefix(0).to_range(), Some(10..10));
+        assert_eq!(NodeSpan::none().prefix(3).to_range(), None);
+    }
 
     #[test]
     fn position_increment() {
