@@ -104,7 +104,8 @@ two kinds, and no more:
 There is no scope outside the module: a name is in scope because this module declares it or
 imports it, and being declared in a neighbouring module — or in a dependency — is not being in
 scope. The [default imports](modules.md#the-default-imports) are the one thing a module gets
-without writing anything, and they are imports like any other.
+without writing anything, and they are imports like any other, except that [a declaration may
+replace a name only they supply](#a-top-level-name-comes-from-exactly-one-place).
 
 **Not implemented:** [lambdas](expressions.md#lambdas)
 ([`docs/tickets/lang-34.md`](../tickets/lang-34.md)) add a binding position of the same kind:
@@ -246,9 +247,8 @@ y =
   label
 ```
 
-The names [the default imports](modules.md#the-default-imports) supply are the exception: a
-declaration of one replaces it, as [a module's own `Int`](types.md#scalar-types) replaces the
-language's.
+A name that only [the default imports](modules.md#the-default-imports) supply is replaced by a
+declaration of it, as [a module's own `Int`](types.md#scalar-types) replaces the language's.
 
 ```zel expect=ok
 module Example exposing (always)
@@ -257,6 +257,25 @@ always : Int -> Int
 always n =
   n
 ```
+
+A written import of one of the eight [replaces the implicit one](modules.md#the-default-imports)
+and is an ordinary import for this rule: a declaration of a name it exposes is an error.
+
+```zel expect=canonical-error:DeclarationClashesWithImport
+module Example exposing (always)
+
+import Basics exposing (..)
+
+always : Int -> Int
+always n =
+  n
+```
+
+**Known gap:** the rule is enforced for a value, a class member and a type. A constructor, an
+operator and a class a module declares still replace an import's of the same spelling with no
+error; [`LANG-96`](../tickets/lang-96.md) tracks it. A module declaring `type Mine = Small`
+while importing `Size(..)` from a module whose `Size` has a `Small` should be rejected and is
+accepted.
 
 ### A name is declared at most once
 
@@ -446,6 +465,10 @@ x =
 
 The same rule holds in every namespace: two imports, one spelling, no reason to prefer either.
 `Widget.Size` and `Widget.Small` are the fixes for a type and for a constructor.
+
+**Known gap:** a class is in the types namespace and is still taken from the last import: two
+imports exposing a class `Cls` should make `Cls` ambiguous wherever it is written, and it
+resolves to the later import's with no error. [`LANG-95`](../tickets/lang-95.md) tracks it.
 
 ```zel expect=canonical-error:AmbiguousTypes package=ambiguous
 module Other exposing (y)

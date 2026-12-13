@@ -842,27 +842,139 @@ fn declaring_a_class_member_an_import_exposes_is_an_error() {
     assert_eq!(*kind, canonical::ClashKind::Value);
 }
 
+/// A class member an import brings in with its class, because the list names the class and
+/// not the member, is a clash at the `import` line, and the note says to drop the class: the
+/// line never lists the member, so leaving it out of the list cannot help.
+///
+/// Mutation-checked by making `via` return `None` for an `exposing` list with no entry for
+/// the name: no clash is reported and this goes red. Mapping the case back to
+/// `ImportedVia::Line` turns the note assertion red.
+#[test]
+fn declaring_a_member_an_imported_class_brings_in_is_an_error_at_the_import_line() {
+    let mut interfaces = scalar_interfaces();
+    publish(
+        indoc::indoc! {r#"
+            module Gadget exposing (Named)
+
+            class Named a where
+              label : a -> Int
+        "#},
+        &mut interfaces,
+    );
+    let source = indoc::indoc! {r#"
+        module Main exposing (label)
+
+        import Gadget exposing (Named)
+
+        label : Int
+        label = 1
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    let (name, kind, _, imports) = sole_clash(&errors);
+    assert_eq!(name, "label");
+    assert_eq!(kind, canonical::ClashKind::Value);
+    let [import] = imports else {
+        panic!("expected one import, got {:?}", imports);
+    };
+    let canonical::ImportedVia::Class(line) = import.via else {
+        panic!("expected the import line, got {:?}", import.via);
+    };
+    assert_eq!(
+        range_of_span(line),
+        nth_range(source, "import Gadget exposing (Named)", 0)
+    );
+
+    use zelkova_compiler::PhaseError;
+    let notes = errors[0].notes();
+    assert!(
+        notes.iter().any(|note| note.contains("drop that class")),
+        "{:?}",
+        notes
+    );
+    assert!(
+        !notes.iter().any(|note| note.contains("leaving out")),
+        "{:?}",
+        notes
+    );
+}
+
+/// The scalar interfaces with a value `not` added to `Basics`, which the hand-built
+/// `Basics` of `support` does not declare.
+fn interfaces_with_basics_not() -> HashMap<zelkova_compiler::name::Name, Interface> {
+    let mut donor = scalar_interfaces();
+    publish(
+        indoc::indoc! {r#"
+            module Donor exposing (not)
+
+            not : Int -> Int
+            not n = n
+        "#},
+        &mut donor,
+    );
+    let not: zelkova_compiler::name::Name = "not".into();
+    let signature = donor[&"Donor".into()].values[&not].clone();
+    let mut interfaces = scalar_interfaces();
+    if let Some(basics) = interfaces.get_mut(&"Basics".into()) {
+        basics.values.insert(not, signature);
+    }
+    interfaces
+}
+
 /// A name the default imports supply is not in the scope a declaration clashes with: a
 /// module declaring its own `Int` and its own `not` is accepted, as
-/// [*Scalar types*](docs/spec/types.md#scalar-types) says.
+/// [*Scalar types*](docs/spec/types.md#scalar-types) says of the type.
 ///
 /// Mutation-checked by treating a `via` of no line as `ImportedVia::Line` of the default
 /// import's span: both declarations are reported.
 #[test]
 fn declaring_a_name_the_default_imports_supply_is_not_an_error() {
     let source = indoc::indoc! {r#"
-        module Main exposing (Int, answer)
+        module Main exposing (Int, answer, not)
 
         type Int
           = Answer
 
         answer : Int
         answer = Answer
+
+        not : Int -> Int
+        not n = n
     "#};
     let canonical::Canonicalized { errors, .. } =
-        canonicalize_recovering_with_interfaces(source, &scalar_interfaces());
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_basics_not());
 
     assert!(errors.is_empty(), "got {:?}", errors);
+}
+
+/// A written import of a default module is an ordinary import for the clash rule: it
+/// replaces the implicit entry, so declaring a name it exposes is an error where the same
+/// declaration under the implicit import is not.
+///
+/// Mutation-checked by having `via` return `None` for the modules of the default import
+/// list: the written line is not named, no clash is reported and this goes red.
+#[test]
+fn declaring_a_name_a_written_import_of_a_default_module_exposes_is_an_error() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (not)
+
+        import Basics exposing (..)
+
+        not : Int -> Int
+        not n = n
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_basics_not());
+
+    let (name, kind, _, imports) = sole_clash(&errors);
+    assert_eq!(name, "not");
+    assert_eq!(kind, canonical::ClashKind::Value);
+    let [import] = imports else {
+        panic!("expected one import, got {:?}", imports);
+    };
+    assert_eq!(import.module.name().as_str(), "Basics");
+    assert!(matches!(import.via, canonical::ImportedVia::Line(_)));
 }
 
 /// A value an import brings in only qualified is not in the scope a declaration clashes
@@ -13166,6 +13278,142 @@ fn an_operator_two_imports_expose_is_ambiguous() {
             .notes()
             .iter()
             .any(|note| note.contains("no qualified spelling") && note.contains("`import` line")),
+        "got {:?}",
+        error.notes()
+    );
+}
+
+/// An instance head naming a type two imports expose is ambiguous at the head's own type,
+/// not resolved to either: the head is read through its own lookup, apart from an
+/// annotation's.
+///
+/// Mutation-checked by replacing the `Provided::Many` arm of `instance_head_type` with
+/// `Some(v) => Some(&v[0].0)`: the instance canonicalizes and this goes red.
+#[test]
+fn an_instance_head_naming_a_type_two_imports_expose_is_ambiguous() {
+    let mut interfaces = interfaces_with_widget_and_gadget();
+    publish(
+        indoc::indoc! {r#"
+            module Named exposing (Named)
+
+            class Named a where
+              describe : a -> a
+        "#},
+        &mut interfaces,
+    );
+    let source = indoc::indoc! {r#"
+        module Main exposing ()
+
+        import Named exposing (Named)
+        import Widget exposing (Size)
+        import Gadget exposing (Size)
+
+        instance Named Size where
+          describe x =
+            x
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    let [error @ canonical::Error::AmbiguousTypes(name, candidates, _)] = errors.as_slice() else {
+        panic!("expected one AmbiguousTypes, got {:?}", errors);
+    };
+    assert_eq!(name.as_str(), "Size");
+    assert_eq!(
+        ambiguous_modules(candidates),
+        vec![
+            ("Widget".to_owned(), canonical::ImportOrigin::Written),
+            ("Gadget".to_owned(), canonical::ImportOrigin::Written),
+        ]
+    );
+    // The head's `Size` is the third: the two `exposing` entries come first.
+    assert_eq!(sole_label(error), nth_range(source, "Size", 2));
+}
+
+/// A type the module declares that two imports also expose is one clash naming both
+/// imports, and not an ambiguity: the declaration is the name's one place, and the clash is
+/// the thing to fix.
+///
+/// Mutation-checked by making `type_providers` return no provider for a `Provided::Many`:
+/// the clash is not reported and this goes red.
+#[test]
+fn declaring_a_type_two_imports_expose_is_one_clash_naming_both() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (Size(..))
+
+        import Widget exposing (Size)
+        import Gadget exposing (Size)
+
+        type Size
+          = Big
+
+        y : Size
+        y = Big
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_widget_and_gadget());
+
+    let (name, kind, _, imports) = sole_clash(&errors);
+    assert_eq!(name, "Size");
+    assert_eq!(kind, canonical::ClashKind::Type);
+    let modules: Vec<_> = imports
+        .iter()
+        .map(|import| import.module.name().to_string())
+        .collect();
+    assert_eq!(modules, vec!["Widget", "Gadget"]);
+}
+
+/// An operator an implicit import and a written one expose is ambiguous, and since the
+/// implicit import has no `exposing` list to edit, the note says how to replace it.
+///
+/// Mutation-checked by dropping the loop over the default candidates in the
+/// `AmbiguousOperators` notes: the second assertion goes red.
+#[test]
+fn an_operator_a_default_import_exposes_is_ambiguous_and_the_note_says_how_to_drop_it() {
+    let mut interfaces = interfaces_with_widget_and_gadget();
+    // A `Basics` of this test's own, which the default import list brings in, exposing the
+    // operator `Widget` also does.
+    publish(
+        indoc::indoc! {r#"
+            module Basics exposing (Num(..), (+), plus)
+
+            type Num
+              = N
+
+            plus : Num -> Num -> Num
+            plus a b = a
+
+            infix left 6 (+) = plus
+        "#},
+        &mut interfaces,
+    );
+    let source = indoc::indoc! {r#"
+        module Main exposing (z)
+
+        import Widget exposing (Size, one, (+))
+
+        z : Size
+        z = one + one
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    let [error @ canonical::Error::AmbiguousOperators(_, candidates, _)] = errors.as_slice() else {
+        panic!("expected one AmbiguousOperators, got {:?}", errors);
+    };
+    assert!(
+        ambiguous_modules(candidates)
+            .contains(&("Basics".to_owned(), canonical::ImportOrigin::Default)),
+        "got {:?}",
+        candidates
+    );
+
+    use zelkova_compiler::PhaseError;
+    assert!(
+        error.notes().iter().any(|note| {
+            note.contains("`Basics` is imported implicitly")
+                && note.contains("import Basics exposing")
+        }),
         "got {:?}",
         error.notes()
     );

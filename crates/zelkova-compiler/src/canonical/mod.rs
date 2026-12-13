@@ -2945,9 +2945,12 @@ pub struct ImportedName {
 pub enum ImportedVia {
     /// The `exposing` entry that names it.
     Entry(NodeSpan),
-    /// An `import` line, when it has no entry of its own to point at: `exposing (..)`
-    /// brings in every name, and a class's members arrive with the class.
+    /// An `import` line that wrote `exposing (..)`, which brings in every name and has no
+    /// entry of its own to point at.
     Line(NodeSpan),
+    /// An `import` line whose list has no entry for the name, because a class the list
+    /// does name brought it in: a class's members arrive with the class.
+    Class(NodeSpan),
 }
 
 /// What had a class's name first — see [`Error::ClassNameTaken`].
@@ -3945,7 +3948,7 @@ impl PhaseError for Error {
                                 import.module.name()
                             ),
                         ),
-                        ImportedVia::Line(span) => (
+                        ImportedVia::Line(span) | ImportedVia::Class(span) => (
                             span,
                             format!(
                                 "this import brings in `{}` from `{}`",
@@ -4151,6 +4154,9 @@ impl PhaseError for Error {
                         ImportedVia::Line(_) => format!(
                             "list in `import {module}` only the names this module needs, leaving out `{name}`, and write `{module}.{name}` where the imported one is meant, or rename the declaration"
                         ),
+                        ImportedVia::Class(_) => format!(
+                            "`{name}` is a member of a class that `import {module}` lists, and a class's members come in with it: drop that class from the `exposing` list and write `{module}.{name}` where the imported one is meant, or rename the declaration"
+                        ),
                     }
                 }));
                 notes
@@ -4183,11 +4189,25 @@ impl PhaseError for Error {
                         .to_owned(),
                 ]
             }
-            Error::AmbiguousOperators(_, candidates, _) => vec![
-                ambiguous_note(candidates),
-                "an operator has no qualified spelling, so the only fix is to edit an `import` line: leave this operator out of the `exposing` list of all but one of them"
-                    .to_owned(),
-            ],
+            Error::AmbiguousOperators(_, candidates, _) => {
+                let mut notes = vec![
+                    ambiguous_note(candidates),
+                    "an operator has no qualified spelling, so the only fix is to edit an `import` line: leave this operator out of the `exposing` list of all but one of them"
+                        .to_owned(),
+                ];
+                // An implicit import has no `exposing` list to edit. Writing the import
+                // replaces it ([*The default imports*](../../docs/spec/modules.md#the-default-imports)).
+                for (module, _, _) in candidates
+                    .iter()
+                    .filter(|(_, _, origin)| *origin == ImportOrigin::Default)
+                {
+                    notes.push(format!(
+                        "`{0}` is imported implicitly, so it has no `exposing` list to edit: write `import {0} exposing (…)` listing what this module uses from it, without this operator",
+                        module.name()
+                    ));
+                }
+                notes
+            }
             Error::RefutableLetPattern(..) => vec![
                 "a `let` has nowhere to go when its pattern does not match, so match on the value with `case … of` instead"
                     .to_owned(),
