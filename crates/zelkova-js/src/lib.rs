@@ -2172,6 +2172,7 @@ impl Emitter {
             fun,
             arg,
             saturation,
+            ..
         } = &head.kind
         {
             arguments.push((arg.as_ref(), *saturation));

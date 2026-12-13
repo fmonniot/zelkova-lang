@@ -593,6 +593,7 @@ mod tests {
                 fun: Box::new(fun),
                 arg: Box::new(arg),
                 saturation: Saturation::Partial,
+                self_tail_call: false,
             },
         );
 

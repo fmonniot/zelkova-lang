@@ -100,14 +100,19 @@
 //! them. The module doc comment of `specialise` is the account, and
 //! [`GEN-15`](../../docs/tickets/gen-15.md) needs the same pass for a reason of its own.
 //!
-//! # What is not here yet
+//! # Order, self tail calls and decision trees
 //!
-//! One ticket adds to this shape and is deliberately not written into it yet: a self tail
-//! call ([`GEN-6`](../../docs/tickets/gen-6.md)). [`Module`] holds its
+//! [`Module`] holds its
 //! declarations in a `Vec` sorted by name, which is a deterministic order and not an
 //! evaluation order; [`Module::initialisation_order`] is the evaluation order, over the
 //! parameterless declarations alone, and [`initialisation_items`] extends it to the items
 //! specialisation adds; `zelkova_js::emit` emits them in it.
+//!
+//! A [self tail
+//! call](../../docs/spec/evaluation-semantics.md#recursion-and-tail-calls) is marked on the
+//! [`Apply`](TypedTermKind::Apply) node that makes it, by [`build`] and again by
+//! [`specialise`] for each copy it makes; the `tail` module's doc comment says which calls
+//! those are. No backend reads the mark yet.
 //!
 //! A `case`'s branches keep [`TypedTermKind::Case`]'s own flat shape rather than
 //! growing a tree in place: the typer still wants a flat list, since every branch is
@@ -130,6 +135,7 @@ mod decision;
 pub use decision::{Binding, Decision, Occurrence, Outcome, Step, build as decision_tree};
 
 mod specialise;
+mod tail;
 pub use specialise::{
     Error as SpecialiseError, Item, ModuleErrors, SPECIALISATION_LIMIT, initialisation_items,
     mentioned_by_copies, specialise,
@@ -952,6 +958,17 @@ pub enum TypedTermKind {
         fun: Box<TypedTerm>,
         arg: Box<TypedTerm>,
         saturation: Saturation,
+        /// Whether this node is a [self tail
+        /// call](../../docs/spec/evaluation-semantics.md#recursion-and-tail-calls): in tail
+        /// position, [`Saturated`](Saturation::Saturated), and a call to the very function
+        /// whose body it is in, with every parameter that function takes. A backend may
+        /// emit it as a jump back to the top of that function with new arguments.
+        ///
+        /// Only the outermost node of a spine is ever marked. The typer builds every node
+        /// unmarked; [`build`] marks a declaration's calls to itself, and [`specialise`]
+        /// marks a copy's calls to the same copy. Neither marks anything in an instance's
+        /// members. The `tail` module's doc comment is the account of which calls those are.
+        self_tail_call: bool,
     },
     If {
         cond: Box<TypedTerm>,
@@ -1171,7 +1188,15 @@ pub fn build(
         let value = &module.values[name];
 
         match declare(module, name, value, solved.remove(name), &mut counter) {
-            Ok(declaration) => declarations.push(declaration),
+            Ok(mut declaration) => {
+                // Not done for an instance's members: see the `tail` module.
+                let own = module.name.qualify_name(name);
+                let own_context = declaration.context.clone();
+                tail::mark(&mut declaration, |reference, context| {
+                    tail::is_declaration(&own, &own_context, reference, context)
+                });
+                declarations.push(declaration);
+            }
             Err(entry) => unchecked.push(entry),
         }
     }

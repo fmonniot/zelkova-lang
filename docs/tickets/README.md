@@ -330,7 +330,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | GEN-3 | task | — | closed 2026-09-21 | The typer hands back the types it solved |
 | GEN-4 | task | — | closed 2026-09-21 | The backend IR |
 | GEN-5 | task | — | closed 2026-09-23 | A `case` becomes a decision tree in the IR |
-| [GEN-6](gen-6.md) | task | — | open | A self tail call is marked in the IR |
+| GEN-6 | task | — | closed 2026-12-13 | A self tail call is marked in the IR |
 | GEN-7 | task | — | closed 2026-09-22 | Parameterless bindings get an initialisation order |
 | GEN-8 | task | — | closed 2026-09-22 | The JavaScript runtime module |
 | GEN-9 | task | — | closed 2026-09-22 | Emit a module |

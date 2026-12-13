@@ -3542,3 +3542,508 @@ fn a_declaration_written_with_fewer_parameters_than_arrows_has_the_arity_it_was_
         1
     );
 }
+
+// ── GEN-6: which calls are self tail calls ───────────────────────────────────
+
+/// `Test`, holding `Nat` and a `keep` and a `pair` that are not the declaration a test is
+/// about, then `declarations`.
+fn with_nat(declarations: &str) -> String {
+    format!(
+        "{}\n{}",
+        indoc! {r#"
+            module Test exposing (..)
+
+            type Nat
+              = Zero
+              | Succ Nat
+
+            keep : Nat -> Nat
+            keep n =
+              n
+
+            pair : Nat -> Nat -> Nat
+            pair a b =
+              a
+
+            infix left 6 (+++) = pair
+        "#},
+        declarations
+    )
+}
+
+/// Every application of `term` marked as a self tail call, as [`shown`] writes it, in the
+/// order a reader meets them. Reads every kind of node that holds a term.
+fn self_tail_calls(term: &TypedTerm) -> Vec<String> {
+    fn collect(term: &TypedTerm, into: &mut Vec<String>) {
+        match &term.kind {
+            TypedTermKind::Apply {
+                fun,
+                arg,
+                self_tail_call,
+                ..
+            } => {
+                if *self_tail_call {
+                    into.push(shown(term));
+                }
+                collect(fun, into);
+                collect(arg, into);
+            }
+            TypedTermKind::If {
+                cond,
+                true_branch,
+                false_branch,
+            } => {
+                collect(cond, into);
+                collect(true_branch, into);
+                collect(false_branch, into);
+            }
+            TypedTermKind::Let { groups, body } => {
+                for binding in groups.iter().flatten() {
+                    collect(&binding.value, into);
+                }
+                collect(body, into);
+            }
+            TypedTermKind::Case {
+                scrutinee,
+                branches,
+                ..
+            } => {
+                collect(scrutinee, into);
+                for (_, branch) in branches {
+                    collect(branch, into);
+                }
+            }
+            TypedTermKind::Fun { body, .. } => collect(body, into),
+            TypedTermKind::Tuple(tuple) => tuple.iter().for_each(|element| collect(element, into)),
+            TypedTermKind::Record(fields) => {
+                fields.iter().for_each(|field| collect(&field.value, into))
+            }
+            TypedTermKind::Update { record, fields } => {
+                collect(record, into);
+                fields.iter().for_each(|field| collect(&field.value, into));
+            }
+            TypedTermKind::Access { record, .. } => collect(record, into),
+            _ => {}
+        }
+    }
+
+    let mut into = Vec::new();
+    collect(term, &mut into);
+    into
+}
+
+/// The self tail calls in the body of `name`, a declaration of `with_nat(declarations)`.
+fn marked_in(declarations: &str, name: &str) -> Vec<String> {
+    let module = ir_of(&with_nat(declarations));
+    self_tail_calls(body(declaration(&module, name), name))
+}
+
+/// The chapter's own example, annotated so that it checks: the call in the `Succ` branch is
+/// in tail position, saturated, and to `count`.
+///
+/// Mutation-checked by passing the bit `false` to a `case`'s branches in `Walk::term`: the
+/// mark is gone.
+#[test]
+fn the_chapters_count_is_a_self_tail_call() {
+    let marked = marked_in(
+        indoc! {"
+            count : Nat -> Nat -> Nat
+            count acc n =
+              case n of
+                Zero ->
+                  acc
+
+                Succ m ->
+                  count (Succ acc) m
+        "},
+        "count",
+    );
+
+    assert_eq!(marked, vec!["count (Succ acc) m".to_string()]);
+}
+
+/// `Succ (count acc m)`, the chapter's example of a call that is not in tail position: the
+/// branch's value is the constructor's, and the call is its argument.
+///
+/// Mutation-checked by seeding the bit `true` for every child in `Walk::term`: the call is
+/// marked.
+#[test]
+fn a_self_call_under_a_constructor_is_not_a_self_tail_call() {
+    let marked = marked_in(
+        indoc! {"
+            count : Nat -> Nat -> Nat
+            count acc n =
+              case n of
+                Zero ->
+                  acc
+
+                Succ m ->
+                  Succ (count acc m)
+        "},
+        "count",
+    );
+
+    assert_eq!(marked, Vec::<String>::new());
+}
+
+/// A self call that is the argument of a call to another declaration is not in tail
+/// position, though the call it is an argument of is.
+///
+/// Mutation-checked by seeding the bit `true` for every child in `Walk::term`.
+#[test]
+fn a_self_call_as_an_argument_is_not_a_self_tail_call() {
+    let marked = marked_in(
+        indoc! {"
+            count : Nat -> Nat -> Nat
+            count acc n =
+              case n of
+                Zero ->
+                  acc
+
+                Succ m ->
+                  keep (count acc m)
+        "},
+        "count",
+    );
+
+    assert_eq!(marked, Vec::<String>::new());
+}
+
+/// A self call that is an operand is an argument of the operator's function, and not in tail
+/// position.
+///
+/// Mutation-checked by seeding the bit `true` for every child in `Walk::term`.
+#[test]
+fn a_self_call_as_an_operand_is_not_a_self_tail_call() {
+    let marked = marked_in(
+        indoc! {"
+            count : Nat -> Nat -> Nat
+            count acc n =
+              case n of
+                Zero ->
+                  acc
+
+                Succ m ->
+                  count acc m +++ acc
+        "},
+        "count",
+    );
+
+    assert_eq!(marked, Vec::<String>::new());
+}
+
+/// A self call that is a `case`'s scrutinee is not in tail position, though the `case` is.
+///
+/// Mutation-checked by seeding the bit `true` for every child in `Walk::term`.
+#[test]
+fn a_self_call_as_a_scrutinee_is_not_a_self_tail_call() {
+    let marked = marked_in(
+        indoc! {"
+            count : Nat -> Nat -> Nat
+            count acc n =
+              case n of
+                Zero ->
+                  acc
+
+                Succ m ->
+                  case count acc m of
+                    Zero ->
+                      acc
+
+                    Succ k ->
+                      k
+        "},
+        "count",
+    );
+
+    assert_eq!(marked, Vec::<String>::new());
+}
+
+/// A self call that is an `if`'s condition is not in tail position, though the `if` is.
+///
+/// Mutation-checked by seeding the bit `true` for every child in `Walk::term`.
+#[test]
+fn a_self_call_as_an_ifs_condition_is_not_a_self_tail_call() {
+    let marked = marked_in(
+        indoc! {"
+            odd : Nat -> Bool
+            odd n =
+              case n of
+                Zero ->
+                  False
+
+                Succ m ->
+                  if odd m then False else True
+        "},
+        "odd",
+    );
+
+    assert_eq!(marked, Vec::<String>::new());
+}
+
+/// Both arms of an `if` in tail position are in tail position.
+///
+/// Mutation-checked twice in `Walk::term`, by passing the bit `false` to the `if`'s first arm
+/// and, separately, to its second: one of the two marks is gone each time.
+#[test]
+fn both_arms_of_an_if_in_tail_position_are_self_tail_calls() {
+    let marked = marked_in(
+        indoc! {"
+            walk : Bool -> Nat -> Nat
+            walk flag n =
+              case n of
+                Zero ->
+                  Zero
+
+                Succ m ->
+                  if flag then walk False m else walk True m
+        "},
+        "walk",
+    );
+
+    assert_eq!(
+        marked,
+        vec!["walk False m".to_string(), "walk True m".to_string()]
+    );
+}
+
+/// Every branch body of a `case` in tail position is in tail position, and the body under a
+/// parameter written as a pattern is the declaration's body, so its `case` is in tail
+/// position too.
+///
+/// Mutation-checked by passing the bit `false` to a `case`'s branches in `Walk::term`: every
+/// mark is gone.
+#[test]
+fn every_branch_of_a_case_in_tail_position_is_a_self_tail_call() {
+    let marked = marked_in(
+        indoc! {"
+            down : (Nat, Nat) -> Nat
+            down (a, b) =
+              case a of
+                Zero ->
+                  case b of
+                    Zero ->
+                      Zero
+
+                    Succ m ->
+                      down (Zero, m)
+
+                Succ m ->
+                  down (m, b)
+        "},
+        "down",
+    );
+
+    assert_eq!(
+        marked,
+        vec!["down (Zero, m)".to_string(), "down (m, b)".to_string()]
+    );
+}
+
+/// The expression after `in` of a `let` in tail position is in tail position, and a
+/// binding's value is not.
+///
+/// Mutation-checked twice in `Walk::term`: passing the bit `false` to the `let`'s body loses
+/// the mark, and passing it `true` to a binding's value marks `count acc m` too.
+#[test]
+fn the_body_of_a_let_in_tail_position_is_a_self_tail_call() {
+    let marked = marked_in(
+        indoc! {"
+            count : Nat -> Nat -> Nat
+            count acc n =
+              case n of
+                Zero ->
+                  acc
+
+                Succ m ->
+                  let
+                    unused = count acc m
+                  in
+                  count (Succ acc) m
+        "},
+        "count",
+    );
+
+    assert_eq!(marked, vec!["count (Succ acc) m".to_string()]);
+}
+
+/// A saturated call in tail position to a *different* declaration is not marked, even when
+/// that declaration calls back: mutual tail recursion carries no guarantee.
+///
+/// Mutation-checked by making `tail::is_declaration` accept every `TopLevel` name: both
+/// calls are marked.
+#[test]
+fn a_tail_call_to_another_declaration_is_not_a_self_tail_call() {
+    let module = ir_of(&with_nat(indoc! {"
+        ping : Nat -> Nat
+        ping n =
+          case n of
+            Zero ->
+              Zero
+
+            Succ m ->
+              pong m
+
+        pong : Nat -> Nat
+        pong n =
+          case n of
+            Zero ->
+              Zero
+
+            Succ m ->
+              ping m
+    "}));
+
+    for name in ["ping", "pong"] {
+        assert_eq!(
+            self_tail_calls(body(declaration(&module, name), name)),
+            Vec::<String>::new(),
+            "{}",
+            name
+        );
+    }
+}
+
+/// `Main`, with a constrained function that calls itself at its own variable and one that
+/// calls itself at `Bool`, a use of each at `Int`, and `down`, which has no constraint.
+const SELF_CALLS_AT_TYPES: &str = indoc! {r#"
+    module Main exposing (..)
+
+    import Classes exposing (..)
+
+    type Nat
+      = Zero
+      | Succ Nat
+
+    loop : Eq a => Nat -> a -> Bool
+    loop n x =
+      case n of
+        Zero ->
+          eq x x
+
+        Succ m ->
+          loop m x
+
+    flip : Eq a => Nat -> a -> Bool
+    flip n x =
+      case n of
+        Zero ->
+          eq x x
+
+        Succ m ->
+          flip m True
+
+    down : Nat -> Nat
+    down n =
+      case n of
+        Zero ->
+          Zero
+
+        Succ m ->
+          down m
+
+    useLoop : Bool
+    useLoop =
+      loop Zero 1
+
+    useFlip : Bool
+    useFlip =
+      flip (Succ Zero) 1
+"#};
+
+/// A constrained declaration as written marks a self call at its own variables and not one at
+/// another type: `flip m True` is a call to `flip`, but once specialised it is a call from
+/// the copy at `Int` to the copy at `Bool`, a different function.
+///
+/// Mutation-checked by dropping the comparison of contexts from `tail::is_declaration`:
+/// `flip m True` is marked.
+#[test]
+fn a_constrained_self_call_is_marked_only_at_its_own_variables() {
+    let modules = specialised_package(&[SPECIALISED_CLASSES, SELF_CALLS_AT_TYPES]);
+    let main = &module_named(&modules, "Main").ir;
+
+    assert_eq!(
+        self_tail_calls(body(declaration(main, "loop"), "loop")),
+        vec!["loop m x".to_string()]
+    );
+    assert_eq!(
+        self_tail_calls(body(declaration(main, "flip"), "flip")),
+        Vec::<String>::new()
+    );
+}
+
+/// In a specialisation, a self tail call is a call to that same specialisation: `loop` at
+/// `Int` calls itself, `flip` at `Int` calls `flip` at `Bool` and is not marked, and `flip` at
+/// `Bool` calls itself and is, though the declaration it is a copy of did not mark that call.
+///
+/// A declaration with no constraint is not copied, and keeps through `specialise` the mark
+/// `build` gave it.
+///
+/// Mutation-checked three times in `specialise.rs`: not working the marks out again for a
+/// copy in `read_module` leaves `flip` at `Bool` unmarked; accepting any `Specialised`
+/// reference as the copy's own there marks `flip` at `Int`; and rebuilding every `Apply`
+/// unmarked in `Reader::application` unmarks `down`.
+#[test]
+fn a_specialisations_self_tail_call_is_a_call_to_the_same_specialisation() {
+    let modules = specialised_package(&[SPECIALISED_CLASSES, SELF_CALLS_AT_TYPES]);
+    let main = &module_named(&modules, "Main").ir;
+
+    assert_eq!(
+        self_tail_calls(body(declaration(main, "down"), "down")),
+        vec!["down m".to_string()]
+    );
+
+    let copies: Vec<(String, Vec<String>)> = main
+        .specialisations
+        .iter()
+        .enumerate()
+        .map(|(index, specialisation)| {
+            let expression = &specialisation
+                .declaration
+                .body
+                .as_ref()
+                .expect("a copy has a body")
+                .expression;
+            let heads: Vec<String> = {
+                let mut terms = Vec::new();
+                walk(expression, &mut terms);
+                terms
+                    .into_iter()
+                    .filter_map(|term| match &term.kind {
+                        TypedTermKind::Apply {
+                            self_tail_call: true,
+                            ..
+                        } => Some(format!(
+                            "{} at {}",
+                            resolution(reference(head_of(term))),
+                            index
+                        )),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            (spec_text(specialisation), heads)
+        })
+        .collect();
+
+    // `flip` at `Int` does call `flip`, at `Bool`: the copy that is not itself.
+    assert!(
+        resolutions(
+            &main.specialisations[0]
+                .declaration
+                .body
+                .as_ref()
+                .expect("a copy has a body")
+                .expression
+        )
+        .contains(&"spec 2".to_string())
+    );
+    assert_eq!(
+        copies,
+        vec![
+            ("flip [Int]".to_string(), vec![]),
+            ("loop [Int]".to_string(), vec!["spec 1 at 1".to_string()]),
+            ("flip [Bool]".to_string(), vec!["spec 2 at 2".to_string()]),
+        ]
+    );
+}
