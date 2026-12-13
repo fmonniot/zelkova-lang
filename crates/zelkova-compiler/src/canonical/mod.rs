@@ -2388,12 +2388,13 @@ pub enum Error {
     /// A name in the `module … exposing (…)` header that this module does not declare,
     /// and where that name was written (`ERR-9`).
     ///
-    /// The module is the one an import took the name from, when the name is in scope
+    /// The modules are the ones an import took the name from, when the name is in scope
     /// through an import: `notes` says so, since the label alone ("not declared
     /// anywhere in this module") reads as wrong beside the `import` line that names it
-    /// (`ERR-24`). It is `None` for a name nothing brought in, and for a value two
-    /// imports both bring in, which has no one module to name.
-    ExportNotFound(Name, ExportType, Option<ModuleName>, NodeSpan),
+    /// (`ERR-24`). Two or more are a value two imports both bring in
+    /// (`ERR-30`); the list is empty for a name nothing brought in, and for a type,
+    /// class or operator two imports both expose, which the raise sites do not list.
+    ExportNotFound(Name, ExportType, Vec<ModuleName>, NodeSpan),
     /// A value exposed by this module — named explicitly in its `exposing` list,
     /// or implicitly by `exposing (..)` — whose declaration carries no type
     /// annotation (`SPEC-5`: an exposed declaration must be annotated).
@@ -4143,10 +4144,10 @@ impl PhaseError for Error {
 
     fn notes(&self) -> Vec<String> {
         match self {
-            Error::ExportNotFound(name, _, Some(module), _) => vec![format!(
-                "`{}` is imported from `{}`; a module exposes only what it declares itself",
+            Error::ExportNotFound(name, _, modules, _) if !modules.is_empty() => vec![format!(
+                "`{}` is imported from {}; a module exposes only what it declares itself",
                 name,
-                module.name()
+                module_list(modules)
             )],
             Error::UnsafeOutsideFacade(..) => vec![
                 "`unsafe` asserts that the companion behind a facade signature is a function of its arguments and that it returns"
@@ -4302,6 +4303,21 @@ impl PhaseError for Error {
 fn suggestion_suffix(suggestion: &Option<Name>) -> String {
     match suggestion {
         Some(name) => format!(" — did you mean `{}`?", name),
+        None => String::new(),
+    }
+}
+
+/// `modules` as the note on an [`Error::ExportNotFound`] names them, each in backticks:
+/// `A` and `B`, or `A`, `B` and `C`, in the order given (`ERR-30`). `modules` is never
+/// empty where this is called.
+fn module_list(modules: &[ModuleName]) -> String {
+    let quoted: Vec<String> = modules
+        .iter()
+        .map(|module| format!("`{}`", module.name()))
+        .collect();
+    match quoted.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {}", rest.join(", "), last),
         None => String::new(),
     }
 }
@@ -6252,7 +6268,7 @@ fn do_exports(
                         return Err(Error::ExportNotFound(
                             name.clone(),
                             ExportType::Value,
-                            imported_value_module(env, name),
+                            imported_value_modules(env, name),
                             exposed.span,
                         ));
                     }
@@ -6282,7 +6298,7 @@ fn do_exports(
                         Err(Error::ExportNotFound(
                             name.clone(),
                             ExportType::UnionPublic,
-                            imported_type_module(env, name),
+                            imported_type_modules(env, name),
                             exposed.span,
                         ))
                     }
@@ -6304,7 +6320,7 @@ fn do_exports(
                             single => Err(Error::ExportNotFound(
                                 name.clone(),
                                 ExportType::Class,
-                                single.map(classes::declaring_module),
+                                single.map(classes::declaring_module).into_iter().collect(),
                                 exposed.span,
                             )),
                         }
@@ -6312,7 +6328,7 @@ fn do_exports(
                         Err(Error::ExportNotFound(
                             name.clone(),
                             ExportType::UnionPrivate,
-                            imported_type_module(env, name),
+                            imported_type_modules(env, name),
                             exposed.span,
                         ))
                     }
@@ -6322,7 +6338,7 @@ fn do_exports(
                         return Err(Error::ExportNotFound(
                             name.clone(),
                             ExportType::Infix,
-                            imported_infix_module(env, name),
+                            imported_infix_modules(env, name),
                             exposed.span,
                         ));
                     };
@@ -6360,38 +6376,54 @@ fn declares_type(env: &RootEnvironment, name: &Name) -> bool {
         .is_some_and(|declared| classes::declaring_module(&declared.name) == *env.module_name())
 }
 
-/// The module an import took the value `name` from, for the note on the `ExportNotFound`
-/// that refuses to expose it. `None` when no import brought it in, and when two did: the
-/// error names one module.
-fn imported_value_module(env: &RootEnvironment, name: &Name) -> Option<ModuleName> {
+/// The modules an import took the value `name` from, for the note on the `ExportNotFound`
+/// that refuses to expose it: one, or every candidate when two imports both brought it in
+/// (`ERR-30`), and none when no import did.
+///
+/// The candidates are in the order of their module names (a module cannot be imported
+/// twice, so each is named once). The order `ValueType::Foreigns` keeps them in is an
+/// accident of how the second import's entry is added to the first's, so the note does
+/// not follow it.
+fn imported_value_modules(env: &RootEnvironment, name: &Name) -> Vec<ModuleName> {
     match env.find_value(name) {
-        Some(ValueType::Foreign(module, ..)) => Some(module.clone()),
-        Some(ValueType::Foreigns(_) | ValueType::Local | ValueType::TopLevel) | None => None,
+        Some(ValueType::Foreign(module, ..)) => vec![module.clone()],
+        Some(ValueType::Foreigns(candidates)) => {
+            let mut modules: Vec<ModuleName> = candidates
+                .iter()
+                .map(|(module, _, _)| module.clone())
+                .collect();
+            modules.sort_by(|a, b| a.name().as_str().cmp(b.name().as_str()));
+            modules
+        }
+        Some(ValueType::Local | ValueType::TopLevel) | None => Vec::new(),
     }
 }
 
 /// The module declaring the type `name` when that is not this module, which is then the
 /// module an import took it from: a module exposes only what it declares, so an interface
-/// never re-exports a type. `None` too when two imports expose it, as for a value.
-fn imported_type_module(env: &RootEnvironment, name: &Name) -> Option<ModuleName> {
+/// never re-exports a type. Empty too when two imports expose it: only a value lists its
+/// candidates.
+fn imported_type_modules(env: &RootEnvironment, name: &Name) -> Vec<ModuleName> {
     env.find_type(name)
         .and_then(Provided::single)
         .map(|declared| classes::declaring_module(&declared.name))
         .filter(|module| module != env.module_name())
+        .into_iter()
+        .collect()
 }
 
-/// The module an import took the operator `name` from, or `None` when no import brought
-/// it in, and when two did, as for a value.
-fn imported_infix_module(env: &RootEnvironment, name: &Name) -> Option<ModuleName> {
+/// The module an import took the operator `name` from, or none when no import brought
+/// it in, and when two did, as for a type.
+fn imported_infix_modules(env: &RootEnvironment, name: &Name) -> Vec<ModuleName> {
     match env
         .find_infix(name)
         .and_then(Provided::single)
         .map(|entry| &entry.function)
     {
         Some(InfixFunction::Imported(module, _) | InfixFunction::ImportedUntyped(module)) => {
-            Some(module.clone())
+            vec![module.clone()]
         }
-        Some(InfixFunction::Local) | None => None,
+        Some(InfixFunction::Local) | None => Vec::new(),
     }
 }
 
