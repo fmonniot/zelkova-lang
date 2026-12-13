@@ -1,0 +1,5 @@
+module Basics2 exposing (Marker(..))
+
+
+type Marker
+  = Marker
