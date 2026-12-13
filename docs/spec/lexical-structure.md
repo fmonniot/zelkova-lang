@@ -384,7 +384,7 @@ f = 1.
 ### Characters
 
 A character literal is a single character between single quotes. The character may be written
-directly, or as one of these escape sequences:
+directly, except a backslash, which begins an escape sequence. The escape sequences are:
 
 | Escape | Means |
 |---|---|
@@ -402,14 +402,36 @@ module Example exposing ()
 letter = 'a'
 ```
 
-```zel expect=unimplemented
-module Example exposing (newline)
+```zel expect=ok
+module Example exposing ()
 
 newline = '\n'
 ```
 
-**Not implemented:** a character literal recognises no escape sequence. It must currently hold
-exactly one character between the quotes, so `'\n'` is rejected as an unclosed literal.
+```zel expect=ok
+module Example exposing ()
+
+carriageReturn = '\r'
+
+tab = '\t'
+
+backslash = '\\'
+
+singleQuote = '\''
+
+doubleQuote = '\"'
+
+smiley = '\u{1F600}'
+```
+
+A backslash alone does not close the literal: `'\'` is unclosed, since its `\'` is the
+escaped single quote.
+
+```zel expect=parse-error:CharNotClosedError
+module Example exposing ()
+
+backslash = '\'
+```
 
 A character literal holds one [Unicode scalar value](types.md#scalar-types). `'\u{1F600}'` is a
 single character.

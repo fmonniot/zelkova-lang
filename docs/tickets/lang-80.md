@@ -2,8 +2,8 @@
 
 **Sizing:** small. It is a spec edit plus two examples, and it changes no code unless the
 digit-count choice below does. What could make it bigger is that character literals share the
-escape table and are not tokenized with escapes yet, so a rule written for strings has to say
-whether it is written for both.
+escape table and decode it with the same `consume_escape`, so a rule written for strings has to
+say whether it is written for both.
 
 **Part of:** no active program. Split out of [`LANG-77`](README.md), which landed single-line
 strings. Its review found that the diff had written three new language rules into
@@ -44,7 +44,7 @@ does not pick either: it is the place someone does, on purpose.
 1. Decide rules 1 and 3, in a `docs/decisions/` entry if the digit-count choice is argued
    rather than copied.
 2. Write them into *Characters* and *Strings*, stating whether a character literal follows
-   them once it tokenizes escapes.
+   them.
 3. Add an `expect=parse-error:InvalidEscape` example (`path = "C:\docs"`) and an
    `expect=parse-error:UnicodeError` example for each rule that is an error. If the digit
    count is decided differently from the tokenizer, change `consume_escape`'s digit loop and

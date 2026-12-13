@@ -281,7 +281,7 @@ pub enum TokenizerErrorType {
     /// ending, so the literal is unclosed whichever of the two it met. Spanned from the
     /// opening quote to where the line ended.
     StringNotClosedError,
-    /// A `\` inside a string literal (`consume_escape`) followed by a character that
+    /// A `\` inside a string or character literal (`consume_escape`) followed by a character that
     /// begins none of the escape sequences. Spanned over the backslash and that
     /// character.
     InvalidEscape,
@@ -864,6 +864,10 @@ where
                     let spanned = self.skip_char_as(Token::RBrace);
                     self.processed_tokens.push(spanned);
                 }
+                '\'' if self.lookahead.1 == Some('\\') => {
+                    let spanned = self.consume_escaped_char()?;
+                    self.processed_tokens.push(spanned);
+                }
                 '\'' => {
                     match (self.lookahead.1, self.lookahead.2) {
                         (Some(value), Some('\'')) => {
@@ -984,6 +988,51 @@ where
         }
     }
 
+    /// Consume a character literal whose first character after the opening quote is a
+    /// `\`, up to and including the closing quote.
+    ///
+    /// The escape is decoded by [`consume_escape`](#method.consume_escape), the decoder
+    /// string literals use, so the two accept the same sequences and reject the same
+    /// ones: `'\n'` is a line feed and `'\u{1F600}'` is one character, while `'\'` is
+    /// unclosed — its middle `\'` is the escaped quote — rather than the backslash. The
+    /// closing quote is then required; anything else is a `CharNotClosedError` spanned
+    /// as the unclosed literals of `consume_char` are (its `'\''` arm says what the
+    /// span means to `error.rs`), whose cursor has already moved past the opening quote
+    /// and the escape, so the next poll resumes on the character that was not a quote.
+    ///
+    /// A backslash that ends the line or the file has no escape to decode, and is
+    /// reported as the unclosed character literal it is, with only the opening quote
+    /// consumed. Every error `consume_escape` returns has consumed at least the
+    /// backslash, so no path here leaves the cursor where it found it (`BUG-28`).
+    fn consume_escaped_char(&mut self) -> Result<Spanned<Position, Token>> {
+        let start = self.position;
+
+        if matches!(self.lookahead.2, Some('\n') | None) {
+            let end = start.absolute + 2; // the opening quote and the backslash
+            self.next_char(); // the opening quote
+            return Err(TokenizerError::new(
+                start.absolute,
+                end,
+                TokenizerErrorType::CharNotClosedError(None),
+            ));
+        }
+
+        self.next_char(); // the opening quote
+        let value = self.consume_escape(start)?;
+
+        match self.lookahead.0 {
+            Some('\'') => {
+                self.next_char();
+                Ok(spanned(start, self.position, Token::Char { value }))
+            }
+            closing => Err(TokenizerError::new(
+                start.absolute,
+                self.position.absolute,
+                TokenizerErrorType::CharNotClosedError(closing),
+            )),
+        }
+    }
+
     /// Consume a single-line string literal, from its opening `"` to its closing one.
     ///
     /// Every character between the quotes is taken as written, except a `\`, which
@@ -1044,14 +1093,16 @@ where
         Ok(spanned(start, self.position, Token::String { value }))
     }
 
-    /// Consume one escape sequence inside a string literal, the `\` included, and return
-    /// the character it names.
+    /// Consume one escape sequence inside a string or character literal, the `\` included,
+    /// and return the character it names.
     ///
     /// The sequences are `\n`, `\r`, `\t`, `\\`, `\'`, `\"` and `\u{H…}`, whose one to six
     /// hexadecimal digits name a Unicode scalar value. A backslash at the end of the line
     /// or of the file leaves the string unclosed, so that is reported against `string`,
-    /// the opening quote, as `consume_string` would report it. Every other error has
-    /// consumed at least the backslash, so the next poll never meets the same one.
+    /// the opening quote, as `consume_string` would report it; a character literal
+    /// (`consume_escaped_char`) never reaches that case, because it checks for it first.
+    /// Every other error has consumed at least the backslash, so the next poll never
+    /// meets the same one.
     fn consume_escape(&mut self, string: Position) -> Result<char> {
         let start = self.position.absolute;
         self.next_char(); // the backslash
@@ -1852,6 +1903,145 @@ mod tests {
 
         assert_eq!(tokenize("'a'"), vec![char_token('a')]);
         assert_eq!(tokenize("'🙂'"), vec![char_token('🙂')]);
+    }
+
+    /// Each escape of the table names the character it should inside a character literal.
+    ///
+    /// Verified to fail by making the `'\''` arm stop calling the escape decoder (dropping
+    /// the `'\\'` guard arm that reaches `consume_escaped_char`): `'\n'` is then an unclosed
+    /// literal, and every case here goes red.
+    #[test]
+    fn literal_char_escapes() {
+        let cases = [
+            (r"'\n'", '\n'),
+            (r"'\r'", '\r'),
+            (r"'\t'", '\t'),
+            (r"'\\'", '\\'),
+            (r"'\''", '\''),
+            (r#"'\"'"#, '"'),
+            (r"'\u{41}'", 'A'),
+            (r"'\u{1F600}'", '\u{1F600}'),
+            (r"'\u{10FFFF}'", '\u{10FFFF}'),
+        ];
+        for (source, value) in cases {
+            assert_eq!(tokenize(source), vec![char_token(value)], "{}", source);
+        }
+        assert_eq!(
+            tokenize(r"f '\n' '\''"),
+            vec![ident_token("f"), char_token('\n'), char_token('\'')]
+        );
+    }
+
+    /// `'\'` is the escaped quote with nothing to close it, not the backslash character.
+    /// The span runs from the opening quote to where the closing quote was missing.
+    ///
+    /// Verified to fail by routing the `'\'` source through the fixed three-character
+    /// arm again (removing the guard arm): it then lexes as `Char { value: '\\' }`.
+    #[test]
+    fn literal_char_lone_backslash_is_unclosed() {
+        assert_eq!(
+            first_error(r"'\'"),
+            TokenizerError::new(
+                BytePos(0),
+                BytePos(3),
+                TokenizerErrorType::CharNotClosedError(None)
+            )
+        );
+        assert_eq!(
+            first_error("'\\'\nx"),
+            TokenizerError::new(
+                BytePos(0),
+                BytePos(3),
+                TokenizerErrorType::CharNotClosedError(Some('\n'))
+            )
+        );
+        // The backslash is the last character of the line, or of the file.
+        assert_eq!(
+            first_error("'\\"),
+            TokenizerError::new(
+                BytePos(0),
+                BytePos(2),
+                TokenizerErrorType::CharNotClosedError(None)
+            )
+        );
+        assert_eq!(
+            first_error("'\\\nx'"),
+            TokenizerError::new(
+                BytePos(0),
+                BytePos(2),
+                TokenizerErrorType::CharNotClosedError(None)
+            )
+        );
+    }
+
+    /// A character literal is one character: a second one after the escape leaves it
+    /// unclosed, and an unknown or malformed escape is the error a string reports for it.
+    ///
+    /// Verified to fail by dropping the closing-quote check in `consume_escaped_char`
+    /// (`'\nx'` then lexes as a `Char`), and by making `consume_escaped_char` decode
+    /// `\u` itself without `consume_unicode_escape` (the last three cases change).
+    #[test]
+    fn literal_char_bad_escapes() {
+        assert_eq!(
+            first_error(r"'\nx'"),
+            TokenizerError::new(
+                BytePos(0),
+                BytePos(3),
+                TokenizerErrorType::CharNotClosedError(Some('x'))
+            )
+        );
+        assert_eq!(
+            first_error(r"'\n"),
+            TokenizerError::new(
+                BytePos(0),
+                BytePos(3),
+                TokenizerErrorType::CharNotClosedError(None)
+            )
+        );
+        assert_eq!(
+            first_error(r"'\q'"),
+            TokenizerError::new(BytePos(1), BytePos(3), TokenizerErrorType::InvalidEscape)
+        );
+        assert_eq!(
+            first_error(r"'\u41'"),
+            TokenizerError::new(BytePos(1), BytePos(3), TokenizerErrorType::UnicodeError)
+        );
+        assert_eq!(
+            first_error(r"'\u{D800}'"),
+            TokenizerError::new(BytePos(1), BytePos(9), TokenizerErrorType::UnicodeError)
+        );
+        assert_eq!(
+            first_error(r"'\u{1234567}'"),
+            TokenizerError::new(BytePos(1), BytePos(10), TokenizerErrorType::UnicodeError)
+        );
+    }
+
+    /// Every error a character literal's escape can produce consumes input, so a consumer
+    /// that keeps polling terminates (`BUG-28`'s rule; see `unclosed_char_does_not_hang`).
+    ///
+    /// Verified to fail by removing the `next_char()` of the opening quote from
+    /// `consume_escaped_char`'s end-of-line case, which then repeats the same error.
+    #[test]
+    fn unclosed_escaped_char_does_not_hang() {
+        for source in [
+            "'\\",
+            "'\\\n",
+            "'\\'",
+            "'\\n",
+            "'\\nx'",
+            "'\\q'",
+            "'\\u'",
+            "'\\u{",
+            "'\\u{D800}'",
+        ] {
+            let items = drain_capped(source, 20);
+            assert!(
+                !errors_of(&items).is_empty(),
+                "expected an error for {:?}, got {:?}",
+                source,
+                items
+            );
+        }
     }
 
     fn string_token(value: &str) -> Token {
