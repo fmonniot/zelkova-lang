@@ -2955,6 +2955,11 @@ pub enum ClashKind {
 pub struct ImportedName {
     /// The module the name was taken from.
     pub module: ModuleName,
+    /// The qualifier the `import` line registers for `module`: its alias when it wrote one,
+    /// the module's own name otherwise ([*Name
+    /// resolution*](../../../docs/spec/name-resolution.md)). It is what a qualified spelling
+    /// of the imported name starts with.
+    pub qualifier: Name,
     /// Where that module declared it: `Some` when its `Interface` knows both its file and
     /// the declaration's span, `None` for a hand-built interface (`ERR-5`).
     pub declared: Option<super::SourceSpan>,
@@ -4191,6 +4196,7 @@ impl PhaseError for Error {
                 ];
                 notes.extend(imports.iter().map(|import| {
                     let module = import.module.name();
+                    let qualifier = &import.qualifier;
                     // An operator has no qualified spelling, so the only fixes are to leave
                     // it out of the `import` or to rename the declaration.
                     if *kind == ClashKind::Operator {
@@ -4205,16 +4211,16 @@ impl PhaseError for Error {
                     }
                     match import.via {
                         ImportedVia::Entry(_) => format!(
-                            "drop `{name}` from the `exposing` list of `import {module}` and write `{module}.{name}` where the imported one is meant, or rename the declaration"
+                            "drop `{name}` from the `exposing` list of `import {module}` and write `{qualifier}.{name}` where the imported one is meant, or rename the declaration"
                         ),
                         ImportedVia::Line(_) => format!(
-                            "list in `import {module}` only the names this module needs, leaving out `{name}`, and write `{module}.{name}` where the imported one is meant, or rename the declaration"
+                            "list in `import {module}` only the names this module needs, leaving out `{name}`, and write `{qualifier}.{name}` where the imported one is meant, or rename the declaration"
                         ),
                         ImportedVia::Class(_) => format!(
-                            "`{name}` is a member of a class that `import {module}` lists, and a class's members come in with it: drop that class from the `exposing` list and write `{module}.{name}` where the imported one is meant, or rename the declaration"
+                            "`{name}` is a member of a class that `import {module}` lists, and a class's members come in with it: drop that class from the `exposing` list and write `{qualifier}.{name}` where the imported one is meant, or rename the declaration"
                         ),
                         ImportedVia::Constructors(_) => format!(
-                            "`{name}` is a constructor of a type that `import {module}` lists with `(..)`, and a type's constructors come in with it: list the type without `(..)` or drop it from the `exposing` list, and write `{module}.{name}` where the imported one is meant, or rename the declaration"
+                            "`{name}` is a constructor of a type that `import {module}` lists with `(..)`, and a type's constructors come in with it: list the type without `(..)` or drop it from the `exposing` list, and write `{qualifier}.{name}` where the imported one is meant, or rename the declaration"
                         ),
                     }
                 }));
