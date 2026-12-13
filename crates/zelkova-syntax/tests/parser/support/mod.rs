@@ -10,7 +10,7 @@ use zelkova_syntax::tuple::Tuple;
 
 #[macro_export]
 macro_rules! test_parse_ok {
-    ($test_name: ident, $source: expr, $expected: expr $(,)?) => {
+    ($test_name: ident, $source: expr_2021, $expected: expr_2021 $(,)?) => {
         #[test]
         fn $test_name() {
             use codespan_reporting::files::SimpleFile;

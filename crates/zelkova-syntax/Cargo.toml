@@ -2,7 +2,7 @@
 name = "zelkova-syntax"
 version.workspace = true
 authors.workspace = true
-edition = "2018"
+edition.workspace = true
 
 [build-dependencies]
 lalrpop = "0.23.1"

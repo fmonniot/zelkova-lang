@@ -2,7 +2,7 @@
 name = "zelkova-compiler"
 version.workspace = true
 authors.workspace = true
-edition = "2018"
+edition.workspace = true
 
 [dependencies]
 codespan-reporting = "0.13"

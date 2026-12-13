@@ -2,7 +2,7 @@
 name = "zelkova"
 version.workspace = true
 authors.workspace = true
-edition = "2018"
+edition.workspace = true
 
 [lib]
 path = "src/lib.rs"
