@@ -659,17 +659,18 @@ fn exposing_an_operator_of_the_default_basics_import_is_an_error() {
         .collect();
     assert_eq!(refused, vec!["+", "|>"]);
 
-    // The note names the module the default import brought each operator in from.
+    // The note names the module the default import brought each operator in from, and says
+    // the file never imported it (`ERR-30`).
     let notes: Vec<Vec<String>> = errors.iter().map(PhaseError::notes).collect();
     assert_eq!(
         notes,
         vec![
             vec![
-                "`+` is imported from `Basics`; a module exposes only what it declares itself"
+                "`+` is imported implicitly from `Basics`; a module exposes only what it declares itself"
                     .to_owned()
             ],
             vec![
-                "`|>` is imported from `Basics`; a module exposes only what it declares itself"
+                "`|>` is imported implicitly from `Basics`; a module exposes only what it declares itself"
                     .to_owned()
             ],
         ]
