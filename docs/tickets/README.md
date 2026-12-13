@@ -366,7 +366,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | TIDY-9 | task | — | closed 2026-12-12 | `Module::from_declarations` has a `panic!` on a declaration kind its own bucketing rules out |
 | TIDY-10 | task | — | closed 2026-12-12 | `Interface::arities` is a parallel map, and a miss silently reads as arity 0 |
 | TIDY-11 | task | — | closed 2026-10-05 | `BUG-20` and `Js/Utils.mjs` describe a tuple encoding and a test file that no longer match the tree |
-| [TIDY-12](tidy-12.md) | task | — | open | The compiler's crates are on edition 2018 |
+| TIDY-12 | task | — | closed 2026-12-13 | The compiler's crates are on edition 2018 |
 | TIDY-13 | task | — | closed 2026-12-12 | `CompilationError::Many` is never constructed |
 | TIDY-15 | task | — | closed 2026-12-13 | `insert_foreign_value` has a `todo!()` on a variable-table state its callers cannot produce |
 | [TIDY-16](tidy-16.md) | task | — | open | `ir::specialise` still tolerates a constrained variable that its assignment has nothing for, a case `LANG-12` closes |

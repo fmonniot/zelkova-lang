@@ -238,7 +238,7 @@ impl<I> FusedIterator for Chunks<I> where I: Iterator<Item = RawToken> {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::tokenizer::{make_tokenizer, TokenizerError};
+    use crate::parser::tokenizer::{TokenizerError, make_tokenizer};
     use crate::position::spanned;
     use indoc::indoc;
     use std::cell::Cell;
@@ -380,7 +380,7 @@ mod tests {
     /// assertion on `infix` goes red).
     #[test]
     fn can_start_declaration_matches_the_grammars_declaration_starts() {
-        use crate::parser::{parse_recovering, Error};
+        use crate::parser::{Error, parse_recovering};
         use codespan_reporting::files::SimpleFile;
 
         let source = "module Main exposing (..)\n\nf = 1\n)\n";

@@ -104,11 +104,7 @@ mod tests {
         let mut seen = vec![];
         let result: Result<Tuple<i32>, i32> = Tuple::three(1, 2, 3).try_map(|i| {
             seen.push(*i);
-            if *i == 2 {
-                Err(*i)
-            } else {
-                Ok(*i)
-            }
+            if *i == 2 { Err(*i) } else { Ok(*i) }
         });
 
         assert_eq!(result, Err(2));

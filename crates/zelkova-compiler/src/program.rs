@@ -27,7 +27,7 @@ use std::collections::HashMap;
 
 use super::canonical::ExportType;
 use super::name::{Name, QualName};
-use super::typer::{canonical_type_to_typer_type, Type};
+use super::typer::{Type, canonical_type_to_typer_type};
 use super::{CheckedModule, PhaseError, SpanLabel};
 use zelkova_syntax::position::NodeSpan;
 

@@ -19,9 +19,9 @@
 use super::support::*;
 use codespan_reporting::files::SimpleFile;
 use zelkova_syntax::parser;
+use zelkova_syntax::parser::Error;
 use zelkova_syntax::parser::layout::LayoutError;
 use zelkova_syntax::parser::tokenizer::Token;
-use zelkova_syntax::parser::Error;
 
 /// Assert that `source` is rejected by the layout pass, and that the caret
 /// lands on the *last* `On ->` in it — the offending branch pattern. (The
@@ -656,8 +656,14 @@ fn a_where_outside_a_head_opens_no_block() {
 #[test]
 fn a_member_left_of_its_siblings_is_a_misaligned_member() {
     for (source, line_of_member) in [
-        ("module Example exposing ()\n\nclass C a where\n    m : a -> Int\n  n : a -> Int\n", "n"),
-        ("module Example exposing ()\n\ninstance C A where\n    m a =\n      1\n  n a =\n      2\n", "n"),
+        (
+            "module Example exposing ()\n\nclass C a where\n    m : a -> Int\n  n : a -> Int\n",
+            "n",
+        ),
+        (
+            "module Example exposing ()\n\ninstance C A where\n    m a =\n      1\n  n a =\n      2\n",
+            "n",
+        ),
     ] {
         let (error, range) = layout_error(source);
 

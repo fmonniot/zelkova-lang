@@ -14,13 +14,13 @@ use std::collections::HashMap;
 use indoc::indoc;
 use zelkova_compiler::dependencies::ModuleWalker;
 use zelkova_compiler::ir::{
-    self, decision_tree, Binding, CaseForm, Constructor, Decision, Declaration, LiteralValue,
-    Occurrence, Outcome, Reference, ReferenceKind, Saturation, Step, TypedTerm, TypedTermKind,
+    self, Binding, CaseForm, Constructor, Decision, Declaration, LiteralValue, Occurrence, Outcome,
+    Reference, ReferenceKind, Saturation, Step, TypedTerm, TypedTermKind, decision_tree,
 };
 use zelkova_compiler::name::{Name, QualName};
-use zelkova_compiler::source::{load_package_sources, SourceRoot};
+use zelkova_compiler::source::{SourceRoot, load_package_sources};
 use zelkova_compiler::typer::{Type, TypeLiteral};
-use zelkova_compiler::{check_module, check_module_recovering, Interface, PackageName};
+use zelkova_compiler::{Interface, PackageName, check_module, check_module_recovering};
 use zelkova_syntax::parser;
 
 mod support;
@@ -2837,12 +2837,14 @@ fn a_function_that_needs_itself_at_a_larger_type_is_the_limits_error() {
             panic!("expected one module's errors, got {:?}", failures);
         };
         assert_eq!(failure.module.name().as_str(), "Loop");
-        let [ir::SpecialiseError::Unbounded {
-            declaration,
-            types,
-            span,
-            ..
-        }] = failure.errors.as_slice()
+        let [
+            ir::SpecialiseError::Unbounded {
+                declaration,
+                types,
+                span,
+                ..
+            },
+        ] = failure.errors.as_slice()
         else {
             panic!("expected one limit error, got {:?}", failure.errors);
         };
@@ -3258,9 +3260,11 @@ fn a_class_at_a_record_type_has_no_instance_to_resolve_to() {
         panic!("expected an error for a class at a record");
     };
 
-    let [ir::SpecialiseError::NoInstance {
-        class, tpe, within, ..
-    }] = failures[0].errors.as_slice()
+    let [
+        ir::SpecialiseError::NoInstance {
+            class, tpe, within, ..
+        },
+    ] = failures[0].errors.as_slice()
     else {
         panic!(
             "expected one missing instance, got {:?}",

@@ -306,12 +306,12 @@ use std::path::PathBuf;
 
 use zelkova_compiler::canonical::{self, ExportType, Exports, HeadName, Value};
 use zelkova_compiler::ir::{
-    self, decision_tree, CaseForm, Decision, Item, LiteralValue, Occurrence, Outcome,
-    ReferenceKind, Saturation, Step, TypedTerm, TypedTermKind,
+    self, CaseForm, Decision, Item, LiteralValue, Occurrence, Outcome, ReferenceKind, Saturation,
+    Step, TypedTerm, TypedTermKind, decision_tree,
 };
 use zelkova_compiler::name::{Name, QualName};
 use zelkova_compiler::typer::Type;
-use zelkova_compiler::{scalars, CheckedModule, ModuleName, PackageName, PhaseError, SpanLabel};
+use zelkova_compiler::{CheckedModule, ModuleName, PackageName, PhaseError, SpanLabel, scalars};
 use zelkova_syntax::position::NodeSpan;
 
 // Public because `output::Error` is reachable from the public `zelkova::BuildError::Output`,

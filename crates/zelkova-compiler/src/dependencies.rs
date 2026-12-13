@@ -16,9 +16,9 @@
 //! later on.
 //!
 
+use super::SpanLabel;
 use super::name::Name;
 use super::source::files::SourceFileId;
-use super::SpanLabel;
 use log::debug;
 use std::collections::{HashMap, HashSet, VecDeque};
 use zelkova_syntax::parser::Module;
@@ -551,7 +551,7 @@ impl<'a> ModuleWalker<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{canonical, parser, CheckedModule, Interface, ModuleName, Name, PackageName};
+    use crate::{CheckedModule, Interface, ModuleName, Name, PackageName, canonical, parser};
     use zelkova_syntax::parser::{Exposing, Import};
     use zelkova_syntax::position::NodeSpan;
 

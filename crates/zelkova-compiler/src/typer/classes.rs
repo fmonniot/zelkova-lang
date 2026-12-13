@@ -69,15 +69,15 @@
 //! first. A missing instance ends the reading at once unless a variable was met before it.
 
 use super::{
-    free_variables_in_order, ErrorKind, Origin, Reason, Substitution, Type, TypeLiteral,
-    TypeVariable, VariableNames, Written,
+    ErrorKind, Origin, Reason, Substitution, Type, TypeLiteral, TypeVariable, VariableNames,
+    Written, free_variables_in_order,
 };
 use crate::canonical::{
     ClassSignature, HeadName, InstanceHead, InstanceSignature, Module as CanonicalModule,
 };
 use crate::ir::Predicate;
 use crate::name::{Name, QualName};
-use crate::{scalars, Interface};
+use crate::{Interface, scalars};
 use std::collections::HashMap;
 use zelkova_syntax::position::NodeSpan;
 use zelkova_syntax::tuple::Tuple;

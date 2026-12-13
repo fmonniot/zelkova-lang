@@ -2,7 +2,7 @@
 name = "zelkova-js"
 version.workspace = true
 authors.workspace = true
-edition = "2018"
+edition.workspace = true
 
 [dependencies]
 zelkova-compiler = { path = "../zelkova-compiler" }

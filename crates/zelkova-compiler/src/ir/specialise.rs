@@ -116,7 +116,7 @@ use super::{
 };
 use crate::canonical::HeadName;
 use crate::name::{Name, QualName};
-use crate::typer::{head_of, Type, TypeVariable};
+use crate::typer::{Type, TypeVariable, head_of};
 use crate::{CheckedModule, ModuleName, PhaseError, SpanLabel};
 use zelkova_syntax::position::NodeSpan;
 use zelkova_syntax::tuple::Tuple;
@@ -195,10 +195,7 @@ impl PhaseError for Error {
                 declaration.as_str()
             ),
             Error::NoInstance {
-                class,
-                tpe,
-                within,
-                ..
+                class, tpe, within, ..
             } => format!(
                 "no instance of `{}` at `{}` was found for the use in `{}`",
                 class.as_str(),
@@ -206,10 +203,7 @@ impl PhaseError for Error {
                 within.as_str()
             ),
             Error::NotGround {
-                class,
-                tpe,
-                within,
-                ..
+                class, tpe, within, ..
             } => format!(
                 "the use of an instance of `{}` in `{}` is at `{}`, which is not a type yet",
                 class.as_str(),

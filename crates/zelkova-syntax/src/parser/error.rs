@@ -1,6 +1,6 @@
+use super::MAX_INFIX_PRECEDENCE;
 use super::layout::LayoutError;
 use super::tokenizer::{Token, TokenizerError, TokenizerErrorType};
-use super::MAX_INFIX_PRECEDENCE;
 use crate::position::{BytePos, Position, Span, Spanned};
 use codespan_reporting::diagnostic::{Diagnostic, Label};
 use lalrpop_util::ParseError;

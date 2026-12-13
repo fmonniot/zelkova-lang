@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use indoc::indoc;
 use zelkova_compiler::canonical::Value;
 use zelkova_compiler::name::Name;
-use zelkova_compiler::{check_module, CheckedModule, Interface, PackageName, PhaseError};
+use zelkova_compiler::{CheckedModule, Interface, PackageName, PhaseError, check_module};
 use zelkova_js::{Construct, Error, Unions, Unpredicated};
 use zelkova_syntax::position::NodeSpan;
 
@@ -2205,11 +2205,13 @@ fn a_hole_is_refused_by_name() {
     match zelkova_js::emit(&module, true, &unions_of(&module)) {
         Ok(text) => panic!("expected the hole to be refused, got:\n{}", text),
         Err(errors) => match errors.as_slice() {
-            [Error::Unsupported {
-                construct: Construct::Hole,
-                declaration,
-                span,
-            }] => {
+            [
+                Error::Unsupported {
+                    construct: Construct::Hole,
+                    declaration,
+                    span,
+                },
+            ] => {
                 assert_eq!(declaration, &Name::new("g"));
                 let start = position(source, "nope");
                 assert_eq!(span.to_range(), Some(start..start + "nope".len()));
@@ -2240,11 +2242,13 @@ fn a_case_matching_a_pattern_hole_is_refused() {
     match zelkova_js::emit(&module, true, &unions_of(&module)) {
         Ok(text) => panic!("expected the pattern hole to be refused, got:\n{}", text),
         Err(errors) => match errors.as_slice() {
-            [Error::Unsupported {
-                construct: Construct::Hole,
-                span,
-                ..
-            }] => {
+            [
+                Error::Unsupported {
+                    construct: Construct::Hole,
+                    span,
+                    ..
+                },
+            ] => {
                 let start = position(source, "Nope y");
                 assert_eq!(span.to_range(), Some(start..start + "Nope y".len()));
             }
@@ -2269,11 +2273,13 @@ fn a_let_is_refused_by_name() {
     "#};
 
     match refused(source).as_slice() {
-        [Error::Unsupported {
-            construct: Construct::Let,
-            declaration,
-            span,
-        }] => {
+        [
+            Error::Unsupported {
+                construct: Construct::Let,
+                declaration,
+                span,
+            },
+        ] => {
             assert_eq!(declaration, &Name::new("f"));
             let start = position(source, "let y");
             assert_eq!(span.to_range(), Some(start..start + "let y = n in y".len()));
@@ -2762,8 +2768,8 @@ fn an_effectful_facade_with_a_record_payload_checks_it() {
 /// `Ok(())`: both signatures are then admitted and `expect_err` fails.
 #[test]
 fn a_facade_record_holding_a_function_is_refused() {
-    use zelkova_compiler::canonical::{Error as CanonicalError, FacadeRejectedKind};
     use zelkova_compiler::CompilationError;
+    use zelkova_compiler::canonical::{Error as CanonicalError, FacadeRejectedKind};
 
     for (signature, name) in [
         ("unsafe take : { run : Int -> Int } -> Int", "take"),
@@ -3237,11 +3243,13 @@ fn a_reference_that_still_asks_for_an_instance_is_refused() {
     let module = main_importing_eqs(source);
 
     match refused_module(&module).as_slice() {
-        [Error::Unspecialised {
-            declaration,
-            name,
-            span,
-        }] => {
+        [
+            Error::Unspecialised {
+                declaration,
+                name,
+                span,
+            },
+        ] => {
             assert_eq!(declaration, &Name::new("equal"));
             assert!(name.as_str().ends_with("same"), "{}", name);
             let start = position(source, "same 1 2");

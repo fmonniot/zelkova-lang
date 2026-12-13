@@ -1,7 +1,7 @@
 [package]
 name = "spec-site"
 version = "0.3.0"
-edition = "2021"
+edition.workspace = true
 
 [dependencies]
 spec-doc = { path = "../spec-doc" }

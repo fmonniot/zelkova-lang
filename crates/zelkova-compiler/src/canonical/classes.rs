@@ -17,10 +17,10 @@
 //! where a `derived` instance is given its context and its members. This module holds the
 //! shapes it works in and the checks that do not depend on a derivation.
 
-use super::derivation::{derive_all, Candidate, Derived, WrittenInstance};
-use super::environment::{suggest_name, unimported_prefix, Environment, RootEnvironment};
+use super::derivation::{Candidate, Derived, WrittenInstance, derive_all};
+use super::environment::{Environment, RootEnvironment, suggest_name, unimported_prefix};
 use super::{
-    binding_value, validate_context, Error, InstanceHeadProblem, NameTakenBy, Type, Value,
+    Error, InstanceHeadProblem, NameTakenBy, Type, Value, binding_value, validate_context,
 };
 use crate::name::{Name, QualName};
 use crate::{ModuleName, SourceSpan, SpanLabel};
@@ -387,10 +387,12 @@ fn class_head(head: &parser::Type) -> Option<(&Name, &Name)> {
     };
 
     match args.as_slice() {
-        [parser::Type {
-            kind: parser::TypeKind::Variable(variable),
-            ..
-        }] => Some((name, variable)),
+        [
+            parser::Type {
+                kind: parser::TypeKind::Variable(variable),
+                ..
+            },
+        ] => Some((name, variable)),
         _ => None,
     }
 }
@@ -610,10 +612,12 @@ pub(super) fn constraints(
         }
 
         let variable = match args {
-            [parser::Type {
-                kind: parser::TypeKind::Variable(variable),
-                span,
-            }] => {
+            [
+                parser::Type {
+                    kind: parser::TypeKind::Variable(variable),
+                    span,
+                },
+            ] => {
                 if bound.contains(&variable) {
                     Some(variable.clone())
                 } else {
@@ -1065,15 +1069,15 @@ fn instance_bindings(
     let class_name = class.unqualified_name();
 
     for binding in bindings {
-        if let Some(signature) = signature {
-            if !signature.members.iter().any(|m| m.name == binding.name) {
-                errors.push(Error::InstanceBindingNotMember(
-                    binding.name.clone(),
-                    class_name.clone(),
-                    binding.span,
-                ));
-                continue;
-            }
+        if let Some(signature) = signature
+            && !signature.members.iter().any(|m| m.name == binding.name)
+        {
+            errors.push(Error::InstanceBindingNotMember(
+                binding.name.clone(),
+                class_name.clone(),
+                binding.span,
+            ));
+            continue;
         }
 
         if let Some(earlier) = first.get(&binding.name) {

@@ -39,9 +39,9 @@ use super::canonical;
 use super::canonical::Module;
 use super::scalars;
 use crate::ir::{
-    destructured_value, pattern_parameter, CaseForm, Constructor, Field, LetTerm, LiteralValue,
-    Predicate, Reference, ReferenceKind, Saturation, Solved, SolvedInstance, SubPattern, Term,
-    TermKind, TermPattern, TermPatternKind, TypeBinder, TypedLetTerm, TypedTerm, TypedTermKind,
+    CaseForm, Constructor, Field, LetTerm, LiteralValue, Predicate, Reference, ReferenceKind,
+    Saturation, Solved, SolvedInstance, SubPattern, Term, TermKind, TermPattern, TermPatternKind,
+    TypeBinder, TypedLetTerm, TypedTerm, TypedTermKind, destructured_value, pattern_parameter,
 };
 use crate::name::{Name, QualName};
 use crate::{Interface, ModuleName, PhaseError, SpanLabel};
@@ -254,9 +254,9 @@ impl Reason {
                 Some("a `let` binding's pattern must match the type of the value it destructures")
             }
             Reason::Update => Some("an update has the type of the record it updates"),
-            Reason::UpdateField => {
-                Some("an update cannot change a field's type: each new value must have the type its field already has")
-            }
+            Reason::UpdateField => Some(
+                "an update cannot change a field's type: each new value must have the type its field already has",
+            ),
             Reason::Access => Some("a field access has the type of the field it reads"),
             Reason::Accessor => Some("an accessor returns the type of the field it reads"),
             Reason::RecordPatternEntry => {
@@ -276,9 +276,7 @@ impl Reason {
             ),
             // The error that carries one of these says what is required and why, so a rule
             // note beside it would say it twice.
-            Reason::InstanceRequired | Reason::InstanceContext | Reason::SuperclassInstance => {
-                None
-            }
+            Reason::InstanceRequired | Reason::InstanceContext | Reason::SuperclassInstance => None,
             _ => None,
         }
     }
@@ -1031,15 +1029,15 @@ impl PhaseError for Error {
             kind @ (ErrorKind::RecordTypeUnknown { .. }
             | ErrorKind::MissingField { .. }
             | ErrorKind::NotARecord { .. }) => {
-                if let Some((span, message)) = kind.record_use_label() {
-                    if let Some(span) = span.span() {
-                        labels.push(SpanLabel {
-                            span,
-                            message,
-                            primary: true,
-                            file: None,
-                        });
-                    }
+                if let Some((span, message)) = kind.record_use_label()
+                    && let Some(span) = span.span()
+                {
+                    labels.push(SpanLabel {
+                        span,
+                        message,
+                        primary: true,
+                        file: None,
+                    });
                 }
 
                 // As a mismatch's below, and for the same two reasons drawn only beside
@@ -1088,15 +1086,15 @@ impl PhaseError for Error {
             }
         }
 
-        if labels.is_empty() {
-            if let Some(span) = self.span.span() {
-                labels.push(SpanLabel {
-                    span,
-                    message: format!("in `{}`", self.declaration),
-                    primary: true,
-                    file: None,
-                });
-            }
+        if labels.is_empty()
+            && let Some(span) = self.span.span()
+        {
+            labels.push(SpanLabel {
+                span,
+                message: format!("in `{}`", self.declaration),
+                primary: true,
+                file: None,
+            });
         }
 
         labels
@@ -2217,10 +2215,10 @@ pub(crate) fn canonical_type_to_typer_type(
             Some(Type::Record(fields))
         }
         canonical::Type::Type(name, args) => {
-            if args.is_empty() {
-                if let Some(literal) = scalar_literal(name) {
-                    return Some(Type::Literal(literal));
-                }
+            if args.is_empty()
+                && let Some(literal) = scalar_literal(name)
+            {
+                return Some(Type::Literal(literal));
             }
 
             let converted: Option<Vec<Type>> = args

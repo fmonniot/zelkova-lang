@@ -444,13 +444,13 @@ fn validate_dependency(
         (Some(_), Some(_)) => {
             return Err(entry_error(
                 "names both `git` and `path`; an entry must name exactly one source",
-            ))
+            ));
         }
         (None, None) => {
             return Err(entry_error(
                 "names neither `git` nor `path`; a bare version constraint names no place a \
                  package could be found",
-            ))
+            ));
         }
         (Some(url), None) => match (raw.version, raw.rev) {
             (Some(version), None) => Dependency {
@@ -470,13 +470,13 @@ fn validate_dependency(
             (None, None) => {
                 return Err(entry_error(
                     "names a `git` source with neither a `version` nor a `rev`",
-                ))
+                ));
             }
             (Some(_), Some(_)) => {
                 return Err(entry_error(
                     "names a `git` source with both a `version` and a `rev`; a `git` entry \
                      asks for one or the other",
-                ))
+                ));
             }
         },
         (None, Some(path)) => {

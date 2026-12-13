@@ -6,8 +6,8 @@
 //! below this point ever has to go looking for a position again.
 
 use super::{
-    constraint, free_variables_in_order, unifier, ErrorKind, Field, LetTerm, Local, Term, TermKind,
-    Type, TypeBinder, TypedLetTerm, TypedTerm, TypedTermKind, Types,
+    ErrorKind, Field, LetTerm, Local, Term, TermKind, Type, TypeBinder, TypedLetTerm, TypedTerm,
+    TypedTermKind, Types, constraint, free_variables_in_order, unifier,
 };
 use zelkova_syntax::tuple::Tuple;
 
@@ -50,7 +50,7 @@ pub(super) fn annotate(term: Term, types: &mut Types) -> Result<TypedTerm, Error
                 return Err(ErrorKind::UnboundVariable {
                     name: reference.name,
                     span,
-                })
+                });
             }
             Some((tpe, context)) => (tpe, TypedTermKind::Identifier { reference, context }),
         },

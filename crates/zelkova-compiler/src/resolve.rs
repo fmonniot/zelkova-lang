@@ -45,7 +45,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::default_imports;
-use super::manifest::{Manifest, ManifestError, Source, Version, MANIFEST_FILE_NAME};
+use super::manifest::{MANIFEST_FILE_NAME, Manifest, ManifestError, Source, Version};
 use super::name::Name;
 use super::source::files::SourceFileId;
 use super::{PackageName, PhaseError, SpanLabel};

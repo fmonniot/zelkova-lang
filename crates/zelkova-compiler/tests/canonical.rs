@@ -673,10 +673,12 @@ fn exposing_an_imported_operator_is_an_error() {
         };
         assert_eq!(name.as_str(), "+++");
         assert_eq!(sole_label(error), nth_range(&source, "(+++)", 0));
-        assert!(!module
-            .to_interface(None)
-            .infixes
-            .contains_key(&"+++".into()));
+        assert!(
+            !module
+                .to_interface(None)
+                .infixes
+                .contains_key(&"+++".into())
+        );
     }
 }
 
@@ -709,10 +711,12 @@ fn exposing_a_declared_operator_is_still_accepted() {
         "only the imported operator is refused, got {:?}",
         errors
     );
-    assert!(module
-        .to_interface(None)
-        .infixes
-        .contains_key(&"<+>".into()));
+    assert!(
+        module
+            .to_interface(None)
+            .infixes
+            .contains_key(&"<+>".into())
+    );
 }
 
 /// The notes of `error`, which for an `ExportNotFound` is the one line naming the module an
@@ -2259,11 +2263,13 @@ fn qualified_type_written_with_the_module_name_under_an_alias_is_told_the_alias(
         .expect_err("`Widget` is not a qualifier once the import is aliased");
 
     match errors.as_slice() {
-        [canonical::Error::ModuleNotImported(
-            module,
-            span,
-            canonical::PrefixMiss::ImportedAs(alias),
-        )] => {
+        [
+            canonical::Error::ModuleNotImported(
+                module,
+                span,
+                canonical::PrefixMiss::ImportedAs(alias),
+            ),
+        ] => {
             assert_eq!(module.as_str(), "Widget");
             assert_eq!(alias.as_str(), "W");
             let start = source.find("Widget.Size").unwrap();
@@ -2756,8 +2762,10 @@ fn a_first_infix_declaration_naming_a_missing_function_still_counts_as_the_first
 
     let canonical::Canonicalized { errors, .. } =
         canonicalize_recovering_with_interfaces(source, &HashMap::new());
-    let [canonical::Error::InfixReferenceInvalidValue(operator, function, invalid), repeat @ canonical::Error::InfixDeclaredTwice(repeated, second, first)] =
-        errors.as_slice()
+    let [
+        canonical::Error::InfixReferenceInvalidValue(operator, function, invalid),
+        repeat @ canonical::Error::InfixDeclaredTwice(repeated, second, first),
+    ] = errors.as_slice()
     else {
         panic!(
             "expected InfixReferenceInvalidValue then InfixDeclaredTwice, got {:?}",
@@ -2861,8 +2869,10 @@ fn a_repeated_infix_declaration_does_not_hide_an_unrelated_not_found() {
 
     let canonical::Canonicalized { errors, .. } =
         canonicalize_recovering_with_interfaces(source, &HashMap::new());
-    let [canonical::Error::InfixDeclaredTwice(operator, ..), canonical::Error::VariableNotFound(missing, ..)] =
-        errors.as_slice()
+    let [
+        canonical::Error::InfixDeclaredTwice(operator, ..),
+        canonical::Error::VariableNotFound(missing, ..),
+    ] = errors.as_slice()
     else {
         panic!(
             "expected InfixDeclaredTwice then VariableNotFound, got {:?}",
@@ -2895,8 +2905,10 @@ fn a_repeated_type_declaration_does_not_hide_an_unrelated_not_found() {
 
     let canonical::Canonicalized { errors, .. } =
         canonicalize_recovering_with_interfaces(source, &HashMap::new());
-    let [canonical::Error::TypeDeclaredTwice(name, ..), canonical::Error::VariableNotFound(missing, ..)] =
-        errors.as_slice()
+    let [
+        canonical::Error::TypeDeclaredTwice(name, ..),
+        canonical::Error::VariableNotFound(missing, ..),
+    ] = errors.as_slice()
     else {
         panic!(
             "expected TypeDeclaredTwice then VariableNotFound, got {:?}",
@@ -3606,14 +3618,21 @@ fn infix_shape(e: &canonical::Expression) -> Shape {
                         other
                     ),
                 };
-                Shape::Op(op_name, Box::new(infix_shape(lhs)), Box::new(infix_shape(rhs)))
+                Shape::Op(
+                    op_name,
+                    Box::new(infix_shape(lhs)),
+                    Box::new(infix_shape(rhs)),
+                )
             }
             other => panic!(
                 "expected a partial application (the operator applied to its left operand), got {:?}",
                 other
             ),
         },
-        other => panic!("expected a variable or an infix application, got {:?}", other),
+        other => panic!(
+            "expected a variable or an infix application, got {:?}",
+            other
+        ),
     }
 }
 
@@ -9653,8 +9672,10 @@ fn a_facade_declaring_a_class_or_an_instance_is_an_error() {
             True
     "#};
     match class_errors(source).as_slice() {
-        [class @ canonical::Error::ClassDeclared(_), instance @ canonical::Error::InstanceDeclared(_)] =>
-        {
+        [
+            class @ canonical::Error::ClassDeclared(_),
+            instance @ canonical::Error::InstanceDeclared(_),
+        ] => {
             assert_eq!(sole_label(class), range_of(source, "class Same a where"));
             assert_eq!(
                 sole_label(instance),
@@ -9804,8 +9825,11 @@ fn every_bad_constraint_of_an_annotation_is_reported() {
           x
     "#});
     let errors = class_errors(&source);
-    let [missing @ canonical::Error::ClassNotFound(..), concrete @ canonical::Error::ConstraintNotOnVariable(_), unmentioned @ canonical::Error::ConstraintVariableNotInType(..)] =
-        errors.as_slice()
+    let [
+        missing @ canonical::Error::ClassNotFound(..),
+        concrete @ canonical::Error::ConstraintNotOnVariable(_),
+        unmentioned @ canonical::Error::ConstraintVariableNotInType(..),
+    ] = errors.as_slice()
     else {
         panic!("expected three errors, got {:?}", errors);
     };
@@ -10655,8 +10679,8 @@ fn a_derived_instance_for_a_type_imported_opaquely_is_an_error() {
 /// no variants): both instances are rejected with `DerivedInstanceNoShape` and the first
 /// assertion goes red.
 #[test]
-fn a_derived_instance_for_a_type_imported_by_name_is_accepted_when_its_module_exposes_the_constructors(
-) {
+fn a_derived_instance_for_a_type_imported_by_name_is_accepted_when_its_module_exposes_the_constructors()
+ {
     let mut interfaces = scalar_interfaces();
     publish(
         "module Colour exposing (Colour(..))\n\ntype Colour\n  = Red\n  | Green\n",
@@ -10784,10 +10808,12 @@ fn a_parameter_no_variant_uses_infers_no_constraint() {
     ));
     let module = derived_module(&source);
 
-    assert!(instance_for(&module, "Phantom")
-        .signature
-        .context
-        .is_empty());
+    assert!(
+        instance_for(&module, "Phantom")
+            .signature
+            .context
+            .is_empty()
+    );
 }
 
 /// A variant holding a concrete type with no instance is an error naming the variant and
@@ -11168,12 +11194,14 @@ fn every_node_of_a_generated_member_is_blamed_on_the_word_derived() {
         }
     }
 
-    let [canonical::Value::Value {
-        body,
-        span,
-        patterns,
-        ..
-    }] = instance_for(&module, "Box").bindings.as_slice()
+    let [
+        canonical::Value::Value {
+            body,
+            span,
+            patterns,
+            ..
+        },
+    ] = instance_for(&module, "Box").bindings.as_slice()
     else {
         panic!("one member");
     };

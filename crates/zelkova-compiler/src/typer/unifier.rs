@@ -17,8 +17,8 @@
 use log::debug;
 
 use super::{
-    occurs, Binder, Constraint, ErrorKind, FieldConstraint, Side, Substitution, Supplier, Type,
-    TypeLiteral, TypeVariable,
+    Binder, Constraint, ErrorKind, FieldConstraint, Side, Substitution, Supplier, Type,
+    TypeLiteral, TypeVariable, occurs,
 };
 use std::collections::HashSet;
 use zelkova_syntax::tuple::Tuple;
@@ -321,10 +321,10 @@ fn reach(
     loop {
         let before = reached.len();
         for field in waiting {
-            if let Type::Variable(record) = substitution.apply_type(&field.record) {
-                if reached.contains(&record) {
-                    free_variables(&substitution.apply_type(&field.field), &mut reached);
-                }
+            if let Type::Variable(record) = substitution.apply_type(&field.record)
+                && reached.contains(&record)
+            {
+                free_variables(&substitution.apply_type(&field.field), &mut reached);
             }
         }
         if reached.len() == before {
