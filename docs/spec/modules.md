@@ -886,8 +886,12 @@ naming that type are the ones declaring or consuming an
 [effectful facade](interop.md#an-effectful-facade), and a module that names it imports it.
 
 An `import` of one of the eight **replaces** the implicit one, the way [an alias replaces
-a module's own name](#imports): writing a line of the list out verbatim changes nothing,
-and `import Maybe as M` means `M.map` and no unqualified `Maybe`.
+a module's own name](#imports): writing a line of the list out verbatim leaves the same names
+in scope and the same qualified names resolving, and `import Maybe as M` means `M.map` and no
+unqualified `Maybe`. A written line is an ordinary import for [the rule that a top-level name
+comes from one place](name-resolution.md#a-top-level-name-comes-from-exactly-one-place): a
+declaration of a name it exposes is an error, where a declaration of a name only the implicit
+entry supplied is not.
 
 A default entry participates in ambiguity exactly as a written import does.
 

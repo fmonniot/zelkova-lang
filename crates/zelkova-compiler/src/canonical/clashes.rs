@@ -40,8 +40,9 @@
 //! The scope does not remember which `import` line a name came through, so each clash finds
 //! it again: [`ImportedName::via`] is the `exposing` entry that names the value or type
 //! when the line wrote one, and the line itself when it wrote `exposing (..)` (there is no
-//! entry to point at) or reached the name through an entry that is not its own — a class
-//! member comes in with its class.
+//! entry to point at, [`ImportedVia::Line`]) or reached the name through an entry that is not
+//! its own — a class member comes in with its class ([`ImportedVia::Class`]), which the note
+//! tells apart because its advice differs.
 
 use super::environment::{Environment, Provided, RootEnvironment, ValueType};
 use super::{ClashKind, Error, ImportedName, ImportedVia};
@@ -176,7 +177,7 @@ fn via(
                 Some(entry) => ImportedVia::Entry(entry.span),
                 // Reached through something else the line wrote — a class's members come
                 // with the class — so the line is the finest place there is.
-                None => ImportedVia::Line(line.span),
+                None => ImportedVia::Class(line.span),
             }
         }
     })

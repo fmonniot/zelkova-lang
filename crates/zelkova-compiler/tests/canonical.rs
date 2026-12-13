@@ -842,27 +842,139 @@ fn declaring_a_class_member_an_import_exposes_is_an_error() {
     assert_eq!(*kind, canonical::ClashKind::Value);
 }
 
+/// A class member an import brings in with its class, because the list names the class and
+/// not the member, is a clash at the `import` line, and the note says to drop the class: the
+/// line never lists the member, so leaving it out of the list cannot help.
+///
+/// Mutation-checked by making `via` return `None` for an `exposing` list with no entry for
+/// the name: no clash is reported and this goes red. Mapping the case back to
+/// `ImportedVia::Line` turns the note assertion red.
+#[test]
+fn declaring_a_member_an_imported_class_brings_in_is_an_error_at_the_import_line() {
+    let mut interfaces = scalar_interfaces();
+    publish(
+        indoc::indoc! {r#"
+            module Gadget exposing (Named)
+
+            class Named a where
+              label : a -> Int
+        "#},
+        &mut interfaces,
+    );
+    let source = indoc::indoc! {r#"
+        module Main exposing (label)
+
+        import Gadget exposing (Named)
+
+        label : Int
+        label = 1
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    let (name, kind, _, imports) = sole_clash(&errors);
+    assert_eq!(name, "label");
+    assert_eq!(kind, canonical::ClashKind::Value);
+    let [import] = imports else {
+        panic!("expected one import, got {:?}", imports);
+    };
+    let canonical::ImportedVia::Class(line) = import.via else {
+        panic!("expected the import line, got {:?}", import.via);
+    };
+    assert_eq!(
+        range_of_span(line),
+        nth_range(source, "import Gadget exposing (Named)", 0)
+    );
+
+    use zelkova_compiler::PhaseError;
+    let notes = errors[0].notes();
+    assert!(
+        notes.iter().any(|note| note.contains("drop that class")),
+        "{:?}",
+        notes
+    );
+    assert!(
+        !notes.iter().any(|note| note.contains("leaving out")),
+        "{:?}",
+        notes
+    );
+}
+
+/// The scalar interfaces with a value `not` added to `Basics`, which the hand-built
+/// `Basics` of `support` does not declare.
+fn interfaces_with_basics_not() -> HashMap<zelkova_compiler::name::Name, Interface> {
+    let mut donor = scalar_interfaces();
+    publish(
+        indoc::indoc! {r#"
+            module Donor exposing (not)
+
+            not : Int -> Int
+            not n = n
+        "#},
+        &mut donor,
+    );
+    let not: zelkova_compiler::name::Name = "not".into();
+    let signature = donor[&"Donor".into()].values[&not].clone();
+    let mut interfaces = scalar_interfaces();
+    if let Some(basics) = interfaces.get_mut(&"Basics".into()) {
+        basics.values.insert(not, signature);
+    }
+    interfaces
+}
+
 /// A name the default imports supply is not in the scope a declaration clashes with: a
 /// module declaring its own `Int` and its own `not` is accepted, as
-/// [*Scalar types*](docs/spec/types.md#scalar-types) says.
+/// [*Scalar types*](docs/spec/types.md#scalar-types) says of the type.
 ///
 /// Mutation-checked by treating a `via` of no line as `ImportedVia::Line` of the default
 /// import's span: both declarations are reported.
 #[test]
 fn declaring_a_name_the_default_imports_supply_is_not_an_error() {
     let source = indoc::indoc! {r#"
-        module Main exposing (Int, answer)
+        module Main exposing (Int, answer, not)
 
         type Int
           = Answer
 
         answer : Int
         answer = Answer
+
+        not : Int -> Int
+        not n = n
     "#};
     let canonical::Canonicalized { errors, .. } =
-        canonicalize_recovering_with_interfaces(source, &scalar_interfaces());
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_basics_not());
 
     assert!(errors.is_empty(), "got {:?}", errors);
+}
+
+/// A written import of a default module is an ordinary import for the clash rule: it
+/// replaces the implicit entry, so declaring a name it exposes is an error where the same
+/// declaration under the implicit import is not.
+///
+/// Mutation-checked by having `via` return `None` for the modules of the default import
+/// list: the written line is not named, no clash is reported and this goes red.
+#[test]
+fn declaring_a_name_a_written_import_of_a_default_module_exposes_is_an_error() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (not)
+
+        import Basics exposing (..)
+
+        not : Int -> Int
+        not n = n
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces_with_basics_not());
+
+    let (name, kind, _, imports) = sole_clash(&errors);
+    assert_eq!(name, "not");
+    assert_eq!(kind, canonical::ClashKind::Value);
+    let [import] = imports else {
+        panic!("expected one import, got {:?}", imports);
+    };
+    assert_eq!(import.module.name().as_str(), "Basics");
+    assert!(matches!(import.via, canonical::ImportedVia::Line(_)));
 }
 
 /// A value an import brings in only qualified is not in the scope a declaration clashes

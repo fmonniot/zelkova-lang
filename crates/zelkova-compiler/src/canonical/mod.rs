@@ -2945,9 +2945,12 @@ pub struct ImportedName {
 pub enum ImportedVia {
     /// The `exposing` entry that names it.
     Entry(NodeSpan),
-    /// An `import` line, when it has no entry of its own to point at: `exposing (..)`
-    /// brings in every name, and a class's members arrive with the class.
+    /// An `import` line that wrote `exposing (..)`, which brings in every name and has no
+    /// entry of its own to point at.
     Line(NodeSpan),
+    /// An `import` line whose list has no entry for the name, because a class the list
+    /// does name brought it in: a class's members arrive with the class.
+    Class(NodeSpan),
 }
 
 /// What had a class's name first — see [`Error::ClassNameTaken`].
@@ -3945,7 +3948,7 @@ impl PhaseError for Error {
                                 import.module.name()
                             ),
                         ),
-                        ImportedVia::Line(span) => (
+                        ImportedVia::Line(span) | ImportedVia::Class(span) => (
                             span,
                             format!(
                                 "this import brings in `{}` from `{}`",
@@ -4150,6 +4153,9 @@ impl PhaseError for Error {
                         ),
                         ImportedVia::Line(_) => format!(
                             "list in `import {module}` only the names this module needs, leaving out `{name}`, and write `{module}.{name}` where the imported one is meant, or rename the declaration"
+                        ),
+                        ImportedVia::Class(_) => format!(
+                            "`{name}` is a member of a class that `import {module}` lists, and a class's members come in with it: drop that class from the `exposing` list and write `{module}.{name}` where the imported one is meant, or rename the declaration"
                         ),
                     }
                 }));
