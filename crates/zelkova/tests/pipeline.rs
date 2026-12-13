@@ -2696,10 +2696,8 @@ fn unexposed_value_is_not_importable() {
 ///
 /// Mutation-checked the same way as `unexposed_value_is_not_importable`.
 ///
-/// The name in the message reads `Main.Lib.hidden` because
-/// `Error::VariableNotFound` qualifies whatever failed to resolve with the module
-/// that was being checked, and `Lib.hidden` is already a qualified spelling —
-/// unrelated to this ticket, and asserted as it is rather than worked around.
+/// The message names the spelling as written, `Lib.hidden`, and not a name under `Main`
+/// (`BUG-47`).
 #[test]
 fn unexposed_value_is_not_reachable_qualified() {
     let main = indoc::indoc! {r#"
@@ -2714,7 +2712,7 @@ fn unexposed_value_is_not_reachable_qualified() {
 
     assert_eq!(
         only_canonical_error(&error),
-        "cannot find a value named `Main.Lib.hidden`"
+        "cannot find a value named `Lib.hidden`"
     );
 }
 
@@ -2807,7 +2805,7 @@ fn opaquely_exposed_type_crosses_without_its_constructors() {
 
     assert_eq!(
         only_canonical_error(&error),
-        "cannot find a type constructor named `Main.Lib.Wrapped`"
+        "cannot find a type constructor named `Lib.Wrapped`"
     );
 }
 

@@ -1050,7 +1050,7 @@ impl Pattern {
                             let suggestion =
                                 suggest_name(name, env.type_constructor_names().into_iter());
                             unresolved.push(Error::VariantNotFound(
-                                env.module_name().qualify_name(name),
+                                reported_name(name, env),
                                 p.span,
                                 suggestion,
                             ));
@@ -1627,7 +1627,7 @@ impl Expression {
                     }
                     let suggestion = suggest_name(name, env.value_names().into_iter());
                     unresolved.push(Error::VariableNotFound(
-                        env.module_name().qualify_name(name),
+                        reported_name(name, env),
                         e.span,
                         suggestion,
                     ));
@@ -1679,7 +1679,7 @@ impl Expression {
                         let suggestion =
                             suggest_name(name, env.type_constructor_names().into_iter());
                         unresolved.push(Error::VariantNotFound(
-                            env.module_name().qualify_name(name),
+                            reported_name(name, env),
                             e.span,
                             suggestion,
                         ));
@@ -2187,6 +2187,23 @@ struct ResolvedInfixOp {
     declaration: InfixDeclaration,
 }
 
+/// The name a "cannot find" error reports for `name`, which did not resolve in `env`.
+///
+/// A qualified spelling (`Widget.label`) is reported as written: its prefix names the module
+/// the user asked, which is not the module being checked, and prefixing that one too would
+/// name a value that exists nowhere. An unqualified name is looked up in the module being
+/// checked, so it is reported under it (`Main.label`).
+///
+/// Not for an operator, which has no qualified spelling: its name may hold a `.` that
+/// separates nothing.
+fn reported_name(name: &Name, env: &dyn Environment) -> Name {
+    if name.as_str().contains('.') {
+        name.clone()
+    } else {
+        env.module_name().qualify_name(name).to_name()
+    }
+}
+
 /// Resolves an operator, whether one position of an `InfixChain` or written alone in
 /// parentheses, into the function its `infix` declaration names, plus the `Infix`
 /// re-association needs (which a lone operator does not read).
@@ -2225,7 +2242,7 @@ fn resolve_infix_operator(
         None => {
             let suggestion = suggest_name(name, env.value_names().into_iter());
             return Err(Error::VariableNotFound(
-                env.module_name().qualify_name(name),
+                env.module_name().qualify_name(name).to_name(),
                 span,
                 suggestion,
             ));
@@ -2251,7 +2268,7 @@ fn resolve_infix_operator(
         // to check their own `import` line.
         InfixFunction::ImportedUntyped(module) => {
             return Err(Error::VariableNotFound(
-                module.qualify_name(function_name),
+                module.qualify_name(function_name).to_name(),
                 span,
                 None,
             ));
@@ -2462,7 +2479,12 @@ pub enum Error {
     /// written — the identifier alone, not the declaration around it — and,
     /// when one name in scope is a close enough typo-distance match, a
     /// suggestion for what was meant (`ERR-7`).
-    VariableNotFound(QualName, NodeSpan, Option<Name>),
+    ///
+    /// The name is the one the message reports (see `reported_name`): the spelling
+    /// as written for a qualified name (`Widget.label`), and the name under this module
+    /// for an unqualified one (`Main.label`), where the module being checked is the one
+    /// that was asked. It is a spelling, not an identity, so it carries no package.
+    VariableNotFound(Name, NodeSpan, Option<Name>),
     /// A qualified name, of a value, of a constructor or of a type, whose prefix is no import's
     /// qualifier: the module it names is not imported, is imported under an alias and
     /// written by its own name, or is the module being checked, which does not import
@@ -2494,8 +2516,9 @@ pub enum Error {
     ),
     /// A constructor used in an expression or a pattern that nothing in scope
     /// declares, where it was written, and an optional "did you mean …?"
-    /// suggestion (`ERR-7`).
-    VariantNotFound(QualName, NodeSpan, Option<Name>),
+    /// suggestion (`ERR-7`). The name is the one the message reports, as for
+    /// [`Error::VariableNotFound`].
+    VariantNotFound(Name, NodeSpan, Option<Name>),
     /// A constructor exposed unqualified by more than one imported module, and where it
     /// was written, in an expression or a pattern. Each candidate is paired as in
     /// [`Error::AmbiguousVariables`]; the declaration a constructor is located by is the
@@ -3121,7 +3144,7 @@ impl PhaseError for Error {
                 "this declaration has a type annotation but no body".to_owned()
             }
             Error::VariableNotFound(name, _, _) => {
-                format!("cannot find a value named `{}`", name.to_name())
+                format!("cannot find a value named `{}`", name)
             }
             Error::ModuleNotImported(module, _, PrefixMiss::NotImported(_)) => {
                 format!("no module named `{}` is imported", module)
@@ -3136,7 +3159,7 @@ impl PhaseError for Error {
                 format!("`{}` is exposed by several imported modules", name)
             }
             Error::VariantNotFound(name, _, _) => {
-                format!("cannot find a type constructor named `{}`", name.to_name())
+                format!("cannot find a type constructor named `{}`", name)
             }
             Error::AmbiguousVariants(name, _, _) => format!(
                 "the type constructor `{}` is exposed by several imported modules",
