@@ -1144,7 +1144,7 @@ fn exposing_a_declared_operator_is_still_accepted() {
     );
 }
 
-/// The notes of `error`, which for an `ExportNotFound` is the one line naming the module an
+/// The notes of `error`, which for an `ExportNotFound` is the one line naming the modules an
 /// import took the name from, or none.
 fn export_notes(error: &canonical::Error) -> Vec<String> {
     use zelkova_compiler::PhaseError;
@@ -1209,7 +1209,7 @@ fn exposing_an_imported_name_says_where_it_came_from() {
         );
         let canonical::Canonicalized { errors, .. } =
             canonicalize_recovering_with_interfaces(&source, &interfaces);
-        let [error @ canonical::Error::ExportNotFound(found, found_kind, Some(module), _)] =
+        let [error @ canonical::Error::ExportNotFound(found, found_kind, modules, _)] =
             errors.as_slice()
         else {
             panic!(
@@ -1219,7 +1219,14 @@ fn exposing_an_imported_name_says_where_it_came_from() {
         };
         assert_eq!(found.as_str(), name);
         assert_eq!(*found_kind, kind);
+        let [(module, origin)] = modules.as_slice() else {
+            panic!(
+                "`{}` via `{}`: expected one module, got {:?}",
+                entry, import, modules
+            );
+        };
         assert_eq!(module.name().to_string(), "Widget");
+        assert_eq!(*origin, canonical::ImportOrigin::Written);
         assert_eq!(
             export_notes(error),
             note(name),
@@ -1237,11 +1244,12 @@ fn exposing_an_imported_name_says_where_it_came_from() {
         );
         let canonical::Canonicalized { errors, .. } =
             canonicalize_recovering_with_interfaces(&source, &interfaces_with_infix_widget());
-        let [error @ canonical::Error::ExportNotFound(_, canonical::ExportType::Infix, Some(_), _)] =
+        let [error @ canonical::Error::ExportNotFound(_, canonical::ExportType::Infix, modules, _)] =
             errors.as_slice()
         else {
             panic!("`import Widget {}`: got {:?}", import, errors);
         };
+        assert_eq!(modules.len(), 1, "`import Widget {}`", import);
         assert_eq!(
             export_notes(error),
             note("+++"),
@@ -1267,63 +1275,170 @@ fn exposing_an_imported_class_says_where_it_came_from() {
     "#};
     let canonical::Canonicalized { errors, .. } =
         canonicalize_recovering_with_interfaces(source, &interfaces);
-    let [error @ canonical::Error::ExportNotFound(_, canonical::ExportType::Class, Some(_), _)] =
+    let [error @ canonical::Error::ExportNotFound(_, canonical::ExportType::Class, modules, _)] =
         errors.as_slice()
     else {
         panic!("expected one ExportNotFound for a class, got {:?}", errors);
     };
+    assert_eq!(modules.len(), 1);
     assert_eq!(
         export_notes(error),
         vec!["`Eq` is imported from `E`; a module exposes only what it declares itself"]
     );
 }
 
-/// A name nothing brought in has no module to name, and neither has a value two imports
-/// both bring in: both are `ExportNotFound` with no note, the first because there is
-/// nothing to add to the label and the second because the error names a single module.
+/// A name nothing brought in has no module to name, so it gets no note: the label says all
+/// there is to say. A value two imports both bring in is refused with a note naming both,
+/// in the order of their names (`ERR-30`), because the label alone, "not declared
+/// anywhere in this module", reads as wrong beside two `import` lines that name the value;
+/// three or more are listed with the last joined by "and". The imports are written out of
+/// name order, so a note that followed the order the environment keeps them in goes red.
 ///
-/// Mutation-checked by making `imported_value_module` answer the module of the first
-/// candidate of `ValueType::Foreigns`: the second case grows a note and this goes red.
+/// Mutation-checked by making `imported_value_modules` answer an empty list for
+/// `ValueType::Foreigns`: the ambiguous cases lose their note and go red; by having it
+/// answer a module for a name no import brought in: the undeclared half grows a note and
+/// goes red; and by having `name_list` join the candidates with ", " alone, which turns
+/// the wording of both ambiguous cases red.
 #[test]
-fn exposing_a_name_no_one_module_brought_in_has_no_note() {
+fn exposing_a_name_names_every_import_that_brought_it_in() {
     let undeclared = indoc::indoc! {r#"
         module Test exposing (nonexistent)
         x = 42
     "#};
     let errors = canonicalize_standalone(undeclared).expect_err("an undeclared name");
-    let [error @ canonical::Error::ExportNotFound(_, _, None, _)] = errors.as_slice() else {
-        panic!(
-            "expected one ExportNotFound with no module, got {:?}",
-            errors
-        );
+    let [error @ canonical::Error::ExportNotFound(_, _, modules, _)] = errors.as_slice() else {
+        panic!("expected one ExportNotFound, got {:?}", errors);
     };
+    assert!(modules.is_empty());
     assert!(export_notes(error).is_empty());
 
     let mut interfaces = interfaces_with_widget();
-    publish(
-        indoc::indoc! {r#"
-            module Gadget exposing (label)
+    for module in ["Gadget", "Trinket"] {
+        publish(
+            &format!(
+                "module {} exposing (label)\n\nlabel : Int\nlabel = 1\n",
+                module
+            ),
+            &mut interfaces,
+        );
+    }
 
-            label : Int
-            label = 1
-        "#},
+    let cases = [
+        (
+            "import Widget exposing (label)\nimport Gadget exposing (label)\n",
+            "`label` is imported from `Gadget` and `Widget`; a module exposes only what it declares itself",
+        ),
+        (
+            "import Widget exposing (label)\nimport Gadget exposing (label)\nimport Trinket exposing (label)\n",
+            "`label` is imported from `Gadget`, `Trinket` and `Widget`; a module exposes only what it declares itself",
+        ),
+    ];
+    for (imports, note) in cases {
+        let source = format!("module Facade exposing (label)\n\n{}", imports);
+        let canonical::Canonicalized { errors, .. } =
+            canonicalize_recovering_with_interfaces(&source, &interfaces);
+        let [error @ canonical::Error::ExportNotFound(_, canonical::ExportType::Value, _, _)] =
+            errors.as_slice()
+        else {
+            panic!("expected one ExportNotFound for a value, got {:?}", errors);
+        };
+        assert_eq!(export_notes(error), vec![note], "{}", imports);
+    }
+}
+
+/// A value one `exposing` list names twice reaches the environment as two entries of the
+/// same module, which is no reason to name that module twice: `import Widget exposing
+/// (label, label)` beside `import Gadget exposing (label)` is imported from `Gadget` and
+/// `Widget`, each once (`ERR-30`).
+///
+/// Mutation-checked by removing the `dedup()` in `imported_value_modules`: the note reads
+/// "`Gadget`, `Widget` and `Widget`" and this goes red.
+#[test]
+fn a_repeated_exposing_entry_names_its_module_once() {
+    let mut interfaces = interfaces_with_widget();
+    publish(
+        "module Gadget exposing (label)\n\nlabel : Int\nlabel = 1\n",
         &mut interfaces,
     );
-    let ambiguous = indoc::indoc! {r#"
+    let source = indoc::indoc! {r#"
         module Facade exposing (label)
 
-        import Widget exposing (label)
+        import Widget exposing (label, label)
         import Gadget exposing (label)
     "#};
     let canonical::Canonicalized { errors, .. } =
-        canonicalize_recovering_with_interfaces(ambiguous, &interfaces);
-    let [error @ canonical::Error::ExportNotFound(_, _, None, _)] = errors.as_slice() else {
-        panic!(
-            "expected one ExportNotFound with no module, got {:?}",
-            errors
-        );
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+    let [error @ canonical::Error::ExportNotFound(_, canonical::ExportType::Value, _, _)] =
+        errors.as_slice()
+    else {
+        panic!("expected one ExportNotFound for a value, got {:?}", errors);
     };
-    assert!(export_notes(error).is_empty());
+    assert_eq!(
+        export_notes(error),
+        vec![
+            "`label` is imported from `Gadget` and `Widget`; a module exposes only what it declares itself"
+        ]
+    );
+}
+
+/// An import the default list supplied is not one the file wrote, so the note says so
+/// rather than send the reader looking for the line: "imported from `Widget`, and
+/// implicitly from `Basics`" for a value `Widget` and the default `Basics` both expose,
+/// "imported implicitly from `Char`" for a type only a default import brought in, and no
+/// "implicitly" for what the file imported itself (`ERR-30`, the split `SPEC-32` makes
+/// for an ambiguous name).
+///
+/// Mutation-checked by having `imported_from` treat every origin as written: the first
+/// case loses its "implicitly" and this goes red.
+#[test]
+fn a_name_a_default_import_brought_in_is_called_implicit() {
+    use zelkova_compiler::PhaseError;
+
+    let mut interfaces = scalar_interfaces();
+    publish(
+        "module Basics exposing (identity)\n\nidentity : a -> a\nidentity x = x\n",
+        &mut interfaces,
+    );
+    publish(
+        "module Widget exposing (identity)\n\nidentity : a -> a\nidentity x = x\n",
+        &mut interfaces,
+    );
+    let source = indoc::indoc! {r#"
+        module Facade exposing (identity)
+
+        import Widget exposing (identity)
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+    let [error @ canonical::Error::ExportNotFound(_, canonical::ExportType::Value, _, _)] =
+        errors.as_slice()
+    else {
+        panic!("expected one ExportNotFound for a value, got {:?}", errors);
+    };
+    assert_eq!(
+        error.notes(),
+        vec![
+            "`identity` is imported from `Widget`, and implicitly from `Basics`; a module exposes only what it declares itself"
+        ]
+    );
+
+    let source = indoc::indoc! {r#"
+        module Facade exposing (Char)
+
+        x : Int
+        x = 1
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &scalar_interfaces());
+    let [error @ canonical::Error::ExportNotFound(_, _, _, _)] = errors.as_slice() else {
+        panic!("expected one ExportNotFound, got {:?}", errors);
+    };
+    assert_eq!(
+        error.notes(),
+        vec![
+            "`Char` is imported implicitly from `Char`; a module exposes only what it declares itself"
+        ]
+    );
 }
 
 // ── Scenario 7b: an exposed value with no annotation (`BUG-14`) ─────────────
@@ -13641,7 +13756,7 @@ fn exposing_a_class_two_imports_expose_is_export_not_found() {
         panic!("expected ExportNotFound for a class, got {:?}", error);
     };
     assert_eq!(name.as_str(), "Cls");
-    assert!(module.is_none(), "got {:?}", module);
+    assert!(module.is_empty(), "got {:?}", module);
     assert_eq!(sole_label(&error), nth_range(source, "Cls", 0));
 }
 
