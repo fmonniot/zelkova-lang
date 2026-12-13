@@ -136,7 +136,7 @@ swap a b =
 Naming some of them is too. `apply a` below has one parameter against two arrows, and the
 `Flag -> Flag` left over is what the body produces:
 
-```zel expect=canonical-error:BindingPatternsInvalidLen
+```zel expect=ok
 module Example exposing (Flag, apply)
 
 type Flag
@@ -149,10 +149,6 @@ apply a =
 swap a b =
   b
 ```
-
-**Known gap:** that block should be `expect=ok`. A binding with any parameters at all must
-name exactly as many as the annotation has arrows, so the only two counts accepted today are
-all of them and none ([`docs/tickets/lang-25.md`](../tickets/lang-25.md)).
 
 Naming *more* parameters than the annotation has arrows is an error, and
 [Types](types.md#the-annotation-and-the-declarations-parameters) specifies it along with the

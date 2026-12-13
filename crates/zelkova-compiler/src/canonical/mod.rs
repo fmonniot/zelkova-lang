@@ -1992,7 +1992,7 @@ fn let_value(
         },
         Some((tpe, annotation_span)) => {
             let linear = Type::to_linear_types(&tpe);
-            if !patterns.is_empty() && linear.len() - 1 != patterns.len() {
+            if patterns.len() > tpe.arrow_count() {
                 return Err(Error::BindingPatternsInvalidLen(span));
             }
 
@@ -5306,16 +5306,16 @@ fn value_declaration(
         (Annotation::Canonical(tpe, context), Ok((patterns, body))) => {
             let linear = Type::to_linear_types(&tpe);
 
-            // Linear is a list of types making the function. Because it includes the return type,
-            // it will always be bigger than the number of patterns by one.
-            if !patterns.is_empty() && (linear.len() - 1 != patterns.len()) {
+            // A binding names at most as many parameters as its annotation has arrows; the
+            // arrows left over are the type its body produces.
+            if patterns.len() > tpe.arrow_count() {
                 // TODO Better error message
                 debug!(
-                    "linear = {:#?}\nbindings = {:#?} (linear.len ({}) != patterns.len ({}))",
+                    "linear = {:#?}\nbindings = {:#?} (patterns.len ({}) > arrows ({}))",
                     linear,
                     function.bindings,
-                    linear.len(),
-                    patterns.len()
+                    patterns.len(),
+                    tpe.arrow_count()
                 );
                 return Err(Rejected::new(
                     function,

@@ -7192,3 +7192,49 @@ fn a_let_annotation_its_value_contradicts_is_an_error_at_the_annotation() {
         error.labels()
     );
 }
+
+// ── A binding with fewer parameters than its annotation has arrows ────────────
+
+/// `apply : Flag -> Flag -> Flag` written `apply a = swap a` is a function of one
+/// parameter whose body is itself a function, and it has the annotated type.
+///
+/// Mutation-checked by restoring the exact-count test in canonicalization's
+/// `value_declaration`: `apply a` is rejected there and `solved` panics.
+#[test]
+fn a_binding_with_fewer_parameters_than_arrows_has_the_annotated_type() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On
+        swap : Flag -> Flag -> Flag
+        swap a b = b
+        apply : Flag -> Flag -> Flag
+        apply a = swap a
+    "#};
+    let solved = solved(source);
+    assert_eq!(
+        format!("{}", typed_declaration(&solved, "apply").tpe),
+        "Flag -> Flag -> Flag"
+    );
+}
+
+/// The body of such a binding is still held to what the arrows leave over.
+///
+/// Mutation-checked the same way: the declaration is rejected in canonicalization,
+/// which `type_errors` insists is not a type error, so it panics.
+#[test]
+fn a_binding_with_fewer_parameters_than_arrows_has_its_body_checked_against_the_rest() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On
+        swap : Flag -> Flag -> Flag
+        swap a b = b
+        apply : Flag -> Flag -> Flag
+        apply a = a
+    "#};
+    let error = one_type_error(source);
+    assert!(
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "`apply a = a` produces a Flag where a Flag -> Flag is owed, got {:?}",
+        error
+    );
+}

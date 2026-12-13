@@ -3507,3 +3507,34 @@ fn a_destructuring_let_binds_a_hidden_value_and_one_case_per_variable() {
         }
     }
 }
+
+/// A declaration written with fewer parameters than its annotation has arrows has the
+/// arity it was written with, and the arrows left over are in the type of its body.
+///
+/// Mutation-checked by making `canonical::Value::arity` answer the annotation's arrow
+/// count: `apply.arity` is 2 and the first assertion goes red.
+#[test]
+fn a_declaration_written_with_fewer_parameters_than_arrows_has_the_arity_it_was_written_with() {
+    let module = ir_of(indoc! {r#"
+        module Test exposing (apply)
+
+        swap : Int -> Int -> Int
+        swap a b =
+          b
+
+        apply : Int -> Int -> Int
+        apply a =
+          swap a
+    "#});
+
+    let apply = declaration(&module, "apply");
+    assert_eq!(apply.arity, 1);
+    assert_eq!(
+        apply
+            .body
+            .as_ref()
+            .map(|body| body.parameters.len())
+            .unwrap_or_default(),
+        1
+    );
+}
