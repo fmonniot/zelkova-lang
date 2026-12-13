@@ -271,6 +271,12 @@ always n =
   n
 ```
 
+**Known gap:** the rule is enforced for a value, a class member and a type. A constructor, an
+operator and a class a module declares still replace an import's of the same spelling with no
+error; [`LANG-96`](../tickets/lang-96.md) tracks it. A module declaring `type Mine = Small`
+while importing `Size(..)` from a module whose `Size` has a `Small` should be rejected and is
+accepted.
+
 ### A name is declared at most once
 
 Within one module, each type is declared once and each operator carries [one `infix`
@@ -459,6 +465,10 @@ x =
 
 The same rule holds in every namespace: two imports, one spelling, no reason to prefer either.
 `Widget.Size` and `Widget.Small` are the fixes for a type and for a constructor.
+
+**Known gap:** a class is in the types namespace and is still taken from the last import: two
+imports exposing a class `Cls` should make `Cls` ambiguous wherever it is written, and it
+resolves to the later import's with no error. [`LANG-95`](../tickets/lang-95.md) tracks it.
 
 ```zel expect=canonical-error:AmbiguousTypes package=ambiguous
 module Other exposing (y)

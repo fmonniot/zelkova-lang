@@ -68,8 +68,11 @@ pub(crate) type Provider = (ModuleName, Option<SourceSpan>, ImportOrigin);
 /// ambiguity error, from the candidates, and reads no entry.
 ///
 /// A declaration of the module under check is never one of the candidates: it is
-/// [`Own`](Provided::Own), and [`import_clashes`](super::clashes::import_clashes) has already
-/// reported any import that exposes the same name.
+/// [`Own`](Provided::Own), registered after the imports and replacing whatever one of them put
+/// under the name. For a type, [`import_clashes`](super::clashes::import_clashes) has already
+/// reported an import that exposes the same name; it does not read the constructor or operator
+/// tables, so a declared constructor or `infix` silently replaces an imported one
+/// ([`LANG-96`](../../../docs/tickets/lang-96.md)).
 #[derive(Debug, Clone)]
 pub(crate) enum Provided<T> {
     /// Declared by the module under check.
@@ -120,8 +123,11 @@ impl<T> Provided<T> {
 /// Record that `candidate`'s module exposes `name` unqualified, as `entry`.
 ///
 /// A second module for a name already imported makes it [`Provided::Many`]; the same module
-/// again changes nothing, and the module's own declaration is never displaced. The way
-/// [`insert_foreign_value`] treats a value, for a table that holds [`Provided`].
+/// again changes nothing. The way [`insert_foreign_value`] treats a value, for a table that
+/// holds [`Provided`].
+///
+/// The module's own declarations are registered after every import, so no table holds a
+/// [`Provided::Own`] here; the arm that keeps one is only what makes the match total.
 fn insert_imported<T>(
     table: &mut HashMap<Name, Provided<T>>,
     name: Name,
