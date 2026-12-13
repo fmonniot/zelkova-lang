@@ -31,8 +31,8 @@ use std::iter::FusedIterator;
 pub(crate) type RawToken = Result<Spanned<Position, Token>, Error>;
 
 /// Whether a declaration can begin with `token`: the tokens the grammar's `Decl`
-/// alternatives open on, soft keywords included, since each of those is also a name a
-/// function can have.
+/// alternatives open on and `import`, which the `Imports` entry point reads, soft
+/// keywords included, since each of those is also a name a function can have.
 ///
 /// [`Chunks`] cuts before a column-1 token this accepts, and `Layout::explain` asks it
 /// whether an indented line could have been meant as a declaration of its own.
@@ -87,6 +87,17 @@ impl Chunk {
             start: self.start,
             end: self.end.absolute,
         }
+    }
+
+    /// Whether this chunk is an `import`, read off its first item alone.
+    pub(crate) fn opens_import(&self) -> bool {
+        matches!(
+            self.tokens.first(),
+            Some(Ok(Spanned {
+                value: Token::Import,
+                ..
+            }))
+        )
     }
 
     /// The value this chunk is a declaration of, read off its first item alone: the name
@@ -375,6 +386,8 @@ mod tests {
     /// this function does not would not fail: that declaration would silently join the
     /// previous chunk. The grammar's own first set is the `expected` list of the error a
     /// stray `)` in column 1 raises, and each name in it is mapped to its token here.
+    /// `import` is the one start that list does not hold: `Decl` has no `import`
+    /// alternative, and the `Imports` entry point reads it instead.
     ///
     /// Verified to fail by removing `Token::Infix` from `can_start_declaration` (the
     /// assertion on `infix` goes red).
@@ -410,7 +423,8 @@ mod tests {
         ];
 
         for (name, token) in &candidates {
-            let in_grammar = expected.iter().any(|e| e.trim_matches('"') == *name);
+            let in_grammar =
+                *name == "import" || expected.iter().any(|e| e.trim_matches('"') == *name);
             assert_eq!(
                 can_start_declaration(token),
                 in_grammar,

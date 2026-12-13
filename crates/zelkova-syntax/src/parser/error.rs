@@ -61,6 +61,25 @@ pub enum Error {
 impl Error {
     pub fn diagnostic<Id: Copy>(&self, name: Id) -> Diagnostic<Id> {
         match self {
+            // The grammar reads an `import` only between the module header and the first
+            // other declaration (`parser::parse_chunks`), so one anywhere else is rejected
+            // as an unexpected token. The expected list would name everything a
+            // declaration can start with, which is true and says nothing about what is
+            // wrong, so it gives way to the rule.
+            Error::UnexpectedToken {
+                token:
+                    Spanned {
+                        value: Token::Import,
+                        span,
+                    },
+                ..
+            } => Diagnostic::error()
+                .with_message("an `import` is not allowed here")
+                .with_labels(vec![Label::primary(name, non_empty(span.to_range()))
+                    .with_message("this `import` is not between the module header and the first declaration")])
+                .with_notes(vec![
+                    "every `import` goes right after the module header, before any other declaration".to_owned()
+                ]),
             Error::UnexpectedToken { token, expected } => {
                 Diagnostic::error()
                     .with_message(format!("unexpected token: `{:?}`", token.value)) // TODO display instead of debug
