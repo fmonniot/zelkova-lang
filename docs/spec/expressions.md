@@ -258,7 +258,7 @@ plus : Int -> Int -> Int
 plus = (+)
 ```
 
-`(-)` names the subtraction function, and `(-x)` is the [negation](#prefix-negation) of `x`
+`(-)` names the function `-` is bound to, and `(-x)` is the [negation](#prefix-negation) of `x`
 in parentheses.
 
 ### Precedence and associativity

@@ -1599,10 +1599,11 @@ impl Expression {
     ///
     /// A value or a constructor that does not resolve is not such an error: its
     /// `VariableNotFound` or `VariantNotFound` is pushed onto `unresolved` and the node
-    /// becomes an [`ExpressionKind::Hole`]. Every other failure is returned, among them an
-    /// ambiguous name, which did resolve, and an operator that does not resolve or an infix
-    /// chain that cannot be associated, either of which leaves the chain with no shape to
-    /// put a hole in.
+    /// becomes an [`ExpressionKind::Hole`], and so is an operator written alone, `(+++)`,
+    /// that does not resolve. Every other failure is returned, among them an ambiguous
+    /// name, which did resolve, and, in an infix chain, an operator that does not resolve
+    /// or a chain that cannot be associated, either of which leaves the chain with no
+    /// shape to put a hole in.
     fn from_parser(
         e: &parser::Expression,
         env: &dyn Environment,
@@ -1742,9 +1743,19 @@ impl Expression {
             // `infix` declaration names. No node of its own survives, so nothing after
             // this phase reads an operator as a value. The span handed to the lookup is
             // the node's, parentheses included, which is where a `VariableNotFound` or
-            // an `AmbiguousOperators` puts its caret.
+            // an `AmbiguousOperators` puts its caret. Unlike a chain position, a lone
+            // operator leaves a shape to put a hole in, so a name that does not resolve
+            // is reported and replaced by one as a `Variable` is (DEC-23 decision 6); an
+            // ambiguous operator is returned, as an ambiguous variable is.
             parser::ExpressionKind::Operator(name) => {
-                resolve_infix_operator(name, e.span, env)?.expr.kind
+                match resolve_infix_operator(name, e.span, env) {
+                    Ok(resolved) => resolved.expr.kind,
+                    Err(error @ Error::VariableNotFound(..)) => {
+                        unresolved.push(error);
+                        return Ok(Expression::new(e.span, ExpressionKind::Hole));
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             parser::ExpressionKind::Tuple(tuple) => ExpressionKind::Tuple(
                 tuple.try_map(|e| Expression::from_parser(e, env, unresolved))?,
@@ -2155,13 +2166,14 @@ fn let_cycles(bindings: &[LetBinding]) -> Vec<Error> {
     errors
 }
 
-/// One operator of an `ExpressionKind::InfixChain`, resolved against the infix
-/// environment: its own `Infix` (precedence, associativity, and where it was
-/// declared) alongside the canonical `Expression` it resolves to as a value —
-/// a reference to the function its `infix` declaration names, qualified with the
-/// module that wrote that declaration. `reassociate_infix_chain` consults `infix`
-/// to decide how to nest, and `span` and `expr` to build the invented
-/// `Application` nodes.
+/// An operator, resolved against the infix environment: one position of an
+/// `ExpressionKind::InfixChain`, or an operator written alone in parentheses. Its own
+/// `Infix` (precedence, associativity, and where it was declared) alongside the
+/// canonical `Expression` it resolves to as a value — a reference to the function its
+/// `infix` declaration names, qualified with the module that wrote that declaration.
+/// `reassociate_infix_chain` consults `infix` to decide how to nest, and `span` and
+/// `expr` to build the invented `Application` nodes; an operator written alone uses
+/// only `expr`.
 struct ResolvedInfixOp {
     name: Name,
     /// Where the operator itself was written — not its `infix` declaration.
@@ -2175,8 +2187,9 @@ struct ResolvedInfixOp {
     declaration: InfixDeclaration,
 }
 
-/// Resolves one operator of an `InfixChain` into the function its `infix`
-/// declaration names, plus the `Infix` re-association needs.
+/// Resolves an operator, whether one position of an `InfixChain` or written alone in
+/// parentheses, into the function its `infix` declaration names, plus the `Infix`
+/// re-association needs (which a lone operator does not read).
 ///
 /// The `infixes` map is the whole of an operator's scope: nothing else can hold
 /// a key spelled like one, since a function's own name always comes from

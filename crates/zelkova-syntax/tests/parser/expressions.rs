@@ -171,6 +171,34 @@ test_parse_ok!(
     ))
 );
 
+// A negation with space after the `-` is the same negation, and a parenthesised operand
+// before an infix `-` is a grouping and not an operator: neither is read as `(` Op `)`.
+test_parse_ok!(
+    parenthesised_negation_with_a_space_is_a_grouping,
+    r#"
+    module Main exposing (..)
+
+    main = (- x)
+    "#,
+    module(expr_infix_chain(
+        Box::new(expr_lit(Literal::Int(0))),
+        vec![(name("-"), expr_var(name("x")))],
+    ))
+);
+
+test_parse_ok!(
+    parenthesised_operand_before_infix_minus_is_a_grouping,
+    r#"
+    module Main exposing (..)
+
+    main = (a) - b
+    "#,
+    module(expr_infix_chain(
+        Box::new(expr_var(name("a"))),
+        vec![(name("-"), expr_var(name("b")))],
+    ))
+);
+
 test_parse_ok!(
     subtraction_function_applied_and_negation_side_by_side,
     r#"
