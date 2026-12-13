@@ -13919,6 +13919,60 @@ fn a_clash_note_advises_the_alias_an_import_is_given() {
     );
 }
 
+/// The same holds for the other two spellings of a note: a value an open `exposing (..)` list
+/// brings in, where the note names the whole line, and a class member that comes in with its
+/// class.
+///
+/// Mutation-checked by reading `import.module.name()` in place of `import.qualifier` in the
+/// `ImportedVia::Line` arm, then in the `ImportedVia::Class` arm of the note: each notes
+/// advises `Widget.label` or `Gadget.label` and the matching assertion goes red.
+#[test]
+fn a_clash_note_advises_the_alias_for_an_open_import_and_for_a_class() {
+    let open = indoc::indoc! {r#"
+        module Main exposing (label)
+
+        import Widget as W exposing (..)
+
+        label : Int
+        label = 1
+    "#};
+    let notes = sole_clash_notes(open, &interfaces_with_widget());
+    assert!(
+        notes.iter().any(|note| note.contains("write `W.label`")
+            && note.contains("`import Widget`")
+            && !note.contains("Widget.label")),
+        "{:?}",
+        notes
+    );
+
+    let mut interfaces = scalar_interfaces();
+    publish(
+        indoc::indoc! {r#"
+            module Gadget exposing (Named)
+
+            class Named a where
+              label : a -> Int
+        "#},
+        &mut interfaces,
+    );
+    let class = indoc::indoc! {r#"
+        module Main exposing (label)
+
+        import Gadget as G exposing (Named)
+
+        label : Int
+        label = 1
+    "#};
+    let notes = sole_clash_notes(class, &interfaces);
+    assert!(
+        notes.iter().any(|note| note.contains("write `G.label`")
+            && note.contains("`import Gadget`")
+            && !note.contains("Gadget.label")),
+        "{:?}",
+        notes
+    );
+}
+
 /// An `import` with no alias is qualified by the module's own name, so the note advises it,
 /// unchanged by the alias being supported.
 ///
