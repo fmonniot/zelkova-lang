@@ -384,7 +384,7 @@ f = 1.
 ### Characters
 
 A character literal is a single character between single quotes. The character may be written
-directly, or as one of these escape sequences:
+directly, except a backslash, which begins an escape sequence. The escape sequences are:
 
 | Escape | Means |
 |---|---|
@@ -424,8 +424,8 @@ doubleQuote = '\"'
 smiley = '\u{1F600}'
 ```
 
-A backslash always begins an escape sequence. `'\'` is therefore an unclosed literal, since
-its `\'` is the escaped single quote.
+A backslash alone does not close the literal: `'\'` is unclosed, since its `\'` is the
+escaped single quote.
 
 ```zel expect=parse-error:CharNotClosedError
 module Example exposing ()
