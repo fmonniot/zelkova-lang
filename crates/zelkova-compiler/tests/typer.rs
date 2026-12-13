@@ -2101,13 +2101,16 @@ fn an_applied_constructor_in_a_constructor_argument_is_typed() {
 }
 
 /// A nested constructor of a union other than the one its position holds is a type
-/// error, with the caret under the nested pattern — its parentheses, name and argument,
-/// the span the grammar gives it — rather than under `Wrapper` or the whole branch.
+/// error, with the caret under the nested pattern — its name and argument, the span the
+/// grammar gives it, since the parentheses around it group and build no node — rather than
+/// under `Wrapper` or the whole branch.
 ///
-/// Mutation-checked two ways, each red on its own: restoring the refusal in
-/// `translate_sub_pattern` (the declaration is skipped and the module checks), and
-/// making `pattern_constraints` stop at the top of a pattern rather than recurse into
-/// its sub-patterns (the module checks).
+/// Mutation-checked three ways, each red on its own: restoring the refusal in
+/// `translate_sub_pattern` (the declaration is skipped and the module checks), making
+/// `pattern_constraints` stop at the top of a pattern rather than recurse into its
+/// sub-patterns (the module checks), and restoring the grammar's
+/// `"(" QualTypeIdent Pattern+ ")"` alternative, whose span includes the parentheses
+/// (the range assertion fails).
 #[test]
 fn a_nested_constructor_of_the_wrong_type_is_a_type_error() {
     let source = format!(
@@ -2127,7 +2130,7 @@ fn a_nested_constructor_of_the_wrong_type_is_a_type_error() {
     let labels = error.labels();
     assert_eq!(
         ranges(&labels).first(),
-        Some(&range_of(&source, "(Boxed n)")),
+        Some(&range_of(&source, "Boxed n")),
         "expected the caret under the nested pattern, got {:?}",
         labels
     );
@@ -3898,7 +3901,7 @@ fn a_body_using_a_bound_field_at_another_type_is_reported_at_the_entry() {
     );
 }
 
-/// An entry whose pattern binds a name without being one, `(Box x)`, can fail either
+/// An entry whose pattern binds a name without being one, `Box x`, can fail either
 /// because the pattern does not match the field or because the body uses `x` at another
 /// type — here the second: `x` is a `Char` and is returned as an `Int` — and the note
 /// names both rather than blaming the pattern.
@@ -3906,7 +3909,8 @@ fn a_body_using_a_bound_field_at_another_type_is_reported_at_the_entry() {
 /// Mutation-checked by having `entry_reason` in `constraint.rs` answer
 /// `Reason::RecordPatternEntry` for every entry that is not a `Bind`: the reason assertion
 /// goes red. And by deleting `Reason::RecordPatternEntryWithBindings`' arm of
-/// `Reason::note`: the notes assertion goes red.
+/// `Reason::note`: the notes assertion goes red. The bare `Box x` is rejected by the
+/// grammar from before the pattern tiers were split, so the test was seen red there too.
 #[test]
 fn an_entry_binding_a_name_inside_another_pattern_names_both_causes() {
     let source = indoc::indoc! {r#"
@@ -3916,7 +3920,7 @@ fn an_entry_binding_a_name_inside_another_pattern_names_both_causes() {
           = Box a
 
         unbox : { content : Box Char } -> Int
-        unbox { content = (Box x) } =
+        unbox { content = Box x } =
           x
     "#};
 
@@ -3933,7 +3937,7 @@ fn an_entry_binding_a_name_inside_another_pattern_names_both_causes() {
         }
         other => panic!("expected a unification failure, got {:?}", other),
     }
-    assert_eq!(primary_range(&error), range_of(source, "(Box x)"));
+    assert_eq!(primary_range(&error), range_of(source, "Box x"));
     assert_eq!(
         error.notes(),
         vec![
@@ -6212,9 +6216,8 @@ fn a_nested_constructor_is_covered_all_the_way_down() {
 }
 
 /// A tuple is covered when the product of its elements is: `(On, On)` and `(Off, _)`
-/// leave `(On, Off)`, and adding a branch for it covers the pair. A tuple element that is
-/// an applied constructor is not yet something the grammar reads (`LANG-89`), so the
-/// elements here are nullary.
+/// leave `(On, Off)`, and adding a branch for it covers the pair. The elements here are
+/// nullary.
 ///
 /// Mutation-checked by specialising a tuple column to its first element only: the first
 /// source is accepted and the assertion goes red.

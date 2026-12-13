@@ -4,8 +4,8 @@
 change* applies — `grammar.lalrpop`, the `parser` AST and the `canonical` conversion land
 together.
 
-**Location:** `crates/zelkova-syntax/src/parser/grammar.lalrpop` — `Pattern` and `CasePattern`,
-neither of which has a bracket or a `::` alternative;
+**Location:** `crates/zelkova-syntax/src/parser/grammar.lalrpop` — `Pattern`, `PatternAtom` and
+`AppliedConstructorPattern`, none of which has a bracket or a `::` alternative;
 `crates/zelkova-syntax/src/parser/mod.rs`'s `PatternKind`; and `canonical`'s pattern conversion.
 
 **Depends on:** [`LANG-46`](lang-46.md), hard, for the same reason as
@@ -38,9 +38,9 @@ level a tuple pattern does and needs no parentheses in a declaration head; its e
 whole patterns, so `[Circle n, _]` is written bare. A cons pattern is *not* delimited: it is a
 tier of its own between an applied constructor and the whole pattern, bare at the head of a
 `case` branch and as a tuple's element, a record pattern's entry or a bracket pattern's element,
-and parenthesised in an argument position. [`LANG-89`](lang-89.md) splits `Pattern` into the
-atom and whole-pattern tiers this one slots into; if this ticket lands first, it makes that
-split for its own positions.
+and parenthesised in an argument position. [`LANG-89`](README.md) split `Pattern` into the
+atom and whole-pattern tiers this one slots into: `grammar.lalrpop`'s `Pattern` is the whole
+pattern, and an applied constructor is the production its cons tier sits above.
 
 **Desugar in canonicalization**, as [`LANG-44`](lang-44.md) does for the expression half: `[]`
 becomes the `Nil` pattern, `first :: rest` becomes `Cons first rest`, `[a, b]` becomes

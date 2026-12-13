@@ -673,7 +673,7 @@ none may still carry them.
 
 An applied constructor as a tuple element:
 
-```zel expect=unimplemented
+```zel expect=ok
 module Example exposing (Count, Shape, first)
 
 type Count
@@ -693,10 +693,6 @@ first pair =
     _ ->
       One
 ```
-
-**Not implemented:** a tuple pattern's element and a record pattern's entry are read as an
-argument position is, so an applied constructor there is a syntax error and `((Circle n), _)` is
-the spelling that parses. [`docs/tickets/lang-89.md`](../tickets/lang-89.md) is the ticket.
 
 A nullary constructor as a tuple element:
 
