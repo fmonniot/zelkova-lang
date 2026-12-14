@@ -746,12 +746,18 @@ fn a_cons_is_a_head_in_parentheses() {
 }
 
 /// An operator other than `::` after a pattern is rejected at that operator, as it is
-/// when there is no cons form, and the parser says `::` was what could have followed:
-/// `xs ++ ys ->` is not a pattern. `::` is the one operator the pattern grammar reads, and
-/// is read by its spelling and not looked up.
+/// when there is no cons form: `xs ++ ys ->` is not a pattern. `::` is the one operator the
+/// pattern grammar reads, and is read by its spelling and not looked up.
+///
+/// **Known gap:** the error carries no expected tokens. The check runs in an action, which
+/// cannot say whether the position takes `->`, `,`, `)` or something else beside `::`, and
+/// a list naming `::` alone would point at the wrong fix (`1 + 2 ->` needs a `->`, not a
+/// cons). Before the cons form this error listed what the position takes
+/// (`ERR-35`).
 ///
 /// Mutation-checked by dropping the comparison in `ConsSeparator` so that any operator is
-/// accepted: `xs ++ ys` parses as a cons and the test goes red.
+/// accepted: `xs ++ ys` parses as a cons and the test goes red. And by naming `::` in
+/// `expected`: the last assertion goes red.
 #[test]
 fn only_a_double_colon_is_a_cons() {
     let source = indoc::indoc! {"
@@ -770,7 +776,7 @@ fn only_a_double_colon_is_a_cons() {
         position as usize,
         source.find("++").expect("the source has a `++`")
     );
-    assert_eq!(expected, vec!["::".to_owned()]);
+    assert_eq!(expected, Vec::<String>::new());
 }
 
 /// `let first :: rest = xs in first` reads the cons as a destructuring binding's

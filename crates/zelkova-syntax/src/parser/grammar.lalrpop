@@ -504,8 +504,10 @@ ConsPattern: Pattern = {
 
 // The `::` of a cons pattern. Any other operator after a pattern's head is an unexpected
 // token, reported at that operator: the grammar has no other use for one there. `expected`
-// names `::` alone, since the parser cannot say which of `->`, `,`, `)` and the rest the
-// position also takes.
+// is empty, because this action cannot say what the position takes: `::` is one of it, and
+// so are whichever of `->`, `,`, `)` and the rest the surrounding pattern ends with, which
+// only the parser's own state knows. A list naming `::` alone would send the user to the
+// wrong fix, so the diagnostic leaves its note out (`Error::diagnostic`).
 ConsSeparator: () = {
     <l:@L> <operator: "op"> <r:@R> =>? {
         if operator == "::" {
@@ -513,7 +515,7 @@ ConsSeparator: () = {
         } else {
             Err(ParseError::UnrecognizedToken {
                 token: (l, Token::Operator(operator), r),
-                expected: vec!["\"::\"".to_owned()],
+                expected: Vec::new(),
             })
         }
     },
