@@ -857,8 +857,8 @@ firstOf xs =
       On
 ```
 
-**Not implemented:** lists are not implemented in any position. Brackets are tokenized and
-`::` tokenizes as an ordinary operator, but no pattern production consumes either
+**Not implemented:** neither list pattern exists. Brackets are tokenized and `::` tokenizes as an
+ordinary operator, but no pattern production consumes either
 ([`LANG-45`](../tickets/lang-45.md)); see
 [Lexical structure](lexical-structure.md#punctuation).
 

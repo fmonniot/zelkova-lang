@@ -774,6 +774,85 @@ fn a_module_importing_list_cannot_name_its_constructors_and_can_use_cons() {
     assert!(result.is_ok(), "expected Ok, got {:?}", result.err());
 }
 
+/// `LANG-44`: `std/core`'s `List` publishes its whole declaration beside its opaque entry —
+/// `Nil` then `Cons`, in declaration order — and a module outside `zelkova-core` builds a
+/// list with a literal and passes it through a `case`, through every per-module phase:
+/// canonicalization, the typer, exhaustiveness and the IR. The `partial` half shows only
+/// that a `List` inside a scrutinee's type does not upset the coverage of the union around
+/// it: the `case` that leaves `Nothing` out is still reported. The literal is not part of
+/// what exhaustiveness reads, since it judges patterns against a type, and a list pattern
+/// is `LANG-45`.
+///
+/// Mutation-checked by withholding the opaque declaration in `Module::to_interface` (no
+/// `opaque_declarations.insert`): the first assertion goes red, and with that assertion
+/// removed, `two` is left unchecked and has no IR.
+#[test]
+fn a_list_literal_checks_against_std_cores_list() {
+    let checked = check_std_core();
+    let interfaces: HashMap<Name, Interface> = checked
+        .iter()
+        .map(|module| {
+            (
+                module.canonical.name.name().clone(),
+                module.to_interface(None),
+            )
+        })
+        .collect();
+
+    let list = &interfaces[&Name::from("List")];
+    let declared: Vec<(String, usize)> = list
+        .declared_unions()
+        .find(|(name, _)| name.as_str() == "List")
+        .expect("`List` declares `List`")
+        .1
+        .variants
+        .iter()
+        .map(|variant| (variant.name.to_string(), variant.type_parameters.len()))
+        .collect();
+    assert_eq!(
+        declared,
+        vec![("Nil".to_owned(), 0), ("Cons".to_owned(), 2)]
+    );
+
+    let source = indoc::indoc! {"
+        module Main exposing (size, two)
+
+        size : Maybe (List Int) -> Int
+        size m =
+          case m of
+            Just _ ->
+              1
+
+            Nothing ->
+              0
+
+        two : Int
+        two =
+          size (Just [1, 2])
+    "};
+    let module = check_module(&test_package(), &interfaces, &parse_source(source))
+        .unwrap_or_else(|error| panic!("expected the module to check, got {:?}", error));
+    assert!(
+        module
+            .ir
+            .declarations
+            .iter()
+            .any(|d| d.name.as_str() == "two"),
+        "`two` should have an IR declaration, got unchecked {:?}",
+        module.ir.unchecked
+    );
+
+    let partial = source.replace("\n    Nothing ->\n      0\n", "\n");
+    assert_ne!(
+        partial, source,
+        "the `Nothing` branch should have been removed"
+    );
+    match check_module(&test_package(), &interfaces, &parse_source(&partial)) {
+        Err(CompilationError::Exhaustiveness(..)) => {}
+        other => panic!("expected an exhaustiveness error, got {:?}", other.err()),
+    }
+}
+
 /// `LANG-63`: `std/test`, the `zelkova-test` package, compiles on its own — the same
 /// shape [`stdlib_package_compiles`] pins for `std/core`, and for the same reason: an
 /// *existing* but empty `std/test/src` would still yield zero modules and a green
@@ -2108,6 +2187,7 @@ fn helper_interface() -> (Name, Interface) {
         ),
         values,
         unions: HashMap::new(),
+        opaque_declarations: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
@@ -3510,6 +3590,7 @@ fn basics_interface_with_plus() -> (Name, Interface) {
         ),
         values,
         unions,
+        opaque_declarations: Default::default(),
         opaque_unions: Default::default(),
         infixes,
         infix_functions: HashMap::new(),

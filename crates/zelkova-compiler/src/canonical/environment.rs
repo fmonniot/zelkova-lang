@@ -357,6 +357,20 @@ pub(crate) trait Environment<'parent>: std::fmt::Debug {
     /// `true` for, in no particular order. Read to suggest a module for a misspelt prefix.
     fn import_prefixes(&self) -> Vec<Name>;
 
+    /// The whole declaration of the union `name`, constructors included, when it is in
+    /// reach by its declaration's name: this module's own, or one an import's interface
+    /// carries, under whatever spelling or none.
+    ///
+    /// Unlike what [`RootEnvironment::find_union`] answers, an opaque union's variants
+    /// are here, because an import's [`Interface::declared_unions`] is where this reads
+    /// them from. That is the one reason this exists and the one thing to remember
+    /// about it: it is for a phase that names a constructor by its declaration and
+    /// never through scope — a list literal's `Nil` and `Cons` (`scalars::LIST`), and
+    /// the cons pattern `LANG-45` adds — and must not be used to resolve a name a
+    /// program wrote, or an importer could name a constructor the declaring module
+    /// withheld ([`DEC-30`](../../../docs/decisions/dec-30.md)).
+    fn declared_union(&self, name: &QualName) -> Option<&UnionType>;
+
     /// The alias an import gave `module`, when one did and the module's own name is no
     /// qualifier of this scope. With several aliases for one module, the first in name
     /// order. Read to tell a qualifier written by the module's real name from one that
@@ -535,6 +549,7 @@ pub(crate) fn new_environment(
         classes: HashMap::new(),
         class_signatures: HashMap::new(),
         unions: HashMap::new(),
+        declared_unions: HashMap::new(),
         instances: Vec::new(),
         import_prefixes: HashMap::new(),
         incomplete: false,
@@ -802,6 +817,12 @@ fn process_import(
     // derived instance finds the constructors of a type however it was spelled.
     for (union_name, union) in &interface.unions {
         env.unions.insert(
+            interface.module_name.qualify_name(union_name),
+            union.clone(),
+        );
+    }
+    for (union_name, union) in interface.declared_unions() {
+        env.declared_unions.insert(
             interface.module_name.qualify_name(union_name),
             union.clone(),
         );
@@ -1533,6 +1554,12 @@ pub(crate) struct RootEnvironment {
     /// import's interface carries, with no variants when the interface exposes it opaque.
     /// What a derived instance reads its type's constructors off.
     unions: HashMap<QualName, UnionType>,
+    /// The same unions as [`unions`](Self::unions), each with its whole declaration: an
+    /// import's opaque union keeps its variants here
+    /// ([`Interface::declared_unions`]). Only [`Environment::declared_union`] reads it,
+    /// for a constructor the compiler names by its declaration; nothing a program writes
+    /// resolves through it ([`DEC-30`](../../../docs/decisions/dec-30.md)).
+    declared_unions: HashMap<QualName, UnionType>,
     /// Every instance an import brought into scope, each once however many routes
     /// reached it.
     instances: Vec<PublishedInstance>,
@@ -1664,6 +1691,8 @@ impl RootEnvironment {
     pub(crate) fn insert_union_type(&mut self, name: Name, union: UnionType) {
         self.unions
             .insert(self.module_name.qualify_name(&name), union.clone());
+        self.declared_unions
+            .insert(self.module_name.qualify_name(&name), union.clone());
         self.insert_declared_type(&name, union.variables);
 
         for tctor in union.variants {
@@ -1709,6 +1738,10 @@ impl<'p> Environment<'p> for RootEnvironment {
 
     fn has_import_prefix(&self, prefix: &str) -> bool {
         self.import_prefixes.keys().any(|p| p.as_str() == prefix)
+    }
+
+    fn declared_union(&self, name: &QualName) -> Option<&UnionType> {
+        self.declared_unions.get(name)
     }
 
     fn import_prefixes(&self) -> Vec<Name> {
@@ -1796,6 +1829,10 @@ impl<'root, 'parent> Environment<'parent> for ScopedEnvironment<'root, 'parent> 
 
     fn has_import_prefix(&self, prefix: &str) -> bool {
         self.parent.has_import_prefix(prefix)
+    }
+
+    fn declared_union(&self, name: &QualName) -> Option<&UnionType> {
+        self.parent.declared_union(name)
     }
 
     fn import_prefixes(&self) -> Vec<Name> {
@@ -1996,6 +2033,7 @@ mod tests {
             module_name: ModuleName::new(PackageName::new("zelkova-core").unwrap(), "Maybe".into()),
             values,
             unions,
+            opaque_declarations: Default::default(),
             opaque_unions: Default::default(),
             infixes: HashMap::new(),
             infix_functions: HashMap::new(),
@@ -2116,6 +2154,7 @@ mod tests {
                     ),
                     values,
                     unions,
+                    opaque_declarations: Default::default(),
                     opaque_unions: Default::default(),
                     infixes: HashMap::new(),
                     infix_functions: HashMap::new(),
@@ -2622,6 +2661,7 @@ mod tests {
             module_name: ModuleName::new(PackageName::new("test-project").unwrap(), "Ops".into()),
             values: HashMap::new(),
             unions: HashMap::new(),
+            opaque_declarations: Default::default(),
             opaque_unions: Default::default(),
             infixes,
             infix_functions: HashMap::new(),

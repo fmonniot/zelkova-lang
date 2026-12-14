@@ -129,3 +129,4 @@ holds the citations is checked too — [DEC-4](dec-4.md) decision 3.
 | [DEC-27](dec-27.md) | A context written on a `derived` instance, and the constructors one reads: two decisions | live |
 | [DEC-28](dec-28.md) | How the scalar types are ordered: four decisions | live |
 | [DEC-29](dec-29.md) | `let … in`: five decisions | live |
+| [DEC-30](dec-30.md) | How a list literal reaches constructors no program can name: two decisions | live |

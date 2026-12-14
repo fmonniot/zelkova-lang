@@ -7386,3 +7386,126 @@ fn a_negation_and_an_if_as_right_operands_are_checked_as_such() {
         error
     );
 }
+
+// ── LANG-44: a list literal's type ───────────────────────────────────────────
+
+/// The scalars' interfaces and `std/core`'s `List`, which a list literal is read against.
+fn interfaces_with_list() -> HashMap<Name, zelkova_compiler::Interface> {
+    HashMap::from([basics_interface(), char_interface(), list_interface()])
+}
+
+/// What the typer solved for `source`, checked against [`interfaces_with_list`].
+fn solved_with_list(source: &str) -> HashMap<Name, Solved> {
+    let interfaces = interfaces_with_list();
+    let canonical = canonicalize_with_interfaces(source, &interfaces)
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+
+    typer::type_check(&canonical, &interfaces)
+        .unwrap_or_else(|errors| panic!("expected the module to type check, got {:?}", errors))
+}
+
+/// A literal is a `List` of its elements' type, inferred with no annotation, and `[]` is
+/// a `List` of any type: one `[]` is used at two element types below.
+///
+/// `List`'s constructors are exposed by no module, so the typer finds them in the whole
+/// declaration `List`'s interface carries beside its opaque entry.
+///
+/// Mutation-checked by reading `interface.unions` in place of `declared_unions()` in
+/// `Translation::of`: no constructor of `List` is known, every declaration here is left
+/// unchecked and `typed_declaration` panics.
+#[test]
+fn a_list_literal_has_the_type_of_its_elements() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        ints = [1, 2, 3]
+
+        nested = [['a'], []]
+
+        empty = []
+    "#};
+    let solved = solved_with_list(source);
+
+    assert_eq!(
+        format!("{}", typed_declaration(&solved, "ints").tpe),
+        "List Int"
+    );
+    assert_eq!(
+        format!("{}", typed_declaration(&solved, "nested").tpe),
+        "List (List Char)"
+    );
+    let empty = format!("{}", typed_declaration(&solved, "empty").tpe);
+    assert!(
+        empty.starts_with("List ") && !empty.contains("Int") && !empty.contains("Char"),
+        "`[]` should be a list of any type, got {}",
+        empty
+    );
+}
+
+/// A list holds one type, so `[1, 'a']` is a type error, blamed on the element that
+/// disagrees with the one before it.
+///
+/// Mutation-checked by reading `interface.unions` in place of `declared_unions()` in
+/// `Translation::of`: the declaration is left unchecked and the module type checks.
+#[test]
+fn a_list_of_two_types_is_a_type_error_at_the_element() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        mixed = [1, 'a']
+    "#};
+    let parsed = parse_source(source);
+    let errors = match check_module(&test_package(), &interfaces_with_list(), &parsed) {
+        Ok(_) => panic!("expected a type error, but the module checked"),
+        Err(CompilationError::Type(errors, _)) => errors,
+        Err(other) => panic!("expected a type error, got {:?}", other),
+    };
+    let [error] = errors.as_slice() else {
+        panic!("expected one type error, got {:?}", errors);
+    };
+
+    assert_eq!(error.message(), "cannot match `Int` with `Char`");
+    let labels = error.labels();
+    assert_eq!(labels[0].span.to_range(), range_of(source, "'a'"));
+    assert!(labels[0].primary, "the disagreeing element is the error");
+}
+
+/// An element that is not itself a literal is blamed as the literal's own element, not
+/// the whole list: `[1, flag, 3]` underlines `flag`, and so does `[[1], [flag]]`.
+///
+/// Mutation-checked by giving the `Cons` of an element the literal's span in
+/// `list_literal`: the caret covers the whole list and the first assertion goes red.
+#[test]
+fn a_non_literal_element_that_disagrees_is_blamed_not_the_whole_list() {
+    for (literal, element) in [("[1, flag, 3]", "flag"), ("[[1], [flag]]", "flag")] {
+        let source = format!(
+            "module Test exposing ()\n\nflag : Bool\nflag = True\n\nmixed = {}\n",
+            literal
+        );
+        let parsed = parse_source(&source);
+        let errors = match check_module(&test_package(), &interfaces_with_list(), &parsed) {
+            Ok(_) => panic!("expected a type error for `{}`", literal),
+            Err(CompilationError::Type(errors, _)) => errors,
+            Err(other) => panic!("expected a type error, got {:?}", other),
+        };
+        let [error] = errors.as_slice() else {
+            panic!(
+                "expected one type error for `{}`, got {:?}",
+                literal, errors
+            );
+        };
+
+        let labels = error.labels();
+        // The text is the typer's vocabulary for an application, which a literal is not
+        // (`ERR-34`); the caret is what this pins.
+        assert_eq!(labels[0].message, "the expression being applied");
+        let primary: Vec<_> = labels.iter().filter(|label| label.primary).collect();
+        assert_eq!(primary.len(), 1, "{}: {:?}", literal, labels);
+        assert_eq!(
+            primary[0].span.to_range(),
+            range_within(&source, literal, element),
+            "{}: the element is the error",
+            literal
+        );
+    }
+}

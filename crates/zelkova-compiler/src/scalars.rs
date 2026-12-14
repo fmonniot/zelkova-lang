@@ -1,4 +1,4 @@
-//! The five type names the compiler knows as scalars, and the one it knows beside them.
+//! The five type names the compiler knows as scalars, and the two it knows beside them.
 //!
 //! `Int`, `Float`, `Bool`, `Char` and `String` are **scalar**: each is declared in
 //! Zelkova like any other type, and the compiler additionally knows the
@@ -114,6 +114,28 @@ pub const POSITION: Scalar = Scalar {
     name: "Position",
 };
 
+/// `List.List`: the type a list literal builds ([Lists](../../docs/spec/lists.md#what-a-list-is)).
+///
+/// Known by name for the reason a scalar is — `[]` is read against `List` the way an
+/// integer literal is read against `Int` — and **not a scalar**: it is an ordinary union,
+/// `type List a = Nil | Cons a (List a)`, which `std/core`'s `List` declares and exposes
+/// without its constructors. A literal names [`NIL`] and [`CONS`] by this declaration and
+/// never through scope, as a derived instance names [`POSITION`]'s constructor, and the
+/// phases after canonicalization find the two in the full declaration
+/// [`Interface::opaque_declarations`](crate::Interface::opaque_declarations) publishes
+/// ([`DEC-30`](../../docs/decisions/dec-30.md)).
+pub const LIST: Scalar = Scalar {
+    module: "List",
+    name: "List",
+};
+
+/// The constructor of [`LIST`] that is the empty list, `[]`.
+pub const NIL: &str = "Nil";
+
+/// The constructor of [`LIST`] that prepends an element to a list: a literal of `n`
+/// elements is `n` of them around a [`NIL`].
+pub const CONS: &str = "Cons";
+
 /// The five scalar types, in the order [*Scalar
 /// types*](../../docs/spec/types.md#scalar-types) lists them.
 pub const SCALARS: &[Scalar] = &[INT, FLOAT, BOOL, CHAR, STRING];
@@ -157,6 +179,14 @@ mod tests {
         assert!(!SCALARS.contains(&POSITION));
         assert!(!OPAQUE_SCALARS.contains(&POSITION));
         assert_eq!(scalar_of(&qual("Basics.Position")), None);
+    }
+
+    /// `List` is known by name and is not a scalar.
+    #[test]
+    fn list_is_known_by_name_and_is_not_a_scalar() {
+        assert!(LIST.declares(&qual("List.List")));
+        assert!(!SCALARS.contains(&LIST));
+        assert_eq!(scalar_of(&qual("List.List")), None);
     }
 
     #[test]

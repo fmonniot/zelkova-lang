@@ -1990,9 +1990,11 @@ struct Translation<'a> {
     /// carries the qualified name of the type it builds, so this key is what finds the
     /// declaration a constructor in a pattern belongs to — see [`translate_pattern`].
     ///
-    /// An interface's union is only as complete as its module exposed it: an opaque
-    /// one crosses with no constructors, which is also why no canonical constructor
-    /// can name one.
+    /// An interface's union is its whole declaration ([`Interface::declared_unions`]),
+    /// an opaque one's constructors included. No name an importer writes resolves to one
+    /// of those, but a constructor the compiler names by its declaration does — a list
+    /// literal's `Nil` and `Cons` ([`scalars::LIST`]) — and it is typed and placed like
+    /// any other.
     unions: Unions<'a>,
     /// The constructors of every union in [`unions`](Self::unions), keyed the way a
     /// `VarConstructor` spells one, each with the place in its declaration both
@@ -2026,7 +2028,7 @@ impl<'a> Translation<'a> {
         let mut foreign_arities = HashMap::new();
 
         for interface in interfaces.values() {
-            for (name, union_type) in &interface.unions {
+            for (name, union_type) in interface.declared_unions() {
                 unions.insert(interface.module_name.qualify_name(name), union_type);
             }
 
@@ -2304,7 +2306,9 @@ pub(super) fn bool_type() -> Type {
 /// A `None` here is not reported: the declaration becomes `Solved::Untranslatable`, which
 /// `ir::build` marks unchecked without an error, so a check-only run passes over it and
 /// only the JavaScript emit step refuses it. That is deliberate for now and not a claim
-/// that it is right: no source reaches it ([`TIDY-17`](../../docs/tickets/tidy-17.md)
+/// that it is right: no source reaches it (a list literal names constructors the
+/// compiler chose, and canonicalization has already checked that `List` declares them,
+/// `ListConstructorMissing`) ([`TIDY-17`](../../docs/tickets/tidy-17.md)
 /// chooses between removing the variant and documenting it), and which of the two is a
 /// decision that ticket makes, not this function. The test
 /// `a_foreign_name_no_interface_publishes_has_no_term` pins that a missing arity is a

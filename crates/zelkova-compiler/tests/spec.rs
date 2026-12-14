@@ -89,9 +89,10 @@
 //! example can show one module compiling and its importer failing. A block with no
 //! `package=` is a package of one.
 //!
-//! Either way the package is compiled against one interface it did not write —
+//! Either way the package is compiled against two interfaces it did not write —
 //! [`stdlib_interfaces`]'s `Basics`, which is what puts the scalar type
-//! names in a chapter's reach — and as the package [`package_of`] names: `zelkova-core`
+//! names in a chapter's reach, and its `List`, which is what a list literal is read
+//! against — and as the package [`package_of`] names: `zelkova-core`
 //! for one declaring a module the default imports name, whose `Basics` is then where
 //! the scalars are declared, and an ordinary package otherwise.
 //!
@@ -209,17 +210,21 @@ fn block_interfaces(module: &parser::Module) -> HashMap<Name, Interface> {
     stdlib_interfaces(std::slice::from_ref(&module.name))
 }
 
-/// `std/core`'s `Basics`, with the modules it is built over, as the one standard-library
-/// interface a block is compiled against — so a chapter may name `Int`, `Float` or `Bool` the way
-/// one is named in a real module, and the classes, `Position` and the functions `Basics`
-/// declares are in reach too.
+/// `std/core`'s `Basics`, with the modules it is built over, and its `List`, as the
+/// standard-library interfaces a block is compiled against — so a chapter may name `Int`,
+/// `Float` or `Bool` the way one is named in a real module, the classes, `Position` and the
+/// functions `Basics` declares are in reach too, and a list literal has the `List` it builds.
 ///
 /// A block is compiled against the interfaces of its own `package=` group and nothing else, so
 /// without this the standard library does not exist for it and [the default
-/// imports](../docs/spec/modules.md#the-default-imports) have nothing to bring in. `Basics` is
-/// the only one needed: it declares three of the five [scalar
-/// types](../docs/spec/types.md#scalar-types), and the other two reach a block declaring one of
-/// the eight through the seeding that block's own package gets.
+/// imports](../docs/spec/modules.md#the-default-imports) have nothing to bring in. `Basics`
+/// declares three of the five [scalar types](../docs/spec/types.md#scalar-types), and the
+/// other two reach a block declaring one of the eight through the seeding that block's own
+/// package gets. `List` is the other one a block needs, since [a list
+/// literal](../docs/spec/lists.md#list-literals) is read against it whether or not the block
+/// names it. Its default import brings the type `List` into scope unqualified, and `cons`
+/// and `(::)` only qualified, so `x :: xs` in a block is still an operator no `infix`
+/// declaration in scope binds.
 ///
 /// It is the real module with one thing taken out, its operators. Several chapters show what a
 /// module does with an operator no `infix` declaration binds — `a + b` is an unresolved name,
@@ -238,6 +243,8 @@ fn stdlib_interfaces(declared: &[Name]) -> HashMap<Name, Interface> {
             basics.infixes.clear();
             basics.infix_functions.clear();
         }
+        let list = support::core_list_module();
+        interfaces.insert(list.canonical.name.name().clone(), list.to_interface(None));
         interfaces
     })
     .iter()
@@ -447,6 +454,8 @@ fn variant_names(errors: &[canonical::Error]) -> Vec<&'static str> {
             VariableNotFound(..) => vec!["VariableNotFound"],
             AmbiguousVariables(..) => vec!["AmbiguousVariables"],
             VariantNotFound(..) => vec!["VariantNotFound"],
+            ListUnavailable(..) => vec!["ListUnavailable"],
+            ListConstructorMissing(..) => vec!["ListConstructorMissing"],
             ModuleNotImported(..) => vec!["ModuleNotImported"],
             AmbiguousVariants(..) => vec!["AmbiguousVariants"],
             AmbiguousTypes(..) => vec!["AmbiguousTypes"],

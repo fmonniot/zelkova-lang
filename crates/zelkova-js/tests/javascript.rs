@@ -3448,3 +3448,47 @@ fn the_text_of_a_build_is_the_same_on_every_run() {
         );
     }
 }
+
+/// `LANG-44`: a list literal emits as `List`'s constructors, a tagged object per `Cons`
+/// around the one `Nil` constant the module hoists, though `List` exposes neither: the
+/// importer builds the values a module of its own could not name.
+///
+/// Mutation-checked by reading `interface.unions` in place of `declared_unions()` in the
+/// typer's `Translation::of`: `two` and `empty` are left unchecked and the module is refused.
+#[test]
+fn a_list_literal_emits_as_lists_constructors() {
+    let module = checked_against(
+        indoc! {r#"
+            module Test exposing (two, empty)
+
+            two : List Int
+            two =
+              [1, 2]
+
+            empty : List Int
+            empty =
+              []
+        "#},
+        HashMap::from([basics_interface(), char_interface(), list_interface()]),
+    );
+
+    let text = emit(&module);
+
+    assert!(
+        text.contains("const $zelkova_core$List$Nil = {$: \"Nil\"};"),
+        "got:\n{}",
+        text
+    );
+    assert!(
+        text.contains("const empty = $zelkova_core$List$Nil;"),
+        "got:\n{}",
+        text
+    );
+    assert!(
+        text.contains(
+            "const two = {$: \"Cons\", a: 1n, b: {$: \"Cons\", a: 2n, b: $zelkova_core$List$Nil}};"
+        ),
+        "got:\n{}",
+        text
+    );
+}

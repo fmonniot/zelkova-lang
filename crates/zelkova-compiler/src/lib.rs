@@ -295,6 +295,23 @@ pub struct Interface {
     /// [`canonical::Module::to_interface`] fills it. A hand-built interface that leaves
     /// it empty exposes every union it holds with whatever `variants` it carries.
     pub opaque_unions: HashSet<Name>,
+    /// The whole declaration of each union in [`opaque_unions`](Self::opaque_unions),
+    /// constructors included, keyed the same way.
+    ///
+    /// Name resolution never reads it: what an importer can *name* is
+    /// [`unions`](Self::unions), where an opaque union has no constructors, and a
+    /// derived instance reads its type's constructors off that same map ([`DEC-27`
+    /// decision
+    /// 2](../docs/decisions/dec-27.md#2--the-constructors-are-read-off-what-the-declaring-module-exposes)).
+    /// It is for the phases after canonicalization, which meet a constructor the
+    /// compiler named by its declaration rather than through scope — a list literal's
+    /// `Nil` and `Cons` ([`scalars::LIST`]) — and need its place and its type all the
+    /// same. [`declared_unions`](Self::declared_unions) is how they read it, and
+    /// [`DEC-30`](../docs/decisions/dec-30.md) is why it is a map of its own.
+    ///
+    /// [`canonical::Module::to_interface`] fills it. A hand-built interface that leaves
+    /// it empty declares an opaque union with no constructors to every phase.
+    pub opaque_declarations: HashMap<Name, canonical::UnionType>,
     // TODO type aliases
     //aliases: HashMap<Name, >
     /// infixes is a map from the operator symbol to its information
@@ -379,6 +396,7 @@ impl Interface {
             values: HashMap::new(),
             unions: HashMap::new(),
             opaque_unions: HashSet::new(),
+            opaque_declarations: HashMap::new(),
             infixes: HashMap::new(),
             infix_functions: HashMap::new(),
             classes: HashMap::new(),
@@ -386,6 +404,20 @@ impl Interface {
             file: Some(file),
             incomplete: true,
         }
+    }
+
+    /// Every union this interface carries, each with its whole declaration: the entry
+    /// of [`unions`](Self::unions), or, for an opaque one, its entry of
+    /// [`opaque_declarations`](Self::opaque_declarations) when that holds one.
+    ///
+    /// What a phase after canonicalization reads to know every constructor of a union in
+    /// reach, whether or not an importer could have named it. Canonicalization reads it
+    /// only to answer `Environment::declared_union`, for a constructor the compiler names
+    /// by its declaration; no name a program writes resolves through it.
+    pub fn declared_unions(&self) -> impl Iterator<Item = (&Name, &canonical::UnionType)> {
+        self.unions
+            .iter()
+            .map(|(name, union)| (name, self.opaque_declarations.get(name).unwrap_or(union)))
     }
 
     /// Pair a [`NodeSpan`] taken from this interface's own data — a value's

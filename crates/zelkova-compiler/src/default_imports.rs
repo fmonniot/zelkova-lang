@@ -64,10 +64,10 @@
 //! Anything missing is left out, and the names it would have brought fail at the
 //! place they are *used*, with a caret under them.
 //!
-//! That is what makes the list land in stages without a second change: `List`
-//! and `Char` are `.ignored` files under `std/core/src` today, so their entries do
-//! nothing. Each starts working on the day its module compiles — `String`'s and
-//! `Task`'s already do, since `LANG-73` and `LANG-74`.
+//! That is what makes the list land in stages without a second change: `Char` is
+//! an `.ignored` file under `std/core/src` today, so its entry does nothing, and
+//! starts working on the day the module compiles — `List`'s, `String`'s and
+//! `Task`'s already do, since `LANG-46`, `LANG-73` and `LANG-74`.
 
 use super::Interface;
 use super::name::Name;
@@ -302,6 +302,7 @@ mod tests {
                 ),
                 values: HashMap::new(),
                 unions,
+                opaque_declarations: Default::default(),
                 opaque_unions: Default::default(),
                 infixes: HashMap::new(),
                 infix_functions: HashMap::new(),

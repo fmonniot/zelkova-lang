@@ -118,6 +118,7 @@ mod tests {
                 })
                 .collect(),
             unions: HashMap::new(),
+            opaque_declarations: Default::default(),
             opaque_unions: Default::default(),
             infixes: HashMap::new(),
             infix_functions: HashMap::new(),

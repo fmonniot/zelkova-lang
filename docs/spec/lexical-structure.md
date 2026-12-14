@@ -566,8 +566,8 @@ right:
 | `[` `]` | list literals |
 | `{` `}` | records |
 
-```zel expect=unimplemented
-module Example exposing (f)
+```zel expect=ok
+module Example exposing ()
 
 f = [1, 2]
 ```
@@ -578,11 +578,11 @@ module Example exposing ()
 f = { a = 1 }
 ```
 
-**Not implemented:** lists are part of the language and are not implemented. Brackets are
-tokenized but no construct consumes them ([`LANG-44`](../tickets/lang-44.md),
-[`LANG-45`](../tickets/lang-45.md)).
 [Lists](lists.md) and [Records](records.md) specify their syntax; what this section fixes is
 that the characters are spoken for, and so unavailable as operator characters.
+
+**Not implemented:** a bracket in a pattern is consumed by no production
+([`LANG-45`](../tickets/lang-45.md)).
 
 ## Numeric literals that are rejected
 

@@ -186,6 +186,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-31 | task | — | closed 2026-12-13 | A declaration-versus-import note advises a qualified spelling the module's own name cannot give when the import is aliased |
 | [ERR-32](err-32.md) | task | — | open | An unexpected-token error's "expected" note lists the grammar's terminal names, `Debug`-quoted |
 | ERR-33 | task | — | closed 2026-12-14 | An applied constructor pattern that is ambiguous, or whose module prefix is not imported, is underlined with its arguments |
+| [ERR-34](err-34.md) | task | — | open | A list literal's type error names an application the user never wrote |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |
@@ -272,7 +273,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-41 | task | — | closed 2026-10-03 | Retire `Type::Number`: an integer literal is an `Int` |
 | LANG-42 | task | — | closed 2026-10-05 | `std/core` declares `Eq`, `Comparable`, `Number` and `Appendable` |
 | LANG-43 | task | — | closed 2026-09-27 | A facade signature may name any type at all, including ones no runtime predicate can decide |
-| [LANG-44](lang-44.md) | task | — | open | There is no list-literal production, so `[1, 2]` does not parse |
+| LANG-44 | task | — | closed 2026-12-14 | There is no list-literal production, so `[1, 2]` does not parse |
 | [LANG-45](lang-45.md) | task | — | open | There is no list pattern, so neither `[]` nor `first :: rest` can be matched |
 | LANG-46 | task | — | closed 2026-12-14 | `std/core` declares `List`, opaquely, with `(::)` over it |
 | LANG-47 | task | — | closed 2026-10-02 | `{` and `}` are not tokens, so nothing in a record reaches the grammar |
@@ -357,6 +358,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [GEN-26](gen-26.md) | task | — | open | A `case` over a tuple of constructors emits code exponential in its number of branches |
 | [GEN-27](gen-27.md) | task | — | open | A `let` expression is not emitted |
 | [GEN-28](gen-28.md) | task | — | open | A companion module that throws as it loads does not abort naming its export |
+| [GEN-29](gen-29.md) | task | — | open | A list crosses the JavaScript facade boundary as a `Cons` chain, not as an array |
 | AST-1 | task | — | closed 2026-08-25 | Remove `Box<Vec<_>>` from the parser AST |
 | AST-2 | task | — | closed 2026-08-26 | Unify the tuple representation across the parser and canonical ASTs |
 | AST-3 | task | — | closed 2026-08-26 | Unify the typer's tuple representation with `Tuple<T>` |

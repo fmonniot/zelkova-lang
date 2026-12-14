@@ -32,6 +32,8 @@ extern {
         ")"  => Token::RPar,
         "{"  => Token::LBrace,
         "}"  => Token::RBrace,
+        "["  => Token::LBracket,
+        "]"  => Token::RBracket,
         ":"  => Token::Colon,
         "."  => Token::Dot,
         // The `.` of an accessor, `.name`. Only `Accessible` consumes it.
@@ -99,6 +101,14 @@ CommaOne<T>: Vec<T> = {
         v.extend(rest);
         v
     }
+}
+
+// Zero or more `T`, separated by commas, with no comma after the last: nothing, or
+// what `CommaOne` reads. A list literal's elements are read with it, and a trailing
+// comma is an error (`docs/spec/lists.md`), so that rule is the shape of this macro too.
+CommaZeroOrMore<T>: Vec<T> = {
+    => Vec::new(),
+    CommaOne<T>,
 }
 
 // TODO We will need further distinction between qualified and non-qualified 
@@ -299,8 +309,13 @@ Accessible: Expression = {
     <l:@L> "(" <a: Expr> "," <b: Expr> "," <c: Expr> ")" <r:@R> =>
         Expression::new(NodeSpan::new(l, r), ExpressionKind::Tuple(Tuple::three(a, b, c))),
 
-    // "[" <elems: Comma<Expr>> "]" =>
-    //     Expression::List { elems },
+    // A list literal, `[a, b, c]`: zero or more whole expressions, with no comma after
+    // the last (`docs/spec/lists.md`, *List literals*). It is delimited on both sides,
+    // so it is atomic: `f [1] [2]` applies `f` to two lists. The layout pass tracks no
+    // bracket, so a literal written across lines with its commas leading needs nothing
+    // of it: every continuation line is indented past the declaration's own.
+    <l:@L> "[" <elements: CommaZeroOrMore<Expr>> "]" <r:@R> =>
+        Expression::new(NodeSpan::new(l, r), ExpressionKind::List(elements)),
 
     // A record, `{ label = expr, … }`, and an update, `{ expr | label = expr, … }`, as
     // one production with an optional head. The update's head is a whole expression

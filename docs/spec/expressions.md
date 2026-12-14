@@ -23,9 +23,8 @@ language.
 
 Three more forms — list literals, records, and record field access — are part of the language
 and are specified in their own chapters: [Lists](lists.md) for the first and
-[Records](records.md) for the other two. None of the three is implemented in full; see
-[Forms the compiler does not have](#forms-the-compiler-does-not-have) at the foot of this
-chapter.
+[Records](records.md) for the other two, and [Forms specified in other
+chapters](#forms-specified-in-other-chapters) at the foot of this chapter lists them.
 
 ## Literals
 
@@ -832,7 +831,7 @@ A lambda's body extends as far to the right as it can, so `\x -> f x y` is `\x -
 a lambda used as an argument is parenthesised like any other non-atomic expression. A lambda
 cannot span multiple lines.
 
-## Forms the compiler does not have
+## Forms specified in other chapters
 
 Three expression forms are part of the language and are specified elsewhere:
 
