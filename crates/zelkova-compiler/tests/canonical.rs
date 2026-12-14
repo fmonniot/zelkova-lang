@@ -2694,6 +2694,131 @@ fn widget_size_interfaces() -> HashMap<zelkova_compiler::name::Name, Interface> 
     interfaces
 }
 
+/// The messages of the errors that `source` canonicalizes with against `Widget`, which
+/// exposes `Size(..)` and no value.
+fn messages_against_widget(source: &str) -> Vec<String> {
+    use zelkova_compiler::PhaseError;
+
+    canonicalize_with_interfaces(source, &widget_size_interfaces())
+        .expect_err("the source names something `Widget` does not expose")
+        .iter()
+        .map(|e| e.message())
+        .collect()
+}
+
+/// A qualified value that an imported module does not expose is reported under the spelling
+/// written, `Widget.label`, and not under the module being checked (`BUG-47`). An unqualified
+/// miss is looked up in the module itself and is still reported under it.
+///
+/// Mutation-checked by building the `VariableNotFound` in `Expression::from_parser` with
+/// `env.module_name().qualify_name(name).to_name()` again: the qualified assertion goes red,
+/// naming `Test.Widget.label`.
+#[test]
+fn qualified_value_an_import_does_not_expose_is_reported_as_written() {
+    let qualified = indoc::indoc! {r#"
+        module Test exposing (x)
+        import Widget
+        x : Int
+        x = Widget.label
+    "#};
+    assert_eq!(
+        messages_against_widget(qualified),
+        vec!["cannot find a value named `Widget.label`".to_string()]
+    );
+
+    let unqualified = indoc::indoc! {r#"
+        module Test exposing (x)
+        import Widget
+        x : Int
+        x = label
+    "#};
+    assert_eq!(
+        messages_against_widget(unqualified),
+        vec!["cannot find a value named `Test.label`".to_string()]
+    );
+}
+
+/// The same for a constructor, in an expression and in a pattern: `Widget.Missing` is
+/// reported as written, `Missing` under the module being checked.
+///
+/// Mutation-checked by restoring `env.module_name().qualify_name(name).to_name()` in the
+/// expression arm, and then in the pattern arm, of `from_parser`: each turns the matching
+/// assertion red.
+#[test]
+fn qualified_constructor_an_import_does_not_expose_is_reported_as_written() {
+    let in_expression = indoc::indoc! {r#"
+        module Test exposing (x)
+        import Widget
+        x : Widget.Size
+        x = Widget.Missing
+    "#};
+    assert_eq!(
+        messages_against_widget(in_expression),
+        vec!["cannot find a type constructor named `Widget.Missing`".to_string()]
+    );
+
+    let in_pattern = indoc::indoc! {r#"
+        module Test exposing (f)
+        import Widget
+        f : Widget.Size -> Int
+        f s =
+          case s of
+            Widget.Missing -> 1
+            _ -> 2
+    "#};
+    assert_eq!(
+        messages_against_widget(in_pattern),
+        vec!["cannot find a type constructor named `Widget.Missing`".to_string()]
+    );
+
+    let unqualified = indoc::indoc! {r#"
+        module Test exposing (x)
+        import Widget
+        x : Widget.Size
+        x = Missing
+    "#};
+    assert_eq!(
+        messages_against_widget(unqualified),
+        vec!["cannot find a type constructor named `Test.Missing`".to_string()]
+    );
+}
+
+/// Under `import Widget as W` the spelling reported is the alias the user wrote, `W.label` and
+/// `W.Missing`, and not the module's own name: the reason the payload is a spelling (a `Name`)
+/// and not a resolved module.
+///
+/// Mutation-checked by making `reported_name` skip its qualified branch (the value assertion
+/// goes red, naming `Test.W.label`), and by restoring
+/// `env.module_name().qualify_name(name).to_name()` in the pattern arm alone (the pattern
+/// assertion goes red, naming `Test.W.Missing`).
+#[test]
+fn qualified_miss_under_an_alias_is_reported_with_the_alias() {
+    let value = indoc::indoc! {r#"
+        module Test exposing (x)
+        import Widget as W
+        x : Int
+        x = W.label
+    "#};
+    assert_eq!(
+        messages_against_widget(value),
+        vec!["cannot find a value named `W.label`".to_string()]
+    );
+
+    let in_pattern = indoc::indoc! {r#"
+        module Test exposing (f)
+        import Widget as W
+        f : W.Size -> Int
+        f s =
+          case s of
+            W.Missing -> 1
+            _ -> 2
+    "#};
+    assert_eq!(
+        messages_against_widget(in_pattern),
+        vec!["cannot find a type constructor named `W.Missing`".to_string()]
+    );
+}
+
 /// A qualified type whose module the file never imports is reported as the missing
 /// import, with the caret under the whole dotted name, and not as a missing type called
 /// `Widget.Size`.
@@ -3421,7 +3546,7 @@ fn a_repeated_infix_declaration_does_not_hide_an_unrelated_not_found() {
         );
     };
     assert_eq!(operator.as_str(), "+");
-    assert_eq!(missing.unqualified_name().as_str(), "missing");
+    assert_eq!(missing.as_str(), "Test.missing");
 }
 
 /// A repeated `type` declaration does not hide an unrelated not-found: it leaves the first
@@ -3457,7 +3582,7 @@ fn a_repeated_type_declaration_does_not_hide_an_unrelated_not_found() {
         );
     };
     assert_eq!(name.as_str(), "T");
-    assert_eq!(missing.unqualified_name().as_str(), "missing");
+    assert_eq!(missing.as_str(), "Test.missing");
 }
 
 // ── Extra: an annotation with no body points at the annotation ───────────────
@@ -3538,7 +3663,7 @@ fn unresolved_variable_suggests_a_near_miss() {
 
     match &errors[0] {
         canonical::Error::VariableNotFound(name, _, suggestion) => {
-            assert_eq!(name.unqualified_name(), "widthDefault".into());
+            assert_eq!(name.last_segment(), "widthDefault".into());
             assert_eq!(suggestion.as_ref().map(|n| n.as_str()), Some("withDefault"));
         }
         other => panic!("expected VariableNotFound, got {:?}", other),
@@ -3603,7 +3728,7 @@ fn unresolved_constructor_suggests_a_near_miss() {
 
     match &errors[0] {
         canonical::Error::VariantNotFound(name, _, suggestion) => {
-            assert_eq!(name.unqualified_name(), "Reed".into());
+            assert_eq!(name.last_segment(), "Reed".into());
             assert_eq!(suggestion.as_ref().map(|n| n.as_str()), Some("Red"));
         }
         other => panic!("expected VariantNotFound, got {:?}", other),
@@ -3710,7 +3835,7 @@ fn qualified_value_missing_from_an_imported_module_is_still_a_missing_value() {
 
     match &errors[0] {
         canonical::Error::VariableNotFound(name, _, suggestion) => {
-            assert_eq!(name.unqualified_name().as_str(), "Maybe.widthDefault");
+            assert_eq!(name.as_str(), "Maybe.widthDefault");
             assert_eq!(
                 suggestion.as_ref().map(|n| n.as_str()),
                 Some("Maybe.withDefault")
@@ -5616,7 +5741,7 @@ fn opaque_scalar_int_is_not_a_value_in_basics() {
 
     match errors.as_slice() {
         [canonical::Error::VariantNotFound(name, _, _)] => {
-            assert_eq!(name.unqualified_name().as_str(), "Int");
+            assert_eq!(name.last_segment().as_str(), "Int");
         }
         other => panic!("expected one VariantNotFound, got {:?}", other),
     }
@@ -5788,7 +5913,7 @@ fn exempt_package_seeding_brings_no_constructor() {
 
     match errors.as_slice() {
         [canonical::Error::VariantNotFound(name, _, _)] => {
-            assert_eq!(name.unqualified_name().as_str(), "True");
+            assert_eq!(name.last_segment().as_str(), "True");
         }
         other => panic!("expected one VariantNotFound, got {:?}", other),
     }
@@ -8658,7 +8783,7 @@ fn a_nested_record_pattern_binds_its_entries_variables_and_not_its_labels() {
 
     match errors.as_slice() {
         [canonical::Error::VariableNotFound(name, span, _)] => {
-            assert_eq!(name.unqualified_name().as_str(), "centre");
+            assert_eq!(name.last_segment().as_str(), "centre");
             assert_eq!(span.to_range(), Some(nth_range_of(source, "centre", 3)));
         }
         other => panic!("expected `centre` alone to be unresolved, got {:?}", other),
@@ -9022,7 +9147,7 @@ fn a_module_name_applied_to_an_accessor_is_no_constructor() {
         .expect_err("`Maybe` is a module and not a constructor");
     match errors.as_slice() {
         [canonical::Error::VariantNotFound(name, span, _)] => {
-            assert_eq!(name.unqualified_name().as_str(), "Maybe");
+            assert_eq!(name.last_segment().as_str(), "Maybe");
             // The second `Maybe`: the first is the import's.
             assert_eq!(span.to_range(), Some(nth_range_of(source, "Maybe", 1)));
         }
@@ -9097,7 +9222,7 @@ fn a_hole_inside_an_access_is_held_by_its_declaration() {
         canonicalize_recovering_with_interfaces(source, &scalar_interfaces());
     match errors.as_slice() {
         [canonical::Error::VariableNotFound(name, span, _)] => {
-            assert_eq!(name.unqualified_name().as_str(), "nope");
+            assert_eq!(name.last_segment().as_str(), "nope");
             assert_eq!(span.to_range(), Some(range_of(source, "nope")));
         }
         other => panic!("expected one VariableNotFound, got {:?}", other),
@@ -12370,7 +12495,7 @@ fn a_let_binding_is_out_of_scope_after_the_let() {
     .expect_err("`y` is not in scope outside its `let`");
 
     assert!(
-        matches!(errors.as_slice(), [canonical::Error::VariableNotFound(name, _, _)] if name.unqualified_name().as_str() == "y"),
+        matches!(errors.as_slice(), [canonical::Error::VariableNotFound(name, _, _)] if name.last_segment().as_str() == "y"),
         "{:?}",
         errors
     );
@@ -14557,7 +14682,7 @@ fn an_undeclared_operator_in_parentheses_is_reported_under_the_parentheses() {
     let [error @ canonical::Error::VariableNotFound(missing, _, _)] = errors.as_slice() else {
         panic!("expected one VariableNotFound, got {:?}", errors);
     };
-    assert_eq!(missing.to_name().as_str(), "Test.+++");
+    assert_eq!(missing.as_str(), "Test.+++");
     assert_eq!(sole_label(error), range_of(source, "(+++)"));
 }
 
@@ -14600,7 +14725,7 @@ fn an_unresolved_operator_in_parentheses_is_a_hole_and_the_rest_of_the_declarati
     let mut missing: Vec<_> = errors
         .iter()
         .map(|error| match error {
-            canonical::Error::VariableNotFound(name, _, _) => name.to_name().to_string(),
+            canonical::Error::VariableNotFound(name, _, _) => name.to_string(),
             other => panic!("expected only VariableNotFound, got {:?}", other),
         })
         .collect();
@@ -14674,7 +14799,7 @@ fn an_imported_operator_with_no_function_type_is_reported_under_the_parentheses(
     let [error @ canonical::Error::VariableNotFound(missing, _, _)] = errors.as_slice() else {
         panic!("expected one VariableNotFound, got {:?}", errors);
     };
-    assert_eq!(missing.to_name().as_str(), "Widget.join");
+    assert_eq!(missing.as_str(), "Widget.join");
     assert_eq!(sole_label(error), nth_range(source, "(+++)", 1));
     assert!(matches!(
         value_body(&module, "joined").kind,
