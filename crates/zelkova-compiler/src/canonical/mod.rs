@@ -1029,8 +1029,15 @@ impl Pattern {
             }
             parser::PatternKind::Unit => PatternKind::Unit,
             parser::PatternKind::Constructor(name, args) => {
-                // `p.span` covers the constructor and its arguments, which is the
-                // text a "no such constructor" caret should sit under.
+                // `p.span` covers the constructor and its arguments, but a "no such
+                // constructor" caret sits under the name alone. The name's span is the
+                // first `name.len()` bytes of the pattern's: a pattern of this kind starts
+                // at its name (parentheses build no node, so `(Circl n)` has the span of
+                // `Circl n`), and a name is one unbroken run of source, a qualified one
+                // included, with no space around its dots. A span counts bytes, as
+                // `len` does. A pattern whose span began before its name would need the
+                // name's own position in the parser AST instead.
+                let name_span = p.span.prefix(name.as_str().len());
                 let ctor = match env.find_type_constructor(name) {
                     Some(Provided::Own(ctor) | Provided::One(ctor, _)) => Some(ctor.clone()),
                     // Reported where it is written, as an unresolved name is, so the
@@ -1051,7 +1058,7 @@ impl Pattern {
                                 suggest_name(name, env.type_constructor_names().into_iter());
                             unresolved.push(Error::VariantNotFound(
                                 reported_name(name, env),
-                                p.span,
+                                name_span,
                                 suggestion,
                             ));
                         }
