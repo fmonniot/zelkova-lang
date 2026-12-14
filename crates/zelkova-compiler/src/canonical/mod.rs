@@ -954,8 +954,9 @@ pub enum PatternKind {
     },
     /// A constructor pattern that cannot be read as one — its constructor did not resolve,
     /// or it gives a number of arguments other than the one the constructor was declared
-    /// with ([`Error::ConstructorArityMismatch`]) — with the patterns written as its
-    /// arguments. The error saying so has been reported, or dropped in an
+    /// with ([`Error::ConstructorArityMismatch`]), or it is a list pattern in a module that
+    /// cannot read `List` ([`Error::ListUnavailable`], [`Error::ListConstructorMissing`]) —
+    /// with the patterns written as its arguments. The error saying so has been reported, or dropped in an
     /// [incomplete](Module::incomplete) scope, and the declaration is kept ([`DEC-23`
     /// decision
     /// 6](../../../docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)).
@@ -1016,6 +1017,10 @@ impl Pattern {
     /// arguments, canonicalized as a resolved constructor's are. So is a resolved
     /// constructor given the wrong number of arguments, with
     /// [`Error::ConstructorArityMismatch`] pushed instead.
+    ///
+    /// A bracket pattern and a cons pattern become the constructor patterns they stand for
+    /// ([`list_pattern`], [`cons_pattern`]) and no node of their own, so nothing after this
+    /// meets a list pattern.
     fn from_parser(
         p: &parser::Pattern,
         env: &dyn Environment,
@@ -1034,6 +1039,20 @@ impl Pattern {
                 PatternKind::Tuple(tuple.try_map(|p| Pattern::from_parser(p, env, unresolved))?)
             }
             parser::PatternKind::Unit => PatternKind::Unit,
+            parser::PatternKind::List(elements) => {
+                let elements = elements
+                    .iter()
+                    .map(|element| Pattern::from_parser(element, env, unresolved))
+                    .collect::<Result<Vec<_>, Error>>()?;
+
+                return Ok(list_pattern(p.span, elements, env, unresolved));
+            }
+            parser::PatternKind::Cons(first, rest) => {
+                let first = Pattern::from_parser(first, env, unresolved)?;
+                let rest = Pattern::from_parser(rest, env, unresolved)?;
+
+                return Ok(cons_pattern(p.span, first, rest, env, unresolved));
+            }
             parser::PatternKind::Constructor(name, args) => {
                 // `p.span` covers the constructor and its arguments, but the carets of a
                 // name that does not resolve — not found, ambiguous, or under a prefix
@@ -2105,7 +2124,11 @@ fn let_value(
 ///
 /// A constructor is counted against the constructors `env` can name with the same type,
 /// each name once. A union whose other constructors are out of scope cannot be named in
-/// a pattern either: its constructors are exposed all together or not at all.
+/// a pattern either: its constructors are exposed all together or not at all. The one
+/// union a pattern reaches without naming its constructors is `List`'s, so a constructor of
+/// a union that [`Environment::declared_union`] answers for is counted against that
+/// declaration too, and a list pattern, which is a constructor pattern over `Nil` and
+/// `Cons`, can fail like any other.
 fn refutable_part(pattern: &Pattern, env: &dyn Environment) -> Option<NodeSpan> {
     match &pattern.kind {
         PatternKind::Anything | PatternKind::Variable(_) | PatternKind::Unit => None,
@@ -2127,8 +2150,11 @@ fn refutable_part(pattern: &Pattern, env: &dyn Environment) -> Option<NodeSpan> 
                 .filter(|other| other.tpe == ctor.tpe)
                 .map(|other| other.name.clone())
                 .collect();
+            let declared = env
+                .declared_union(&ctor.tpe)
+                .map_or(0, |union| union.variants.len());
 
-            if siblings.len() > 1 {
+            if siblings.len() > 1 || declared > 1 {
                 Some(pattern.span)
             } else {
                 args.iter().find_map(|p| refutable_part(p, env))
@@ -2429,6 +2455,66 @@ pub struct CaseBranch {
 
 // end AST
 
+/// Which spelling of a list [`Error::ListUnavailable`] and [`Error::ListConstructorMissing`]
+/// were reported for. Each is read as the `Cons` chain over `Nil` that [`scalars::LIST`]
+/// declares, and a message names the form the user wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListForm {
+    /// A list literal, `[a, b]`, an expression.
+    Literal,
+    /// A bracket pattern, `[a, b]`.
+    BracketPattern,
+    /// A cons pattern, `first :: rest`.
+    ConsPattern,
+}
+
+impl ListForm {
+    /// The form with the article it is introduced by, as a message's subject.
+    fn subject(self) -> &'static str {
+        match self {
+            ListForm::Literal => "a list literal",
+            ListForm::BracketPattern => "a list pattern",
+            ListForm::ConsPattern => "a cons pattern",
+        }
+    }
+
+    /// What the form does with a `List`: a literal builds one and a pattern matches one.
+    fn verb(self) -> &'static str {
+        match self {
+            ListForm::Literal => "builds",
+            ListForm::BracketPattern | ListForm::ConsPattern => "matches",
+        }
+    }
+
+    /// How the form reaches the constructors: a literal builds a `List` out of them and
+    /// a pattern matches one by them.
+    fn through(self) -> &'static str {
+        match self {
+            ListForm::Literal => "out of",
+            ListForm::BracketPattern | ListForm::ConsPattern => "by",
+        }
+    }
+
+    /// The form without its article, for a label.
+    fn noun(self) -> &'static str {
+        match self {
+            ListForm::Literal => "list",
+            ListForm::BracketPattern => "list pattern",
+            ListForm::ConsPattern => "cons pattern",
+        }
+    }
+
+    /// The punctuation the form is written with and the verb that agrees with it, which
+    /// a note opens on.
+    fn punctuation(self) -> (&'static str, &'static str) {
+        match self {
+            ListForm::Literal => ("`[` and `]`", "are"),
+            ListForm::BracketPattern => ("`[` and `]` in a pattern", "are"),
+            ListForm::ConsPattern => ("`::` in a pattern", "is"),
+        }
+    }
+}
+
 /// Everything canonicalization can reject.
 ///
 /// # Why only some variants carry a span
@@ -2545,15 +2631,16 @@ pub enum Error {
     /// suggestion (`ERR-7`). The name is the one the message reports, as for
     /// [`Error::VariableNotFound`].
     VariantNotFound(Name, NodeSpan, Option<Name>),
-    /// A list literal, where it was written, in a module where `List` — the union a
-    /// literal builds ([`scalars::LIST`]) — is not in reach: no import of `std/core`'s
-    /// `List` module, written or default, brought it in.
-    ListUnavailable(NodeSpan),
-    /// A list literal, where it was written, in a module where `List` is in reach but its
-    /// declaration has no constructor of the name and arity a literal builds with: the
-    /// constructor's name and the number of arguments it must take. The `List` of a
-    /// `zelkova-core` fork that declares other variants is the one source of it.
-    ListConstructorMissing(NodeSpan, &'static str, usize),
+    /// A list literal or a list pattern, where it was written, in a module where `List` —
+    /// the union a literal builds and a pattern matches ([`scalars::LIST`]) — is not in
+    /// reach: no import of `std/core`'s `List` module, written or default, brought it in.
+    ListUnavailable(NodeSpan, ListForm),
+    /// A list literal or a list pattern, where it was written, in a module where `List` is
+    /// in reach but its declaration has no constructor of the name and arity the form is
+    /// read with: the constructor's name and the number of arguments it must take. The
+    /// `List` of a `zelkova-core` fork that declares other variants is the one source of
+    /// it.
+    ListConstructorMissing(NodeSpan, &'static str, usize, ListForm),
     /// A constructor exposed unqualified by more than one imported module, and where it
     /// was written, in an expression or a pattern. Each candidate is paired as in
     /// [`Error::AmbiguousVariables`]; the declaration a constructor is located by is the
@@ -3196,12 +3283,16 @@ impl PhaseError for Error {
             Error::VariantNotFound(name, _, _) => {
                 format!("cannot find a type constructor named `{}`", name)
             }
-            Error::ListUnavailable(_) => {
-                "a list literal builds a `List`, and the `List` module is not imported here"
-                    .to_owned()
-            }
-            Error::ListConstructorMissing(_, constructor, arguments) => format!(
-                "a list literal builds a `List` out of `{}`, and the `List` in reach declares no such constructor taking {}",
+            Error::ListUnavailable(_, form) => format!(
+                "{} {} a `List`, and the `List` module is not imported here",
+                form.subject(),
+                form.verb(),
+            ),
+            Error::ListConstructorMissing(_, constructor, arguments, form) => format!(
+                "{} {} a `List` {} `{}`, and the `List` in reach declares no such constructor taking {}",
+                form.subject(),
+                form.verb(),
+                form.through(),
                 constructor,
                 match arguments {
                     0 => "no arguments".to_owned(),
@@ -3798,10 +3889,16 @@ impl PhaseError for Error {
                     suggestion_suffix(suggestion)
                 ),
             ),
-            Error::ListUnavailable(span) => primary(span, "this list needs `List`"),
-            Error::ListConstructorMissing(span, constructor, _) => primary(
+            Error::ListUnavailable(span, form) => {
+                primary(span, &format!("this {} needs `List`", form.noun()))
+            }
+            Error::ListConstructorMissing(span, constructor, _, form) => primary(
                 span,
-                &format!("this list needs `List` to declare `{}`", constructor),
+                &format!(
+                    "this {} needs `List` to declare `{}`",
+                    form.noun(),
+                    constructor
+                ),
             ),
             Error::AmbiguousVariants(_, candidates, span) => {
                 let mut labels = primary(span, "this type constructor is ambiguous");
@@ -4254,14 +4351,22 @@ impl PhaseError for Error {
                 name,
                 imported_from(imports)
             )],
-            Error::ListUnavailable(..) => vec![
-                "`[` and `]` are read against the `List` type of the standard library's `List` module, which reaches a module through an import of it: the default one, or `import List`"
-                    .to_owned(),
-            ],
-            Error::ListConstructorMissing(..) => vec![
-                "`[` and `]` build a list out of the `Nil` and `Cons` of the `List` type in the standard library's `List` module, `type List a = Nil | Cons a (List a)`; a `zelkova-core` that declares `List` differently cannot read a list literal"
-                    .to_owned(),
-            ],
+            Error::ListUnavailable(_, form) => {
+                let (punctuation, verb) = form.punctuation();
+                vec![format!(
+                    "{} {} read against the `List` type of the standard library's `List` module, which reaches a module through an import of it: the default one, or `import List`",
+                    punctuation, verb
+                )]
+            }
+            Error::ListConstructorMissing(_, _, _, form) => {
+                let (punctuation, verb) = form.punctuation();
+                vec![format!(
+                    "{} {} read as the `Nil` and `Cons` of the `List` type in the standard library's `List` module, `type List a = Nil | Cons a (List a)`; a `zelkova-core` that declares `List` differently cannot read {}",
+                    punctuation,
+                    verb,
+                    form.subject()
+                )]
+            }
             Error::UnsafeOutsideFacade(..) => vec![
                 "`unsafe` asserts that the companion behind a facade signature is a function of its arguments and that it returns"
                     .to_owned(),
@@ -5401,18 +5506,8 @@ fn list_literal(
     unresolved: &mut Vec<Error>,
 ) -> Expression {
     let list = scalars::LIST.qual_name();
-    let Some(declaration) = env.declared_union(&list) else {
-        unresolved.push(Error::ListUnavailable(span));
+    if list_constructors(span, ListForm::Literal, env, unresolved).is_none() {
         return Expression::new(span, ExpressionKind::Hole);
-    };
-    for (constructor, arguments) in [(scalars::NIL, 0), (scalars::CONS, 2)] {
-        let declared = declaration.variants.iter().any(|variant| {
-            variant.name.as_str() == constructor && variant.type_parameters.len() == arguments
-        });
-        if !declared {
-            unresolved.push(Error::ListConstructorMissing(span, constructor, arguments));
-            return Expression::new(span, ExpressionKind::Hole);
-        }
     }
 
     let element = Type::Variable(Name::new("a"));
@@ -5450,6 +5545,116 @@ fn list_literal(
             ExpressionKind::Apply(Box::new(applied), Box::new(rest)),
         )
     })
+}
+
+/// `Nil` and `Cons`, as `List` declares them, for the list literal or list pattern `form`
+/// written at `span`; or, when the module cannot read one, the error saying why pushed
+/// onto `unresolved` and `None`.
+///
+/// The union is read through [`Environment::declared_union`], which carries the
+/// constructors an importer cannot name, and `Nil` must take no argument and `Cons` two. A
+/// module where `List` is not in reach is [`Error::ListUnavailable`]; one where it is and
+/// declares anything else is [`Error::ListConstructorMissing`], naming the first
+/// constructor it lacks. A caller that is handed `None` builds a hole, so the typer, which
+/// reads the same declaration ([`Interface::opaque_declarations`],
+/// [`DEC-30`](../../docs/decisions/dec-30.md)), is never handed a constructor it does not
+/// have.
+fn list_constructors(
+    span: NodeSpan,
+    form: ListForm,
+    env: &dyn Environment,
+    unresolved: &mut Vec<Error>,
+) -> Option<(TypeConstructor, TypeConstructor)> {
+    let Some(declaration) = env.declared_union(&scalars::LIST.qual_name()) else {
+        unresolved.push(Error::ListUnavailable(span, form));
+        return None;
+    };
+    let declared = |constructor: &str, arguments: usize| {
+        declaration.variants.iter().find(|variant| {
+            variant.name.as_str() == constructor && variant.type_parameters.len() == arguments
+        })
+    };
+    let Some(nil) = declared(scalars::NIL, 0) else {
+        unresolved.push(Error::ListConstructorMissing(span, scalars::NIL, 0, form));
+        return None;
+    };
+    let Some(cons) = declared(scalars::CONS, 2) else {
+        unresolved.push(Error::ListConstructorMissing(span, scalars::CONS, 2, form));
+        return None;
+    };
+    Some((nil.clone(), cons.clone()))
+}
+
+/// The list pattern `elements` were written in at `span`, a bracket pattern: the `Cons`
+/// chain they spell out around a `Nil` ([Lists](../../docs/spec/lists.md#lists-in-patterns)),
+/// so `[a, b]` is `Cons a (Cons b Nil)` and `[]` is `Nil`.
+///
+/// Both constructors are named by `List`'s declaration and never through scope, as
+/// [`list_literal`] names them ([`list_constructors`] says what it takes of the
+/// declaration). A pattern is a constructor pattern over them, so the typer, exhaustiveness
+/// and the IR read it as any other and nothing after canonicalization learns about lists.
+/// When `List` cannot be read the pattern is a [`PatternKind::Hole`] holding its elements,
+/// which keeps the names they bind in scope.
+///
+/// The outermost `Cons` and the `Nil` are given the pattern's span, since neither was
+/// written anywhere narrower, and a value that is not a list at all is blamed on the whole
+/// pattern. The `Cons` that holds a later element is given that element's, as
+/// [`list_literal`] gives the element's to its own.
+fn list_pattern(
+    span: NodeSpan,
+    elements: Vec<Pattern>,
+    env: &dyn Environment,
+    unresolved: &mut Vec<Error>,
+) -> Pattern {
+    let Some((nil, cons)) = list_constructors(span, ListForm::BracketPattern, env, unresolved)
+    else {
+        return Pattern::new(span, PatternKind::Hole(elements));
+    };
+
+    let nil = Pattern::new(
+        span,
+        PatternKind::Constructor {
+            ctor: nil,
+            args: Vec::new(),
+        },
+    );
+
+    elements
+        .into_iter()
+        .enumerate()
+        .rev()
+        .fold(nil, |rest, (index, first)| {
+            let at = if index == 0 { span } else { first.span };
+            Pattern::new(
+                at,
+                PatternKind::Constructor {
+                    ctor: cons.clone(),
+                    args: vec![first, rest],
+                },
+            )
+        })
+}
+
+/// The cons pattern `first :: rest` written at `span`: `Cons first rest`, read as
+/// [`list_pattern`] reads a bracket pattern, and a [`PatternKind::Hole`] holding the two
+/// when `List` cannot be read. The `Cons` is given the whole pattern's span.
+fn cons_pattern(
+    span: NodeSpan,
+    first: Pattern,
+    rest: Pattern,
+    env: &dyn Environment,
+    unresolved: &mut Vec<Error>,
+) -> Pattern {
+    match list_constructors(span, ListForm::ConsPattern, env, unresolved) {
+        Some((_, cons)) => Pattern::new(
+            span,
+            PatternKind::Constructor {
+                ctor: cons,
+                args: vec![first, rest],
+            },
+        ),
+        None => Pattern::new(span, PatternKind::Hole(vec![first, rest])),
+    }
 }
 
 /// `errors` without the ones that only restate a failure already reported, when the scope

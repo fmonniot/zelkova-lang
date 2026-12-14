@@ -4176,3 +4176,71 @@ fn a_list_literal_reaches_the_ir_as_lists_constructors() {
     let end = link(second);
     assert_eq!(constructor(end), nil);
 }
+
+/// `LANG-45`: a `case` over a list lowers to the tree a `case` over any two-constructor
+/// union does, though `List` exposes neither constructor. `[]` is a test for `Nil`, the first
+/// case of `List`, and `first :: rest` a test for `Cons`, the second, whose leaf binds the
+/// element at the constructor's first argument and the rest at its second, each at its solved
+/// type; the `default` after the last test is the `Fail` leaf.
+///
+/// Mutation-checked by building `cons_pattern`'s arguments as `vec![rest, first]`: `first` is
+/// then a list, the module no longer type checks and the test goes red at `check_module`.
+/// Reading `interface.unions` in place of `declared_unions()` in the typer's `Translation::of`
+/// leaves `lastOr` unchecked, and `declaration` panics.
+#[test]
+fn a_case_over_a_list_lowers_to_tests_of_nil_and_cons() {
+    let parsed = parse_source(indoc! {r#"
+        module Test exposing (lastOr)
+
+        lastOr : Int -> List Int -> Int
+        lastOr d xs =
+          case xs of
+            [] ->
+              d
+
+            first :: rest ->
+              lastOr first rest
+    "#});
+    let interfaces = HashMap::from([basics_interface(), char_interface(), list_interface()]);
+    let module = check_module(&test_package(), &interfaces, &parsed)
+        .unwrap_or_else(|error| panic!("expected the module to check, got {:?}", error))
+        .ir;
+
+    let (tree, bodies) = case_tree(declaration(&module, "lastOr"), "lastOr");
+
+    let list_constructor = |name: &str, index: usize, arity: usize| {
+        Outcome::Constructor(Constructor {
+            union: core_qual("List.List"),
+            name: Name::new(name),
+            index,
+            arity,
+        })
+    };
+    let list_of_int = Type::Adt(core_qual("List.List"), vec![int()]);
+    assert_eq!(
+        tree,
+        test_root(
+            list_constructor("Nil", 0, 0),
+            leaf(vec![], bodies[0]),
+            test_root(
+                list_constructor("Cons", 1, 2),
+                leaf(
+                    vec![
+                        binding(
+                            "first",
+                            Occurrence::Root.field(Step::ConstructorArgument(0)),
+                            int()
+                        ),
+                        binding(
+                            "rest",
+                            Occurrence::Root.field(Step::ConstructorArgument(1)),
+                            list_of_int
+                        ),
+                    ],
+                    bodies[1],
+                ),
+                fail("lastOr"),
+            ),
+        )
+    );
+}

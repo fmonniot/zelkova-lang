@@ -1004,6 +1004,20 @@ pub enum PatternKind {
     /// of a record's fields (`docs/spec/records.md`), so the entries are not a record
     /// type's whole set; canonicalization is where a repeated label is reported.
     Record(Vec<Field<Pattern>>),
+    /// A bracket pattern, `[a, b]`: its elements in the order written, none for `[]`.
+    ///
+    /// Canonicalization reads it as the `Cons` chain its elements spell out around a
+    /// `Nil` and keeps no node of its own for it (`docs/spec/lists.md`, *Lists in
+    /// patterns*), so nothing after the parser meets a list pattern.
+    List(Vec<Pattern>),
+    /// A cons pattern, `first :: rest`: the pattern for the first element and the pattern
+    /// for the rest of the list. `a :: b :: rest` is `a :: (b :: rest)`, so a chain nests
+    /// in the second.
+    ///
+    /// Read by canonicalization as `Cons first rest`, as [`List`](PatternKind::List) is;
+    /// the `::` is a form of the pattern grammar and is never looked up as an operator
+    /// (`docs/decisions/dec-5.md`).
+    Cons(Box<Pattern>, Box<Pattern>),
 }
 
 impl Pattern {

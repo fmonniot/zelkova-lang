@@ -3492,3 +3492,71 @@ fn a_list_literal_emits_as_lists_constructors() {
         text
     );
 }
+
+/// `LANG-45`: a `case` over a list is a test of `List`'s constructor tags with the fields
+/// the patterns bind read off the object, though `List` exposes neither constructor: `[]` is
+/// the `Nil` test, `first :: rest` the `Cons` test binding the two fields, and a bracket
+/// pattern of two elements a `Cons` whose second field is a `Cons` that ends in `Nil`, its
+/// second element read through `.b.a`.
+///
+/// Mutation-checked by building the elements of a bracket pattern without reversing them in
+/// `list_pattern` (in `zelkova-compiler`): `b` is read off `.a` and the second assertion
+/// goes red; and by reading `interface.unions` in place of `declared_unions()` in the typer's
+/// `Translation::of`, which leaves `lastOr` unchecked and the module refused.
+#[test]
+fn a_case_over_a_list_emits_as_tests_of_lists_constructors() {
+    let module = checked_against(
+        indoc! {r#"
+            module Test exposing (lastOr, second)
+
+            lastOr : Int -> List Int -> Int
+            lastOr d xs =
+              case xs of
+                [] ->
+                  d
+
+                first :: rest ->
+                  lastOr first rest
+
+            second : List Int -> Int
+            second xs =
+              case xs of
+                [a, b] ->
+                  b
+
+                _ ->
+                  0
+        "#},
+        HashMap::from([basics_interface(), char_interface(), list_interface()]),
+    );
+
+    let text = emit(&module);
+
+    for expected in [
+        "if ($scrutinee.$ === \"Nil\") {",
+        "if ($scrutinee.$ === \"Cons\") {",
+        "const first = $scrutinee.a;",
+        "const rest = $scrutinee.b;",
+        "return lastOr(first, rest);",
+    ] {
+        assert!(
+            text.contains(expected),
+            "`{}` is missing from:\n{}",
+            expected,
+            text
+        );
+    }
+    for expected in [
+        "if ($scrutinee.b.$ === \"Cons\") {",
+        "if ($scrutinee.b.b.$ === \"Nil\") {",
+        "const a = $scrutinee.a;",
+        "const b = $scrutinee.b.a;",
+    ] {
+        assert!(
+            text.contains(expected),
+            "`{}` is missing from:\n{}",
+            expected,
+            text
+        );
+    }
+}

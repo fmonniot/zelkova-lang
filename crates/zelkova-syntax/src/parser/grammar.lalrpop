@@ -449,25 +449,76 @@ TailExpr: Expression = {
     CaseExpr,
 }
 
-// A pattern is read in two tiers, `docs/spec/patterns.md`'s *Where a pattern is
+// A pattern is read in three tiers, `docs/spec/patterns.md`'s *Where a pattern is
 // parenthesised* (`DEC-26`).
 //
 // `PatternAtom` is what an argument position takes: a constructor's argument and a
 // declaration's parameter. Juxtaposition is the only thing that separates one argument
-// from the next, so an applied constructor there would swallow the arguments after it,
-// and it is written in parentheses. `Pattern` is the whole pattern, an atom or a
-// constructor applied to atoms, and is what every other position takes: a `case` branch's
-// head, a tuple's element, a record pattern's entry and the inside of a parenthesised
-// pattern. A token ends each of those (`->`, `,`, `)`, `}`), so the applied form is bare
-// there. A cons or as tier would sit between an atom and `Pattern`, as an applied
-// constructor does.
+// from the next, so an applied constructor or a cons there would swallow the arguments
+// after it, and it is written in parentheses. `Pattern` is the whole pattern and is what
+// every other position takes: a `case` branch's head, a tuple's element, a record
+// pattern's entry, a bracket pattern's element and the inside of a parenthesised pattern.
+// A token ends each of those (`->`, `,`, `)`, `}`, `]`), so the applied and cons forms
+// are bare there. Between the two sits the cons tier, as an applied constructor sits
+// between an atom and it; an as tier would sit above the cons one the same way.
 //
 // Parentheses around a pattern are grouping and build no node, as in `AtomicExpr`:
 // `(Circle n)` has the span of `Circle n`.
 Pattern: Pattern = {
+    ConsTier,
+}
+
+// What `::` binds more loosely than, and what it groups: an atom, an applied constructor,
+// or a cons. A cons is its own tier and not an alternative of `Pattern` so that an as
+// tier, when there is one, can take it as its operand and `a :: b as c` read as
+// `(a :: b) as c`.
+ConsTier: Pattern = {
+    ConsOperand,
+
+    ConsPattern,
+}
+
+// The head of a cons: anything that binds tighter than `::`, so `Circle n :: rest` is
+// `(Circle n) :: rest`.
+ConsOperand: Pattern = {
     PatternAtom,
 
     AppliedConstructorPattern,
+}
+
+// A cons pattern, `first :: rest`. The tail is the whole cons tier, so `::` groups to the
+// right and `a :: b :: rest` is `a :: (b :: rest)`. The head is an operand, so a cons that
+// is itself a head is parenthesised, `(a :: b) :: rest`, and `Circle n :: rest` is
+// `(Circle n) :: rest`.
+//
+// `::` is a pattern-grammar production and never an operator looked up
+// (`docs/decisions/dec-5.md`): the tokenizer reads it as the one token every operator is,
+// and `ConsSeparator` is the only thing that asks which operator that was.
+ConsPattern: Pattern = {
+    <l:@L> <first: ConsOperand> ConsSeparator <rest: ConsTier> <r:@R> =>
+        Pattern::new(
+            NodeSpan::new(l, r),
+            PatternKind::Cons(Box::new(first), Box::new(rest)),
+        ),
+}
+
+// The `::` of a cons pattern. Any other operator after a pattern's head is an unexpected
+// token, reported at that operator: the grammar has no other use for one there. `expected`
+// is empty, because this action cannot say what the position takes: `::` is one of it, and
+// so are whichever of `->`, `,`, `)` and the rest the surrounding pattern ends with, which
+// only the parser's own state knows. A list naming `::` alone would send the user to the
+// wrong fix, so the diagnostic leaves its note out (`Error::diagnostic`).
+ConsSeparator: () = {
+    <l:@L> <operator: "op"> <r:@R> =>? {
+        if operator == "::" {
+            Ok(())
+        } else {
+            Err(ParseError::UnrecognizedToken {
+                token: (l, Token::Operator(operator), r),
+                expected: Vec::new(),
+            })
+        }
+    },
 }
 
 // An atom: a lone variable, or any atom but one. Split in two for `LetPattern`: a `let`
@@ -507,6 +558,13 @@ NonVariablePatternAtom: Pattern = {
     // is a whole pattern, ended by the `,` or `}` after it.
     <l:@L> "{" <fields: CommaOne<PatternField>> "}" <r:@R> =>
         Pattern::new(NodeSpan::new(l, r), PatternKind::Record(fields)),
+
+    // A bracket pattern, `[a, b]`: zero or more whole patterns with no comma after the
+    // last, the shape a list literal's elements have (`CommaZeroOrMore`). Brackets
+    // delimit it on both sides, so it is an atom, written bare in an argument position,
+    // and an element may be an applied constructor or a cons without parentheses.
+    <l:@L> "[" <elements: CommaZeroOrMore<Pattern>> "]" <r:@R> =>
+        Pattern::new(NodeSpan::new(l, r), PatternKind::List(elements)),
 }
 
 // A constructor applied to at least one atom, so that a bare nullary constructor is
@@ -543,6 +601,8 @@ LetPattern: Pattern = {
     NonVariablePatternAtom,
 
     AppliedConstructorPattern,
+
+    ConsPattern,
 }
 
 // One binding of a `let`: the two productions a module's value declarations are read

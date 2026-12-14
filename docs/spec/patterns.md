@@ -823,9 +823,10 @@ which is where their coverage below comes from.
 `[]` and a cons pattern cover the list type between them, because every list is either empty
 or has a first element. A `case` written out of the two is complete and needs no wildcard:
 
-```zel expect=unimplemented
+```zel expect=ok
 module Example exposing (dropFirst)
 
+dropFirst : List a -> List a
 dropFirst xs =
   case xs of
     [] ->
@@ -838,13 +839,14 @@ dropFirst xs =
 A bracketed list pattern fixes a length. No finite set of lengths covers a list, so a `case`
 built only out of those needs a variable or a wildcard branch to be complete:
 
-```zel expect=unimplemented
-module Example exposing (Flag)
+```zel expect=ok
+module Example exposing (Flag, firstOf)
 
 type Flag
   = On
   | Off
 
+firstOf : List Flag -> Flag
 firstOf xs =
   case xs of
     [] ->
@@ -857,10 +859,38 @@ firstOf xs =
       On
 ```
 
-**Not implemented:** neither list pattern exists. Brackets are tokenized and `::` tokenizes as an
-ordinary operator, but no pattern production consumes either
-([`LANG-45`](../tickets/lang-45.md)); see
-[Lexical structure](lexical-structure.md#punctuation).
+Leaving out the wildcard leaves every list of two or more elements uncovered:
+
+```zel expect=exhaustiveness-error
+module Example exposing (Flag, firstOf)
+
+type Flag
+  = On
+  | Off
+
+firstOf : List Flag -> Flag
+firstOf xs =
+  case xs of
+    [] ->
+      Off
+
+    [only] ->
+      only
+```
+
+A cons pattern on a `let` binding's left-hand side is rejected, as any refutable pattern is:
+
+```zel expect=canonical-error:RefutableLetPattern
+module Example exposing (f)
+
+f : List Int -> Int
+f xs =
+  let
+    first :: rest =
+      xs
+  in
+  first
+```
 
 ## The unit pattern
 

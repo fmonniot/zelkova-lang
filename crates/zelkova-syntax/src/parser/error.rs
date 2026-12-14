@@ -85,19 +85,26 @@ impl Error {
                 .with_notes(vec![
                     "every `import` goes on a line of its own right after the module header, before any other declaration".to_owned()
                 ]),
+            // An error with no expected tokens is one the grammar raised from an action
+            // that cannot say what the position takes (`ConsSeparator`), so it has no
+            // list to give and no note.
             Error::UnexpectedToken { token, expected } => {
-                Diagnostic::error()
+                let diagnostic = Diagnostic::error()
                     .with_message(format!(
                         "unexpected token: {}",
                         describe_token(&token.value)
                     ))
                     .with_labels(vec![Label::primary(name, token.span.to_range())
-                        .with_message("unexpected token")])
-                    .with_notes(vec![format!(
+                        .with_message("unexpected token")]);
+
+                if expected.is_empty() {
+                    diagnostic
+                } else {
+                    diagnostic.with_notes(vec![format!(
                         "we were expecting one of the following tokens: {:?}",
                         expected
-                    )
-                    .to_owned()])
+                    )])
+                }
             }
             Error::Tokenizer(err) => {
                 let diag = Diagnostic::error();
@@ -595,6 +602,30 @@ mod tests {
                     .to_string()
             ]
         );
+    }
+
+    /// An unexpected token with expected tokens to name carries them in a note, and one
+    /// with none carries no note rather than an empty list.
+    ///
+    /// Mutation-checked by always attaching the note: the second assertion goes red with a
+    /// note that reads `[]`. And by never attaching it: the first goes red.
+    #[test]
+    fn an_unexpected_token_names_the_tokens_it_expected_only_when_it_has_some() {
+        let unexpected = |expected: Vec<String>| Error::UnexpectedToken {
+            token: spanned(BytePos(4), BytePos(6), Token::Operator("++".to_owned())),
+            expected,
+        };
+
+        let named = unexpected(vec!["->".to_owned()]).diagnostic(());
+        assert_eq!(
+            named.notes,
+            vec![r#"we were expecting one of the following tokens: ["->"]"#.to_owned()]
+        );
+
+        let unnamed = unexpected(Vec::new()).diagnostic(());
+        assert_prose_message(&unnamed, "unexpected token: `++`");
+        assert_points_at_source(&unnamed);
+        assert!(unnamed.notes.is_empty(), "got notes {:?}", unnamed.notes);
     }
 
     /// `UnexpectedEOF` only knows a single byte position, and

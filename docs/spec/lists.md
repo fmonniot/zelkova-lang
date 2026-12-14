@@ -177,13 +177,14 @@ constructor's arguments bind tighter than `::`, so `Circle n :: rest` matches on
 element's shape. [Patterns](patterns.md#where-a-pattern-is-parenthesised) says where either form
 needs parentheses.
 
-```zel expect=unimplemented
+```zel expect=ok
 module Example exposing (f)
 
+f : List Int -> List Int
 f xs =
   case xs of
     a :: b :: rest ->
-      a
+      rest
 
     [_] ->
       xs
@@ -191,8 +192,6 @@ f xs =
     [] ->
       xs
 ```
-
-**Not implemented:** neither production exists ([`LANG-45`](../tickets/lang-45.md)).
 
 Each is a constructor pattern: `[]` is `Nil`, `first :: rest` is `Cons first rest`, and `[a, b]`
 is `Cons a (Cons b Nil)`. So `[]` and a cons pattern **cover** the list type between them and a

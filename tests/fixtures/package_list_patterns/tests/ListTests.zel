@@ -1,0 +1,85 @@
+-- A list pattern, judged by the value it computes.
+module ListTests exposing (..)
+
+import Basics exposing (..)
+import Lists exposing (..)
+import Test exposing (Test)
+
+
+-- CONS PATTERNS
+
+lengthOfEmptyIsZero : Test
+lengthOfEmptyIsZero =
+  Test.equal (length []) 0
+
+
+lengthCountsEveryElement : Test
+lengthCountsEveryElement =
+  Test.equal (length [7, 8, 9, 10]) 4
+
+
+sumAddsTheFirstElementToTheSumOfTheRest : Test
+sumAddsTheFirstElementToTheSumOfTheRest =
+  Test.equal (sum [1, 2, 3, 4]) 10
+
+
+dropFirstKeepsTheRest : Test
+dropFirstKeepsTheRest =
+  Test.equal (sum (dropFirst [100, 2, 3])) 5
+
+
+dropFirstOfEmptyIsEmpty : Test
+dropFirstOfEmptyIsEmpty =
+  Test.equal (length (dropFirst [])) 0
+
+
+secondTakesTheSecondElement : Test
+secondTakesTheSecondElement =
+  Test.equal (secondOr 0 [5, 6, 7]) 6
+
+
+secondFallsBackOnAShortList : Test
+secondFallsBackOnAShortList =
+  Test.equal (secondOr 42 [5]) 42
+
+
+countLeadingStopsAtTheFirstOtherElement : Test
+countLeadingStopsAtTheFirstOtherElement =
+  Test.equal (countLeading 1 [1, 1, 2, 1]) 2
+
+
+-- BRACKET PATTERNS
+
+shapeOfEmptyIsZero : Test
+shapeOfEmptyIsZero =
+  Test.equal (shape []) 0
+
+
+shapeOfOneElement : Test
+shapeOfOneElement =
+  Test.equal (shape [9]) 1
+
+
+shapeOfTwoElements : Test
+shapeOfTwoElements =
+  Test.equal (shape [9, 9]) 2
+
+
+shapeOfThreeOrMoreCountsTheRest : Test
+shapeOfThreeOrMoreCountsTheRest =
+  Test.equal (shape [9, 9, 9, 9, 9]) 5
+
+
+pairReadsItsElementsInOrder : Test
+pairReadsItsElementsInOrder =
+  Test.equal (pair [4, 7]) 47
+
+
+pairOfOneElement : Test
+pairOfOneElement =
+  Test.equal (pair [4]) 4
+
+
+pairOfAnyOtherLengthIsZero : Test
+pairOfAnyOtherLengthIsZero =
+  Test.equal (pair [4, 7, 9]) 0
