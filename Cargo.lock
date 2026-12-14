@@ -703,11 +703,11 @@ checksum = "ba467056f1b547ed52077911161fc86985becbc60e8e1857c8a144dab0def891"
 
 [[package]]
 name = "spec-doc"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "spec-site"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "pulldown-cmark",
  "spec-doc",
@@ -952,7 +952,7 @@ checksum = "23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81"
 
 [[package]]
 name = "zelkova"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "codespan-reporting",
@@ -967,7 +967,7 @@ dependencies = [
 
 [[package]]
 name = "zelkova-compiler"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "codespan-reporting",
  "indoc",
@@ -982,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "zelkova-js"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "codespan-reporting",
  "indoc",
@@ -992,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "zelkova-syntax"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "codespan-reporting",
  "env_logger",
@@ -1006,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "zelkova-test-runner"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "zelkova-compiler",
  "zelkova-js",
