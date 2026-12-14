@@ -7729,7 +7729,10 @@ fn bracket_patterns_of_fixed_lengths_leave_a_longer_list_uncovered() {
 /// constructor pattern keeps its argument.
 ///
 /// Mutation-checked by writing every `Witness::Cons` as a chain of `::` and never as a
-/// bracket pattern: `[_]` is written `_ :: []` and the first assertion goes red.
+/// bracket pattern: `[_]` is written `_ :: []` and the first assertion goes red. A first
+/// element that is itself a cons is parenthesised, since `::` groups to the right:
+/// writing it without its parentheses, in the `Display` of `Witness::Cons`, turns the last
+/// assertion red.
 #[test]
 fn a_missing_list_is_written_as_a_pattern() {
     assert_eq!(
@@ -7754,5 +7757,22 @@ fn a_missing_list_is_written_as_a_pattern() {
     assert_eq!(
         list_coverage(source),
         vec![("f".to_owned(), vec!["Just (_ :: _)".to_owned()])]
+    );
+
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        f : List (List Int) -> Int
+        f xss =
+          case xss of
+            [] ->
+              0
+
+            [] :: _ ->
+              0
+    "#};
+    assert_eq!(
+        list_coverage(source),
+        vec![("f".to_owned(), vec!["(_ :: _) :: _".to_owned()])]
     );
 }
