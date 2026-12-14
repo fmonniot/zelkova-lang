@@ -380,7 +380,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | TIDY-12 | task | — | closed 2026-12-13 | The compiler's crates are on edition 2018 |
 | TIDY-13 | task | — | closed 2026-12-12 | `CompilationError::Many` is never constructed |
 | TIDY-15 | task | — | closed 2026-12-13 | `insert_foreign_value` has a `todo!()` on a variable-table state its callers cannot produce |
-| [TIDY-16](tidy-16.md) | task | — | open | `ir::specialise` still tolerates a constrained variable that its assignment has nothing for, a case `LANG-12` closes |
+| TIDY-16 | task | — | closed 2026-12-14 | `ir::specialise` still tolerates a constrained variable that its assignment has nothing for, a case `LANG-12` closes |
 | [TIDY-17](tidy-17.md) | task | — | open | `Solved::Untranslatable` is unreachable from source, and the `Option` returns behind it are nearly so |
 | TIDY-14 | task | — | closed 2026-10-02 | CI's clippy job never lints test code, and test code already fails it |
 | ERR-1 | task | — | closed 2026-08-25 | Replace `panic!`/`unwrap()` with proper error handling in non-test code |
