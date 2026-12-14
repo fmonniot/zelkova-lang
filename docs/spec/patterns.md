@@ -878,8 +878,7 @@ firstOf xs =
       only
 ```
 
-A list pattern is refutable however it is written, so it is never the left-hand side of a `let`
-binding:
+A cons pattern on a `let` binding's left-hand side is rejected, as any refutable pattern is:
 
 ```zel expect=canonical-error:RefutableLetPattern
 module Example exposing (f)
