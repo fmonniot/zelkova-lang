@@ -49,6 +49,7 @@ use super::manifest::{MANIFEST_FILE_NAME, Manifest, ManifestError, Source, Versi
 use super::name::Name;
 use super::source::files::SourceFileId;
 use super::{PackageName, PhaseError, SpanLabel};
+use zelkova_syntax::parser::tokenizer::{self, Token};
 use zelkova_syntax::position::{BytePos, Span};
 
 /// The package every other package is seen through, and the one package name the
@@ -446,10 +447,16 @@ impl PhaseError for Error {
                 move_is_taken,
                 ..
             } => {
-                let mut notes = vec![format!(
-                    "to keep the file where it is, declare `module {}`",
-                    expected
-                )];
+                let mut notes = Vec::new();
+                // Offered only where the header it asks for can be written: a path that
+                // is not a legal module name (`js.Basics`) names a module no header
+                // parses as, so the file has to move and cannot stay.
+                if is_legal_module_name(expected.as_str()) {
+                    notes.push(format!(
+                        "to keep the file where it is, declare `module {}`",
+                        expected
+                    ));
+                }
                 // Offered only where it is a way out: two files that declare one name,
                 // or a file already at the destination, would be put back into the
                 // collision this error sits beside.
@@ -502,6 +509,43 @@ impl PhaseError for Error {
                 .into_iter()
                 .collect(),
             _ => Vec::new(),
+        }
+    }
+}
+
+/// Whether `name` is spelled as a module header can spell a module's name: one or more
+/// uppercase-initial identifiers, each pair joined by a `.`
+/// ([*Packages and source layout*](../../docs/spec/packages.md#source-roots)).
+///
+/// The answer is the tokenizer's, not a second statement of what an identifier is: `name`
+/// is read as source text, and is legal when it comes out as `UpperIdentifier`, `Dot`,
+/// `UpperIdentifier`, … and nothing else, which is what the grammar's `QualTypeIdent` is
+/// made of. The tokenizer drops whitespace and comments, so the tokens' spans must also
+/// tile `name` end to end: a name with trailing whitespace or a comment (`"Foo "`,
+/// `"Foo -- x"`) is not one, since a header written from it would declare `Foo`. A name
+/// with a lowercase segment (`js.Basics`), an empty one, a space or a character that is no
+/// part of an identifier is not legal either.
+fn is_legal_module_name(name: &str) -> bool {
+    let mut tokens = tokenizer::make_tokenizer(name);
+    let mut expecting_segment = true;
+    // Where the previous token ended: the next one has to start right there.
+    let mut covered = 0usize;
+    loop {
+        match tokens.next() {
+            None => return !expecting_segment && covered == name.len(),
+            Some(Ok(spanned)) => {
+                let fits = match spanned.value {
+                    Token::UpperIdentifier(_) => expecting_segment,
+                    Token::Dot => !expecting_segment,
+                    _ => false,
+                };
+                if !fits || spanned.span.start.absolute.0 as usize != covered {
+                    return false;
+                }
+                covered = spanned.span.end.absolute.0 as usize;
+                expecting_segment = !expecting_segment;
+            }
+            Some(Err(_)) => return false,
         }
     }
 }
@@ -1347,5 +1391,39 @@ mod tests {
                 end: BytePos(0)
             }
         );
+    }
+
+    /// A module name is `Upper(.Upper)*`, as a header spells it: what the
+    /// `ModuleNameMismatch` note offering `declare `module X`` is gated on.
+    ///
+    /// Mutation-checked by making `is_legal_module_name` always `true` (the lowercase,
+    /// empty and malformed cases go red), always `false` (the first loop goes red), and by
+    /// dropping the span checks (the trailing-trivia cases go red).
+    #[test]
+    fn a_module_name_is_uppercase_initial_segments_joined_by_dots() {
+        for legal in ["Main", "Sub.Thing", "A.B.C", "Model2", "Ünïcode.Thing"] {
+            assert!(is_legal_module_name(legal), "{:?} is legal", legal);
+        }
+        for illegal in [
+            "",
+            "js.Basics",
+            "Sub.thing",
+            "main",
+            ".Main",
+            "Main.",
+            "Sub..Thing",
+            "Sub Thing",
+            "Sub-Thing",
+            "2Main",
+            "Sub.Thing.zel.bak!",
+            "Foo ",
+            " Foo",
+            "Foo\n",
+            "Foo -- x",
+            "Foo.Bar ",
+            "{- x -}Foo",
+        ] {
+            assert!(!is_legal_module_name(illegal), "{:?} is not", illegal);
+        }
     }
 }

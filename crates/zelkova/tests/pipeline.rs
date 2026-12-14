@@ -4591,6 +4591,57 @@ fn a_declared_name_that_is_not_the_files_path_is_rejected() {
     );
 }
 
+/// `ERR-28`: a file whose path is not a legal module path — the fixture's
+/// `src/js/Basics.zel`, whose lowercase directory makes `js.Basics` a name no header can
+/// spell ([*Packages and source layout*](../../docs/spec/packages.md#source-roots)) —
+/// still has its mismatch reported with both names, but no note tells the author to
+/// declare `module js.Basics`: that header does not parse. The other way out, moving the
+/// file to where its declared name puts it, stays.
+///
+/// The file declares `Basics2` rather than `Basics`, because a non-core package's
+/// `module Basics` is a `ReservedModuleName` of its own and would put a second error
+/// beside the one this test is about. A legal mismatch keeps both notes, which
+/// `a_declared_name_that_is_not_the_files_path_is_rejected` pins.
+///
+/// Mutation-checked by restoring the unconditional "declare `module {expected}`" note in
+/// `ModuleNameMismatch`'s `notes`: the first assertion goes red.
+#[test]
+fn a_path_that_is_not_a_module_name_is_not_offered_as_a_header() {
+    let root = fixture_package("package_module_name_illegal_path");
+
+    let error = compile_package(&root)
+        .expect_err("`src/js/Basics.zel` declares `Basics2` where its path says `js.Basics`");
+
+    let errors = resolution_errors(&error);
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+    let resolve::Error::ModuleNameMismatch {
+        module, expected, ..
+    } = errors[0]
+    else {
+        panic!("expected a module name mismatch, got {:?}", errors[0]);
+    };
+    assert_eq!(module.module.as_str(), "Basics2");
+    assert_eq!(expected.as_str(), "js.Basics");
+
+    let notes = errors[0].notes();
+    assert!(
+        !notes.iter().any(|n| n.contains("declare `module")),
+        "a header naming `js.Basics` does not parse, so no note may offer it, got {:?}",
+        notes
+    );
+    assert_eq!(
+        notes.len(),
+        1,
+        "the move is the way out that is left, got {:?}",
+        notes
+    );
+    assert!(
+        notes[0].contains("src/Basics2.zel"),
+        "the move is the way out that is left, got {:?}",
+        notes
+    );
+}
+
 /// Two files of one source root declaring one module name are refused: the fixture's
 /// `src/A.zel` and `src/B.zel` both declare `module Same`.
 ///

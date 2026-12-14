@@ -1,0 +1,7 @@
+module Main exposing (answer)
+
+import Basics2
+
+
+answer : Basics2.Marker
+answer = Basics2.Marker
