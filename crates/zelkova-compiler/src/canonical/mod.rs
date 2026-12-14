@@ -4817,7 +4817,9 @@ pub fn canonicalize(
 /// types, a failed `class` declaration for the values, the bindings of the classes and
 /// the instances, and the `exposing` list, a derivation that failed its checks for the
 /// instances, and the `exposing` list, and a failed `instance` declaration for the
-/// `exposing` list. Dropping an error does not make
+/// `exposing` list. A `module foreign` facade that declares a `type` or an `infix` is the
+/// exception to the order: the declaration is never registered, so the scope is incomplete
+/// from the facade's own signatures on. Dropping an error does not make
 /// its declaration sound. A declaration the dropped error broke is left out all the same;
 /// one whose only error was a name that did not resolve stays in [`Module::values`] holding
 /// a hole ([`ExpressionKind::Hole`], [`PatternKind::Hole`]) for it, which no backend emits
