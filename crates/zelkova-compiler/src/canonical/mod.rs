@@ -4924,6 +4924,13 @@ pub fn canonicalize_recovering(
                 .map(|t| Error::TypeDeclared(t.name.clone(), t.span));
             errors.extend(e);
         }
+        // A type or an operator the facade declared is never registered, so a signature that
+        // names it would be reported missing: the scope is incomplete, which also reaches
+        // the facade's interface and so its importers
+        // ([`DEC-23` decision 3](../../../docs/decisions/dec-23.md)).
+        if !source.infixes.is_empty() || !source.types.is_empty() {
+            env.set_incomplete();
+        }
         // Nor classes and instances: a facade holds signatures only.
         errors.extend(
             source

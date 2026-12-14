@@ -7744,6 +7744,60 @@ fn a_failed_type_is_reported_once_and_not_again_by_its_constructor() {
     assert!(module.incomplete);
 }
 
+/// A `module foreign` facade that declares a type is one error. The type is never
+/// registered, so the signature that names it is not reported as a missing type, and the
+/// module, with the interface its importers read, is incomplete.
+///
+/// Mutation-checked by dropping the `set_incomplete` call in the facade branch of
+/// `canonicalize_recovering`: `TypeNotFound` for `T` comes back and `incomplete` is false.
+#[test]
+fn a_facade_declared_type_is_reported_once_and_not_again_by_its_signature() {
+    let source = indoc::indoc! {r#"
+        module foreign F exposing (f)
+
+        type T = MkT
+
+        f : T -> ()
+    "#};
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &HashMap::from([basics_interface()]));
+
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::TypeDeclared(..)]),
+        "got {:?}",
+        errors
+    );
+    assert!(module.incomplete);
+    assert!(module.to_interface(None).incomplete);
+}
+
+/// A facade that declares an operator is one error, and the module is incomplete: the
+/// operator is not registered, so its entry in `exposing` is not reported missing.
+///
+/// Mutation-checked by dropping the `set_incomplete` call in the facade branch of
+/// `canonicalize_recovering`: `ExportNotFound` for `<+>` comes back.
+#[test]
+fn a_facade_declared_infix_is_reported_once_and_not_again_by_its_export() {
+    let source = indoc::indoc! {r#"
+        module foreign F exposing ((<+>), f)
+
+        infix left 6 (<+>) = plus
+
+        unsafe f : Int -> Int
+    "#};
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &HashMap::from([basics_interface()]));
+
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::InfixDeclared(..)]),
+        "got {:?}",
+        errors
+    );
+    assert!(module.incomplete);
+}
+
 /// An import that does not resolve is one error and a module is returned. The use of
 /// the module's name below is not reported again.
 ///
