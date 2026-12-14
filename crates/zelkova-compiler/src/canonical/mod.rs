@@ -2256,10 +2256,13 @@ fn reported_name(name: &Name, env: &dyn Environment) -> Name {
 
 /// Whether `name`, a constructor's spelling that did not resolve, is a bare name that an
 /// import put in scope as a module qualifier, which is what [`Error::VariantNotFound`]'s
-/// last field records (`ERR-19`). A qualified spelling is never one: `Maybe.Just` is
-/// the prefix's business ([`unimported_prefix`]) or a member the module lacks, and neither
-/// is a module name written where a constructor goes. An aliased import registers the alias
-/// and not the module's own name, so the module's own name is not one (`has_import_prefix`).
+/// last field records (`ERR-19`). The ticket's rule is about a bare name, so a dotted
+/// spelling is never one, even when it is itself an import's qualifier: with `import Data`
+/// and `import Data.Maybe`, `Data.Maybe` is, and the note `Error::notes` builds names
+/// `name.last_segment()`, which would be `Maybe`, not the module written. A dotted spelling
+/// is deliberately excluded, and gets no note.
+/// An aliased import registers the alias and not the module's own name, so the module's own
+/// name is not one (`has_import_prefix`).
 fn is_import_prefix(name: &Name, env: &dyn Environment) -> bool {
     !name.as_str().contains('.') && env.has_import_prefix(name.as_str())
 }

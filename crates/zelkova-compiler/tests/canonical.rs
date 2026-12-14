@@ -9686,8 +9686,11 @@ fn an_import_alias_used_as_a_constructor_is_said_to_be_a_module() {
 /// without other imports, and neither does a qualified name whose prefix resolves: the
 /// note is about a module name written where a constructor goes, and none was.
 ///
-/// Mutation-checked by making `is_import_prefix` return `true` unconditionally: the first
-/// assertions here go red, on the flag and on the note.
+/// Mutation-checked twice. Making `is_import_prefix` return `true` unconditionally turns the
+/// first assertions here red, on the flag and on the note. Removing its `!contains('.')`
+/// guard turns only the `Data.Maybe` case red, on the flag assertion (the note behind it
+/// would then name `Maybe`, not `Data.Maybe`); the `Maybe.Nowhere` case stays green either
+/// way, because `Maybe.Nowhere` is not itself an import's prefix.
 #[test]
 fn a_constructor_that_is_no_module_name_gets_no_module_note() {
     let (error, notes) = variant_not_found_notes(indoc::indoc! {r#"
@@ -9715,6 +9718,43 @@ fn a_constructor_that_is_no_module_name_gets_no_module_note() {
           Maybe.Nowhere
     "#});
     assert!(notes.is_empty(), "got {:?}", notes);
+
+    // A dotted spelling gets no note even when its prefix is itself an imported module, so
+    // the flag is read on `Data.Maybe` whole and not on the prefix `Data` or the last
+    // segment `Maybe`: both modules are imported, `Data` is a live prefix so
+    // `unimported_prefix` lets the name through, and `Data.Maybe` is itself an import's
+    // prefix, so only the `contains('.')` guard keeps the note off.
+    use zelkova_compiler::PhaseError;
+    let mut interfaces = scalar_interfaces();
+    let (name, interface) = maybe_interface();
+    interfaces.insert(name, interface.clone());
+    for module in ["Data", "Data.Maybe"] {
+        let mut interface = interface.clone();
+        interface.module_name =
+            zelkova_compiler::ModuleName::new(PackageName::core(), module.into());
+        interfaces.insert(module.into(), interface);
+    }
+    let errors = canonicalize_with_interfaces(
+        indoc::indoc! {r#"
+            module Test exposing ()
+
+            import Data
+            import Data.Maybe
+
+            f =
+              Data.Maybe .withDefault
+        "#},
+        &interfaces,
+    )
+    .expect_err("the constructor does not resolve");
+    match errors.as_slice() {
+        [error @ canonical::Error::VariantNotFound(name, _, _, flag)] => {
+            assert_eq!(name.as_str(), "Data.Maybe");
+            assert!(!flag, "got {:?}", error);
+            assert!(error.notes().is_empty(), "got {:?}", error.notes());
+        }
+        other => panic!("expected one VariantNotFound, got {:?}", other),
+    }
 }
 
 /// An access's record is part of the body a parameterless binding depends on, so a
