@@ -4042,7 +4042,7 @@ fn unresolved_constructor_suggests_a_near_miss() {
     assert_eq!(errors.len(), 1, "got {:?}", errors);
 
     match &errors[0] {
-        canonical::Error::VariantNotFound(name, _, suggestion) => {
+        canonical::Error::VariantNotFound(name, _, suggestion, _) => {
             assert_eq!(name.last_segment(), "Reed".into());
             assert_eq!(suggestion.as_ref().map(|n| n.as_str()), Some("Red"));
         }
@@ -4065,7 +4065,7 @@ fn unresolved_constructor_with_no_near_miss_has_no_suggestion() {
     assert_eq!(errors.len(), 1, "got {:?}", errors);
 
     match &errors[0] {
-        canonical::Error::VariantNotFound(_, _, suggestion) => {
+        canonical::Error::VariantNotFound(_, _, suggestion, _) => {
             assert_eq!(
                 *suggestion, None,
                 "an unrelated name must not produce a suggestion"
@@ -6056,7 +6056,7 @@ fn opaque_scalar_int_is_not_a_value_in_basics() {
         canonicalize_exempt_package(source).expect_err("`Int` is a type, not a value, in `Basics`");
 
     match errors.as_slice() {
-        [canonical::Error::VariantNotFound(name, _, _)] => {
+        [canonical::Error::VariantNotFound(name, _, _, _)] => {
             assert_eq!(name.last_segment().as_str(), "Int");
         }
         other => panic!("expected one VariantNotFound, got {:?}", other),
@@ -6228,7 +6228,7 @@ fn exempt_package_seeding_brings_no_constructor() {
         .expect_err("`True` should not resolve: only the type name is seeded");
 
     match errors.as_slice() {
-        [canonical::Error::VariantNotFound(name, _, _)] => {
+        [canonical::Error::VariantNotFound(name, _, _, _)] => {
             assert_eq!(name.last_segment().as_str(), "True");
         }
         other => panic!("expected one VariantNotFound, got {:?}", other),
@@ -9517,7 +9517,7 @@ fn a_module_name_applied_to_an_accessor_is_no_constructor() {
     let errors = canonicalize_with_interfaces(source, &interfaces)
         .expect_err("`Maybe` is a module and not a constructor");
     match errors.as_slice() {
-        [canonical::Error::VariantNotFound(name, span, _)] => {
+        [canonical::Error::VariantNotFound(name, span, _, _)] => {
             assert_eq!(name.last_segment().as_str(), "Maybe");
             // The second `Maybe`: the first is the import's.
             assert_eq!(span.to_range(), Some(nth_range_of(source, "Maybe", 1)));
@@ -9563,6 +9563,158 @@ fn a_module_name_applied_to_an_accessor_is_no_constructor() {
         "expected `Maybe.withDefault` to be the imported value, got {:?}",
         body_of(&module, "g")
     );
+}
+
+/// Canonicalizes `source` with `Maybe` importable and returns the one `VariantNotFound` it
+/// raises, with the notes its diagnostic carries.
+fn variant_not_found_notes(source: &str) -> (canonical::Error, Vec<String>) {
+    use zelkova_compiler::PhaseError;
+
+    let mut interfaces = scalar_interfaces();
+    let (name, interface) = maybe_interface();
+    interfaces.insert(name, interface);
+
+    let mut errors = canonicalize_with_interfaces(source, &interfaces)
+        .expect_err("the constructor does not resolve");
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+    let error = errors.remove(0);
+    assert!(
+        matches!(error, canonical::Error::VariantNotFound(..)),
+        "expected VariantNotFound, got {:?}",
+        error
+    );
+    let notes = error.notes();
+    (error, notes)
+}
+
+/// A bare constructor name that is an imported module's name says so in a note, so the
+/// user who wrote `Maybe .withDefault` learns that `Maybe` is a module, where the message
+/// alone names a constructor of the current module they never wrote (`ERR-19`). The
+/// headline and the label are unchanged.
+///
+/// Mutation-checked by making `is_import_prefix` return `false`, and by guarding the
+/// `VariantNotFound` arm of `notes()` with `if false`: the note disappears and this test
+/// goes red both times.
+#[test]
+fn a_module_name_used_as_a_constructor_is_said_to_be_a_module() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        import Maybe
+
+        f =
+          Maybe .withDefault
+    "#};
+    let (error, notes) = variant_not_found_notes(source);
+    assert_eq!(
+        error.message(),
+        "cannot find a type constructor named `Test.Maybe`"
+    );
+    assert!(
+        matches!(&error, canonical::Error::VariantNotFound(_, _, _, true)),
+        "got {:?}",
+        error
+    );
+    assert_eq!(
+        notes,
+        vec![
+            "`Maybe` is an imported module, not a constructor; a name a module declares is written `Maybe.name`"
+                .to_owned()
+        ]
+    );
+    let labels = error.labels();
+    assert_eq!(labels.len(), 1, "got {:?}", labels);
+    assert_eq!(labels[0].span.to_range(), nth_range_of(source, "Maybe", 1));
+}
+
+/// The same holds in a pattern, and for an alias: an aliased import registers its alias
+/// as the qualifier, so the alias is the module name that is no constructor, and the
+/// module's own name, which that import no longer puts in scope, is not.
+///
+/// Mutation-checked by making `is_import_prefix` return `false`, and by making it compare
+/// `name` with the module's own name `Maybe` instead of asking `has_import_prefix`: both
+/// turn this test red, the second on the alias.
+#[test]
+fn an_import_alias_used_as_a_constructor_is_said_to_be_a_module() {
+    let (_, notes) = variant_not_found_notes(indoc::indoc! {r#"
+        module Test exposing ()
+
+        import Maybe as M
+
+        f =
+          M .withDefault
+    "#});
+    assert_eq!(
+        notes,
+        vec![
+            "`M` is an imported module, not a constructor; a name a module declares is written `M.name`"
+                .to_owned()
+        ]
+    );
+
+    let (_, notes) = variant_not_found_notes(indoc::indoc! {r#"
+        module Test exposing ()
+
+        import Maybe as M
+
+        f x =
+          case x of
+            M -> 1
+    "#});
+    assert_eq!(notes.len(), 1, "got {:?}", notes);
+    assert!(
+        notes[0].starts_with("`M` is an imported module"),
+        "got {:?}",
+        notes
+    );
+
+    // `Maybe` is not a qualifier once the import is aliased.
+    let (_, notes) = variant_not_found_notes(indoc::indoc! {r#"
+        module Test exposing ()
+
+        import Maybe as M
+
+        f =
+          Maybe .withDefault
+    "#});
+    assert!(notes.is_empty(), "got {:?}", notes);
+}
+
+/// A constructor that does not resolve and is no import's qualifier gets no note, with or
+/// without other imports, and neither does a qualified name whose prefix resolves: the
+/// note is about a module name written where a constructor goes, and none was.
+///
+/// Mutation-checked by making `is_import_prefix` return `true` unconditionally: the first
+/// assertions here go red, on the flag and on the note.
+#[test]
+fn a_constructor_that_is_no_module_name_gets_no_module_note() {
+    let (error, notes) = variant_not_found_notes(indoc::indoc! {r#"
+        module Test exposing ()
+
+        import Maybe
+
+        f =
+          Widget .size
+    "#});
+    assert!(
+        matches!(&error, canonical::Error::VariantNotFound(_, _, _, false)),
+        "got {:?}",
+        error
+    );
+    assert!(notes.is_empty(), "got {:?}", notes);
+
+    // A qualified spelling whose module is imported: a member the module lacks.
+    let (_, notes) = variant_not_found_notes(indoc::indoc! {r#"
+        module Test exposing ()
+
+        import Maybe
+
+        f =
+          Maybe.Nowhere
+    "#});
+    assert!(notes.is_empty(), "got {:?}", notes);
 }
 
 /// An access's record is part of the body a parameterless binding depends on, so a

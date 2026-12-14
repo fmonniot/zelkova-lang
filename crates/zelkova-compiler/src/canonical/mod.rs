@@ -1086,6 +1086,7 @@ impl Pattern {
                                 reported_name(name, env),
                                 name_span,
                                 suggestion,
+                                is_import_prefix(name, env),
                             ));
                         }
                         None
@@ -1715,6 +1716,7 @@ impl Expression {
                             reported_name(name, env),
                             e.span,
                             suggestion,
+                            is_import_prefix(name, env),
                         ));
                         return Ok(Expression::new(e.span, ExpressionKind::Hole));
                     }
@@ -2252,6 +2254,16 @@ fn reported_name(name: &Name, env: &dyn Environment) -> Name {
     }
 }
 
+/// Whether `name`, a constructor's spelling that did not resolve, is a bare name that an
+/// import put in scope as a module qualifier, which is what [`Error::VariantNotFound`]'s
+/// last field records (`ERR-19`). A qualified spelling is never one: `Maybe.Just` is
+/// the prefix's business ([`unimported_prefix`]) or a member the module lacks, and neither
+/// is a module name written where a constructor goes. An aliased import registers the alias
+/// and not the module's own name, so the module's own name is not one (`has_import_prefix`).
+fn is_import_prefix(name: &Name, env: &dyn Environment) -> bool {
+    !name.as_str().contains('.') && env.has_import_prefix(name.as_str())
+}
+
 /// Resolves an operator, whether one position of an `InfixChain` or written alone in
 /// parentheses, into the function its `infix` declaration names, plus the `Infix`
 /// re-association needs (which a lone operator does not read).
@@ -2630,7 +2642,12 @@ pub enum Error {
     /// declares, where it was written, and an optional "did you mean …?"
     /// suggestion (`ERR-7`). The name is the one the message reports, as for
     /// [`Error::VariableNotFound`].
-    VariantNotFound(Name, NodeSpan, Option<Name>),
+    ///
+    /// The last field is `true` when the name is a bare one that is also a qualifier an
+    /// import put in scope (`Maybe` after `import Maybe`, or `M` after `import Maybe as
+    /// M`): a module is no constructor, so the user wrote a module name where a
+    /// constructor goes, which [`PhaseError::notes`] says (`ERR-19`).
+    VariantNotFound(Name, NodeSpan, Option<Name>, bool),
     /// A list literal or a list pattern, where it was written, in a module where `List` —
     /// the union a literal builds and a pattern matches ([`scalars::LIST`]) — is not in
     /// reach: no import of `std/core`'s `List` module, written or default, brought it in.
@@ -3280,7 +3297,7 @@ impl PhaseError for Error {
             Error::AmbiguousVariables(name, _, _) => {
                 format!("`{}` is exposed by several imported modules", name)
             }
-            Error::VariantNotFound(name, _, _) => {
+            Error::VariantNotFound(name, _, _, _) => {
                 format!("cannot find a type constructor named `{}`", name)
             }
             Error::ListUnavailable(_, form) => format!(
@@ -3882,7 +3899,7 @@ impl PhaseError for Error {
                 labels.extend(ambiguous_candidates(candidates));
                 labels
             }
-            Error::VariantNotFound(_, span, suggestion) => primary(
+            Error::VariantNotFound(_, span, suggestion, _) => primary(
                 span,
                 &format!(
                     "no type constructor of this name is in scope{}",
@@ -4350,6 +4367,11 @@ impl PhaseError for Error {
                 "`{}` is {}; a module exposes only what it declares itself",
                 name,
                 imported_from(imports)
+            )],
+            Error::VariantNotFound(name, _, _, true) => vec![format!(
+                "`{}` is an imported module, not a constructor; a name a module declares is written `{}.name`",
+                name.last_segment(),
+                name.last_segment()
             )],
             Error::ListUnavailable(_, form) => {
                 let (punctuation, verb) = form.punctuation();
