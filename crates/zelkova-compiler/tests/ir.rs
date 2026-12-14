@@ -4116,3 +4116,63 @@ fn a_specialisations_self_tail_call_is_a_call_to_the_same_specialisation() {
         ]
     );
 }
+
+/// `LANG-44`: a list literal reaches the IR as applications of `List`'s two constructors,
+/// each carrying its place in `List`'s declaration, though `List` exposes neither.
+///
+/// `[1, 2]` is `Cons 1 (Cons 2 Nil)`: the head of the spine is `Cons`, saturated by its
+/// two arguments, its second argument is the next link, and the chain ends in `Nil`.
+/// `Nil` is the first case of `List` and takes nothing; `Cons` is the second and takes
+/// two.
+///
+/// Mutation-checked by withholding the opaque declaration in `Module::to_interface` (no
+/// `opaque_declarations.insert`): the typer knows no constructor of `List`, `two` has no
+/// IR and `declaration` panics.
+#[test]
+fn a_list_literal_reaches_the_ir_as_lists_constructors() {
+    let parsed = parse_source(indoc! {r#"
+        module Test exposing ()
+
+        two = [1, 2]
+    "#});
+    let interfaces = HashMap::from([basics_interface(), char_interface(), list_interface()]);
+    let module = check_module(&test_package(), &interfaces, &parsed)
+        .unwrap_or_else(|error| panic!("expected the module to check, got {:?}", error))
+        .ir;
+
+    let constructor = |term: &TypedTerm| match &reference(head_of(term)).kind {
+        ReferenceKind::Constructor(ctor) => ctor.clone(),
+        other => panic!("expected a constructor, got {:?}", other),
+    };
+    fn link(term: &TypedTerm) -> &TypedTerm {
+        match &term.kind {
+            TypedTermKind::Apply {
+                arg, saturation, ..
+            } => {
+                assert_eq!(*saturation, Saturation::Saturated, "`Cons` takes both");
+                arg
+            }
+            other => panic!("expected an application, got {:?}", other),
+        }
+    }
+
+    let cons = Constructor {
+        union: core_qual("List.List"),
+        name: Name::new("Cons"),
+        index: 1,
+        arity: 2,
+    };
+    let nil = Constructor {
+        union: core_qual("List.List"),
+        name: Name::new("Nil"),
+        index: 0,
+        arity: 0,
+    };
+
+    let first = body(declaration(&module, "two"), "two");
+    assert_eq!(constructor(first), cons);
+    let second = link(first);
+    assert_eq!(constructor(second), cons);
+    let end = link(second);
+    assert_eq!(constructor(end), nil);
+}

@@ -1085,6 +1085,12 @@ pub enum ExpressionKind {
     /// An accessor, `.name`, the function reading that field: the label, and where the
     /// label alone was written. The expression's own span covers the `.` as well.
     Accessor(Name, NodeSpan),
+    /// A list literal, `[a, b, c]`: its elements in the order written, none for `[]`.
+    ///
+    /// Canonicalization reads it as the `Cons` chain its elements spell out and keeps
+    /// no node of its own for it (`docs/spec/lists.md`, *List literals*), so nothing
+    /// after the parser meets a list literal.
+    List(Vec<Expression>),
     /// `let bindings in expression`: the bindings in the order written, never none, and
     /// the expression after `in`.
     ///

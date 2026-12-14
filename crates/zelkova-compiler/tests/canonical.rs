@@ -5728,6 +5728,7 @@ fn widgets_task_interface() -> (zelkova_compiler::name::Name, Interface) {
         module_name: zelkova_compiler::ModuleName::new(test_package(), "Widgets".into()),
         values: HashMap::new(),
         unions,
+        opaque_declarations: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
@@ -7692,6 +7693,7 @@ fn lib_interface(incomplete: bool) -> HashMap<zelkova_compiler::name::Name, Inte
         module_name: zelkova_compiler::ModuleName::new(test_package(), "Lib".into()),
         values: HashMap::new(),
         unions: HashMap::new(),
+        opaque_declarations: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
@@ -15172,6 +15174,152 @@ fn an_imported_operator_with_no_function_type_is_reported_under_the_parentheses(
     assert_eq!(sole_label(error), nth_range(source, "(+++)", 1));
     assert!(matches!(
         value_body(&module, "joined").kind,
+        canonical::ExpressionKind::Hole
+    ));
+}
+
+// ── LANG-44: a list literal is the `Cons` chain its elements spell ───────────
+
+/// The interfaces a module reading list literals is canonicalized against: the scalars'
+/// and `std/core`'s `List`.
+fn interfaces_with_list() -> HashMap<zelkova_compiler::name::Name, Interface> {
+    HashMap::from([basics_interface(), char_interface(), list_interface()])
+}
+
+/// The elements of `expression`, read back off the `Cons` chain a list literal becomes,
+/// or a panic naming the node that is not one. Each `Cons` and the `Nil` that ends the
+/// chain must be `List`'s own, named by `zelkova-core`'s `List` module.
+fn list_elements(expression: &canonical::Expression) -> Vec<&canonical::Expression> {
+    let nil = core_qual("List.Nil");
+    let cons = core_qual("List.Cons");
+    let mut elements = Vec::new();
+    let mut rest = expression;
+    loop {
+        match &rest.kind {
+            canonical::ExpressionKind::VarConstructor(name, _) if *name == nil => {
+                return elements;
+            }
+            canonical::ExpressionKind::Apply(applied, tail) => match &applied.kind {
+                canonical::ExpressionKind::Apply(constructor, element)
+                    if matches!(
+                        &constructor.kind,
+                        canonical::ExpressionKind::VarConstructor(name, _) if *name == cons
+                    ) =>
+                {
+                    elements.push(&**element);
+                    rest = tail;
+                }
+                other => panic!("expected `Cons` applied to an element, got {:?}", other),
+            },
+            other => panic!("expected a `Cons` chain ending in `Nil`, got {:?}", other),
+        }
+    }
+}
+
+/// The `Int` literal `expression` is, or a panic.
+fn int_literal(expression: &canonical::Expression) -> i64 {
+    match expression.kind {
+        canonical::ExpressionKind::Int(value) => value,
+        ref other => panic!("expected an `Int` literal, got {:?}", other),
+    }
+}
+
+/// `[]` is `Nil`, and `[1, 2, 3]` is `Cons 1 (Cons 2 (Cons 3 Nil))`: the first element is
+/// the outermost `Cons`, and nested literals are chains of their own.
+///
+/// Mutation-checked twice: folding `elements` without `.rev()` in `list_literal` (the
+/// elements come back as `[3, 2, 1]`), and naming `Nil` where `Cons` is named (no chain is
+/// read back).
+#[test]
+fn a_list_literal_is_the_cons_chain_its_elements_spell() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        empty = []
+
+        three = [1, 2, 3]
+
+        nested = [[1], []]
+    "#};
+
+    let module = canonicalize_with_interfaces(source, &interfaces_with_list())
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+
+    assert!(list_elements(value_body(&module, "empty")).is_empty());
+
+    let three: Vec<i64> = list_elements(value_body(&module, "three"))
+        .into_iter()
+        .map(int_literal)
+        .collect();
+    assert_eq!(three, vec![1, 2, 3]);
+
+    let nested = list_elements(value_body(&module, "nested"));
+    assert_eq!(nested.len(), 2, "got {:?}", nested);
+    let first: Vec<i64> = list_elements(nested[0])
+        .into_iter()
+        .map(int_literal)
+        .collect();
+    assert_eq!(first, vec![1]);
+    assert!(list_elements(nested[1]).is_empty());
+}
+
+/// The constructors a literal builds with are `List`'s, named by its declaration and not
+/// through scope, so a module declaring a `Cons` and a `Nil` of its own changes nothing
+/// about a literal.
+///
+/// Mutation-checked by naming the constructors through the module (`env.module_name()`
+/// in place of `scalars::LIST`'s module in `list_literal`): the chain names
+/// `Test.Cons` and goes red.
+#[test]
+fn a_list_literal_never_reads_constructors_through_scope() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        type Chain
+          = Nil
+          | Cons Int Chain
+
+        two = [1, 2]
+    "#};
+
+    let module = canonicalize_with_interfaces(source, &interfaces_with_list())
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+
+    let two: Vec<i64> = list_elements(value_body(&module, "two"))
+        .into_iter()
+        .map(int_literal)
+        .collect();
+    assert_eq!(two, vec![1, 2]);
+}
+
+/// A literal in a module where `List` is not in reach is `ListUnavailable`, underlined at
+/// the whole literal, and the literal is a hole: the declaration is kept and nothing
+/// names a constructor the later phases could not find.
+///
+/// Mutation-checked by building the chain whether or not `knows_union` answers: no error
+/// is reported and the body is a chain.
+#[test]
+fn a_list_literal_with_no_list_in_reach_is_reported_at_the_literal() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        two = [1, 2]
+    "#};
+    let interfaces = HashMap::from([basics_interface(), char_interface()]);
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    let [error @ canonical::Error::ListUnavailable(_)] = errors.as_slice() else {
+        panic!("expected one ListUnavailable, got {:?}", errors);
+    };
+    assert_eq!(
+        zelkova_compiler::PhaseError::message(error),
+        "a list literal builds a `List`, and the `List` module is not imported here"
+    );
+    assert_eq!(sole_label(error), nth_range(source, "[1, 2]", 0));
+    assert!(matches!(
+        value_body(&module, "two").kind,
         canonical::ExpressionKind::Hole
     ));
 }

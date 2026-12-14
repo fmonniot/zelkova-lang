@@ -8,6 +8,7 @@ mod parser {
     mod field_access;
     mod layout;
     mod let_in;
+    mod lists;
     mod modules;
     mod patterns;
     mod qualification;

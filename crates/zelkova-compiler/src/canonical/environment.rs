@@ -357,6 +357,14 @@ pub(crate) trait Environment<'parent>: std::fmt::Debug {
     /// `true` for, in no particular order. Read to suggest a module for a misspelt prefix.
     fn import_prefixes(&self) -> Vec<Name>;
 
+    /// Whether the union `name` is in reach, by its declaration's name: this module's
+    /// own, or one an import's interface carries, under whatever spelling or none.
+    ///
+    /// Read for a list literal, which names `List`'s constructors by their declaration
+    /// and never through scope (`scalars::LIST`), and is reported when the union they
+    /// build is not in reach at all.
+    fn knows_union(&self, name: &QualName) -> bool;
+
     /// The alias an import gave `module`, when one did and the module's own name is no
     /// qualifier of this scope. With several aliases for one module, the first in name
     /// order. Read to tell a qualifier written by the module's real name from one that
@@ -1711,6 +1719,10 @@ impl<'p> Environment<'p> for RootEnvironment {
         self.import_prefixes.keys().any(|p| p.as_str() == prefix)
     }
 
+    fn knows_union(&self, name: &QualName) -> bool {
+        self.unions.contains_key(name)
+    }
+
     fn import_prefixes(&self) -> Vec<Name> {
         self.import_prefixes.keys().cloned().collect()
     }
@@ -1796,6 +1808,10 @@ impl<'root, 'parent> Environment<'parent> for ScopedEnvironment<'root, 'parent> 
 
     fn has_import_prefix(&self, prefix: &str) -> bool {
         self.parent.has_import_prefix(prefix)
+    }
+
+    fn knows_union(&self, name: &QualName) -> bool {
+        self.parent.knows_union(name)
     }
 
     fn import_prefixes(&self) -> Vec<Name> {
@@ -1996,6 +2012,7 @@ mod tests {
             module_name: ModuleName::new(PackageName::new("zelkova-core").unwrap(), "Maybe".into()),
             values,
             unions,
+            opaque_declarations: Default::default(),
             opaque_unions: Default::default(),
             infixes: HashMap::new(),
             infix_functions: HashMap::new(),
@@ -2116,6 +2133,7 @@ mod tests {
                     ),
                     values,
                     unions,
+                    opaque_declarations: Default::default(),
                     opaque_unions: Default::default(),
                     infixes: HashMap::new(),
                     infix_functions: HashMap::new(),
@@ -2622,6 +2640,7 @@ mod tests {
             module_name: ModuleName::new(PackageName::new("test-project").unwrap(), "Ops".into()),
             values: HashMap::new(),
             unions: HashMap::new(),
+            opaque_declarations: Default::default(),
             opaque_unions: Default::default(),
             infixes,
             infix_functions: HashMap::new(),

@@ -21,16 +21,15 @@ list *type*; `[a]` is not a type expression.
 A list is **homogeneous**: `List a` is one type applied to one argument, so every element of a
 list has the same type.
 
-```zel expect=unimplemented
-module Example exposing (mixed)
+```zel expect=type-error:UnificationFailed
+module Example exposing ()
 
 mixed =
   [1, 'a']
 ```
 
-**Not implemented:** brackets are not consumed by any production, so that block is a syntax
-error today rather than the type error it is ([`LANG-44`](../tickets/lang-44.md)). When lists
-land it parses and canonicalizes, and the type checker is what rejects it.
+That block parses and the type checker rejects it: both elements belong to one list, and `1` is
+an `Int` where `'a'` is a `Char`.
 
 ## What a list is
 
@@ -61,8 +60,8 @@ A list literal is a bracketed, comma-separated sequence of expressions. `[]` is 
 `[a]`, `[a, b]` and `[a, b, c]` are lists of one, two and three elements, and there is no upper
 limit.
 
-```zel expect=unimplemented
-module Example exposing (empty, one, three)
+```zel expect=ok
+module Example exposing ()
 
 empty =
   []
@@ -74,8 +73,6 @@ three =
   [1, 2, 3]
 ```
 
-**Not implemented:** no production consumes a bracket ([`LANG-44`](../tickets/lang-44.md)).
-
 Each element is an ordinary expression, so anything an expression may be an element may be. A
 literal is exactly the nested `Cons` chain the elements spell out: `[1, 2]` is `1` prepended to
 `2` prepended to the empty list, and `[]` is `Nil`.
@@ -86,8 +83,8 @@ value like any other, and the type it is used at is decided where it is used.
 A literal may be written across several lines, with the separator leading each line — the
 ordinary way to write a long one.
 
-```zel expect=unimplemented
-module Example exposing (primes)
+```zel expect=ok
+module Example exposing ()
 
 primes =
   [ 2
@@ -96,22 +93,16 @@ primes =
   ]
 ```
 
-**Not implemented:** the same missing production ([`LANG-44`](../tickets/lang-44.md)).
-
 A trailing comma is an error: a list follows the same rule a
 [variant list](types.md#a-variant-list-has-at-least-one-variant) does, and not the
 [`exposing` list](modules.md#the-exposing-list)'s, whose trailing comma exists to make appending
 a name touch one line. The leading-comma layout above already buys that here.
 
-```zel expect=parse-error
+```zel expect=parse-error:UnexpectedToken
 module Example exposing (f)
 
 f = [1, 2,]
 ```
-
-**Not implemented:** that block is rejected today at the `[` rather than at the comma, because
-no bracket is consumed at all, so it does not yet distinguish the rule it illustrates from the
-missing production around it ([`LANG-44`](../tickets/lang-44.md)).
 
 ## The cons operator
 

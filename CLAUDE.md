@@ -228,10 +228,11 @@ is only a status check on the compiler as it stands today.
 Implemented: modules with `exposing`/`import`/`as`, union types, pattern matching via `case
 … of`, `if/then/else`, function declarations with annotations, infix declarations, tuples, the
 unit type `()` (checked and emitted, as `undefined` on JavaScript), JS interop via facades with
-companion `.mjs` files, single-line string literals, `--` and `{- -}` comments, and `let … in`
+companion `.mjs` files, single-line string literals, `--` and `{- -}` comments, list literals
+(canonicalized into `std/core` `List`'s `Cons` chain, [`DEC-30`](docs/decisions/dec-30.md)), and `let … in`
 (checked, not emitted: the JavaScript backend refuses it, `GEN-27`).
 
-Not implemented: multi-line `"""` string literals, lambdas, records, lists,
+Not implemented: multi-line `"""` string literals, lambdas, records, list patterns,
 negative literals, type aliases, and a `Task` that does more than `succeed` and `map`
 (`std/core` declares `Task`,
 `Failure`, `succeed` and `map`; `zelkova run` runs a package's `main`, and `zelkova test` runs

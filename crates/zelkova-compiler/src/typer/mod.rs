@@ -1990,9 +1990,11 @@ struct Translation<'a> {
     /// carries the qualified name of the type it builds, so this key is what finds the
     /// declaration a constructor in a pattern belongs to — see [`translate_pattern`].
     ///
-    /// An interface's union is only as complete as its module exposed it: an opaque
-    /// one crosses with no constructors, which is also why no canonical constructor
-    /// can name one.
+    /// An interface's union is its whole declaration ([`Interface::declared_unions`]),
+    /// an opaque one's constructors included. No name an importer writes resolves to one
+    /// of those, but a constructor the compiler names by its declaration does — a list
+    /// literal's `Nil` and `Cons` ([`scalars::LIST`]) — and it is typed and placed like
+    /// any other.
     unions: Unions<'a>,
     /// The constructors of every union in [`unions`](Self::unions), keyed the way a
     /// `VarConstructor` spells one, each with the place in its declaration both
@@ -2026,7 +2028,7 @@ impl<'a> Translation<'a> {
         let mut foreign_arities = HashMap::new();
 
         for interface in interfaces.values() {
-            for (name, union_type) in &interface.unions {
+            for (name, union_type) in interface.declared_unions() {
                 unions.insert(interface.module_name.qualify_name(name), union_type);
             }
 

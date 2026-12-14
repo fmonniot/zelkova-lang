@@ -310,6 +310,7 @@ impl Module {
             .collect();
 
         let mut opaque_unions = HashSet::new();
+        let mut opaque_declarations = HashMap::new();
         let unions = self
             .types
             .iter()
@@ -318,6 +319,7 @@ impl Module {
                 UnionVisibility::Transparent => Some((name.clone(), union.clone())),
                 UnionVisibility::Opaque => {
                     opaque_unions.insert(name.clone());
+                    opaque_declarations.insert(name.clone(), union.clone());
                     Some((
                         name.clone(),
                         UnionType {
@@ -376,6 +378,7 @@ impl Module {
             values,
             unions,
             opaque_unions,
+            opaque_declarations,
             infixes,
             infix_functions,
             classes,
@@ -1769,6 +1772,14 @@ impl Expression {
                 tuple.try_map(|e| Expression::from_parser(e, env, unresolved))?,
             ),
             parser::ExpressionKind::Unit => ExpressionKind::Unit,
+            parser::ExpressionKind::List(elements) => {
+                let elements = elements
+                    .iter()
+                    .map(|element| Expression::from_parser(element, env, unresolved))
+                    .collect::<Result<Vec<_>, Error>>()?;
+
+                return Ok(list_literal(e.span, elements, env, unresolved));
+            }
             parser::ExpressionKind::Case(expr, branches) => {
                 let expr = Expression::from_parser(expr, env, unresolved)?;
 
@@ -2531,6 +2542,10 @@ pub enum Error {
     /// suggestion (`ERR-7`). The name is the one the message reports, as for
     /// [`Error::VariableNotFound`].
     VariantNotFound(Name, NodeSpan, Option<Name>),
+    /// A list literal, where it was written, in a module where `List` — the union a
+    /// literal builds ([`scalars::LIST`]) — is not in reach: no import of `std/core`'s
+    /// `List` module, written or default, brought it in.
+    ListUnavailable(NodeSpan),
     /// A constructor exposed unqualified by more than one imported module, and where it
     /// was written, in an expression or a pattern. Each candidate is paired as in
     /// [`Error::AmbiguousVariables`]; the declaration a constructor is located by is the
@@ -3173,6 +3188,10 @@ impl PhaseError for Error {
             Error::VariantNotFound(name, _, _) => {
                 format!("cannot find a type constructor named `{}`", name)
             }
+            Error::ListUnavailable(_) => {
+                "a list literal builds a `List`, and the `List` module is not imported here"
+                    .to_owned()
+            }
             Error::AmbiguousVariants(name, _, _) => format!(
                 "the type constructor `{}` is exposed by several imported modules",
                 name
@@ -3762,6 +3781,7 @@ impl PhaseError for Error {
                     suggestion_suffix(suggestion)
                 ),
             ),
+            Error::ListUnavailable(span) => primary(span, "this list needs `List`"),
             Error::AmbiguousVariants(_, candidates, span) => {
                 let mut labels = primary(span, "this type constructor is ambiguous");
                 labels.extend(ambiguous_candidates(candidates));
@@ -4213,6 +4233,10 @@ impl PhaseError for Error {
                 name,
                 imported_from(imports)
             )],
+            Error::ListUnavailable(..) => vec![
+                "`[` and `]` are read against the `List` type of the standard library's `List` module, which reaches a module through an import of it: the default one, or `import List`"
+                    .to_owned(),
+            ],
             Error::UnsafeOutsideFacade(..) => vec![
                 "`unsafe` asserts that the companion behind a facade signature is a function of its arguments and that it returns"
                     .to_owned(),
@@ -5324,13 +5348,71 @@ fn unparsed_values(source: &parser::Module) -> HashMap<Name, NodeSpan> {
     unparsed
 }
 
+/// The list literal `elements` were written in, at `span`: the `Cons` chain they spell out
+/// around a `Nil` ([Lists](../../docs/spec/lists.md#list-literals)), so `[a, b]` is
+/// `Cons a (Cons b Nil)` and `[]` is `Nil`.
+///
+/// Both constructors are named by `List`'s declaration ([`scalars::LIST`]) and never
+/// through scope: `std/core`'s `List` exposes neither, and a module that declares its
+/// own `Cons` changes nothing about a literal. All a literal asks of the scope is that
+/// the union be in reach, which an import of `List`, written or default, provides; when
+/// it is not, [`Error::ListUnavailable`] is pushed onto `unresolved` and the literal is
+/// a hole. The phases after this one find the two constructors in the declaration
+/// [`Interface::opaque_declarations`] carries ([`DEC-30`](../../docs/decisions/dec-30.md)).
+///
+/// Every node the chain adds is given the literal's span, since none of them was written
+/// anywhere narrower.
+fn list_literal(
+    span: NodeSpan,
+    elements: Vec<Expression>,
+    env: &dyn Environment,
+    unresolved: &mut Vec<Error>,
+) -> Expression {
+    let list = scalars::LIST.qual_name();
+    if !env.knows_union(&list) {
+        unresolved.push(Error::ListUnavailable(span));
+        return Expression::new(span, ExpressionKind::Hole);
+    }
+
+    let element = Type::Variable(Name::new("a"));
+    let list_of = |element: &Type| Type::Type(list.clone(), vec![element.clone()]);
+    let nil = Expression::new(
+        span,
+        ExpressionKind::VarConstructor(list.sibling(&Name::new(scalars::NIL)), list_of(&element)),
+    );
+    let cons_type = Type::Arrow(
+        Box::new(element.clone()),
+        Box::new(Type::Arrow(
+            Box::new(list_of(&element)),
+            Box::new(list_of(&element)),
+        )),
+    );
+    let cons = list.sibling(&Name::new(scalars::CONS));
+
+    elements.into_iter().rev().fold(nil, |rest, first| {
+        let constructor = Expression::new(
+            span,
+            ExpressionKind::VarConstructor(cons.clone(), cons_type.clone()),
+        );
+        let applied = Expression::new(
+            span,
+            ExpressionKind::Apply(Box::new(constructor), Box::new(first)),
+        );
+        Expression::new(
+            span,
+            ExpressionKind::Apply(Box::new(applied), Box::new(rest)),
+        )
+    })
+}
+
 /// `errors` without the ones that only restate a failure already reported, when the scope
 /// they were raised in is `incomplete`.
 ///
 /// An incomplete scope is one where a name could be missing for a reason that has been
 /// reported ([`Module::incomplete`]), so a name that is not found in it says nothing new:
-/// `VariableNotFound`, `VariantNotFound`, `ModuleNotImported`, `TypeNotFound`, `ClassNotFound`,
-/// `ExportNotFound`, `InfixReferenceInvalidValue` and `MissingSuperclassInstance` are
+/// `VariableNotFound`, `VariantNotFound`, `ListUnavailable`, `ModuleNotImported`,
+/// `TypeNotFound`, `ClassNotFound`, `ExportNotFound`, `InfixReferenceInvalidValue` and
+/// `MissingSuperclassInstance` are
 /// dropped, and every other error is kept. An
 /// [`Error::Many`] is flattened into its members first, so a group holding one of each
 /// keeps the member that is not a restatement. With `incomplete` false, `errors` comes
@@ -5372,6 +5454,7 @@ fn without_restated(errors: Vec<Error>, incomplete: bool) -> Vec<Error> {
             error,
             Error::VariableNotFound(..)
                 | Error::VariantNotFound(..)
+                | Error::ListUnavailable(..)
                 | Error::ModuleNotImported(..)
                 | Error::TypeNotFound(..)
                 | Error::ClassNotFound(..)

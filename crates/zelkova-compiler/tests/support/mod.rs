@@ -189,6 +189,7 @@ pub fn maybe_interface() -> (Name, Interface) {
         module_name: ModuleName::new(PackageName::core(), "Maybe".into()),
         values,
         unions,
+        opaque_declarations: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
@@ -244,6 +245,7 @@ pub fn basics_interface() -> (Name, Interface) {
         module_name: ModuleName::new(PackageName::core(), "Basics".into()),
         values: HashMap::new(),
         unions,
+        opaque_declarations: Default::default(),
         opaque_unions: std::collections::HashSet::from([
             "Int".into(),
             "Float".into(),
@@ -279,6 +281,7 @@ pub fn char_interface() -> (Name, Interface) {
         module_name: ModuleName::new(PackageName::core(), "Char".into()),
         values: HashMap::new(),
         unions,
+        opaque_declarations: Default::default(),
         opaque_unions: std::collections::HashSet::from(["Char".into()]),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
@@ -309,6 +312,7 @@ pub fn string_interface() -> (Name, Interface) {
         module_name: ModuleName::new(PackageName::core(), "String".into()),
         values: HashMap::new(),
         unions,
+        opaque_declarations: Default::default(),
         opaque_unions: std::collections::HashSet::from(["String".into()]),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
@@ -353,6 +357,7 @@ pub fn result_interface() -> (Name, Interface) {
         module_name: ModuleName::new(PackageName::core(), "Result".into()),
         values: HashMap::new(),
         unions,
+        opaque_declarations: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
@@ -416,6 +421,7 @@ pub fn task_interface() -> (Name, Interface) {
         module_name: ModuleName::new(PackageName::core(), "Task".into()),
         values: HashMap::new(),
         unions,
+        opaque_declarations: Default::default(),
         opaque_unions: std::collections::HashSet::from(["Task".into()]),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
@@ -460,6 +466,28 @@ pub fn core_basics_modules() -> Vec<CheckedModule> {
         modules.push(module);
     }
     modules
+}
+
+/// `std/core`'s `List`, checked from its source as a module of `zelkova-core`: the module a
+/// list literal is read against. It imports nothing, so it needs no other module beside it.
+pub fn core_list_module() -> CheckedModule {
+    zelkova_compiler::check_module(
+        &PackageName::core(),
+        &HashMap::new(),
+        &parse_source(include_str!("../../../../std/core/src/List.zel")),
+    )
+    .unwrap_or_else(|error| panic!("expected List.zel to check, got {:?}", error))
+}
+
+/// [`core_list_module`]'s interface, keyed by its module name, for a test that reads a list
+/// literal: the literal names `List`'s constructors by declaration, and the declaration the
+/// typer reads them off is the one this interface carries.
+pub fn list_interface() -> (Name, Interface) {
+    let module = core_list_module();
+    (
+        module.canonical.name.name().clone(),
+        module.to_interface(None),
+    )
 }
 
 /// The interfaces of [`core_basics_modules`], keyed by module name.
