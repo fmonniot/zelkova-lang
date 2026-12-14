@@ -297,6 +297,14 @@
 //! `$abort`, naming the declaration the `case` was written in and, for a parameter
 //! written as a pattern, saying so rather than naming a `case` the source never wrote.
 //!
+//! That is the account of a `case` anywhere but on the path to a call the IR marks as a
+//! declaration's own tail call. Such a `case` is not an immediately invoked function —
+//! a `continue` does not cross one — but the statements of the same tree inside the
+//! declaration's `for (;;)` loop (`Emitter::case_statements`), where a leaf's bindings
+//! stand ahead of whatever its body emits as statements: a `return`, or the marked call's
+//! `continue`. `Emitter::binding`'s doc comment, under *A declaration that calls itself in
+//! tail position*, is the account of the loop.
+//!
 //! # What is refused
 //!
 //! [`emit`] answers an [`Error`] rather than a module missing a part: for a declaration
@@ -636,8 +644,9 @@ const RESERVED: &[&str] = &[
 /// - the runtime's helpers, `$curry`, `$abort` and `$effect`, the `$scrutinee` a `case`
 ///   binds, the `$k` an effectful facade's `Task` is handed, and the names a boundary
 ///   check binds — `$returned`, the value a companion handed back; `$thrown`, the value
-///   a function's companion threw; and, inside a union predicate, `$v0`, `$v1`, … for
-///   the value under test and `$p0`, `$p1`, … for the predicates of the union's type
+///   a function's companion threw; in a declaration emitted as a loop, `$next0`, `$next1`, …
+///   ([`next_argument`]), one per parameter; and, inside a union predicate, `$v0`, `$v1`, …
+///   for the value under test and `$p0`, `$p1`, … for the predicates of the union's type
 ///   variables: a `$` and a word that is not in [`RESERVED`], and no other `$`;
 /// - a union predicate, [`predicate`]: `$is`, then the same segments as a hoisted
 ///   constructor's, so its second segment is a package — lowercase, where the second
