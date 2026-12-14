@@ -69,9 +69,9 @@
 //!
 //! A member of an instance with a context is specialised at the ground types of the variables
 //! its own context constrains. They are found by reading the member's declared type against
-//! the type of the use, and not by reading the instance's head: the member's IR is over the
-//! variables its own inference gave it, which are the head's only when its patterns happen to
-//! pin them there (`same = sameWrap` does not).
+//! the type of the use, and not by reading the instance's head: the declared type is the one
+//! the member's context is over, whatever the member's patterns do (`same = sameWrap` is no
+//! exception).
 //!
 //! Only what the key is made of has to be a type. The instance a use asks for is found from
 //! the name at the front of its type, so a use at `Phantom b`, which no one can make ground,
@@ -1040,30 +1040,30 @@ impl Reader<'_, '_> {
         // The predicates in order and each one's variables in order: the order `constrained`
         // gives, with the predicate that names a variable at hand for an error about it.
         let mut bound: Vec<(TypeVariable, Type)> = Vec::new();
+        // The predicate of the first variable that is not ground, for the error about it.
+        let mut open: Option<&Predicate> = None;
         for predicate in context {
             for variable in constrained(std::slice::from_ref(predicate)) {
                 if bound.iter().any(|(seen, _)| seen == &variable) {
                     continue;
                 }
                 let Some(tpe) = assignment.get(&variable) else {
-                    self.unmatched(&predicate.class, &predicate.tpe, span);
+                    self.unmatched(&predicate.class, &Type::Variable(variable), span);
                     return None;
                 };
+                if open.is_none() && !is_ground(tpe) {
+                    open = Some(predicate);
+                }
                 bound.push((variable, tpe.clone()));
             }
         }
 
-        let Some((variable, _)) = bound.iter().find(|(_, tpe)| !is_ground(tpe)) else {
-            return Some(bound);
-        };
-        if let Some(predicate) = context
-            .iter()
-            .find(|predicate| constrained(std::slice::from_ref(predicate)).contains(variable))
-        {
+        if let Some(predicate) = open {
             let tpe = apply(&predicate.tpe, assignment);
             self.not_ground(&predicate.class, &tpe, span);
+            return None;
         }
-        None
+        Some(bound)
     }
 
     fn not_ground(&mut self, class: &QualName, tpe: &Type, span: NodeSpan) {
@@ -1170,8 +1170,8 @@ impl Reader<'_, '_> {
 
         // What each constrained variable of the member is at comes from the member's own
         // type read against the type of the use, and not from the instance's head: the
-        // member's IR is over the variables its own inference gave it, which are the head's
-        // only when the member's patterns pinned them to it (`same = sameWrap` does not).
+        // member's type is the type its context is over, whatever its patterns do
+        // (`same = sameWrap` is no exception).
         let mut assignment = Assignment::new();
         // The answer is not read, for the reason it is not in `resolve_declaration`.
         match_type(&declaration.tpe, use_tpe, &mut assignment);

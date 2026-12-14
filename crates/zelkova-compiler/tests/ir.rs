@@ -2987,22 +2987,28 @@ fn a_constrained_variable_the_use_gives_no_type_is_an_error_on_the_use() {
         assert_eq!(class, &Name::new("Eq"), "{tamper}");
 
         // The caret is on the use, and `within` is the declaration it is written in.
-        let (user, written) = match tamper {
-            "function" => ("useFunction", "f 1"),
-            _ => ("useMember", "eq (Box 1)"),
+        // `written` finds the use; the caret is under the name it uses, `used`, and no more.
+        let (user, written, used) = match tamper {
+            "function" => ("useFunction", "f 1", "f"),
+            _ => ("useMember", "eq (Box 1)", "eq"),
         };
         assert_eq!(within, &Name::new(user), "{tamper}");
         let start = source.find(written).expect("the use is written");
         let range = span.to_range().expect("the use has a position");
-        assert_eq!(range.start, start, "{tamper}");
+        assert_eq!(range, start..start + used.len(), "{tamper}");
 
         let message = zelkova_compiler::PhaseError::message(error);
         assert!(
-            message.contains("`Eq`") && message.contains(user),
+            message.contains("`Eq`") && message.contains(user) && message.contains("for `a`"),
             "{message}"
         );
         let labels = zelkova_compiler::PhaseError::labels(error);
-        assert_eq!(labels.len(), 1, "{tamper}");
+        let [label] = labels.as_slice() else {
+            panic!("{tamper}: expected one label, got {labels:?}");
+        };
+        assert!(label.primary, "{tamper}");
+        assert_eq!(label.message, "this use", "{tamper}");
+        assert_eq!(label.span.to_range(), range, "{tamper}");
 
         // Nothing was changed.
         assert!(modules[0].ir.specialisations.is_empty(), "{tamper}");
