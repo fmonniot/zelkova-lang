@@ -723,7 +723,8 @@ fn std_core_list_is_opaque_and_declares_cons_as_right_5() {
 /// `(1 :: 2) :: xs` and fail to type).
 ///
 /// Mutation-checked by exposing `List(..)` in `List.zel` (the two refusals check clean),
-/// and by declaring `infix left 5 (::) = cons` (the last case stops type-checking).
+/// by declaring `infix left 5 (::) = cons` (the `::` case stops type-checking), and by
+/// dropping `cons` from the `exposing` list (the import of `cons` is refused).
 #[test]
 fn a_module_importing_list_cannot_name_its_constructors_and_can_use_cons() {
     let interfaces: HashMap<Name, Interface> = check_std_core()
@@ -752,18 +753,22 @@ fn a_module_importing_list_cannot_name_its_constructors_and_can_use_cons() {
         vec!["`List` exposes the type `List` but not its constructors".to_owned()]
     );
     assert_eq!(
-        messages("module Main exposing (..)\n\nimport List exposing (Cons)\n").len(),
-        1
+        messages("module Main exposing (..)\n\nimport List exposing (Cons)\n"),
+        vec!["the imported module does not expose a type named `Cons`".to_owned()]
     );
 
     let source = indoc::indoc! {"
         module Main exposing (two)
 
-        import List exposing (List, (::))
+        import List exposing (List, cons, (::))
 
         two : List Int -> List Int
         two xs =
           1 :: 2 :: xs
+
+        three : List Int -> List Int
+        three xs =
+          cons 1 xs
     "};
     let result = check_module(&test_package(), &interfaces, &parse_source(source));
     assert!(result.is_ok(), "expected Ok, got {:?}", result.err());
@@ -6309,8 +6314,8 @@ fn a_test_module_named_after_a_default_import_is_reserved_too() {
 /// — the two fixtures cover both, since the compiler does not supply core on its own
 /// (`LANG-62`) and the reservation cannot rest on there being anything to collide
 /// with. Before this rule, a package naming no dependency had nothing to collide with
-/// and a package depending on core but naming a module core does not compile yet
-/// (`List` is `.ignored` in real `std/core`) collided with nothing either — both were
+/// and a package depending on a core that publishes no `List` (`dep_core` holds only
+/// `Basics` and `Bitwise`) collided with nothing either — both were
 /// silently taken for core-shaped instead of being told the name is not theirs to use.
 ///
 /// Mutation-checked by dropping the `is_core` check ahead of `claim` in
