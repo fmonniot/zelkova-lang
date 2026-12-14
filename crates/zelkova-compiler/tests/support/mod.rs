@@ -469,11 +469,14 @@ pub fn core_basics_modules() -> Vec<CheckedModule> {
 }
 
 /// `std/core`'s `List`, checked from its source as a module of `zelkova-core`: the module a
-/// list literal is read against. It imports nothing, so it needs no other module beside it.
+/// list literal is read against. It is checked beside the modules of [`core_basics_modules`],
+/// so a `List.zel` that imports `Basics` for `Int` finds it; a `zelkova-core` module receives
+/// no default imports, and an empty interface map would make the first such import panic
+/// here, and so fail every test that reads a list at once.
 pub fn core_list_module() -> CheckedModule {
     zelkova_compiler::check_module(
         &PackageName::core(),
-        &HashMap::new(),
+        &core_basics_interfaces(),
         &parse_source(include_str!("../../../../std/core/src/List.zel")),
     )
     .unwrap_or_else(|error| panic!("expected List.zel to check, got {:?}", error))

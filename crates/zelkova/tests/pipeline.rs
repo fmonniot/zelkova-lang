@@ -777,8 +777,11 @@ fn a_module_importing_list_cannot_name_its_constructors_and_can_use_cons() {
 /// `LANG-44`: `std/core`'s `List` publishes its whole declaration beside its opaque entry —
 /// `Nil` then `Cons`, in declaration order — and a module outside `zelkova-core` builds a
 /// list with a literal and passes it through a `case`, through every per-module phase:
-/// canonicalization, the typer, exhaustiveness and the IR. The `case` that leaves `Nothing`
-/// out is still reported, so exhaustiveness ran over the value the literal built.
+/// canonicalization, the typer, exhaustiveness and the IR. The `partial` half shows only
+/// that a `List` inside a scrutinee's type does not upset the coverage of the union around
+/// it: the `case` that leaves `Nothing` out is still reported. The literal is not part of
+/// what exhaustiveness reads, since it judges patterns against a type, and a list pattern
+/// is `LANG-45`.
 ///
 /// Mutation-checked by withholding the opaque declaration in `Module::to_interface` (no
 /// `opaque_declarations.insert`): the first assertion goes red, and with that assertion
