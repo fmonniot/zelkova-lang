@@ -26,12 +26,30 @@ impl fmt::Display for RenderError {
     }
 }
 
-/// Render one chapter's markdown to a full HTML fragment (no `<html>`/`<body>`
-/// wrapper — the caller lays that around it).
+/// One rendered chapter: the HTML fragment, and the local images it references.
+#[derive(Debug)]
+pub(crate) struct RenderedChapter {
+    /// The chapter's HTML (no `<html>`/`<body>` wrapper — the caller lays that around it).
+    pub(crate) html: String,
+    /// Every local image destination a `![alt](dest)` in the chapter names, exactly as
+    /// written and in first-use order, each once. `dest` is relative to the chapter's own
+    /// directory and free of `..` (see [`leaves_chapter_directory`]); the caller copies
+    /// each one to the same relative path beside the rendered page, which is why the
+    /// page's `src` can stay as written. A scheme or `/`-rooted destination is not listed.
+    pub(crate) local_images: Vec<String>,
+}
+
+/// Render one chapter's markdown to a [`RenderedChapter`].
 ///
 /// `label` is the chapter's display name, used only in a [`RenderError`] to say which
 /// file a bad block came from.
-pub(crate) fn render_chapter(label: &str, content: &str) -> Result<String, RenderError> {
+///
+/// A `![alt](dest)` is deliberately not sent through [`rewrite_link`]: that function
+/// turns a sibling destination into `<stem>.html`, which for `diagram.png` produces
+/// `diagram.png.html`. An image's `src` is left as written instead, and a local one is
+/// reported in [`RenderedChapter::local_images`] so the build can copy it to where that
+/// `src` resolves.
+pub(crate) fn render_chapter(label: &str, content: &str) -> Result<RenderedChapter, RenderError> {
     let anchors = header_anchors(content);
     let zel_blocks = extract_zel_blocks(content, label);
 
@@ -68,6 +86,7 @@ pub(crate) fn render_chapter(label: &str, content: &str) -> Result<String, Rende
     let mut anchor_iter = anchors.into_iter();
     let mut block_iter = zel_blocks.into_iter();
     let mut events: Vec<Event> = Vec::new();
+    let mut local_images: Vec<String> = Vec::new();
     let mut source = source.drain(..);
 
     while let Some(event) = source.next() {
@@ -119,13 +138,53 @@ pub(crate) fn render_chapter(label: &str, content: &str) -> Result<String, Rende
                     id,
                 }));
             }
+            Event::Start(Tag::Image { ref dest_url, .. }) => {
+                if is_local_destination(dest_url) {
+                    if leaves_chapter_directory(dest_url) {
+                        return Err(RenderError(format!(
+                            "{}: image `{}` leaves the chapter's directory; only an image \
+                             beside the chapter can be published",
+                            label, dest_url
+                        )));
+                    }
+                    if !local_images.iter().any(|seen| seen == dest_url.as_ref()) {
+                        local_images.push(dest_url.to_string());
+                    }
+                }
+                events.push(event);
+            }
             other => events.push(other),
         }
     }
 
     let mut html = String::new();
     pulldown_cmark::html::push_html(&mut html, events.into_iter());
-    Ok(html)
+    Ok(RenderedChapter { html, local_images })
+}
+
+/// Whether an image destination names a file shipped with the chapters: relative, with
+/// no URL scheme (`https:`, `data:`, …) and not rooted (`/…`, which includes `//host/…`)
+/// or a bare fragment (`#…`). Anything else is somebody else's address and is left alone.
+fn is_local_destination(dest: &str) -> bool {
+    if dest.starts_with('/') || dest.starts_with('#') {
+        return false;
+    }
+    // RFC 3986: a scheme is a letter, then letters, digits, `+`, `-` or `.`, then `:`;
+    // a `:` after a `/`, `?` or `#` belongs to the path or query instead.
+    let head = dest.split(['/', '?', '#']).next().unwrap_or(dest);
+    let Some((scheme, _)) = head.split_once(':') else {
+        return true;
+    };
+    let mut chars = scheme.chars();
+    let is_scheme = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    !is_scheme
+}
+
+/// Whether a local image destination has a `..` component, so names a file outside the
+/// chapter's own directory, which the site does not carry.
+fn leaves_chapter_directory(dest: &str) -> bool {
+    dest.split('/').any(|segment| segment == "..")
 }
 
 /// A fence opens a `zel` block when the first whitespace-delimited token of its info
@@ -275,7 +334,9 @@ mod tests {
     use super::*;
 
     fn render(content: &str) -> String {
-        render_chapter("chapter.md", content).expect("chapter should render")
+        render_chapter("chapter.md", content)
+            .expect("chapter should render")
+            .html
     }
 
     /// Each of the seven `Expect` variants renders its own family class and its
@@ -493,6 +554,98 @@ mod tests {
         assert!(
             err.0.contains("2 heading") && err.0.contains("1"),
             "error should name both counts, got: {}",
+            err.0
+        );
+    }
+
+    /// A same-directory image keeps its `src` as written, and is reported so the build
+    /// copies it. Routing it through `rewrite_link` would give `diagram.png.html`.
+    ///
+    /// Pins: the `Tag::Image` arm of `render_chapter`. Neutralised by deleting that
+    /// arm: this test goes red because `local_images` is empty. (The `src` assertion
+    /// pins the other half of the ticket, that the destination is not `.html`-rewritten;
+    /// it was seen red by sending `Tag::Image` through `rewrite_link`.) Restored afterwards.
+    #[test]
+    fn local_image_keeps_its_src_and_is_reported() {
+        let chapter = render_chapter("chapter.md", "![a diagram](diagram.png)\n")
+            .expect("chapter should render");
+        assert!(
+            chapter
+                .html
+                .contains("<img src=\"diagram.png\" alt=\"a diagram\""),
+            "got: {}",
+            chapter.html
+        );
+        assert_eq!(chapter.local_images, vec!["diagram.png".to_string()]);
+    }
+
+    /// An image named twice is reported once; a path with a subdirectory is reported as
+    /// written.
+    #[test]
+    fn local_images_are_reported_once_each_in_first_use_order() {
+        let chapter = render_chapter(
+            "chapter.md",
+            "![a](img/a.svg) ![b](b.png) ![again](img/a.svg)\n",
+        )
+        .expect("chapter should render");
+        assert_eq!(
+            chapter.local_images,
+            vec!["img/a.svg".to_string(), "b.png".to_string()]
+        );
+    }
+
+    /// An image with a scheme, or a rooted path, is left exactly as written and nothing
+    /// is reported for it.
+    ///
+    /// Pins: `is_local_destination`. Neutralised by making it return `true`
+    /// unconditionally: this test goes red because the destinations are reported (and
+    /// the `/` one is not even a path the build could copy). Restored afterwards.
+    #[test]
+    fn scheme_and_rooted_images_are_untouched_and_not_reported() {
+        let source = "![a](https://example.com/a.png) ![b](data:image/png;base64,AAAA) \
+                      ![c](/static/c.png) ![d](//cdn.example.com/d.png)\n";
+        let chapter = render_chapter("chapter.md", source).expect("chapter should render");
+        assert!(
+            chapter.local_images.is_empty(),
+            "got: {:?}",
+            chapter.local_images
+        );
+        for src in [
+            "https://example.com/a.png",
+            "data:image/png;base64,AAAA",
+            "/static/c.png",
+            "//cdn.example.com/d.png",
+        ] {
+            assert!(
+                chapter.html.contains(&format!("src=\"{}\"", src)),
+                "`{}` should be left as written, got: {}",
+                src,
+                chapter.html
+            );
+        }
+    }
+
+    /// A `:` after the first `/` is part of the path, not a scheme: `a/b:c.png` is local.
+    #[test]
+    fn colon_after_a_slash_is_not_a_scheme() {
+        assert!(is_local_destination("a/b:c.png"));
+        assert!(is_local_destination("diagram.png"));
+        assert!(!is_local_destination("mailto:x@example.com"));
+        assert!(!is_local_destination("data:image/png;base64,AAAA"));
+    }
+
+    /// An image reaching outside the chapter's directory is a hard failure naming the
+    /// chapter and the path, not a silently broken `<img>`.
+    ///
+    /// Pins: `leaves_chapter_directory`. Neutralised by making it return `false`: this
+    /// test goes red because the chapter renders `Ok`. Restored afterwards.
+    #[test]
+    fn image_leaving_the_chapter_directory_is_a_hard_failure() {
+        let err = render_chapter("chapter.md", "![x](../secret.png)\n")
+            .expect_err("should fail to render");
+        assert!(
+            err.0.contains("chapter.md") && err.0.contains("../secret.png"),
+            "got: {}",
             err.0
         );
     }
