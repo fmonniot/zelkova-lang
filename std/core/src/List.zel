@@ -1,0 +1,17 @@
+module List exposing (List, cons, (::))
+
+{-| The list type the bracket syntax is read against: `docs/spec/lists.md`.
+
+`List` is exposed without its constructors, so no program names `Nil` or `Cons` and the
+representation stays the backend's own.
+-}
+
+type List a
+  = Nil
+  | Cons a (List a)
+
+infix right 5 (::) = cons
+
+cons : a -> List a -> List a
+cons x xs =
+  Cons x xs
