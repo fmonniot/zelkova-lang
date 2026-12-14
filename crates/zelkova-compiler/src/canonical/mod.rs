@@ -267,7 +267,10 @@ impl Module {
     ///   [`Interface::opaque_unions`]. That is the opaque type: importers still
     ///   get the name and its type variables — [`Interface::unions`] is where
     ///   `process_import`'s `Privacy::Private` arm reads the arity from — and no
-    ///   constructor to build or match one with.
+    ///   constructor to build or match one with. The whole declaration is kept
+    ///   apart in [`Interface::opaque_declarations`], which name resolution never
+    ///   reads and the phases after canonicalization do
+    ///   ([`DEC-30`](../../../docs/decisions/dec-30.md)).
     ///
     /// A class reaches it, with every member and the derivations it carries, when the
     /// header names it ([`ExportType::Class`]).
@@ -2546,6 +2549,11 @@ pub enum Error {
     /// literal builds ([`scalars::LIST`]) — is not in reach: no import of `std/core`'s
     /// `List` module, written or default, brought it in.
     ListUnavailable(NodeSpan),
+    /// A list literal, where it was written, in a module where `List` is in reach but its
+    /// declaration has no constructor of the name and arity a literal builds with: the
+    /// constructor's name and the number of arguments it must take. The `List` of a
+    /// `zelkova-core` fork that declares other variants is the one source of it.
+    ListConstructorMissing(NodeSpan, &'static str, usize),
     /// A constructor exposed unqualified by more than one imported module, and where it
     /// was written, in an expression or a pattern. Each candidate is paired as in
     /// [`Error::AmbiguousVariables`]; the declaration a constructor is located by is the
@@ -3192,6 +3200,15 @@ impl PhaseError for Error {
                 "a list literal builds a `List`, and the `List` module is not imported here"
                     .to_owned()
             }
+            Error::ListConstructorMissing(_, constructor, arguments) => format!(
+                "a list literal builds a `List` out of `{}`, and the `List` in reach declares no such constructor taking {}",
+                constructor,
+                match arguments {
+                    0 => "no arguments".to_owned(),
+                    1 => "1 argument".to_owned(),
+                    n => format!("{} arguments", n),
+                }
+            ),
             Error::AmbiguousVariants(name, _, _) => format!(
                 "the type constructor `{}` is exposed by several imported modules",
                 name
@@ -3782,6 +3799,10 @@ impl PhaseError for Error {
                 ),
             ),
             Error::ListUnavailable(span) => primary(span, "this list needs `List`"),
+            Error::ListConstructorMissing(span, constructor, _) => primary(
+                span,
+                &format!("this list needs `List` to declare `{}`", constructor),
+            ),
             Error::AmbiguousVariants(_, candidates, span) => {
                 let mut labels = primary(span, "this type constructor is ambiguous");
                 labels.extend(ambiguous_candidates(candidates));
@@ -4235,6 +4256,10 @@ impl PhaseError for Error {
             )],
             Error::ListUnavailable(..) => vec![
                 "`[` and `]` are read against the `List` type of the standard library's `List` module, which reaches a module through an import of it: the default one, or `import List`"
+                    .to_owned(),
+            ],
+            Error::ListConstructorMissing(..) => vec![
+                "`[` and `]` build a list out of the `Nil` and `Cons` of the `List` type in the standard library's `List` module, `type List a = Nil | Cons a (List a)`; a `zelkova-core` that declares `List` differently cannot read a list literal"
                     .to_owned(),
             ],
             Error::UnsafeOutsideFacade(..) => vec![
@@ -5357,11 +5382,18 @@ fn unparsed_values(source: &parser::Module) -> HashMap<Name, NodeSpan> {
 /// own `Cons` changes nothing about a literal. All a literal asks of the scope is that
 /// the union be in reach, which an import of `List`, written or default, provides; when
 /// it is not, [`Error::ListUnavailable`] is pushed onto `unresolved` and the literal is
-/// a hole. The phases after this one find the two constructors in the declaration
-/// [`Interface::opaque_declarations`] carries ([`DEC-30`](../../docs/decisions/dec-30.md)).
+/// a hole.
 ///
-/// Every node the chain adds is given the literal's span, since none of them was written
-/// anywhere narrower.
+/// The union is read through [`Environment::declared_union`], which carries the
+/// constructors an importer cannot name, and `Nil` must take no argument and `Cons` two,
+/// as the type below says. A `zelkova-core` whose `List` declares anything else is
+/// [`Error::ListConstructorMissing`], so the typer, which reads the same declaration
+/// ([`Interface::opaque_declarations`], [`DEC-30`](../../docs/decisions/dec-30.md)), is
+/// never handed a constructor it does not have.
+///
+/// `Nil` and each outermost application is given the literal's span, since neither was
+/// written anywhere narrower; the `Cons` of an element, and its application to that
+/// element, are given the element's, which is where a type error in the chain is blamed.
 fn list_literal(
     span: NodeSpan,
     elements: Vec<Expression>,
@@ -5369,9 +5401,18 @@ fn list_literal(
     unresolved: &mut Vec<Error>,
 ) -> Expression {
     let list = scalars::LIST.qual_name();
-    if !env.knows_union(&list) {
+    let Some(declaration) = env.declared_union(&list) else {
         unresolved.push(Error::ListUnavailable(span));
         return Expression::new(span, ExpressionKind::Hole);
+    };
+    for (constructor, arguments) in [(scalars::NIL, 0), (scalars::CONS, 2)] {
+        let declared = declaration.variants.iter().any(|variant| {
+            variant.name.as_str() == constructor && variant.type_parameters.len() == arguments
+        });
+        if !declared {
+            unresolved.push(Error::ListConstructorMissing(span, constructor, arguments));
+            return Expression::new(span, ExpressionKind::Hole);
+        }
     }
 
     let element = Type::Variable(Name::new("a"));
@@ -5390,12 +5431,18 @@ fn list_literal(
     let cons = list.sibling(&Name::new(scalars::CONS));
 
     elements.into_iter().rev().fold(nil, |rest, first| {
+        // The `Cons` and the application of it to its element are given the element's
+        // span, and only the outermost application the literal's. A type error in the
+        // chain is blamed on the node being applied (`Reason::Application`, in the typer), so an
+        // element that disagrees with the rest — whether or not it is a literal that
+        // blames itself — is where the caret lands, and not the whole list.
+        let at_element = first.span;
         let constructor = Expression::new(
-            span,
+            at_element,
             ExpressionKind::VarConstructor(cons.clone(), cons_type.clone()),
         );
         let applied = Expression::new(
-            span,
+            at_element,
             ExpressionKind::Apply(Box::new(constructor), Box::new(first)),
         );
         Expression::new(

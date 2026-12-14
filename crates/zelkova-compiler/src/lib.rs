@@ -411,8 +411,9 @@ impl Interface {
     /// [`opaque_declarations`](Self::opaque_declarations) when that holds one.
     ///
     /// What a phase after canonicalization reads to know every constructor of a union in
-    /// reach, whether or not an importer could have named it. Canonicalization does not
-    /// read it.
+    /// reach, whether or not an importer could have named it. Canonicalization reads it
+    /// only to answer `Environment::declared_union`, for a constructor the compiler names
+    /// by its declaration; no name a program writes resolves through it.
     pub fn declared_unions(&self) -> impl Iterator<Item = (&Name, &canonical::UnionType)> {
         self.unions
             .iter()

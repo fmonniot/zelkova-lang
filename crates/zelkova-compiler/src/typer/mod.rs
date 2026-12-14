@@ -2306,7 +2306,9 @@ pub(super) fn bool_type() -> Type {
 /// A `None` here is not reported: the declaration becomes `Solved::Untranslatable`, which
 /// `ir::build` marks unchecked without an error, so a check-only run passes over it and
 /// only the JavaScript emit step refuses it. That is deliberate for now and not a claim
-/// that it is right: no source reaches it ([`TIDY-17`](../../docs/tickets/tidy-17.md)
+/// that it is right: no source reaches it (a list literal names constructors the
+/// compiler chose, and canonicalization has already checked that `List` declares them,
+/// `ListConstructorMissing`) ([`TIDY-17`](../../docs/tickets/tidy-17.md)
 /// chooses between removing the variant and documenting it), and which of the two is a
 /// decision that ticket makes, not this function. The test
 /// `a_foreign_name_no_interface_publishes_has_no_term` pins that a missing arity is a

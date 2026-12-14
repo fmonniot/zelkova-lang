@@ -455,6 +455,7 @@ fn variant_names(errors: &[canonical::Error]) -> Vec<&'static str> {
             AmbiguousVariables(..) => vec!["AmbiguousVariables"],
             VariantNotFound(..) => vec!["VariantNotFound"],
             ListUnavailable(..) => vec!["ListUnavailable"],
+            ListConstructorMissing(..) => vec!["ListConstructorMissing"],
             ModuleNotImported(..) => vec!["ModuleNotImported"],
             AmbiguousVariants(..) => vec!["AmbiguousVariants"],
             AmbiguousTypes(..) => vec!["AmbiguousTypes"],

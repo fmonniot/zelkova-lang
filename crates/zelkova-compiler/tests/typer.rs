@@ -7469,3 +7469,43 @@ fn a_list_of_two_types_is_a_type_error_at_the_element() {
     assert_eq!(labels[0].span.to_range(), range_of(source, "'a'"));
     assert!(labels[0].primary, "the disagreeing element is the error");
 }
+
+/// An element that is not itself a literal is blamed as the literal's own element, not
+/// the whole list: `[1, flag, 3]` underlines `flag`, and so does `[[1], [flag]]`.
+///
+/// Mutation-checked by giving the `Cons` of an element the literal's span in
+/// `list_literal`: the caret covers the whole list and the first assertion goes red.
+#[test]
+fn a_non_literal_element_that_disagrees_is_blamed_not_the_whole_list() {
+    for (literal, element) in [("[1, flag, 3]", "flag"), ("[[1], [flag]]", "flag")] {
+        let source = format!(
+            "module Test exposing ()\n\nflag : Bool\nflag = True\n\nmixed = {}\n",
+            literal
+        );
+        let parsed = parse_source(&source);
+        let errors = match check_module(&test_package(), &interfaces_with_list(), &parsed) {
+            Ok(_) => panic!("expected a type error for `{}`", literal),
+            Err(CompilationError::Type(errors, _)) => errors,
+            Err(other) => panic!("expected a type error, got {:?}", other),
+        };
+        let [error] = errors.as_slice() else {
+            panic!(
+                "expected one type error for `{}`, got {:?}",
+                literal, errors
+            );
+        };
+
+        let labels = error.labels();
+        // The text is the typer's vocabulary for an application, which a literal is not
+        // (`ERR-34`); the caret is what this pins.
+        assert_eq!(labels[0].message, "the expression being applied");
+        let primary: Vec<_> = labels.iter().filter(|label| label.primary).collect();
+        assert_eq!(primary.len(), 1, "{}: {:?}", literal, labels);
+        assert_eq!(
+            primary[0].span.to_range(),
+            range_within(&source, literal, element),
+            "{}: the element is the error",
+            literal
+        );
+    }
+}

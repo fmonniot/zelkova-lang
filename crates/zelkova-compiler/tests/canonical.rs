@@ -15323,3 +15323,116 @@ fn a_list_literal_with_no_list_in_reach_is_reported_at_the_literal() {
         canonical::ExpressionKind::Hole
     ));
 }
+
+/// `std/core`'s `List` module, written with the variants of a `zelkova-core` that declares
+/// `List` differently, checked as a module of that package and published as an interface.
+fn forked_list_interface(source: &str) -> (zelkova_compiler::name::Name, Interface) {
+    let module = zelkova_compiler::check_module(
+        &PackageName::core(),
+        &HashMap::new(),
+        &parse_source(source),
+    )
+    .unwrap_or_else(|error| panic!("expected the forked List to check, got {:?}", error));
+    (
+        module.canonical.name.name().clone(),
+        module.to_interface(None),
+    )
+}
+
+/// A `zelkova-core` whose `List` is in reach but declares no `Nil` and `Cons` is
+/// `ListConstructorMissing` at the literal, naming the first constructor it lacks, and the
+/// literal is a hole. Without it the literal canonicalizes and only the JavaScript emit
+/// step refuses it, so a check-only run passes.
+///
+/// Mutation-checked by deleting the `declared` check in `list_literal`: no error is
+/// reported and the body is a chain. Both shapes are exercised: no `Nil` at all, and a
+/// `Cons` that takes one argument where a literal needs two.
+#[test]
+fn a_list_literal_against_a_list_without_nil_and_cons_is_reported_at_the_literal() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        two = [1, 2]
+    "#};
+
+    for (fork, missing, arguments) in [
+        (
+            "module List exposing (List)\n\ntype List a\n  = Empty\n  | Link a (List a)\n",
+            "Nil",
+            0,
+        ),
+        (
+            "module List exposing (List)\n\ntype List a\n  = Nil\n  | Cons a\n",
+            "Cons",
+            2,
+        ),
+    ] {
+        let interfaces = HashMap::from([
+            basics_interface(),
+            char_interface(),
+            forked_list_interface(fork),
+        ]);
+
+        let canonical::Canonicalized { module, errors } =
+            canonicalize_recovering_with_interfaces(source, &interfaces);
+
+        let [error @ canonical::Error::ListConstructorMissing(_, constructor, expected)] =
+            errors.as_slice()
+        else {
+            panic!("expected one ListConstructorMissing, got {:?}", errors);
+        };
+        assert_eq!((*constructor, *expected), (missing, arguments));
+        assert_eq!(sole_label(error), nth_range(source, "[1, 2]", 0));
+        assert!(
+            matches!(
+                value_body(&module, "two").kind,
+                canonical::ExpressionKind::Hole
+            ),
+            "the literal should be a hole, got {:?}",
+            value_body(&module, "two").kind
+        );
+    }
+}
+
+/// A literal in a module that imports a `List` which itself failed is not reported: that
+/// interface is incomplete and holds no union, so a `ListUnavailable` here would only
+/// restate the failure already reported for `List`. The import is written, because a
+/// default import is applied only when the interface provides what it names, and an
+/// empty one does not.
+///
+/// Mutation-checked by deleting `Error::ListUnavailable(..)` from `without_restated`: the
+/// literal's `ListUnavailable` comes back beside nothing it explains, and this goes red.
+#[test]
+fn a_list_literal_is_not_reported_when_the_list_module_is_what_failed() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        import List
+
+        two = [1, 2]
+    "#};
+    let list = Interface {
+        module_name: zelkova_compiler::ModuleName::new(PackageName::core(), "List".into()),
+        values: HashMap::new(),
+        unions: HashMap::new(),
+        opaque_declarations: Default::default(),
+        opaque_unions: Default::default(),
+        infixes: HashMap::new(),
+        infix_functions: HashMap::new(),
+        classes: HashMap::new(),
+        instances: Vec::new(),
+        file: None,
+        incomplete: true,
+    };
+    let interfaces = HashMap::from([basics_interface(), char_interface(), ("List".into(), list)]);
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    assert!(errors.is_empty(), "expected no error, got {:?}", errors);
+    assert!(module.incomplete);
+    assert!(matches!(
+        value_body(&module, "two").kind,
+        canonical::ExpressionKind::Hole
+    ));
+}
