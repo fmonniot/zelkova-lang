@@ -2881,9 +2881,11 @@ fn an_unknown_module_qualified_constructor_is_underlined_without_its_arguments()
 }
 
 /// Every position a constructor pattern can occupy underlines the name alone: a
-/// declaration's parameter, parenthesised and doubly so, a tuple's element, a record
-/// pattern's entry, a `let` binding's head, a branch head in parentheses. The span of a
-/// parenthesised pattern is the inner one's, so none of these starts before the name.
+/// declaration's parameter, parenthesised and doubly so, a later parameter, an argument of
+/// a constructor that resolves, a tuple's element, a branch head in parentheses, and an
+/// applied pattern whose arguments are on later lines or after a comment. The span of a
+/// parenthesised pattern is the inner one's, so none of these starts before the name. A
+/// record pattern's entry and a `let` binding's head are the next test's.
 ///
 /// Mutation-checked with the same revert as the test above: every case goes red.
 #[test]
@@ -2970,7 +2972,8 @@ fn an_unknown_constructor_pattern_is_underlined_alone_in_a_record_and_a_let() {
 }
 
 /// A name that is not ASCII is measured in bytes, as a span is: `Çircl` is five characters
-/// and six bytes, and so is the qualified `Ü.Çircl` under an alias that is not ASCII either.
+/// and six bytes, and the qualified `Ü.Çircl`, under an alias that is not ASCII either, is
+/// seven characters and nine.
 ///
 /// Mutation-checked by taking the prefix's length from `name.as_str().chars().count()`: the
 /// caret then stops a byte short (`Çirc`) and this goes red at its first assertion. The
