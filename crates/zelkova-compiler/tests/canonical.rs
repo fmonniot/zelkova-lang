@@ -3007,6 +3007,78 @@ fn an_unknown_constructor_pattern_with_a_non_ascii_name_is_underlined_whole() {
     );
 }
 
+/// A constructor two unqualified imports expose is underlined by its name alone when it is
+/// applied, as it is in an expression, and not with its arguments.
+///
+/// Mutation-checked by passing `p.span` in place of `name_span` to `Error::AmbiguousVariants`
+/// in `Pattern::from_parser`: the caret reads `Circle n` and this goes red.
+#[test]
+fn an_ambiguous_applied_constructor_pattern_is_underlined_without_its_arguments() {
+    use zelkova_compiler::PhaseError;
+
+    let mut interfaces = scalar_interfaces();
+    for module in ["Widget", "Gadget"] {
+        publish(
+            &format!("module {module} exposing (Shape(..))\ntype Shape = Circle Int\n"),
+            &mut interfaces,
+        );
+    }
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        import Widget exposing (Shape(..))
+        import Gadget exposing (Shape(..))
+        f : Widget.Shape -> Int
+        f s =
+          case s of
+            Circle n -> 1
+    "#};
+
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+    let [error @ canonical::Error::AmbiguousVariants(..)] = errors.as_slice() else {
+        panic!("expected one AmbiguousVariants, got {:?}", errors);
+    };
+    assert_eq!(
+        error.labels()[0].span.to_range(),
+        nth_range(source, "Circle", 0)
+    );
+    assert_eq!(&source[error.labels()[0].span.to_range()], "Circle");
+}
+
+/// An applied constructor under a prefix that is not imported is underlined by its whole
+/// dotted name and none of its arguments, in each of the three forms of the miss: a module
+/// never imported, the module's own name, and a module's name where it is imported under
+/// an alias.
+///
+/// Mutation-checked by passing `p.span` in place of `name_span` to `Error::ModuleNotImported`
+/// in `Pattern::from_parser`: each caret reads `... n` with its argument and this goes red
+/// at its first assertion.
+#[test]
+fn an_applied_constructor_under_an_unimported_prefix_is_underlined_without_its_arguments() {
+    let in_context = |imports: &str, constructor: &str| {
+        indoc::formatdoc! {r#"
+            module Test exposing (f)
+            {imports}
+            type Shape = Dot | Circle Int
+            f : Shape -> Int
+            f s =
+              case s of
+                {constructor} n -> 1
+                _ -> 2
+        "#}
+    };
+
+    // Never imported: `NotImported`.
+    assert_carets(&in_context("", "Widgt.Circle"), &["Widgt.Circle"]);
+    // The module being checked: `OwnModule`.
+    assert_carets(&in_context("", "Test.Circle"), &["Test.Circle"]);
+    // Imported under an alias, written by its own name: `ImportedAs`.
+    assert_carets(
+        &in_context("import Widget as W", "Widget.Circle"),
+        &["Widget.Circle"],
+    );
+}
+
 /// Under `import Widget as W` the spelling reported is the alias the user wrote, `W.label` and
 /// `W.Missing`, and not the module's own name: the reason the payload is a spelling (a `Name`)
 /// and not a resolved module.
