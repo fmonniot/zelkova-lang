@@ -3052,7 +3052,9 @@ fn an_ambiguous_applied_constructor_pattern_is_underlined_without_its_arguments(
 ///
 /// Mutation-checked by passing `p.span` in place of `name_span` to `Error::ModuleNotImported`
 /// in `Pattern::from_parser`: each caret reads `... n` with its argument and this goes red
-/// at its first assertion.
+/// at its first assertion. Each case's `PrefixMiss` is asserted too, and goes red when the arm
+/// raises `VariantNotFound` in place of `ModuleNotImported` for that case (mutation-checked by
+/// making the `ModuleNotImported` arm push `VariantNotFound`).
 #[test]
 fn an_applied_constructor_under_an_unimported_prefix_is_underlined_without_its_arguments() {
     let in_context = |imports: &str, constructor: &str| {
@@ -3068,14 +3070,31 @@ fn an_applied_constructor_under_an_unimported_prefix_is_underlined_without_its_a
         "#}
     };
 
+    // The kind of miss each case reports, read off the error itself: the caret text alone
+    // would read the same had the name fallen through to `VariantNotFound`.
+    let miss_of = |source: &str| {
+        let errors = canonicalize_with_interfaces(source, &widget_size_interfaces())
+            .expect_err("the source names a constructor under a prefix that is not imported");
+        match errors.as_slice() {
+            [canonical::Error::ModuleNotImported(_, _, miss)] => miss.clone(),
+            other => panic!("expected one ModuleNotImported, got {:?}", other),
+        }
+    };
+
     // Never imported: `NotImported`.
-    assert_carets(&in_context("", "Widgt.Circle"), &["Widgt.Circle"]);
+    let source = in_context("", "Widgt.Circle");
+    assert_carets(&source, &["Widgt.Circle"]);
+    assert_eq!(miss_of(&source), canonical::PrefixMiss::NotImported(None));
     // The module being checked: `OwnModule`.
-    assert_carets(&in_context("", "Test.Circle"), &["Test.Circle"]);
+    let source = in_context("", "Test.Circle");
+    assert_carets(&source, &["Test.Circle"]);
+    assert_eq!(miss_of(&source), canonical::PrefixMiss::OwnModule);
     // Imported under an alias, written by its own name: `ImportedAs`.
-    assert_carets(
-        &in_context("import Widget as W", "Widget.Circle"),
-        &["Widget.Circle"],
+    let source = in_context("import Widget as W", "Widget.Circle");
+    assert_carets(&source, &["Widget.Circle"]);
+    assert_eq!(
+        miss_of(&source),
+        canonical::PrefixMiss::ImportedAs("W".into())
     );
 }
 
