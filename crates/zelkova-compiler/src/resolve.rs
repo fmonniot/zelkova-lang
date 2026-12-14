@@ -469,8 +469,10 @@ impl PhaseError for Error {
     }
 
     /// A collision labels the file of each local module involved, the rejected one
-    /// (`second`) as primary; a reserved name labels its own file. An origin that is
-    /// not a file of this build — a dependency's module — gets no label.
+    /// (`second`) as primary; a reserved name labels its own file. When exactly one
+    /// of two files declaring one name has a path that gives it that name, the other
+    /// is `second`, which [`visible_modules`] arranges. An origin that is not a file
+    /// of this build — a dependency's module — gets no label.
     fn labels(&self) -> Vec<SpanLabel> {
         match self {
             Error::ModuleNameCollision {
@@ -826,12 +828,20 @@ pub fn visible_modules(
         };
 
     // The package's own modules first, so that a collision between one of them and a
-    // dependency's reads with the local module as the name already claimed. The sort is
-    // stable, so two modules answering to one name keep the order they were given —
-    // `src/` before `tests/`, which is the order a collision between the two roots reads
-    // best in.
+    // dependency's reads with the local module as the name already claimed. Within one
+    // name, a module whose declared name is its path's name is claimed before one that
+    // is not: the first is the name's legitimate holder, so the collision's primary
+    // label lands on the file that has to change. The sort is stable, so two modules
+    // equal on both keys — both matching their paths, or neither — keep the order they
+    // were given: `src/` before `tests/`, which is the order a collision between the
+    // two roots reads best in.
     let mut local: Vec<&LocalModule> = local_modules.iter().collect();
-    local.sort_by(|left, right| left.name.as_str().cmp(right.name.as_str()));
+    local.sort_by(|left, right| {
+        left.name
+            .as_str()
+            .cmp(right.name.as_str())
+            .then_with(|| (right.name == right.path_name).cmp(&(left.name == left.path_name)))
+    });
     for module in local {
         let origin = ModuleOrigin {
             package: package.name.clone(),
@@ -1023,6 +1033,66 @@ mod tests {
                 file_id: SourceFileId::for_test(index),
             })
             .collect()
+    }
+
+    /// `ERR-27`: of two local modules declaring one name, the one whose path gives it
+    /// that name is claimed first, whichever order the files are handed over in — the
+    /// walk's order is the filesystem's, so the sort has to hold for both. The other is
+    /// the collision's `second`.
+    ///
+    /// Mutation-checked by sorting on declared name alone: the slice with the
+    /// mismatched module first then claims it first, and the assertion goes red on that
+    /// slice. The other slice is already in the right order, so it is the pair that
+    /// pins the key; reversing the key goes red on both.
+    #[test]
+    fn a_collision_claims_the_module_that_matches_its_path_first() {
+        let todo = package("todo", vec![]);
+        let matching = LocalModule {
+            name: Name::new("Same"),
+            path_name: Name::new("Same"),
+            file: "src/Same.zel".to_string(),
+            file_id: SourceFileId::for_test(0),
+        };
+        let mismatched = LocalModule {
+            name: Name::new("Same"),
+            path_name: Name::new("Other"),
+            file: "src/Other.zel".to_string(),
+            file_id: SourceFileId::for_test(1),
+        };
+
+        for modules in [
+            [matching.clone(), mismatched.clone()],
+            [mismatched.clone(), matching.clone()],
+        ] {
+            let errors = visible_modules(&todo, &modules, &[])
+                .expect_err("two modules declare `Same`, and one is in the wrong file");
+
+            let (first, second) = errors
+                .iter()
+                .find_map(|error| match error {
+                    Error::ModuleNameCollision { first, second, .. } => Some((first, second)),
+                    _ => None,
+                })
+                .expect("the collision is reported");
+            assert_eq!(
+                first.kind,
+                OriginKind::Local {
+                    file: "src/Same.zel".to_string(),
+                    file_id: matching.file_id
+                },
+                "got {:?}",
+                errors
+            );
+            assert_eq!(
+                second.kind,
+                OriginKind::Local {
+                    file: "src/Other.zel".to_string(),
+                    file_id: mismatched.file_id
+                },
+                "got {:?}",
+                errors
+            );
+        }
     }
 
     fn dependency<'a>(
