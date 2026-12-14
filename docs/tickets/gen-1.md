@@ -105,7 +105,7 @@ GEN-8   the JavaScript runtime module   ── closed
    │
 GEN-9   emit a module   ── closed
    ├── GEN-10  emit a `case`   ── closed
-   ├── GEN-11  emit the tail-call loop
+   ├── GEN-11  emit the tail-call loop   ── closed
    └── GEN-12  emit an `unsafe` facade call, and place its companion   ── closed
    │
 GEN-13  write the build   ── closed
@@ -121,4 +121,4 @@ predicates, closed after [`GEN-12`](README.md) and [`LANG-43`](README.md).
 **Acceptance:** every ticket above is closed, and this file is tombstoned with them. What the
 program as a whole has to show is [`GEN-14`](README.md)'s. Since 2026-09-27 that is Zelkova
 tests in `std/core/tests/` run by `zelkova test`, including one call through a facade into its
-companion. The self-tail-call depth check moved to [`GEN-11`](gen-11.md)'s own acceptance.
+companion. The self-tail-call depth check moved to [`GEN-11`](README.md)'s own acceptance, and is `TailCallTests` in `std/core/tests/`.

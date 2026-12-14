@@ -1,0 +1,179 @@
+-- A declaration that calls itself in tail position runs in constant stack: the emitted
+-- JavaScript is a loop, not a recursion (docs/spec/evaluation-semantics.md#recursion-and-tail-calls).
+--
+-- The depths below are chosen against Node's default stack, which holds on the order of ten
+-- thousand frames of a function this small: a recursion a hundred times deeper than that
+-- overflows it, so each of these passes only when the call is a jump and fails with a
+-- `RangeError` when it is a call.
+module TailCallTests exposing
+  ( tailCallRunsInConstantStack
+  , tailCallThroughListRunsInConstantStack
+  , crossingArgumentsAreAssignedTogether
+  , crossingArgumentsAreRestoredByASecondSwap
+  , bindingNamedLikeAParameterIsNotAssigned
+  , nonTailCallInAnArgumentStillCalls
+  , callAtAnotherTypeIsNotAJump
+  , caseInsideATailBranchIsNotConfusedWithItsParent
+  )
+
+import Basics exposing (..)
+import List exposing (List, (::))
+import Test exposing (Test)
+
+
+-- A million iterations: a hundred times the stack Node allows a recursion that grows it.
+sumTo : Int -> Int -> Int
+sumTo acc n =
+  if n == 0 then
+    acc
+  else
+    sumTo (acc + n) (n - 1)
+
+
+tailCallRunsInConstantStack : Test
+tailCallRunsInConstantStack =
+  Test.equal (sumTo 0 1000000) 500000500000
+
+
+-- The same through a `case` over a list, whose branch binds `xs` again: the recursive call
+-- is inside the `case` and the new `xs` it passes is the one the pattern bound.
+sumList : Int -> List Int -> Int
+sumList acc xs =
+  case xs of
+    [] ->
+      acc
+
+    x :: xs ->
+      sumList (acc + x) xs
+
+
+range : Int -> List Int -> List Int
+range n acc =
+  if n == 0 then
+    acc
+  else
+    range (n - 1) (n :: acc)
+
+
+tailCallThroughListRunsInConstantStack : Test
+tailCallThroughListRunsInConstantStack =
+  Test.equal (sumList 0 (range 200000 [])) 20000100000
+
+
+-- The new `a` is the old `b` and the new `b` is the old `a`. Assigning `a` first and then
+-- reading `a` for `b` would make both the old `b`: one swap of 1 and 2 would be 22.
+swapTimes : Int -> Int -> Int -> Int
+swapTimes a b n =
+  if n == 0 then
+    a * 10 + b
+  else
+    swapTimes b a (n - 1)
+
+
+crossingArgumentsAreAssignedTogether : Test
+crossingArgumentsAreAssignedTogether =
+  Test.equal (swapTimes 1 2 1) 21
+
+
+-- Two swaps in a row put them back, which a sequential assignment does not either.
+crossingArgumentsAreRestoredByASecondSwap : Test
+crossingArgumentsAreRestoredByASecondSwap =
+  Test.equal (swapTimes 1 2 2) 12
+
+
+-- `n` is bound again by the pattern, so the loop must assign the parameter and not the binding.
+type Nat
+  = Zero
+  | Succ Nat
+
+
+countNat : Int -> Nat -> Int
+countNat acc n =
+  case n of
+    Zero ->
+      acc
+
+    Succ n ->
+      countNat (acc + 1) n
+
+
+bindingNamedLikeAParameterIsNotAssigned : Test
+bindingNamedLikeAParameterIsNotAssigned =
+  Test.equal (countNat 0 (Succ (Succ (Succ Zero)))) 3
+
+
+-- A negative `n` counts up to nought, adding one each step. For a positive `n` the argument
+-- `weigh (0 - n) 0` is a call of `weigh` that is not in tail position and itself loops: it has to
+-- stay a call, and its loop must not disturb the arguments the outer iteration has already
+-- evaluated, which `$next0` holds while `$next1` is still being computed.
+weigh : Int -> Int -> Int
+weigh n acc =
+  if n == 0 then
+    acc
+  else if n < 0 then
+    weigh (n + 1) (acc + 1)
+  else
+    weigh (n - 1) (acc + weigh (0 - n) 0)
+
+
+nonTailCallInAnArgumentStillCalls : Test
+nonTailCallInAnArgumentStillCalls =
+  Test.equal (weigh 3 0) 6
+
+
+-- `go` is emitted once for each type it is used at, and each copy loops on its own marked call,
+-- `go Zero x`. In the copy for `Int`, `go m True` is a call of the copy for `Bool`, which the
+-- compiler does not mark, and a jump there would go on running `describe` at `Int`: the answer
+-- would be 1 and not 2.
+class Describe a where
+  describe : a -> Int
+
+
+instance Describe Int where
+  describe x =
+    1
+
+
+instance Describe Bool where
+  describe x =
+    2
+
+
+go : Describe a => Nat -> a -> Int
+go n x =
+  case n of
+    Zero ->
+      describe x
+
+    Succ Zero ->
+      go Zero x
+
+    Succ m ->
+      go m True
+
+
+callAtAnotherTypeIsNotAJump : Test
+callAtAnotherTypeIsNotAJump =
+  Test.equal (go (Succ (Succ Zero)) 5) 2
+
+
+-- Both calls are in the branch of a `case` that is itself in a branch of one. Each `case`
+-- reads its own scrutinee, and the inner one reads `x`, which the outer branch has just bound.
+countNonZero : Int -> List Int -> Int
+countNonZero acc xs =
+  case xs of
+    [] ->
+      acc
+
+    x :: rest ->
+      case x of
+        0 ->
+          countNonZero acc rest
+
+        _ ->
+          countNonZero (acc + 1) rest
+
+
+caseInsideATailBranchIsNotConfusedWithItsParent : Test
+caseInsideATailBranchIsNotConfusedWithItsParent =
+  Test.equal (countNonZero 0 (0 :: 1 :: 0 :: 2 :: 3 :: [])) 3

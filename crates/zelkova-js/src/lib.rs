@@ -297,6 +297,14 @@
 //! `$abort`, naming the declaration the `case` was written in and, for a parameter
 //! written as a pattern, saying so rather than naming a `case` the source never wrote.
 //!
+//! That is the account of a `case` anywhere but on the path to a call the IR marks as a
+//! declaration's own tail call. Such a `case` is not an immediately invoked function —
+//! a `continue` does not cross one — but the statements of the same tree inside the
+//! declaration's `for (;;)` loop (`Emitter::case_statements`), where a leaf's bindings
+//! stand ahead of whatever its body emits as statements: a `return`, or the marked call's
+//! `continue`. `Emitter::binding`'s doc comment, under *A declaration that calls itself in
+//! tail position*, is the account of the loop.
+//!
 //! # What is refused
 //!
 //! [`emit`] answers an [`Error`] rather than a module missing a part: for a declaration
@@ -636,8 +644,9 @@ const RESERVED: &[&str] = &[
 /// - the runtime's helpers, `$curry`, `$abort` and `$effect`, the `$scrutinee` a `case`
 ///   binds, the `$k` an effectful facade's `Task` is handed, and the names a boundary
 ///   check binds — `$returned`, the value a companion handed back; `$thrown`, the value
-///   a function's companion threw; and, inside a union predicate, `$v0`, `$v1`, … for
-///   the value under test and `$p0`, `$p1`, … for the predicates of the union's type
+///   a function's companion threw; in a declaration emitted as a loop, `$next0`, `$next1`, …
+///   ([`next_argument`]), one per parameter; and, inside a union predicate, `$v0`, `$v1`, …
+///   for the value under test and `$p0`, `$p1`, … for the predicates of the union's type
 ///   variables: a `$` and a word that is not in [`RESERVED`], and no other `$`;
 /// - a union predicate, [`predicate`]: `$is`, then the same segments as a hoisted
 ///   constructor's, so its second segment is a package — lowercase, where the second
@@ -1170,6 +1179,7 @@ pub fn emit(
         imported_constructors: BTreeMap::new(),
         errors,
         declaration: None,
+        loop_parameters: 0,
     };
 
     let mut functions = Vec::new();
@@ -1738,6 +1748,10 @@ struct Emitter {
     errors: Vec<Error>,
     /// The declaration being emitted, which an [`Error::Unsupported`] names.
     declaration: Option<Name>,
+    /// How many parameters the loop of the declaration being emitted reassigns, which is how
+    /// many arguments a marked call has to supply to be a `continue` (see
+    /// [`Emitter::binding`]). Nought outside a declaration that loops.
+    loop_parameters: usize,
 }
 
 impl Emitter {
@@ -1772,6 +1786,67 @@ impl Emitter {
     /// One declaration of this module — an ordinary one, an instance's member or a
     /// specialisation — as the function or the constant it emits as, appended to `functions`
     /// or to `constants` under `item`. `name` is what it is emitted under.
+    ///
+    /// # A declaration that calls itself in tail position
+    ///
+    /// A declaration with at least one self tail call — an [`ir::TypedTermKind::Apply`] the IR
+    /// marks `self_tail_call` — is emitted as a loop, so that the call is a jump and not a
+    /// frame ([*Recursion and tail
+    /// calls*](../docs/spec/evaluation-semantics.md#recursion-and-tail-calls)):
+    ///
+    /// ```text
+    /// function count(acc, n) {
+    ///   let $next0, $next1;
+    ///   for (;; acc = $next0, n = $next1) {
+    ///     <the body as statements, each path ending in `return` or in a marked call>
+    ///   }
+    /// }
+    /// ```
+    ///
+    /// A marked call is `$next0 = <first argument>; $next1 = <second argument>; continue;`:
+    /// every new argument is evaluated, left to right, into its own temporary before any
+    /// parameter changes, so one computed from the old value of another reads that old value
+    /// (the arguments of `swap b a` cross over); and only then does the `for`'s update clause
+    /// assign them all, which `continue` runs. Every other path out of the body `return`s, so
+    /// the update clause is reached by a marked call and by nothing else. A declaration with no
+    /// marked call has no loop and no temporaries: it is `return <body>;` as it always was.
+    ///
+    /// **Why the update clause, and not an assignment at the call.** A marked call is
+    /// written inside a `case` branch whose pattern may bind a name a parameter already has —
+    /// `count acc n = case n of … Succ n -> count (Succ acc) n`, which [Variable
+    /// patterns](../docs/spec/patterns.md#variable-patterns) allows — and a leaf declares
+    /// its bindings as `const`s, so a plain `n = $next1` inside that leaf would assign the
+    /// binding, not the parameter, and throw. The update clause is outside every block the
+    /// body opens, so it names the parameter. The temporaries are `$next0`, `$next1`, … for
+    /// the same reason: `$` and a word that is not in [`RESERVED`], so no Zelkova name is one
+    /// (see [`mangle`]). They are declared once, ahead of the loop, because the update
+    /// clause cannot see the loop body's block; a recursive call that is *not* a tail call
+    /// is a call of the function and has temporaries of its own.
+    ///
+    /// **Where the loop is, relative to a `case`.** [`Emitter::case_expression`] emits a
+    /// `case` as an immediately invoked arrow function, and `continue` does not cross a
+    /// function boundary, so a `case` holding a marked call is not emitted that way: the
+    /// loop is the outermost thing in the function and [`Emitter::tail`] emits the `if`s and
+    /// `case`s on the path to a marked call as *statements*, down to the call, in the
+    /// positions the chapter calls tail position and no others. Everything off that
+    /// path — an argument, a scrutinee, a condition, an arm holding no marked call — is
+    /// emitted exactly as it is in a declaration with no loop, a `case` among them, and
+    /// no marked call is ever inside an arrow function. The alternative passed over was to
+    /// keep the immediately invoked function and have it answer a value that says "call
+    /// again", which allocates on every iteration and has to be told apart from a result.
+    ///
+    /// What a loop does not do: mutual tail recursion is not rewritten, because the mark is
+    /// only ever set on a call to the function it is written in
+    /// ([`ir::tail`'s account](../docs/spec/evaluation-semantics.md#recursion-and-tail-calls)
+    /// carries no guarantee for it), and a call it does not mark stays a call, however it is
+    /// written. A specialisation is looped on its own marks, which name that copy.
+    ///
+    /// Nothing in a loop body captures a parameter in a function that outlives the iteration:
+    /// the only functions the emitter writes into a body are the immediately invoked ones of a
+    /// `case`, which run before the iteration ends, an accessor, which captures nothing, and
+    /// a constructor used as a value, whose arguments are its own. A construct that adds one —
+    /// an anonymous function, or a `let` whose binding is a function — has to account for
+    /// the parameters being reassigned.
     fn binding(
         &mut self,
         item: Item,
@@ -1780,28 +1855,133 @@ impl Emitter {
         functions: &mut Vec<String>,
         constants: &mut HashMap<Item, String>,
     ) {
-        let expression = self.expression(&body.expression);
-
         if body.parameters.is_empty() {
+            let expression = self.expression(&body.expression);
             constants.insert(item, format!("const {} = {};", name, expression));
-        } else {
-            let parameters: Vec<String> = body
-                .parameters
-                .iter()
-                .enumerate()
-                .map(|(position, parameter)| match parameter.name.as_str() {
-                    "_" => wildcard(position),
-                    other => mangle(other),
-                })
-                .collect();
+            return;
+        }
 
+        let parameters: Vec<String> = body
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(position, parameter)| match parameter.name.as_str() {
+                "_" => wildcard(position),
+                other => mangle(other),
+            })
+            .collect();
+
+        if !has_tail_call(&body.expression) {
+            let expression = self.expression(&body.expression);
             functions.push(format!(
                 "function {}({}) {{\n  return {};\n}}",
                 name,
                 parameters.join(", "),
                 expression
             ));
+            return;
         }
+
+        let outer = std::mem::replace(&mut self.loop_parameters, parameters.len());
+        let statements = self.tail(&body.expression, 2);
+        self.loop_parameters = outer;
+
+        let temporaries: Vec<String> = (0..parameters.len()).map(next_argument).collect();
+        let assignments: Vec<String> = parameters
+            .iter()
+            .zip(&temporaries)
+            .map(|(parameter, temporary)| format!("{} = {}", parameter, temporary))
+            .collect();
+        functions.push(format!(
+            "function {}({}) {{\n  let {};\n  for (;; {}) {{\n{}\n  }}\n}}",
+            name,
+            parameters.join(", "),
+            temporaries.join(", "),
+            assignments.join(", "),
+            statements
+        ));
+    }
+
+    /// `term`, which is in tail position of a declaration that loops, as the statements of
+    /// the loop body at `depth` levels of two spaces: each path through them ends in a
+    /// `return` of the declaration's value or in a marked call's `continue`.
+    ///
+    /// A term with no marked call in it is `return <expression>;`, however it is built, so an
+    /// arm that never calls the declaration is emitted as it would be with no loop at all.
+    /// One with a marked call is taken apart along the positions the mark passes through:
+    /// an `if` becomes an `if` statement, a `case` becomes the statements of its decision
+    /// tree ([`Emitter::case_statements`]), and a marked call becomes [`Emitter::tail_call`].
+    /// [`has_tail_call`] reads the same three, which is what keeps the two in step.
+    fn tail(&mut self, term: &TypedTerm, depth: usize) -> String {
+        let pad = "  ".repeat(depth);
+
+        if !has_tail_call(term) {
+            return format!("{}return {};", pad, self.expression(term));
+        }
+
+        match &term.kind {
+            TypedTermKind::Apply { .. } => self.tail_call(term, depth),
+            TypedTermKind::If {
+                cond,
+                true_branch,
+                false_branch,
+            } => {
+                let cond = self.expression(cond);
+                let true_branch = self.tail(true_branch, depth + 1);
+                let false_branch = self.tail(false_branch, depth + 1);
+                format!(
+                    "{pad}if ({cond}) {{\n{true_branch}\n{pad}}} else {{\n{false_branch}\n{pad}}}",
+                    pad = pad,
+                    cond = cond,
+                    true_branch = true_branch,
+                    false_branch = false_branch,
+                )
+            }
+            TypedTermKind::Case {
+                scrutinee,
+                branches,
+                form,
+            } => self.case_statements(scrutinee, branches, *form, depth),
+            _ => format!("{}return {};", pad, self.expression(term)),
+        }
+    }
+
+    /// A marked call as the statements that start the next iteration: each argument into
+    /// its own `$next` temporary, in the order written, then `continue`. The loop's update
+    /// clause assigns the parameters from them ([`Emitter::binding`]).
+    ///
+    /// A call that supplies a number of arguments other than the loop's parameters — which
+    /// the mark does not allow — is emitted as the call it is, so that a disagreement
+    /// between the two passes costs the stack and not the answer.
+    fn tail_call(&mut self, term: &TypedTerm, depth: usize) -> String {
+        let pad = "  ".repeat(depth);
+
+        let mut arguments = Vec::new();
+        let mut head = term;
+        while let TypedTermKind::Apply { fun, arg, .. } = &head.kind {
+            arguments.push(arg.as_ref());
+            head = fun;
+        }
+        arguments.reverse();
+
+        if arguments.len() != self.loop_parameters {
+            return format!("{}return {};", pad, self.expression(term));
+        }
+
+        let mut lines: Vec<String> = arguments
+            .into_iter()
+            .enumerate()
+            .map(|(position, argument)| {
+                format!(
+                    "{}{} = {};",
+                    pad,
+                    next_argument(position),
+                    self.expression(argument)
+                )
+            })
+            .collect();
+        lines.push(format!("{}continue;", pad));
+        lines.join("\n")
     }
 
     fn curry(&mut self, function: &str, arity: usize) -> String {
@@ -2305,7 +2485,7 @@ impl Emitter {
         let declaration = self.declaration.clone().unwrap_or_else(|| Name::new(""));
         let tree = decision_tree(&scrutinee.tpe, branches, &declaration);
         let scrutinee_expr = self.expression(scrutinee);
-        let body = self.decision(&tree, "$scrutinee", 1, form);
+        let body = self.decision(&tree, "$scrutinee", 1, form, false);
 
         format!(
             "(() => {{\n  const $scrutinee = {};\n{}\n}})()",
@@ -2313,11 +2493,52 @@ impl Emitter {
         )
     }
 
+    /// A `case … of` in tail position of a declaration that loops, holding a marked call, as
+    /// the statements [`Emitter::tail`] returns: the same tree [`Emitter::case_expression`]
+    /// walks, in a block of its own at `depth`, with each leaf's body emitted by
+    /// [`Emitter::tail`] in place of a `return` of an expression. There is no arrow function
+    /// for a `continue` to cross, which is why this and not `case_expression` is what a
+    /// `case` on the path to a marked call is emitted by.
+    ///
+    /// The block is what scopes `$scrutinee`: a leaf of an enclosing `case` may itself hold
+    /// this one, and its own `const $scrutinee` would otherwise share a scope with the
+    /// bindings above it, which read the outer one.
+    fn case_statements(
+        &mut self,
+        scrutinee: &TypedTerm,
+        branches: &[(ir::TermPattern, Box<TypedTerm>)],
+        form: CaseForm,
+        depth: usize,
+    ) -> String {
+        if let Some(hole) = branches
+            .iter()
+            .find_map(|(pattern, _)| pattern_hole(pattern))
+        {
+            return self.unsupported(Construct::Hole, hole);
+        }
+
+        let pad = "  ".repeat(depth);
+        let declaration = self.declaration.clone().unwrap_or_else(|| Name::new(""));
+        let tree = decision_tree(&scrutinee.tpe, branches, &declaration);
+        let scrutinee_expr = self.expression(scrutinee);
+        let body = self.decision(&tree, "$scrutinee", depth + 1, form, true);
+
+        format!(
+            "{pad}{{\n{pad}  const $scrutinee = {};\n{}\n{pad}}}",
+            scrutinee_expr,
+            body,
+            pad = pad
+        )
+    }
+
     /// One [`Decision`] node as the statements of an `if`/`else` chain, each line
     /// indented `depth` levels of two spaces — the body of [`case_expression`]'s
     /// immediately invoked function. `root` is the name the scrutinee is bound to,
     /// which [`occurrence_expr`] reads a test's or a binding's value off; `form` is
-    /// passed through unchanged to [`abort_description`].
+    /// passed through unchanged to [`abort_description`]. `tail` says that the tree is the
+    /// statements of a declaration's loop ([`Emitter::case_statements`]): a leaf's body is then
+    /// emitted by [`Emitter::tail`], which is `return <expression>;` for a body that holds no
+    /// marked call, the text this emits with `tail` false.
     ///
     /// A [`Decision::Test`] nests: its `matched` and `default` are each a full
     /// [`Decision`] emitted one level deeper, so a chain of tests on the scrutinee comes
@@ -2341,7 +2562,14 @@ impl Emitter {
     /// for the later branches into the `default` of every test an earlier branch holds, so
     /// the text grows with the product of the branches' refutable parts, and a leaf's
     /// body is written once per copy of its leaf. `GEN-26` tracks it.
-    fn decision(&mut self, tree: &Decision, root: &str, depth: usize, form: CaseForm) -> String {
+    fn decision(
+        &mut self,
+        tree: &Decision,
+        root: &str,
+        depth: usize,
+        form: CaseForm,
+        tail: bool,
+    ) -> String {
         let pad = "  ".repeat(depth);
 
         match tree {
@@ -2352,8 +2580,8 @@ impl Emitter {
                 default,
             } => {
                 let condition = test_condition(root, scrutinee, outcome);
-                let matched = self.decision(matched, root, depth + 1, form);
-                let default = self.decision(default, root, depth + 1, form);
+                let matched = self.decision(matched, root, depth + 1, form, tail);
+                let default = self.decision(default, root, depth + 1, form, tail);
                 format!(
                     "{pad}if ({condition}) {{\n{matched}\n{pad}}} else {{\n{default}\n{pad}}}",
                     pad = pad,
@@ -2375,7 +2603,11 @@ impl Emitter {
                         )
                     })
                     .collect();
-                lines.push(format!("{}return {};", inner_pad, self.expression(body)));
+                lines.push(if tail {
+                    self.tail(body, depth + 1)
+                } else {
+                    format!("{}return {};", inner_pad, self.expression(body))
+                });
                 format!("{pad}{{\n{}\n{pad}}}", lines.join("\n"), pad = pad)
             }
             Decision::Fail { declaration } => {
@@ -2387,6 +2619,32 @@ impl Emitter {
                 )
             }
         }
+    }
+}
+
+/// The name of the temporary the `position`th new argument of a marked call is evaluated
+/// into: `$next0`, `$next1`, …. See [`mangle`] for why it cannot meet another name.
+fn next_argument(position: usize) -> String {
+    format!("$next{}", position)
+}
+
+/// Whether `term`, in tail position, holds a call the IR marks `self_tail_call`. The mark is
+/// only ever set in tail position, which is reached from the body through an `if`'s arms and a
+/// `case`'s branch bodies — a `let`'s body too, which is not emitted yet — so those are the
+/// positions read here. A marked call under a `let` is not found: the `let` is refused when it
+/// is emitted.
+fn has_tail_call(term: &TypedTerm) -> bool {
+    match &term.kind {
+        TypedTermKind::Apply { self_tail_call, .. } => *self_tail_call,
+        TypedTermKind::If {
+            true_branch,
+            false_branch,
+            ..
+        } => has_tail_call(true_branch) || has_tail_call(false_branch),
+        TypedTermKind::Case { branches, .. } => {
+            branches.iter().any(|(_, body)| has_tail_call(body))
+        }
+        _ => false,
     }
 }
 

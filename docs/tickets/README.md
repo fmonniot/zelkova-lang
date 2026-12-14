@@ -341,7 +341,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | GEN-8 | task | — | closed 2026-09-22 | The JavaScript runtime module |
 | GEN-9 | task | — | closed 2026-09-22 | Emit a module |
 | GEN-10 | task | — | closed 2026-09-25 | Emit a `case` |
-| [GEN-11](gen-11.md) | task | — | open | Emit the tail-call loop |
+| GEN-11 | task | — | closed 2026-12-14 | Emit the tail-call loop |
 | GEN-12 | task | — | closed 2026-09-22 | Emit an `unsafe` facade call, and place its companion |
 | GEN-13 | task | — | closed 2026-09-26 | Write the build |
 | GEN-14 | task | — | closed 2026-09-27 | Nothing checks that an emitted program computes the right value |

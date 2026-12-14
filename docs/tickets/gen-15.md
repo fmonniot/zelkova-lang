@@ -48,8 +48,8 @@ constructor, carrying its arguments as a payload.
 **Approach:** not decided. What has to be settled when this is picked up, none of which is a
 question the JavaScript backend answered: whether values live in linear memory or in WasmGC
 structs; how a function value — a partial application carrying its arguments — is represented
-when there is no closure primitive; how the tail-call rewrite [`GEN-11`](gen-11.md) does with a
-`while` loop is expressed; how a component is loaded and its interface checked against the
+when there is no closure primitive; how the tail-call loop [`GEN-11`](README.md) emits as a
+`for (;;)` is expressed; how a component is loaded and its interface checked against the
 facade; and whether monomorphisation is whole-program, which decides what a separately-compiled
 package can even be.
 
