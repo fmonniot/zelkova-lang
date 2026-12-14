@@ -252,6 +252,19 @@ pub fn prose_lines(content: &str) -> Vec<(usize, &str)> {
     lines
 }
 
+/// Whether a link target's file part (the target with any `#anchor` already cut off) is
+/// addressed by scheme and so is somebody else's to keep alive: it contains `://` or
+/// starts with `mailto:`.
+///
+/// The one rule `crates/zelkova-compiler/tests/spec.rs`'s link check and
+/// `tools/spec-site`'s link and image handling both apply, kept here so the harness and
+/// the renderer cannot disagree about what is external. It is deliberately the coarse
+/// rule the harness always had, not RFC 3986's: `data:image/png;base64,AAAA` has no `://`
+/// and so is *not* external, and a destination that starts with `/` is not either.
+pub fn is_external_target(file_part: &str) -> bool {
+    file_part.contains("://") || file_part.starts_with("mailto:")
+}
+
 /// GitHub's header-anchor rule: lowercase the text, drop every character that is not
 /// alphanumeric, a hyphen or an underscore, and turn each remaining space into one
 /// hyphen.
