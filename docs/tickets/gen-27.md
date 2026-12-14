@@ -49,7 +49,10 @@ irrefutability check makes unreachable from source.
 4. **Interaction with `GEN-6`, closed.** The expression after `in` of a `let` in tail
    position is in tail position, and the tail-call mark already looks through a `let`
    (`crates/zelkova-compiler/src/ir/tail.rs`): a self call there carries it, and so the
-   loop [`GEN-11`](gen-11.md) emits has to reach into a `let` emitted here.
+   loop [`GEN-11`](README.md) emits has to reach into a `let` emitted here: `Emitter::tail` and
+   `has_tail_call` (`crates/zelkova-js/src/lib.rs`) take only an `if` and a `case` apart into
+   statements, down to a marked call, and a `let` on that path has to be emitted as statements
+   too, since a `continue` cannot sit in a function the `let` was emitted as.
 
 **Acceptance:** `a_let_is_refused_by_name` is replaced by tests of the emitted text, including a
 destructuring binding and two mutually recursive functions; a fixture under `tests/fixtures/`

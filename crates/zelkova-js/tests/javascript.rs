@@ -3537,7 +3537,8 @@ fn a_case_over_a_list_emits_as_tests_of_lists_constructors() {
         "if ($scrutinee.$ === \"Cons\") {",
         "const first = $scrutinee.a;",
         "const rest = $scrutinee.b;",
-        "return lastOr(first, rest);",
+        "$next0 = first;",
+        "$next1 = rest;",
     ] {
         assert!(
             text.contains(expected),
@@ -3559,4 +3560,356 @@ fn a_case_over_a_list_emits_as_tests_of_lists_constructors() {
             text
         );
     }
+}
+
+// ── The tail-call loop ────────────────────────────────────────────────────────────────
+
+/// The slice of `text` that is the function `name`: from `function name(` to the `}` that
+/// closes it at the start of a line, newline included.
+fn function_of<'a>(text: &'a str, name: &str) -> &'a str {
+    let start = position(text, &format!("function {}(", name));
+    let end = start + position(&text[start..], "\n}\n") + 3;
+    &text[start..end]
+}
+
+const NAT: &str = indoc! {r#"
+    type Nat
+      = Zero
+      | Succ Nat
+"#};
+
+/// A declaration with a marked call is a loop: the `case` is emitted as statements, down to
+/// the call, so that its `continue` crosses no function; the call evaluates each new argument
+/// into a temporary and the loop's update clause assigns the parameters from them.
+///
+/// The branch that binds `n` again is the reason the assignment is in the update clause: a
+/// plain `n = $next1` at the call would assign the leaf's own `const n`.
+///
+/// Mutation-checked three ways: emitting every declaration as `return <expression>;` in
+/// `Emitter::binding` leaves no loop; writing `Emitter::case_statements`' tree without the
+/// block that holds its `const $scrutinee` turns the text red; and assigning each parameter at
+/// the call, with no temporary and no update clause, replaces the `$next` lines.
+#[test]
+fn a_declaration_with_a_self_tail_call_is_a_loop() {
+    let text = emitted(&format!(
+        indoc! {r#"
+            module Test exposing (count)
+
+            {}
+
+            count : Nat -> Nat -> Nat
+            count acc n =
+              case n of
+                Zero ->
+                  acc
+
+                Succ n ->
+                  count (Succ acc) n
+        "#},
+        NAT
+    ));
+
+    assert_eq!(
+        function_of(&text, "count"),
+        indoc! {r#"
+            function count(acc, n) {
+              let $next0, $next1;
+              for (;; acc = $next0, n = $next1) {
+                {
+                  const $scrutinee = n;
+                  if ($scrutinee.$ === "Zero") {
+                    {
+                      return acc;
+                    }
+                  } else {
+                    if ($scrutinee.$ === "Succ") {
+                      {
+                        const n = $scrutinee.a;
+                        $next0 = {$: "Succ", a: acc};
+                        $next1 = n;
+                        continue;
+                      }
+                    } else {
+                      return $abort("`count`'s case matched no branch");
+                    }
+                  }
+                }
+              }
+            }
+        "#}
+    );
+}
+
+/// A declaration with no marked call is emitted as it was before the loop existed: no `for`,
+/// no temporary. A self call that is an argument is not in tail position, so a declaration
+/// whose only self call is one has none.
+///
+/// Mutation-checked by emitting the loop for every declaration that takes a parameter, in
+/// `Emitter::binding`: the `for` is then in the text.
+#[test]
+fn a_declaration_with_no_self_tail_call_has_no_loop() {
+    let text = emitted(&format!(
+        indoc! {r#"
+            module Test exposing (double, wrap)
+
+            {}
+
+            double : Nat -> Nat
+            double n =
+              case n of
+                Zero ->
+                  Zero
+
+                Succ m ->
+                  Succ (Succ (double m))
+
+            wrap : Nat -> Nat
+            wrap n =
+              Succ n
+        "#},
+        NAT
+    ));
+
+    assert!(!text.contains("for (;;"), "got:\n{}", text);
+    assert!(!text.contains("$next"), "got:\n{}", text);
+    assert!(!text.contains("continue"), "got:\n{}", text);
+    assert_eq!(
+        function_of(&text, "wrap"),
+        "function wrap(n) {\n  return {$: \"Succ\", a: n};\n}\n"
+    );
+    assert!(
+        text.contains("return {$: \"Succ\", a: {$: \"Succ\", a: double(m)}};"),
+        "got:\n{}",
+        text
+    );
+}
+
+/// In an `if`, a marked arm is a `continue` and an arm with no marked call is a `return`,
+/// whatever it holds: a `case` in it is the immediately invoked function it is everywhere
+/// else, since nothing in it jumps. A parameter written `_` is a parameter of the loop too.
+///
+/// Mutation-checked by letting `Emitter::tail` take a `case` holding no marked call apart into
+/// statements: the arm then stops being a `return (() =>`.
+#[test]
+fn an_if_arm_with_a_marked_call_jumps_and_an_arm_without_one_returns() {
+    let text = emitted(&format!(
+        indoc! {r#"
+            module Test exposing (pick)
+
+            {}
+
+            pick : Nat -> Nat -> Nat
+            pick _ n =
+              if True then
+                case n of
+                  Zero ->
+                    Zero
+
+                  Succ m ->
+                    m
+              else
+                pick Zero n
+        "#},
+        NAT
+    ));
+
+    let function = function_of(&text, "pick");
+    assert!(
+        function.starts_with(
+            "function pick($_0, n) {\n  let $next0, $next1;\n  for (;; $_0 = $next0, n = $next1) {\n    if (true) {\n      return (() => {\n  const $scrutinee = n;\n"
+        ),
+        "got:\n{}",
+        function
+    );
+    assert!(
+        function.ends_with(
+            "    } else {\n      $next0 = $test_project$Test$Zero;\n      $next1 = n;\n      continue;\n    }\n  }\n}\n"
+        ),
+        "got:\n{}",
+        function
+    );
+    assert_eq!(
+        function.matches("continue;").count(),
+        1,
+        "got:\n{}",
+        function
+    );
+}
+
+/// A marked call in a `case` over a tuple, inside a `case` branch, is a `continue` with the
+/// arguments evaluated in the order written; the inner `case` has a block of its own for its
+/// `$scrutinee`, which the leaf above it has already read; and a self call that is not in
+/// tail position — `Succ (pairs b x m)` — is a call, in a function that loops.
+///
+/// Mutation-checked by dropping the block `Emitter::case_statements` writes around a `case`'s
+/// `$scrutinee`, which puts the inner `const $scrutinee` in the scope of the leaf's reads of
+/// the outer one: the first assertion goes red.
+#[test]
+fn a_marked_call_in_a_nested_case_is_a_continue_and_an_unmarked_one_is_a_call() {
+    let text = emitted(&format!(
+        indoc! {r#"
+            module Test exposing (pairs)
+
+            {}
+
+            pairs : Nat -> Nat -> Nat -> Nat
+            pairs a b n =
+              case (a, n) of
+                (_, Zero) ->
+                  b
+
+                (x, Succ m) ->
+                  case b of
+                    Zero ->
+                      pairs b x m
+
+                    _ ->
+                      Succ (pairs b x m)
+        "#},
+        NAT
+    ));
+    let function = function_of(&text, "pairs");
+
+    let inner = indoc! {r#"
+        {
+          const $scrutinee = b;
+          if ($scrutinee.$ === "Zero") {
+            {
+              $next0 = b;
+              $next1 = x;
+              $next2 = m;
+              continue;
+            }
+          } else {
+            {
+              return {$: "Succ", a: pairs(b, x, m)};
+            }
+          }
+        }
+    "#}
+    .lines()
+    .map(|line| format!("            {}\n", line))
+    .collect::<String>();
+    assert!(function.contains(&inner), "got:\n{}", function);
+    assert!(
+        function.starts_with(
+            "function pairs(a, b, n) {\n  let $next0, $next1, $next2;\n  for (;; a = $next0, b = $next1, n = $next2) {\n    {\n      const $scrutinee = [a, n];\n"
+        ),
+        "got:\n{}",
+        function
+    );
+}
+
+/// A constrained function is looped in each copy on that copy's own marks: a call of the same
+/// declaration at the type the copy is for is a `continue`, and one at another type is a call of
+/// the other copy, since a jump would leave the function it is in.
+///
+/// Mutation-checked by emitting a call in tail position as a `continue` whenever it names the
+/// declaration being emitted, whatever the IR says, in `Emitter::tail`: the Int copy's
+/// `return $spec$1$go(m, true);` becomes a `continue` and the first assertion goes red.
+#[test]
+fn a_copy_jumps_to_itself_and_calls_another_copy() {
+    let package = emitted_package(&[&format!(
+        indoc! {r#"
+            module Test exposing (Same, use)
+
+            {}
+
+            class Same a where
+              same : a -> a -> Bool
+
+            instance Same Int where
+              same x y =
+                True
+
+            instance Same Bool where
+              same x y =
+                False
+
+            go : Same a => Nat -> a -> Bool
+            go n x =
+              case n of
+                Zero ->
+                  same x x
+
+                Succ m ->
+                  if same x x then
+                    go m x
+                  else
+                    go m True
+
+            use : Bool
+            use =
+              go (Succ Zero) 5
+        "#},
+        NAT
+    )]);
+    let text = text_of(&package, "Test");
+
+    let integers = function_of(text, "$spec$0$go");
+    assert!(
+        integers.contains("      return $spec$1$go(m, true);\n"),
+        "got:\n{}",
+        integers
+    );
+    assert!(
+        integers.contains("$next0 = m;\n") && integers.contains("$next1 = x;\n"),
+        "got:\n{}",
+        integers
+    );
+    assert_eq!(
+        integers.matches("continue;").count(),
+        1,
+        "got:\n{}",
+        integers
+    );
+
+    let booleans = function_of(text, "$spec$1$go");
+    assert!(!booleans.contains("return $spec$"), "got:\n{}", booleans);
+    assert_eq!(
+        booleans.matches("continue;").count(),
+        2,
+        "got:\n{}",
+        booleans
+    );
+}
+
+/// Mutual tail recursion is not rewritten: each call is a call of the other function, which
+/// carries no guarantee ([*Recursion and tail
+/// calls*](../docs/spec/evaluation-semantics.md#recursion-and-tail-calls)).
+///
+/// Mutation-checked by emitting a loop for every declaration that takes a parameter, in
+/// `Emitter::binding`: `for (;;` is then in the text.
+#[test]
+fn mutual_tail_recursion_is_not_a_loop() {
+    let text = emitted(&format!(
+        indoc! {r#"
+            module Test exposing (even, odd)
+
+            {}
+
+            even : Nat -> Bool
+            even n =
+              case n of
+                Zero ->
+                  True
+
+                Succ m ->
+                  odd m
+
+            odd : Nat -> Bool
+            odd n =
+              case n of
+                Zero ->
+                  False
+
+                Succ m ->
+                  even m
+        "#},
+        NAT
+    ));
+
+    assert!(!text.contains("for (;;"), "got:\n{}", text);
+    assert!(text.contains("return odd(m);"), "got:\n{}", text);
+    assert!(text.contains("return even(m);"), "got:\n{}", text);
 }

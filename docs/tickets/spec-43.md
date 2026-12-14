@@ -30,8 +30,8 @@ instance Eq Nat where
 ```
 
 is recursion through the class member `eq` at the same instance, and none of its calls is
-marked. Once [GEN-11](gen-11.md) reads the mark, that member uses stack proportional to the
-input, where a declaration written the same way would not. The chapter makes no carve-out, so
+marked. Because [GEN-11](README.md) emits a loop only for a call the IR marks, that member uses stack
+proportional to the input, where a declaration written the same way would not. The chapter makes no carve-out, so
 a reader would expect constant stack.
 
 The narrow reading is not an oversight. In the module that declares the class, a binding is
@@ -49,9 +49,9 @@ matching step.
 1. **Widen the guarantee.** State in the chapter that an instance binding's call to its own
    member at the same instance is a self tail call. Mark it in `ir::specialise`, where the
    identity is available — never in `ir::build` — for both the `InstanceMember` and the
-   `Specialised(own)` shape, and let [GEN-11](gen-11.md) emit it. Cost: a second place that
-   sets the mark, and a second argument-assignment shape for GEN-11 (an instance member's
-   parameters are the class member's, not a declaration's).
+   `Specialised(own)` shape, and the backend emits it with the loop `Emitter::binding` writes
+   for any declaration, which an instance's member already goes through. Cost: a second place
+   that sets the mark.
 2. **Exclude instance bindings.** Say in the chapter that the guarantee covers a declaration
    and not an instance binding, with a tagged block showing a recursion through a class member
    that is not promised constant stack. Cost: a recursion a user writes as an instance member
@@ -66,8 +66,8 @@ tagged block, and `cargo test --test spec` is green. If (1), a test in
 `crates/zelkova-compiler/tests/ir.rs` asserts the mark on `eq x y` above in a context-free
 instance and in a member copy, and is mutation-checked by deleting the new branch; a call to a
 class member at *another* instance (`eq left right` in `Eq (Box a)`) stays unmarked. If (2),
-a test pins that the member's call is unmarked. In both cases `GEN-11`'s
-*Decided* paragraph and `tail.rs`'s doc comment no longer say the question is unsettled.
+a test pins that the member's call is unmarked. In both cases `tail.rs`'s doc
+comment and `Emitter::binding`'s no longer say the question is unsettled.
 
 **Found while:** `GEN-6` (PR #411, closed), whose review asked that the open question not
 live only in a doc comment. Left unsettled there because it is a language decision, not a
