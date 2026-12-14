@@ -46,10 +46,16 @@ pattern, and an applied constructor is the production its cons tier sits above.
 becomes the `Nil` pattern, `first :: rest` becomes `Cons first rest`, `[a, b]` becomes
 `Cons a (Cons b Nil)`. Name the two constructors as the literal does, by `scalars::LIST` and
 never through scope, since `List` exposes neither; [`DEC-30`](../decisions/dec-30.md) is how
-the phases after canonicalization find them. The typer already reads them there
-(`Interface::declared_unions`); `exhaustiveness::check` builds its union map from
-`Interface::unions`, where `List` has no constructors, and has to read `declared_unions` too. Exhaustiveness then gets list coverage for free — `[]` and a cons pattern
-are the type's two constructors — which is what
+the phases after canonicalization find them. A canonical constructor pattern carries the
+variant's whole `TypeConstructor` (`PatternKind::Constructor`), and the typer reads its
+`type_parameters`, so canonicalization has to produce `Cons`'s declaration for a cons pattern;
+`Environment::declared_union` is the accessor that gives it the declaration of a union named
+by what it declares, and what `list_literal` already reads. The typer already reads the
+constructors on its side (`Interface::declared_unions`); `exhaustiveness::check` builds its
+union map from `Interface::unions`, where `List` has no constructors, and has to read
+`declared_unions` too, and `pattern_is_readable` compares a pattern's argument count with
+`ctor.type_parameters`. Exhaustiveness then gets list coverage for free — `[]` and a cons
+pattern are the type's two constructors — which is what
 [Lists](../spec/lists.md#lists-in-patterns) claims and what a list-shaped `PatternKind`
 surviving canonicalization would take away.
 

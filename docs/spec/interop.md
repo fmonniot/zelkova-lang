@@ -148,12 +148,12 @@ returning a list of a thousand tuples checks a thousand tuples on the way out, o
 crossing; the same facade on a WebAssembly target checks nothing at the call, because the
 interface was checked when the component loaded.
 
-**Not implemented:** a list crosses JavaScript as the union [Lists](lists.md#what-a-list-is)
-declares, a `Cons` chain ending in `Nil` with each link [a tagged
-value](#a-union-crosses-as-a-tagged-value), and its predicate rejects an array.
-[Records](records.md) and [Lists](lists.md) each specify their construct, and neither chapter
-publishes an encoding: what a record and a list look like across either boundary belongs to code
-generation. Nothing reads a WIT interface either, since no WebAssembly is produced
+**Known gap:** a list should cross JavaScript as an array, as the table says. It crosses as the
+union [Lists](lists.md#what-a-list-is) declares, a `Cons` chain ending in `Nil` with each link [a
+tagged value](#a-union-crosses-as-a-tagged-value), and its predicate rejects an array.
+[`docs/tickets/gen-29.md`](../tickets/gen-29.md) tracks it.
+
+**Not implemented:** nothing reads a WIT interface, since no WebAssembly is produced
 ([`GEN-15`](../tickets/gen-15.md)).
 
 ### A union crosses as a tagged value

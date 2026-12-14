@@ -13,8 +13,9 @@ rewrites `[a, b]` into `Cons a (Cons b Nil)`, so nothing after it learns about l
 two questions no chapter answers, because neither is about the language: how a phase after
 canonicalization learns the place and type of two constructors that the interface it reads
 deliberately withholds, and how the spec harness gives a chapter's block a `List` to read a
-literal against. [`LANG-45`](../tickets/lang-45.md) meets the first again for patterns, and reuses
-this answer unchanged.
+literal against. `LANG-45` ([the index](../tickets/README.md)) meets the first again for
+patterns, and starts from this answer; what a pattern needs of it beyond what a literal does is
+under decision 1.
 
 ## 1 — An opaque union's whole declaration travels beside its opaque entry
 
@@ -22,8 +23,19 @@ An interface keeps `unions` as it was: an opaque union is there with no construc
 map is still all an importer can name and all a derived instance reads its constructors off
 ([`DEC-27`](dec-27.md) decision 2). Beside it, `opaque_declarations` holds the whole declaration
 of each opaque union, and `Interface::declared_unions` gives a later phase every union with its
-constructors. The typer reads it; exhaustiveness will once a pattern can name one, which is
-`LANG-45`. Canonicalization never does.
+constructors. The typer reads it. Name resolution never does: no name an importer *writes*
+resolves through it.
+
+Canonicalization reads it through one accessor and no other,
+`Environment::declared_union`, which answers a union *named by its declaration* with its whole
+declaration, and which nothing may use to resolve a name a program wrote. A literal needs it
+to check that `List` declares `Nil` with no argument and `Cons` with two, so that a
+`zelkova-core` whose `List` declares anything else is a `ListConstructorMissing` at the literal
+and not a declaration the typer cannot translate. A constructor *pattern* needs it for more: a
+canonical `PatternKind::Constructor` carries the variant's whole `TypeConstructor`, and the
+typer and exhaustiveness read its `type_parameters`, so canonicalization has to be able to
+produce `Cons`'s declaration for `first :: rest`. The accessor is what it would read, and the
+rest of that design is `LANG-45`'s.
 
 The literal names `Nil` and `Cons` by their declaration, `List.List` of `zelkova-core`, the way a
 derived instance names `Basics.Position`'s constructor and the typer names `Int`. DEC-7 decision
