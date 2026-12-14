@@ -85,8 +85,16 @@ pub fn load_package_sources_into(
     // `Err` and then ends), so this loop cannot spin on a single failing entry the
     // way the invariant in `CLAUDE.md` about `Result`-yielding iterators warns
     // against.
+    //
+    // The walk is sorted by file name. A directory's own order is whatever the
+    // filesystem hands back — sorted on APFS, arbitrary on ext4 — and the order of
+    // `loaded` is the order modules are reported in, so without the sort the same
+    // package would produce its diagnostics in a different order on another machine.
     if walk {
-        for entry in WalkDir::new(&root_dir).follow_links(true) {
+        for entry in WalkDir::new(&root_dir)
+            .follow_links(true)
+            .sort_by_file_name()
+        {
             match entry {
                 Ok(entry) => {
                     let path = entry.path().to_path_buf();
