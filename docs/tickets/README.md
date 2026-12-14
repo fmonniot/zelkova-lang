@@ -274,7 +274,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-43 | task | — | closed 2026-09-27 | A facade signature may name any type at all, including ones no runtime predicate can decide |
 | [LANG-44](lang-44.md) | task | — | open | There is no list-literal production, so `[1, 2]` does not parse |
 | [LANG-45](lang-45.md) | task | — | open | There is no list pattern, so neither `[]` nor `first :: rest` can be matched |
-| [LANG-46](lang-46.md) | task | — | open | `std/core` declares `List`, opaquely, with `(::)` over it |
+| LANG-46 | task | — | closed 2026-12-14 | `std/core` declares `List`, opaquely, with `(::)` over it |
 | LANG-47 | task | — | closed 2026-10-02 | `{` and `}` are not tokens, so nothing in a record reaches the grammar |
 | LANG-48 | task | — | closed 2026-10-02 | There is no record production, so a record type, a record and an update do not parse |
 | LANG-49 | task | — | closed 2026-10-02 | There is no record pattern production |

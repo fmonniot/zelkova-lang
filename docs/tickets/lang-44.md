@@ -8,8 +8,8 @@ together.
 `Token::LBracket`; `crates/zelkova-syntax/src/parser/mod.rs`'s `ExpressionKind`; and
 `canonical::Expression::from_parser_expression`.
 
-**Depends on:** [`LANG-46`](lang-46.md), hard. A literal is read against `List`, `Nil` and
-`Cons`, and until `std/core` declares them there is nothing for it to mean.
+**Depends on:** [`LANG-46`](README.md), closed, hard. A literal is read against `List`, `Nil` and
+`Cons`, which `std/core/src/List.zel` now declares.
 
 **Decided (`SPEC-22`, by the language owner; [`DEC-7`](../decisions/dec-7.md) decision 4):** a
 list literal is a bracketed, comma-separated sequence of expressions with no upper limit and no
@@ -39,7 +39,7 @@ list-shaped case in every phase after it.
 
 Resolving `Nil` and `Cons` from a module that does not expose them is the one genuinely new
 thing here, since they are deliberately not in scope for the program being compiled
-([`LANG-46`](lang-46.md)). Whether that reaches for the `List` interface directly or goes through
+([`LANG-46`](README.md)). Whether that reaches for the `List` interface directly or goes through
 the [default imports](../spec/modules.md#the-default-imports) is the implementer's call; it is
 not a language question and the chapter does not answer it.
 

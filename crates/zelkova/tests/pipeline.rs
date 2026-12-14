@@ -587,6 +587,7 @@ fn stdlib_package_compiles() {
             "src/Js/Basics.zel",
             "src/Js/Bitwise.zel",
             "src/Js/Utils.zel",
+            "src/List.zel",
             "src/Maybe.zel",
             "src/Result.zel",
             "src/String.zel",
@@ -675,6 +676,102 @@ fn exposing_an_operator_of_the_default_basics_import_is_an_error() {
             ],
         ]
     );
+}
+
+/// `LANG-46`: the interface `std/core`'s `List` hands every importer is opaque and carries
+/// `::` — `List` is a union exposed without `Nil` or `Cons`, and `(::)` is `infix right 5`
+/// over `cons`. These are the facts `docs/spec/lists.md` reads the bracket forms against.
+///
+/// Mutation-checked twice: exposing `List(..)` in `List.zel` leaves `opaque_unions` without
+/// `List` and the first assertion goes red; changing the declaration to
+/// `infix left 5 (::) = cons` turns the associativity assertion red.
+#[test]
+fn std_core_list_is_opaque_and_declares_cons_as_right_5() {
+    let checked = check_std_core();
+    let list = checked
+        .iter()
+        .find(|module| module.canonical.name.name().as_str() == "List")
+        .expect("std/core declares a `List` module");
+    let interface = list.to_interface(None);
+
+    let list_name: Name = "List".into();
+    assert!(
+        interface.opaque_unions.contains(&list_name),
+        "`List` must be exposed opaquely, got {:?}",
+        interface.opaque_unions
+    );
+    let union = &interface.unions[&list_name];
+    assert!(
+        union.variants.is_empty(),
+        "an opaque union carries no variants, got {:?}",
+        union.variants
+    );
+
+    let cons: Name = "::".into();
+    let infix = interface
+        .infixes
+        .get(&cons)
+        .expect("`List` exposes the operator `::`");
+    assert_eq!(infix.associativity, canonical::Associativity::Right);
+    assert_eq!(infix.precedence, 5);
+    assert_eq!(infix.function_name.as_str(), "cons");
+}
+
+/// `LANG-46`: a module that imports `List` cannot name its constructors — not through
+/// `List(..)` and not one at a time — and can use `::` right-associatively, so
+/// `1 :: 2 :: xs` is a `List Int` (a left-associative `::` would read it as
+/// `(1 :: 2) :: xs` and fail to type).
+///
+/// Mutation-checked by exposing `List(..)` in `List.zel` (the two refusals check clean),
+/// by declaring `infix left 5 (::) = cons` (the `::` case stops type-checking), and by
+/// dropping `cons` from the `exposing` list (the import of `cons` is refused).
+#[test]
+fn a_module_importing_list_cannot_name_its_constructors_and_can_use_cons() {
+    let interfaces: HashMap<Name, Interface> = check_std_core()
+        .iter()
+        .map(|module| {
+            (
+                module.canonical.name.name().clone(),
+                module.to_interface(None),
+            )
+        })
+        .collect();
+
+    let messages = |source: &str| -> Vec<String> {
+        let error = match check_module(&test_package(), &interfaces, &parse_source(source)) {
+            Ok(_) => panic!("expected an error for:\n{}", source),
+            Err(error) => error,
+        };
+        let CompilationError::Canonical(errors, _) = error else {
+            panic!("expected a Canonical error, got {:?}", error);
+        };
+        errors.iter().map(PhaseError::message).collect()
+    };
+
+    assert_eq!(
+        messages("module Main exposing (..)\n\nimport List exposing (List(..))\n"),
+        vec!["`List` exposes the type `List` but not its constructors".to_owned()]
+    );
+    assert_eq!(
+        messages("module Main exposing (..)\n\nimport List exposing (Cons)\n"),
+        vec!["the imported module does not expose a type named `Cons`".to_owned()]
+    );
+
+    let source = indoc::indoc! {"
+        module Main exposing (two)
+
+        import List exposing (List, cons, (::))
+
+        two : List Int -> List Int
+        two xs =
+          1 :: 2 :: xs
+
+        three : List Int -> List Int
+        three xs =
+          cons 1 xs
+    "};
+    let result = check_module(&test_package(), &interfaces, &parse_source(source));
+    assert!(result.is_ok(), "expected Ok, got {:?}", result.err());
 }
 
 /// `LANG-63`: `std/test`, the `zelkova-test` package, compiles on its own — the same
@@ -1075,7 +1172,7 @@ fn a_build_writes_one_directory_per_package() {
     );
 }
 
-/// `GEN-13`'s acceptance, the same tree `cargo run` writes: `std/core`'s ten modules,
+/// `GEN-13`'s acceptance, the same tree `cargo run` writes: `std/core`'s eleven modules,
 /// the three `Js/*` companions beside their facades, and the runtime.
 ///
 /// Mutation-checked by leaving out the runtime `emit_build` starts from: `out/js/zelkova.mjs`
@@ -1098,6 +1195,7 @@ fn the_stdlib_build_writes_every_module_and_companion() {
             "out/js/zelkova-core/Js/Bitwise.mjs",
             "out/js/zelkova-core/Js/Utils.companion.mjs",
             "out/js/zelkova-core/Js/Utils.mjs",
+            "out/js/zelkova-core/List.mjs",
             "out/js/zelkova-core/Maybe.mjs",
             "out/js/zelkova-core/Result.mjs",
             "out/js/zelkova-core/String.mjs",
@@ -6216,8 +6314,8 @@ fn a_test_module_named_after_a_default_import_is_reserved_too() {
 /// — the two fixtures cover both, since the compiler does not supply core on its own
 /// (`LANG-62`) and the reservation cannot rest on there being anything to collide
 /// with. Before this rule, a package naming no dependency had nothing to collide with
-/// and a package depending on core but naming a module core does not compile yet
-/// (`List` is `.ignored` in real `std/core`) collided with nothing either — both were
+/// and a package depending on a core that publishes no `List` (`dep_core` holds only
+/// `Basics` and `Bitwise`) collided with nothing either — both were
 /// silently taken for core-shaped instead of being told the name is not theirs to use.
 ///
 /// Mutation-checked by dropping the `is_core` check ahead of `claim` in

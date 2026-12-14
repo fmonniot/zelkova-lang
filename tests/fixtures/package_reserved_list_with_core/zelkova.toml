@@ -1,9 +1,9 @@
 # An ordinary application with its own `src/List.zel` and `zelkova-core` among its
 # dependencies. `List` is reserved for `zelkova-core` whether or not core is in the
-# build at all (`package_reserved_list_no_core`'s point) and whether or not core
-# happens to publish that module yet — real `std/core` does not compile `List` today
-# (`.ignored`), so before this reservation an ordinary application naming its own
-# `List` collided with nothing and was silently taken for core-shaped instead.
+# build at all (`package_reserved_list_no_core`'s point) and whether or not the core
+# in its build happens to publish that module — `../dep_core` holds `Basics` and
+# `Bitwise` and no `List`, so an ordinary application naming its own `List` collided
+# with nothing there and, before this reservation, was silently taken for core-shaped.
 name = "package-reserved-list-with-core"
 version = "0.1.0"
 private-modules = []
