@@ -1029,9 +1029,10 @@ impl Pattern {
             }
             parser::PatternKind::Unit => PatternKind::Unit,
             parser::PatternKind::Constructor(name, args) => {
-                // `p.span` covers the constructor and its arguments, but a "no such
-                // constructor" caret sits under the name alone. The name's span is the
-                // first `name.len()` bytes of the pattern's: a pattern of this kind starts
+                // `p.span` covers the constructor and its arguments, but the carets of a
+                // name that does not resolve — not found, ambiguous, or under a prefix
+                // that is not imported — sit under the name alone, as an expression's do.
+                // The name's span is the first `name.len()` bytes of the pattern's: a pattern of this kind starts
                 // at its name (parentheses build no node, so `(Circl n)` has the span of
                 // `Circl n`), and a name is one unbroken run of source, a qualified one
                 // included, with no space around its dots. A span counts bytes, as
@@ -1046,13 +1047,13 @@ impl Pattern {
                         unresolved.push(Error::AmbiguousVariants(
                             name.clone(),
                             ambiguous.candidates(),
-                            p.span,
+                            name_span,
                         ));
                         None
                     }
                     None => {
                         if let Some((module, miss)) = unimported_prefix(name, env) {
-                            unresolved.push(Error::ModuleNotImported(module, p.span, miss));
+                            unresolved.push(Error::ModuleNotImported(module, name_span, miss));
                         } else {
                             let suggestion =
                                 suggest_name(name, env.type_constructor_names().into_iter());
