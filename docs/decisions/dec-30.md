@@ -13,8 +13,8 @@ rewrites `[a, b]` into `Cons a (Cons b Nil)`, so nothing after it learns about l
 two questions no chapter answers, because neither is about the language: how a phase after
 canonicalization learns the place and type of two constructors that the interface it reads
 deliberately withholds, and how the spec harness gives a chapter's block a `List` to read a
-literal against. `LANG-45` ([the index](../tickets/README.md)) meets the first again for
-patterns, and starts from this answer; what a pattern needs of it beyond what a literal does is
+literal against. `LANG-45` ([the index](../tickets/README.md)) met the first again for
+patterns and started from this answer; what a pattern needs of it beyond what a literal does is
 under decision 1.
 
 ## 1 — An opaque union's whole declaration travels beside its opaque entry
@@ -34,8 +34,14 @@ to check that `List` declares `Nil` with no argument and `Cons` with two, so tha
 and not a declaration the typer cannot translate. A constructor *pattern* needs it for more: a
 canonical `PatternKind::Constructor` carries the variant's whole `TypeConstructor`, and the
 typer and exhaustiveness read its `type_parameters`, so canonicalization has to be able to
-produce `Cons`'s declaration for `first :: rest`. The accessor is what it would read, and the
-rest of that design is `LANG-45`'s.
+produce `Cons`'s declaration for `first :: rest`. The accessor is what it reads, and `LANG-45`
+built the pattern path on it: a bracket pattern and a cons pattern take the same check as a
+literal, with the same two errors, and become `Nil` and `Cons first rest` constructor patterns
+carrying the variants out of that declaration. `exhaustiveness::check` reads
+`Interface::declared_unions` for the union map, so `[]` and a cons pattern are `List`'s two
+constructors to it. The check for a destructuring `let` also counts a union's constructors, and
+counts those `declared_union` answers for as well as the ones in scope, since no scope holds
+`List`'s: a list pattern is refutable like any constructor pattern of a two-constructor union.
 
 The literal names `Nil` and `Cons` by their declaration, `List.List` of `zelkova-core`, the way a
 derived instance names `Basics.Position`'s constructor and the typer names `Int`. DEC-7 decision
@@ -63,7 +69,7 @@ constructor's.
 
 **Desugar through functions `List` exposes** — `cons`, and a `nil` it would add. That needs no
 interface change and nothing after canonicalization sees a constructor. It does not survive
-`LANG-45`: a pattern cannot call a function, so the constructors have to reach the typer and
+patterns: a pattern cannot call a function, so the constructors have to reach the typer and
 exhaustiveness all the same, and the literal would build its values through a route the pattern
 that takes them apart does not share.
 

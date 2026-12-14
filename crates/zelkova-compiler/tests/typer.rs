@@ -7509,3 +7509,250 @@ fn a_non_literal_element_that_disagrees_is_blamed_not_the_whole_list() {
         );
     }
 }
+
+// ── LANG-45: a list pattern's type ───────────────────────────────────────────
+
+/// What `check_module` says of `source` against [`interfaces_with_list`]: `Ok` when the
+/// module checks, else the type errors, insisting that they are type errors.
+fn check_with_list(source: &str) -> Result<(), Vec<typer::Error>> {
+    match check_module(
+        &test_package(),
+        &interfaces_with_list(),
+        &parse_source(source),
+    ) {
+        Ok(_) => Ok(()),
+        Err(CompilationError::Type(errors, _)) => Err(errors),
+        Err(other) => panic!(
+            "expected the module to check or be a type error, got {:?}",
+            other
+        ),
+    }
+}
+
+/// The one type error `source` is rejected with, as its message and the range of its primary
+/// label.
+fn one_list_type_error(source: &str) -> (String, Range<usize>) {
+    let errors = check_with_list(source).expect_err("expected a type error");
+    let [error] = errors.as_slice() else {
+        panic!("expected one type error, got {:?}", errors);
+    };
+    let primary: Vec<_> = error.labels().into_iter().filter(|l| l.primary).collect();
+    let [label] = primary.as_slice() else {
+        panic!("expected one primary label, got {:?}", error.labels());
+    };
+    (error.message(), label.span.to_range())
+}
+
+/// A module with one function, `f`, from a `List Int` to `result`: a `case` on it with
+/// the branch `pattern -> body` and a wildcard branch giving `default`.
+fn list_case(result: &str, default: &str, pattern: &str, body: &str) -> String {
+    format!(
+        "module Test exposing ()\n\nf : List Int -> {}\nf xs =\n  case xs of\n    {} ->\n      {}\n\n    _ ->\n      {}\n",
+        result, pattern, body, default
+    )
+}
+
+/// `first :: rest` against a `List Int` binds `first` at `Int` and `rest` at `List Int`:
+/// each is returned at its own type, and returning one as the other is the error, blamed
+/// on the branch's body.
+///
+/// Mutation-checked by building `cons_pattern`'s arguments as `vec![rest, first]`: `first`
+/// is then the list, and the first two assertions go red.
+#[test]
+fn a_cons_pattern_binds_the_first_element_and_the_rest() {
+    let pattern = "first :: rest";
+
+    check_with_list(&list_case("Int", "0", pattern, "first"))
+        .unwrap_or_else(|errors| panic!("`first` is an `Int`, got {:?}", errors));
+    check_with_list(&list_case("List Int", "xs", pattern, "rest"))
+        .unwrap_or_else(|errors| panic!("`rest` is a `List Int`, got {:?}", errors));
+
+    let source = list_case("Int", "0", pattern, "rest");
+    let (message, range) = one_list_type_error(&source);
+    assert_eq!(message, "cannot match `List Int` with `Int`");
+    assert_eq!(range, source.find("rest\n").map(|at| at..at + 4).unwrap());
+
+    let source = list_case("List Int", "xs", pattern, "first");
+    let (message, range) = one_list_type_error(&source);
+    assert_eq!(message, "cannot match `Int` with `List Int`");
+    assert_eq!(range, source.find("first\n").map(|at| at..at + 5).unwrap());
+}
+
+/// Each element of a bracket pattern is bound at the element type: `[_, b]` makes `b` an
+/// `Int`, and a pattern that does not fit it, `[a, True]` or `1 :: 'c' :: _`, is a type error
+/// blamed on the element written wrong, at its own text, with the message a constructor
+/// pattern's argument would get.
+///
+/// Mutation-checked by building the chain's `Cons` as a `PatternKind::Hole` in `list_pattern`,
+/// which constrains nothing about the elements: `[a, True]` is no longer an error and the
+/// loop goes red.
+#[test]
+fn a_bracket_pattern_binds_each_element_at_the_element_type() {
+    check_with_list(&list_case("Int", "0", "[_, b]", "b"))
+        .unwrap_or_else(|errors| panic!("`b` is an `Int`, got {:?}", errors));
+    check_with_list(&list_case("Int", "0", "[]", "1"))
+        .unwrap_or_else(|errors| panic!("`[]` matches any list, got {:?}", errors));
+
+    for (pattern, wrong, message) in [
+        ("[a, True]", "True", "cannot match `Bool` with `Int`"),
+        ("[True]", "True", "cannot match `Bool` with `Int`"),
+        ("1 :: 'c' :: _", "'c'", "cannot match `Char` with `Int`"),
+    ] {
+        let source = list_case("Int", "0", pattern, "1");
+        let (actual, range) = one_list_type_error(&source);
+
+        assert_eq!(actual, message, "for `{}`", pattern);
+        assert_eq!(
+            range,
+            source.find(wrong).map(|at| at..at + wrong.len()).unwrap(),
+            "for `{}`",
+            pattern
+        );
+    }
+}
+
+/// A list pattern against a value that is no list is blamed on the whole pattern as
+/// written, `first :: rest` or `[a, b]`, and not on one element of it.
+///
+/// Mutation-checked by giving the outermost `Cons` of `list_pattern` the span of its first
+/// element: the `[a, b]` case blames `a`.
+#[test]
+fn a_list_pattern_against_a_non_list_is_blamed_as_a_whole() {
+    for pattern in ["first :: rest", "[a, b]"] {
+        let source = format!(
+            "module Test exposing ()\n\nf : Bool -> Int\nf xs =\n  case xs of\n    {} ->\n      1\n\n    _ ->\n      0\n",
+            pattern
+        );
+        let (message, range) = one_list_type_error(&source);
+
+        assert!(
+            message.starts_with("cannot match `List ") && message.ends_with("` with `Bool`"),
+            "got {}",
+            message
+        );
+        assert_eq!(
+            range,
+            source
+                .find(pattern)
+                .map(|at| at..at + pattern.len())
+                .unwrap(),
+            "for `{}`",
+            pattern
+        );
+    }
+}
+
+/// What `exhaustiveness::check` says of `source` read against [`interfaces_with_list`]: the
+/// value each uncovered `case` sits in, beside what no branch matches. The module has to
+/// canonicalize and type check, so that a `case` another phase rejected cannot stand in for
+/// an uncovered one.
+fn list_coverage(source: &str) -> Vec<(String, Vec<String>)> {
+    let mut interfaces = interfaces_with_list();
+    interfaces.extend([maybe_interface()]);
+    let module = canonicalize_with_interfaces(source, &interfaces)
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+    typer::type_check(&module, &interfaces)
+        .unwrap_or_else(|errors| panic!("expected the module to type check, got {:?}", errors));
+
+    match zelkova_compiler::exhaustiveness::check(&module, &interfaces) {
+        Ok(()) => Vec::new(),
+        Err(errors) => errors
+            .into_iter()
+            .map(
+                |zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch {
+                     value,
+                     missing,
+                     ..
+                 }| { (value.to_string(), missing) },
+            )
+            .collect(),
+    }
+}
+
+/// A module with one function, `f`, from a `List Int` to an `Int`, whose `case` has
+/// `branches`, each written `pattern -> 0`.
+fn list_branches(patterns: &[&str]) -> String {
+    let branches: Vec<String> = patterns
+        .iter()
+        .map(|pattern| format!("    {} ->\n      0\n", pattern))
+        .collect();
+    format!(
+        "module Test exposing ()\n\nf : List Int -> Int\nf xs =\n  case xs of\n{}",
+        branches.join("\n")
+    )
+}
+
+/// `List` is a two-constructor union to the checker, so a `case` over a list is covered by
+/// `[]` and a cons between them, and by nothing short of both: `[]` alone leaves out a list
+/// with a first element, written `_ :: _`, and a cons alone leaves out `[]`. A bracket
+/// pattern of one element is a constructor pattern like any other, so `[a]` with a cons is
+/// still missing `[]`.
+///
+/// Mutation-checked by reading `interface.unions` in place of `declared_unions()` in
+/// `exhaustiveness::check`: `List` has no constructors there, every one of these `case`s is
+/// declined, and the first assertion goes red.
+#[test]
+fn a_case_over_a_list_is_covered_by_nil_and_cons() {
+    let missing = |patterns: &[&str]| list_coverage(&list_branches(patterns));
+    let uncovered =
+        |what: &[&str]| vec![("f".to_owned(), what.iter().map(|s| s.to_string()).collect())];
+
+    assert_eq!(missing(&["[]"]), uncovered(&["_ :: _"]));
+    assert_eq!(missing(&["first :: rest"]), uncovered(&["[]"]));
+    assert_eq!(missing(&["[a]", "first :: rest"]), uncovered(&["[]"]));
+    assert_eq!(missing(&["[]", "first :: rest"]), vec![]);
+    assert_eq!(missing(&["[]", "_ :: _"]), vec![]);
+    assert_eq!(missing(&["[]", "[a]", "a :: b :: rest"]), vec![]);
+}
+
+/// A bracket pattern fixes a length and no finite set of lengths covers a list: the lengths
+/// up to two leave out every list of three or more, written `_ :: _ :: _ :: _`, and a
+/// variable or a wildcard branch is what completes the `case`.
+///
+/// Mutation-checked by making `Witness::of_constructor` return `Witness::Constructor`
+/// for `List`'s constructors: the witnesses read `Cons _ (Cons _ (Cons _ _))`, a constructor
+/// no program names, and the first assertion goes red.
+#[test]
+fn bracket_patterns_of_fixed_lengths_leave_a_longer_list_uncovered() {
+    assert_eq!(
+        list_coverage(&list_branches(&["[]", "[a]", "[a, b]"])),
+        vec![("f".to_owned(), vec!["_ :: _ :: _ :: _".to_owned()])]
+    );
+    assert_eq!(
+        list_coverage(&list_branches(&["[]", "[a]", "[a, b]", "_"])),
+        vec![]
+    );
+}
+
+/// What is missing is written as a pattern in the user's vocabulary, whatever the list is
+/// inside of: a list that ends is a bracket pattern, and a first element that is a
+/// constructor pattern keeps its argument.
+///
+/// Mutation-checked by writing every `Witness::Cons` as a chain of `::` and never as a
+/// bracket pattern: `[_]` is written `_ :: []` and the first assertion goes red.
+#[test]
+fn a_missing_list_is_written_as_a_pattern() {
+    assert_eq!(
+        list_coverage(&list_branches(&["[]", "_ :: _ :: _"])),
+        vec![("f".to_owned(), vec!["[_]".to_owned()])]
+    );
+
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        import Maybe exposing (Maybe(..))
+
+        f : Maybe (List Int) -> Int
+        f m =
+          case m of
+            Just [] ->
+              0
+
+            Nothing ->
+              0
+    "#};
+    assert_eq!(
+        list_coverage(source),
+        vec![("f".to_owned(), vec!["Just (_ :: _)".to_owned()])]
+    );
+}

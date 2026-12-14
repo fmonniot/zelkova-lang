@@ -563,7 +563,7 @@ right:
 | `(` `)` | grouping, tuples, and naming an operator |
 | `,` | separating tuple elements and `exposing` entries |
 | `_` | the wildcard pattern |
-| `[` `]` | list literals |
+| `[` `]` | list literals and list patterns |
 | `{` `}` | records |
 
 ```zel expect=ok
@@ -580,9 +580,6 @@ f = { a = 1 }
 
 [Lists](lists.md) and [Records](records.md) specify their syntax; what this section fixes is
 that the characters are spoken for, and so unavailable as operator characters.
-
-**Not implemented:** a bracket in a pattern is consumed by no production
-([`LANG-45`](../tickets/lang-45.md)).
 
 ## Numeric literals that are rejected
 

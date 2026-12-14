@@ -15310,7 +15310,7 @@ fn a_list_literal_with_no_list_in_reach_is_reported_at_the_literal() {
     let canonical::Canonicalized { module, errors } =
         canonicalize_recovering_with_interfaces(source, &interfaces);
 
-    let [error @ canonical::Error::ListUnavailable(_)] = errors.as_slice() else {
+    let [error @ canonical::Error::ListUnavailable(_, _)] = errors.as_slice() else {
         panic!("expected one ListUnavailable, got {:?}", errors);
     };
     assert_eq!(
@@ -15376,7 +15376,7 @@ fn a_list_literal_against_a_list_without_nil_and_cons_is_reported_at_the_literal
         let canonical::Canonicalized { module, errors } =
             canonicalize_recovering_with_interfaces(source, &interfaces);
 
-        let [error @ canonical::Error::ListConstructorMissing(_, constructor, expected)] =
+        let [error @ canonical::Error::ListConstructorMissing(_, constructor, expected, _)] =
             errors.as_slice()
         else {
             panic!("expected one ListConstructorMissing, got {:?}", errors);
@@ -15435,4 +15435,445 @@ fn a_list_literal_is_not_reported_when_the_list_module_is_what_failed() {
         value_body(&module, "two").kind,
         canonical::ExpressionKind::Hole
     ));
+}
+
+// ── LANG-45: a list pattern is the `Cons` chain its elements spell ───────────
+
+/// The patterns of the branches of the `case` that is the body of the value `name`, in the
+/// order written.
+fn branch_patterns<'a>(module: &'a canonical::Module, name: &str) -> Vec<&'a canonical::Pattern> {
+    match &value_body(module, name).kind {
+        canonical::ExpressionKind::Case(_, branches) => {
+            branches.iter().map(|branch| &branch.pattern).collect()
+        }
+        other => panic!("`{}` is a `case`, got {:?}", name, other),
+    }
+}
+
+/// The elements of `pattern`, read back off the `Cons` chain a bracket pattern becomes, or
+/// a panic naming the node that is not one. Each `Cons` and the `Nil` that ends the chain
+/// must be `List`'s own, named by `zelkova-core`'s `List` module.
+fn pattern_elements(pattern: &canonical::Pattern) -> Vec<&canonical::Pattern> {
+    let list = core_qual("List.List");
+    let mut elements = Vec::new();
+    let mut rest = pattern;
+    loop {
+        match &rest.kind {
+            canonical::PatternKind::Constructor { ctor, args }
+                if ctor.tpe == list && ctor.name.as_str() == "Nil" && args.is_empty() =>
+            {
+                return elements;
+            }
+            canonical::PatternKind::Constructor { ctor, args }
+                if ctor.tpe == list && ctor.name.as_str() == "Cons" =>
+            {
+                let [element, tail] = args.as_slice() else {
+                    panic!("`Cons` takes two arguments, got {:?}", args);
+                };
+                elements.push(element);
+                rest = tail;
+            }
+            other => panic!("expected a `Cons` chain ending in `Nil`, got {:?}", other),
+        }
+    }
+}
+
+/// The name a variable pattern binds, or a panic.
+fn variable_name(pattern: &canonical::Pattern) -> &str {
+    match &pattern.kind {
+        canonical::PatternKind::Variable(name) => name.as_str(),
+        other => panic!("expected a variable pattern, got {:?}", other),
+    }
+}
+
+/// `[]` is `Nil`, and `[a, _, c]` is `Cons a (Cons _ (Cons c Nil))`: the first element is
+/// the outermost `Cons`, a nested bracket pattern is a chain of its own, and `Nil` takes no
+/// argument.
+///
+/// Mutation-checked by folding `elements` without `.rev()` in `list_pattern` (the names come
+/// back as `c, _, a`), and by naming `Nil` where `Cons` is named (no chain is read back).
+#[test]
+fn a_bracket_pattern_is_the_cons_chain_its_elements_spell() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        f xs =
+          case xs of
+            [] ->
+              0
+
+            [a, _, c] ->
+              0
+
+            [[x], []] ->
+              0
+
+            _ ->
+              0
+    "#};
+
+    let module = canonicalize_with_interfaces(source, &interfaces_with_list())
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+    let patterns = branch_patterns(&module, "f");
+
+    assert!(pattern_elements(patterns[0]).is_empty());
+
+    let three = pattern_elements(patterns[1]);
+    assert_eq!(three.len(), 3, "got {:?}", three);
+    assert_eq!(variable_name(three[0]), "a");
+    assert!(matches!(three[1].kind, canonical::PatternKind::Anything));
+    assert_eq!(variable_name(three[2]), "c");
+
+    let nested = pattern_elements(patterns[2]);
+    assert_eq!(nested.len(), 2, "got {:?}", nested);
+    let first = pattern_elements(nested[0]);
+    assert_eq!(first.len(), 1);
+    assert_eq!(variable_name(first[0]), "x");
+    assert!(pattern_elements(nested[1]).is_empty());
+}
+
+/// `first :: rest` is `Cons first rest`, `a :: b :: rest` is `Cons a (Cons b rest)`, and
+/// `Circle n :: rest` is a `Cons` whose first argument is the one-argument constructor
+/// pattern `Circle n`: the arguments are the two sides in the order written.
+///
+/// Mutation-checked by building `cons_pattern`'s arguments as `vec![rest, first]`: the first
+/// case reads `rest` as the first element and goes red.
+#[test]
+fn a_cons_pattern_is_cons_applied_to_its_two_sides() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        type Shape
+          = Dot
+          | Circle Int
+
+        f xs =
+          case xs of
+            first :: rest ->
+              0
+
+            a :: b :: tail ->
+              0
+
+            Circle n :: more ->
+              0
+
+            _ ->
+              0
+    "#};
+
+    let module = canonicalize_with_interfaces(source, &interfaces_with_list())
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+    let patterns = branch_patterns(&module, "f");
+    let list = core_qual("List.List");
+
+    let canonical::PatternKind::Constructor { ctor, args } = &patterns[0].kind else {
+        panic!("expected a constructor pattern, got {:?}", patterns[0].kind);
+    };
+    assert_eq!((&ctor.tpe, ctor.name.as_str()), (&list, "Cons"));
+    assert_eq!(
+        args.iter().map(variable_name).collect::<Vec<_>>(),
+        vec!["first", "rest"]
+    );
+
+    let canonical::PatternKind::Constructor { args, .. } = &patterns[1].kind else {
+        panic!("expected a constructor pattern, got {:?}", patterns[1].kind);
+    };
+    assert_eq!(variable_name(&args[0]), "a");
+    let canonical::PatternKind::Constructor { ctor, args } = &args[1].kind else {
+        panic!("expected the rest to be a `Cons`, got {:?}", args[1].kind);
+    };
+    assert_eq!((&ctor.tpe, ctor.name.as_str()), (&list, "Cons"));
+    assert_eq!(
+        args.iter().map(variable_name).collect::<Vec<_>>(),
+        vec!["b", "tail"]
+    );
+
+    let canonical::PatternKind::Constructor { args, .. } = &patterns[2].kind else {
+        panic!("expected a constructor pattern, got {:?}", patterns[2].kind);
+    };
+    let canonical::PatternKind::Constructor { ctor, args: circle } = &args[0].kind else {
+        panic!("expected `Circle n`, got {:?}", args[0].kind);
+    };
+    assert_eq!(ctor.name.as_str(), "Circle");
+    assert_eq!(
+        circle.iter().map(variable_name).collect::<Vec<_>>(),
+        vec!["n"]
+    );
+    assert_eq!(variable_name(&args[1]), "more");
+}
+
+/// A bracket pattern and a cons name `Nil` and `Cons` by `List`'s declaration, never through
+/// scope, so a module declaring a `Nil` and a `Cons` of its own changes nothing about
+/// `[]` or `x :: xs`.
+///
+/// Mutation-checked by finding the constructors through scope in `list_constructors`
+/// (`env.find_type_constructor` on `Nil` and `Cons`): the patterns name `Test.Nil` and
+/// this goes red.
+#[test]
+fn a_list_pattern_never_reads_constructors_through_scope() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        type Chain
+          = Nil
+          | Cons Int Chain
+
+        f xs =
+          case xs of
+            [] ->
+              0
+
+            first :: rest ->
+              0
+    "#};
+
+    let module = canonicalize_with_interfaces(source, &interfaces_with_list())
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+    let patterns = branch_patterns(&module, "f");
+    let list = core_qual("List.List");
+
+    for pattern in patterns {
+        let canonical::PatternKind::Constructor { ctor, .. } = &pattern.kind else {
+            panic!("expected a constructor pattern, got {:?}", pattern.kind);
+        };
+        assert_eq!(ctor.tpe, list, "got {:?}", ctor);
+    }
+}
+
+/// The synthesised constructor patterns carry the spans of what was written. The outermost
+/// `Cons` of `[a, b]` and its `Nil` span the whole bracket pattern, so a value that is not a
+/// list is blamed on all of it; the `Cons` holding `b` spans `b`. The `Cons` of
+/// `first :: rest` spans the whole of it.
+///
+/// Mutation-checked by giving every `Cons` of `list_pattern` the pattern's span: the inner
+/// `Cons` spans `[a, b]` and the second assertion goes red.
+#[test]
+fn a_list_pattern_blames_what_was_written() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        f xs =
+          case xs of
+            [a, b] ->
+              0
+
+            first :: rest ->
+              0
+
+            _ ->
+              0
+    "#};
+
+    let module = canonicalize_with_interfaces(source, &interfaces_with_list())
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+    let patterns = branch_patterns(&module, "f");
+    let range = |pattern: &canonical::Pattern| {
+        pattern
+            .span
+            .span()
+            .map(|span| span.to_range())
+            .expect("a pattern written in the source has a span")
+    };
+
+    assert_eq!(range(patterns[0]), nth_range(source, "[a, b]", 0));
+    let canonical::PatternKind::Constructor { args, .. } = &patterns[0].kind else {
+        panic!("expected a constructor pattern, got {:?}", patterns[0].kind);
+    };
+    let open = nth_range(source, "[a, b]", 0).start;
+    assert_eq!(range(&args[0]), open + 1..open + 2);
+    let canonical::PatternKind::Constructor { args: tail, .. } = &args[1].kind else {
+        panic!("expected the rest to be a `Cons`, got {:?}", args[1].kind);
+    };
+    assert_eq!(range(&args[1]), open + 4..open + 5);
+    assert_eq!(range(&tail[0]), open + 4..open + 5);
+    assert_eq!(range(patterns[1]), nth_range(source, "first :: rest", 0));
+}
+
+/// A list pattern in a module where `List` is not in reach is `ListUnavailable`, underlined
+/// at the whole pattern, and the pattern is a hole holding its elements: the names they bind
+/// are still in scope, so the branch's use of one is not a second error.
+///
+/// Mutation-checked by building the hole with no arguments in `list_pattern` and
+/// `cons_pattern`: `a` and `first` come back as unresolved names and this goes red.
+#[test]
+fn a_list_pattern_with_no_list_in_reach_is_reported_at_the_pattern() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        f xs =
+          case xs of
+            [a, b] ->
+              a
+
+            first :: rest ->
+              first
+
+            _ ->
+              xs
+    "#};
+    let interfaces = HashMap::from([basics_interface(), char_interface()]);
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    let [
+        bracket @ canonical::Error::ListUnavailable(_, canonical::ListForm::BracketPattern),
+        cons @ canonical::Error::ListUnavailable(_, canonical::ListForm::ConsPattern),
+    ] = errors.as_slice()
+    else {
+        panic!("expected two ListUnavailable, got {:?}", errors);
+    };
+    assert_eq!(
+        zelkova_compiler::PhaseError::message(bracket),
+        "a list pattern matches a `List`, and the `List` module is not imported here"
+    );
+    assert_eq!(
+        zelkova_compiler::PhaseError::message(cons),
+        "a cons pattern matches a `List`, and the `List` module is not imported here"
+    );
+    assert_eq!(sole_label(bracket), nth_range(source, "[a, b]", 0));
+    assert_eq!(sole_label(cons), nth_range(source, "first :: rest", 0));
+    for pattern in &branch_patterns(&module, "f")[..2] {
+        assert!(
+            matches!(&pattern.kind, canonical::PatternKind::Hole(args) if args.len() == 2),
+            "expected a hole holding both sides, got {:?}",
+            pattern.kind
+        );
+    }
+}
+
+/// A `zelkova-core` whose `List` is in reach but declares no `Nil` and `Cons` is
+/// `ListConstructorMissing` at a list pattern, naming the first constructor it lacks and
+/// the form that was written, and the pattern is a hole.
+///
+/// Mutation-checked by passing `ListForm::Literal` from `list_pattern` and `cons_pattern`:
+/// the form assertion goes red.
+#[test]
+fn a_list_pattern_against_a_list_without_nil_and_cons_is_reported_at_the_pattern() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        f xs =
+          case xs of
+            [a] ->
+              0
+
+            first :: rest ->
+              0
+
+            _ ->
+              0
+    "#};
+    let fork = "module List exposing (List)\n\ntype List a\n  = Empty\n  | Link a (List a)\n";
+    let interfaces = HashMap::from([
+        basics_interface(),
+        char_interface(),
+        forked_list_interface(fork),
+    ]);
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    let [
+        bracket @ canonical::Error::ListConstructorMissing(
+            _,
+            "Nil",
+            0,
+            canonical::ListForm::BracketPattern,
+        ),
+        cons @ canonical::Error::ListConstructorMissing(
+            _,
+            "Nil",
+            0,
+            canonical::ListForm::ConsPattern,
+        ),
+    ] = errors.as_slice()
+    else {
+        panic!("expected two ListConstructorMissing, got {:?}", errors);
+    };
+    assert_eq!(sole_label(bracket), nth_range(source, "[a]", 0));
+    assert_eq!(sole_label(cons), nth_range(source, "first :: rest", 0));
+    assert_eq!(
+        zelkova_compiler::PhaseError::message(cons),
+        "a cons pattern matches a `List` by `Nil`, and the `List` in reach declares no such constructor taking no arguments"
+    );
+    assert!(matches!(
+        branch_patterns(&module, "f")[0].kind,
+        canonical::PatternKind::Hole(_)
+    ));
+}
+
+/// A list pattern in a module that imports a `List` which itself failed is not reported, as
+/// a literal is not: that interface is incomplete and holds no union.
+///
+/// Mutation-checked by deleting `Error::ListUnavailable(..)` from `without_restated`: the
+/// pattern's `ListUnavailable` comes back beside nothing it explains, and this goes red.
+#[test]
+fn a_list_pattern_is_not_reported_when_the_list_module_is_what_failed() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        import List
+
+        f xs =
+          case xs of
+            [] ->
+              0
+
+            _ ->
+              1
+    "#};
+    let list = Interface {
+        module_name: zelkova_compiler::ModuleName::new(PackageName::core(), "List".into()),
+        values: HashMap::new(),
+        unions: HashMap::new(),
+        opaque_declarations: Default::default(),
+        opaque_unions: Default::default(),
+        infixes: HashMap::new(),
+        infix_functions: HashMap::new(),
+        classes: HashMap::new(),
+        instances: Vec::new(),
+        file: None,
+        incomplete: true,
+    };
+    let interfaces = HashMap::from([basics_interface(), char_interface(), ("List".into(), list)]);
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    assert!(errors.is_empty(), "expected no error, got {:?}", errors);
+    assert!(module.incomplete);
+}
+
+/// A list pattern can fail, so it is not a destructuring `let`'s pattern: `[a]`, `[]` and
+/// `first :: rest` are each `RefutableLetPattern`, though `List`'s constructors are in no
+/// scope to count as siblings. A pattern that cannot fail beside one is still accepted.
+///
+/// Mutation-checked by deleting the `declared > 1` half of `refutable_part`'s constructor arm:
+/// the three bindings canonicalize and this goes red.
+#[test]
+fn a_list_pattern_is_refutable_in_a_let() {
+    for pattern in ["[a]", "[]", "first :: rest"] {
+        let source = format!(
+            "module Test exposing ()\n\nf xs =\n  let\n    {} = xs\n  in\n  0\n",
+            pattern
+        );
+
+        let errors = canonicalize_with_interfaces(&source, &interfaces_with_list())
+            .expect_err("a list pattern can fail");
+
+        let [canonical::Error::RefutableLetPattern(span)] = errors.as_slice() else {
+            panic!(
+                "expected RefutableLetPattern for `{}`, got {:?}",
+                pattern, errors
+            );
+        };
+        assert_eq!(
+            span.span().map(|s| s.to_range()),
+            Some(nth_range(&source, pattern, 0)),
+            "for `{}`",
+            pattern
+        );
+    }
 }

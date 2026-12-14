@@ -780,8 +780,8 @@ fn a_module_importing_list_cannot_name_its_constructors_and_can_use_cons() {
 /// canonicalization, the typer, exhaustiveness and the IR. The `partial` half shows only
 /// that a `List` inside a scrutinee's type does not upset the coverage of the union around
 /// it: the `case` that leaves `Nothing` out is still reported. The literal is not part of
-/// what exhaustiveness reads, since it judges patterns against a type, and a list pattern
-/// is `LANG-45`.
+/// what exhaustiveness reads, since it judges patterns against a type; a list pattern is, and
+/// [`a_list_pattern_checks_against_std_cores_list`] is where it is.
 ///
 /// Mutation-checked by withholding the opaque declaration in `Module::to_interface` (no
 /// `opaque_declarations.insert`): the first assertion goes red, and with that assertion
@@ -850,6 +850,109 @@ fn a_list_literal_checks_against_std_cores_list() {
     match check_module(&test_package(), &interfaces, &parse_source(&partial)) {
         Err(CompilationError::Exhaustiveness(..)) => {}
         other => panic!("expected an exhaustiveness error, got {:?}", other.err()),
+    }
+}
+
+/// `LANG-45`: a module outside `zelkova-core` takes a list apart with `[]`, `[a, b]` and
+/// `first :: rest` against `std/core`'s `List`, though `List` exposes neither constructor,
+/// through every per-module phase: canonicalization, the typer, exhaustiveness and the IR.
+/// A `case` that covers `List` between `[]` and a cons checks and has an IR declaration;
+/// `[]` alone is `NonExhaustiveMatch` missing `_ :: _`, written as the user would write it;
+/// a pattern of the wrong element type is a type error; and a program still cannot name
+/// `Cons` or `Nil` in a pattern of its own.
+///
+/// Mutation-checked by reading `interface.unions` in place of `declared_unions()` in
+/// `exhaustiveness::check`: the `[]`-only `case` is declined and not reported, and the
+/// exhaustiveness assertion goes red. Withholding the opaque declaration in
+/// `Module::to_interface` leaves every declaration unchecked and the first assertion red.
+#[test]
+fn a_list_pattern_checks_against_std_cores_list() {
+    let checked = check_std_core();
+    let interfaces: HashMap<Name, Interface> = checked
+        .iter()
+        .map(|module| {
+            (
+                module.canonical.name.name().clone(),
+                module.to_interface(None),
+            )
+        })
+        .collect();
+    let check = |source: &str| check_module(&test_package(), &interfaces, &parse_source(source));
+
+    let source = indoc::indoc! {"
+        module Main exposing (length, firstTwo)
+
+        length : List Int -> Int
+        length xs =
+          case xs of
+            [] ->
+              0
+
+            _ :: rest ->
+              1 + length rest
+
+        firstTwo : List Int -> Int
+        firstTwo xs =
+          case xs of
+            [a, b] ->
+              a + b
+
+            a :: _ :: _ ->
+              a
+
+            [only] ->
+              only
+
+            [] ->
+              0
+    "};
+    let module = check(source)
+        .unwrap_or_else(|error| panic!("expected the module to check, got {:?}", error));
+    for name in ["length", "firstTwo"] {
+        assert!(
+            module
+                .ir
+                .declarations
+                .iter()
+                .any(|d| d.name.as_str() == name),
+            "`{}` should have an IR declaration, got unchecked {:?}",
+            name,
+            module.ir.unchecked
+        );
+    }
+
+    let nil_only = "module Main exposing (f)\n\nf : List Int -> Int\nf xs =\n  case xs of\n    [] ->\n      0\n";
+    match check(nil_only) {
+        Err(CompilationError::Exhaustiveness(errors, _)) => {
+            let [zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch { missing, .. }] =
+                errors.as_slice()
+            else {
+                panic!("expected one uncovered `case`, got {:?}", errors);
+            };
+            assert_eq!(missing, &vec!["_ :: _".to_owned()]);
+        }
+        other => panic!("expected an exhaustiveness error, got {:?}", other.err()),
+    }
+
+    let wrong_element = nil_only.replace("[] ->", "[True] ->");
+    match check(&wrong_element) {
+        Err(CompilationError::Type(errors, _)) => {
+            let messages: Vec<String> = errors.iter().map(PhaseError::message).collect();
+            assert_eq!(messages, vec!["cannot match `Bool` with `Int`".to_owned()]);
+        }
+        other => panic!("expected a type error, got {:?}", other.err()),
+    }
+
+    let named = nil_only.replace("[] ->", "Cons first rest ->");
+    match check(&named) {
+        Err(CompilationError::Canonical(errors, _)) => {
+            let messages: Vec<String> = errors.iter().map(PhaseError::message).collect();
+            assert_eq!(
+                messages,
+                vec!["cannot find a type constructor named `Main.Cons`".to_owned()]
+            );
+        }
+        other => panic!("expected a canonical error, got {:?}", other.err()),
     }
 }
 

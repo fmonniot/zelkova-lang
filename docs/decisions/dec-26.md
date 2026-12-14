@@ -54,7 +54,9 @@ The cost is a grammar change. The single pattern production becomes the usual ti
 an application, a cons, an as-pattern — and the production a `case` branch had to itself, which
 existed to take an applied constructor bare, becomes the whole-pattern tier every delimited
 position uses. [`LANG-89`](../tickets/README.md) made that change, and
-[`LANG-45`](../tickets/lang-45.md) writes its cons production into the same tiers.
+[`LANG-45`](../tickets/README.md) wrote its cons production into the same tiers: `ConsTier`
+sits between an applied constructor and the whole pattern, and its tail is itself that tier, so
+the tier an as-pattern would sit above is already there.
 
 ## 2 — An as-pattern follows the same rule, as the loosest tier
 

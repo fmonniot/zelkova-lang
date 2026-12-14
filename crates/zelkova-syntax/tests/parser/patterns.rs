@@ -1,12 +1,15 @@
 //! Patterns nested inside other patterns (`docs/spec/patterns.md`, *Patterns nest* and
 //! *Where a pattern is parenthesised*): a constructor as a tuple element or a record
 //! pattern's entry, an applied constructor as a constructor argument, and a parenthesised
-//! constructor at the head of a `case` branch. Each test asserts the
+//! constructor at the head of a `case` branch; and the two list patterns, the bracket
+//! pattern `[a, b]` and the cons pattern `first :: rest`, in each of those positions
+//! (*List patterns*). Each test asserts the
 //! `PatternKind` the source parses to, not only that it parsed; the spans are read
 //! directly, since `NodeSpan`'s `PartialEq` is blind.
 
 use super::support::*;
 use codespan_reporting::files::SimpleFile;
+use zelkova_syntax::parser::tokenizer::Token;
 use zelkova_syntax::parser::*;
 use zelkova_syntax::position::{BytePos, Span};
 use zelkova_syntax::tuple::Tuple;
@@ -17,6 +20,41 @@ fn pattern_var(variable: &str) -> Pattern {
 
 fn pattern_ctor_with(constructor: &str, args: Vec<Pattern>) -> Pattern {
     Pattern::bare(PatternKind::Constructor(name(constructor), args))
+}
+
+fn pattern_list(elements: Vec<Pattern>) -> Pattern {
+    Pattern::bare(PatternKind::List(elements))
+}
+
+fn pattern_cons(first: Pattern, rest: Pattern) -> Pattern {
+    Pattern::bare(PatternKind::Cons(Box::new(first), Box::new(rest)))
+}
+
+/// The patterns of the parameters of the module's only function, in source order.
+fn parameter_patterns(source: &str) -> Vec<Pattern> {
+    let file = SimpleFile::new("Main.zel".to_owned(), source.to_owned());
+    let module = parse(&file)
+        .unwrap_or_else(|error| panic!("expected the source to parse, got {:?}", error));
+    let [function] = module.functions.as_slice() else {
+        panic!("expected one function, got {:?}", module.functions);
+    };
+    let [binding] = function.bindings.as_slice() else {
+        panic!("expected one binding, got {:?}", function.bindings);
+    };
+    binding.patterns.clone()
+}
+
+/// The token `source` is rejected at, the position it starts at and the tokens the parser
+/// said it expected there.
+fn rejected_at(source: &str) -> (Token, u32, Vec<String>) {
+    let file = SimpleFile::new("Main.zel".to_owned(), source.to_owned());
+    match parse(&file) {
+        Ok(module) => panic!("expected a syntax error, got {:?}", module),
+        Err(Error::UnexpectedToken { token, expected }) => {
+            (token.value, token.span.start.0, expected)
+        }
+        Err(other) => panic!("expected an unexpected token, got {:?}", other),
+    }
 }
 
 /// The patterns of the `case` branches in the body of the module's only function, in
@@ -360,4 +398,413 @@ fn an_applied_constructor_is_a_later_tuple_element() {
         panic!("expected a three-element tuple, got {:?}", patterns[1].kind);
     };
     assert_eq!(second.span.span(), word_at(source, "Just b, c", "Just b"));
+}
+
+/// `[]`, `[a]`, `[_, b]` and `[Circle n, _]` at a branch's head: a bracket pattern holds
+/// its elements in the order written, none for `[]`, and an element is a whole pattern, so
+/// the applied constructor in the last needs no parentheses. Each pattern spans its
+/// brackets, and an element spans its own text.
+///
+/// Mutation-checked by reversing `elements` in the production (a `.reverse()` on the
+/// vector `PatternKind::List` is built from): the `[_, b]` and `[Circle n, _]` cases go
+/// red.
+#[test]
+fn a_bracket_pattern_holds_its_elements_in_order() {
+    let source = indoc::indoc! {"
+        module Example exposing (f)
+
+        f xs =
+          case xs of
+            [] ->
+              One
+
+            [a] ->
+              One
+
+            [_, b] ->
+              One
+
+            [Circle n, _] ->
+              One
+
+            _ ->
+              One
+    "};
+
+    let patterns = branch_patterns(source);
+
+    assert_eq!(patterns[0].kind, PatternKind::List(vec![]));
+    assert_eq!(patterns[1].kind, PatternKind::List(vec![pattern_var("a")]));
+    assert_eq!(
+        patterns[2].kind,
+        PatternKind::List(vec![Pattern::bare(PatternKind::Anything), pattern_var("b")])
+    );
+    assert_eq!(
+        patterns[3].kind,
+        PatternKind::List(vec![
+            pattern_ctor_with("Circle", vec![pattern_var("n")]),
+            Pattern::bare(PatternKind::Anything),
+        ])
+    );
+    assert_eq!(patterns[2].span.span(), at(source, "[_, b]"));
+    let PatternKind::List(elements) = &patterns[3].kind else {
+        panic!("expected a bracket pattern, got {:?}", patterns[3].kind);
+    };
+    assert_eq!(elements[0].span.span(), at(source, "Circle n"));
+}
+
+/// `[a, b,]` is rejected at the `]`: a bracket pattern has no trailing comma, as a literal
+/// has none, so a comma has to be followed by another element.
+///
+/// Mutation-checked by reading the elements with `Comma<Pattern>` in place of
+/// `CommaZeroOrMore<Pattern>`, which accepts a trailing comma: the source parses and the
+/// test goes red.
+#[test]
+fn a_bracket_pattern_has_no_trailing_comma() {
+    let source = indoc::indoc! {"
+        module Example exposing (f)
+
+        f xs =
+          case xs of
+            [a, b,] ->
+              One
+    "};
+
+    let (token, position, _) = rejected_at(source);
+
+    assert_eq!(token, Token::RBracket);
+    assert_eq!(
+        position as usize,
+        source.find("]").expect("the source has a `]`")
+    );
+}
+
+/// `first :: rest` and `_ :: rest` at a branch's head: a cons pattern holds the pattern
+/// for the first element and the pattern for the rest, and spans the whole of them.
+///
+/// Mutation-checked by building the node with its two operands swapped
+/// (`Cons(Box::new(rest), Box::new(first))`): the pattern comes back as `rest :: first`.
+#[test]
+fn a_cons_pattern_splits_a_first_element_from_the_rest() {
+    let source = indoc::indoc! {"
+        module Example exposing (f)
+
+        f xs =
+          case xs of
+            first :: rest ->
+              One
+
+            _ :: tail ->
+              One
+    "};
+
+    let patterns = branch_patterns(source);
+
+    assert_eq!(
+        patterns[0].kind,
+        PatternKind::Cons(
+            Box::new(pattern_var("first")),
+            Box::new(pattern_var("rest"))
+        )
+    );
+    assert_eq!(patterns[0].span.span(), at(source, "first :: rest"));
+    assert_eq!(
+        patterns[1].kind,
+        PatternKind::Cons(
+            Box::new(Pattern::bare(PatternKind::Anything)),
+            Box::new(pattern_var("tail"))
+        )
+    );
+}
+
+/// `a :: b :: rest` groups to the right, `a :: (b :: rest)`: the second cons is the first's
+/// rest and spans `b :: rest`.
+///
+/// Mutation-checked by reading the tail as `ConsOperand` in `ConsPattern` in place of
+/// `ConsTier`: the second `::` is then unexpected and the source no longer parses. A
+/// left-grouping chain is not a mutation LALRPOP lets through, since `ConsOperand` has no
+/// cons to be the left operand of.
+#[test]
+fn a_cons_chain_groups_to_the_right() {
+    let source = indoc::indoc! {"
+        module Example exposing (f)
+
+        f xs =
+          case xs of
+            a :: b :: rest ->
+              One
+    "};
+
+    let patterns = branch_patterns(source);
+
+    assert_eq!(
+        patterns[0].kind,
+        PatternKind::Cons(
+            Box::new(pattern_var("a")),
+            Box::new(pattern_cons(pattern_var("b"), pattern_var("rest"))),
+        )
+    );
+    let PatternKind::Cons(_, rest) = &patterns[0].kind else {
+        panic!("expected a cons pattern, got {:?}", patterns[0].kind);
+    };
+    assert_eq!(rest.span.span(), at(source, "b :: rest"));
+}
+
+/// `Circle n :: rest` is `(Circle n) :: rest`: a constructor's arguments bind tighter than
+/// `::`, so the first element is a constructor pattern with one argument and `rest` is not
+/// an argument of it.
+///
+/// Mutation-checked by reading the head as `PatternAtom` in `ConsPattern`: `Circle n` is
+/// no longer a head, the source does not parse and the test goes red.
+#[test]
+fn a_constructors_arguments_bind_tighter_than_a_cons() {
+    let source = indoc::indoc! {"
+        module Example exposing (f)
+
+        f xs =
+          case xs of
+            Circle n :: rest ->
+              One
+    "};
+
+    let patterns = branch_patterns(source);
+
+    assert_eq!(
+        patterns[0].kind,
+        PatternKind::Cons(
+            Box::new(pattern_ctor_with("Circle", vec![pattern_var("n")])),
+            Box::new(pattern_var("rest")),
+        )
+    );
+    let PatternKind::Cons(first, _) = &patterns[0].kind else {
+        panic!("expected a cons pattern, got {:?}", patterns[0].kind);
+    };
+    assert_eq!(first.span.span(), at(source, "Circle n"));
+}
+
+/// In a declaration's head a bracket pattern is delimited and needs no parentheses, and a
+/// cons pattern is parenthesised, as is an applied constructor: `total [a, b] (first ::
+/// rest) (Just c)`. The parentheses build no node, so the cons spans `first :: rest`.
+///
+/// Mutation-checked by moving the bracket alternative out of `NonVariablePatternAtom` into
+/// `ConsOperand`, which makes `[a, b]` need parentheses in a head: the source no longer
+/// parses and this goes red. Making `ConsPattern` an alternative of `PatternAtom` is a
+/// LALRPOP conflict, so the cons half cannot be neutralised that way; see
+/// `a_cons_parameter_is_parenthesised`.
+#[test]
+fn a_list_pattern_is_a_parameter() {
+    let source = indoc::indoc! {"
+        module Example exposing (total)
+
+        total [a, b] (first :: rest) (Just c) =
+          a
+    "};
+
+    let patterns = parameter_patterns(source);
+
+    assert_eq!(
+        patterns,
+        vec![
+            pattern_list(vec![pattern_var("a"), pattern_var("b")]),
+            pattern_cons(pattern_var("first"), pattern_var("rest")),
+            pattern_ctor_with("Just", vec![pattern_var("c")]),
+        ]
+    );
+    assert_eq!(patterns[1].span.span(), at(source, "first :: rest"));
+}
+
+/// A cons is not an argument: without parentheses in a declaration's head, `total first ::
+/// rest` is rejected at the `::`, which is read as the end of the parameters.
+///
+/// Mutation-checked by adding a `FunBinding` alternative that reads `PlainVarIdent
+/// PatternAtom ConsSeparator ConsTier` and builds the cons as the one parameter: the source
+/// parses and this goes red. (Making `ConsPattern` an alternative of `PatternAtom`, or
+/// making the parameters `Pattern*`, is a LALRPOP conflict, which is the grammar refusing
+/// the same reading.)
+#[test]
+fn a_cons_parameter_is_parenthesised() {
+    let source = indoc::indoc! {"
+        module Example exposing (total)
+
+        total first :: rest =
+          first
+    "};
+
+    let (token, position, _) = rejected_at(source);
+
+    assert_eq!(token, Token::Operator("::".to_owned()));
+    assert_eq!(
+        position as usize,
+        source.find("::").expect("the source has a `::`")
+    );
+}
+
+/// A bracket pattern is an atom, so it is a constructor's argument without parentheses,
+/// and the argument after it is still the next one: `Pair [a] b` is a constructor with
+/// two arguments.
+///
+/// Mutation-checked by moving the bracket alternative from `NonVariablePatternAtom` to
+/// `ConsOperand`: `[a]` is no longer an argument and the source does not parse.
+#[test]
+fn a_bracket_pattern_is_a_constructor_argument() {
+    let source = indoc::indoc! {"
+        module Example exposing (f)
+
+        f p =
+          case p of
+            Pair [a] b ->
+              a
+    "};
+
+    let patterns = branch_patterns(source);
+
+    assert_eq!(
+        patterns[0].kind,
+        PatternKind::Constructor(
+            name("Pair"),
+            vec![pattern_list(vec![pattern_var("a")]), pattern_var("b")],
+        )
+    );
+}
+
+/// A cons is written bare where a token ends it: as a tuple's element, a record pattern's
+/// entry and a bracket pattern's element, `(a :: b, c)`, `{ xs = a :: b }` and
+/// `[a :: b, c]`; and it is parenthesised as a constructor's argument, `Just (a :: b)`.
+///
+/// Mutation-checked by pointing the record entry's value, and then the bracket's elements,
+/// at `ConsOperand` instead of `Pattern`: that case no longer parses. (A tuple's first
+/// element pointed there is a LALRPOP conflict, as `an_applied_constructor_is_a_tuple_element`
+/// says of an atom.)
+#[test]
+fn a_cons_is_a_whole_pattern() {
+    let source = indoc::indoc! {"
+        module Example exposing (f)
+
+        f xs =
+          case xs of
+            (a :: b, c) ->
+              One
+
+            { xs = a :: b } ->
+              One
+
+            [a :: b, c] ->
+              One
+
+            Just (a :: b) ->
+              One
+    "};
+
+    let patterns = branch_patterns(source);
+    let cons = || pattern_cons(pattern_var("a"), pattern_var("b"));
+
+    assert_eq!(
+        patterns[0].kind,
+        PatternKind::Tuple(Tuple::two(cons(), pattern_var("c")))
+    );
+    let PatternKind::Record(fields) = &patterns[1].kind else {
+        panic!("expected a record pattern, got {:?}", patterns[1].kind);
+    };
+    assert_eq!(fields[0].value.kind, cons().kind);
+    assert_eq!(
+        patterns[2].kind,
+        PatternKind::List(vec![cons(), pattern_var("c")])
+    );
+    assert_eq!(
+        patterns[3].kind,
+        PatternKind::Constructor(name("Just"), vec![cons()])
+    );
+    assert_eq!(patterns[3].span.span(), at(source, "Just (a :: b)"));
+}
+
+/// A cons is a head only when it is parenthesised: `(a :: b) :: rest` is a cons whose first
+/// element is a cons, and the parentheses build no node.
+///
+/// Mutation-checked by reading a parenthesised pattern as `"(" <p: ConsOperand> ")"`: the
+/// inner cons no longer parses and this goes red. (Letting the head of `ConsPattern` be
+/// `ConsTier` is a LALRPOP conflict: `a :: b :: rest` would have two groupings.)
+#[test]
+fn a_cons_is_a_head_in_parentheses() {
+    let source = indoc::indoc! {"
+        module Example exposing (f)
+
+        f xs =
+          case xs of
+            (a :: b) :: rest ->
+              One
+    "};
+
+    let patterns = branch_patterns(source);
+
+    assert_eq!(
+        patterns[0].kind,
+        PatternKind::Cons(
+            Box::new(pattern_cons(pattern_var("a"), pattern_var("b"))),
+            Box::new(pattern_var("rest")),
+        )
+    );
+}
+
+/// An operator other than `::` after a pattern is rejected at that operator, as it is
+/// when there is no cons form, and the parser says `::` was what could have followed:
+/// `xs ++ ys ->` is not a pattern. `::` is the one operator the pattern grammar reads, and
+/// is read by its spelling and not looked up.
+///
+/// Mutation-checked by dropping the comparison in `ConsSeparator` so that any operator is
+/// accepted: `xs ++ ys` parses as a cons and the test goes red.
+#[test]
+fn only_a_double_colon_is_a_cons() {
+    let source = indoc::indoc! {"
+        module Example exposing (f)
+
+        f xs =
+          case xs of
+            first ++ rest ->
+              One
+    "};
+
+    let (token, position, expected) = rejected_at(source);
+
+    assert_eq!(token, Token::Operator("++".to_owned()));
+    assert_eq!(
+        position as usize,
+        source.find("++").expect("the source has a `++`")
+    );
+    assert_eq!(expected, vec!["::".to_owned()]);
+}
+
+/// `let first :: rest = xs in first` reads the cons as a destructuring binding's
+/// pattern, as a tuple or an applied constructor is: the grammar accepts it and whether it
+/// can fail is canonicalization's question.
+///
+/// Mutation-checked by dropping `ConsPattern` from `LetPattern`: the source no longer parses.
+#[test]
+fn a_cons_is_a_let_pattern() {
+    let source = indoc::indoc! {"
+        module Example exposing (f)
+
+        f xs =
+          let
+            first :: rest = xs
+          in
+            first
+    "};
+
+    let file = SimpleFile::new("Main.zel".to_owned(), source.to_owned());
+    let module = parse(&file)
+        .unwrap_or_else(|error| panic!("expected the source to parse, got {:?}", error));
+    let ExpressionKind::Let(bindings, _) = &module.functions[0].bindings[0].body.kind else {
+        panic!("expected a `let`");
+    };
+    let [LetBinding::Destructure { pattern, .. }] = bindings.as_slice() else {
+        panic!("expected one destructuring binding, got {:?}", bindings);
+    };
+
+    assert_eq!(
+        pattern.kind,
+        PatternKind::Cons(
+            Box::new(pattern_var("first")),
+            Box::new(pattern_var("rest"))
+        )
+    );
 }

@@ -1,0 +1,90 @@
+module Lists exposing (length, sum, shape, pair, secondOr, dropFirst, countLeading)
+
+
+-- Recursion over a list, taking it apart with `[]` and a cons pattern.
+length : List Int -> Int
+length xs =
+  case xs of
+    [] ->
+      0
+
+    _ :: rest ->
+      1 + length rest
+
+
+sum : List Int -> Int
+sum xs =
+  case xs of
+    [] ->
+      0
+
+    first :: rest ->
+      first + sum rest
+
+
+-- Bracket patterns fix a length, and a cons pattern nests: each branch answers with the
+-- number of elements it matched, so the order the branches are tried in is visible.
+shape : List Int -> Int
+shape xs =
+  case xs of
+    [] ->
+      0
+
+    [_] ->
+      1
+
+    [_, _] ->
+      2
+
+    _ :: _ :: _ :: rest ->
+      3 + length rest
+
+
+-- A bracket pattern's elements are bound in the order written.
+pair : List Int -> Int
+pair xs =
+  case xs of
+    [a, b] ->
+      a * 10 + b
+
+    [only] ->
+      only
+
+    _ ->
+      0
+
+
+-- `::` groups to the right, so the second element is bound by the second cons.
+secondOr : Int -> List Int -> Int
+secondOr fallback xs =
+  case xs of
+    _ :: second :: _ ->
+      second
+
+    _ ->
+      fallback
+
+
+-- The rest of a cons pattern is a list, returned as one.
+dropFirst : List Int -> List Int
+dropFirst xs =
+  case xs of
+    _ :: rest ->
+      rest
+
+    [] ->
+      []
+
+
+-- The first element a cons pattern binds is compared by the branch it governs.
+countLeading : Int -> List Int -> Int
+countLeading wanted xs =
+  case xs of
+    [] ->
+      0
+
+    first :: rest ->
+      if first == wanted then
+        1 + countLeading wanted rest
+      else
+        0

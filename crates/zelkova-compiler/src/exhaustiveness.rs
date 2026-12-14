@@ -50,7 +50,10 @@
 //! union, but not the union's other constructors. Those come from the module's own
 //! [`Module::types`](crate::canonical::Module::types) and from the
 //! [`Interface`]s it was checked against, keyed by the declaration they belong to, as the
-//! typer's `Translation` keys them.
+//! typer's `Translation` keys them. An interface's union is its whole declaration
+//! ([`Interface::declared_unions`]), so `List`, which an importer cannot name a constructor
+//! of, has the two a list pattern is read as: `[]` and `first :: rest` are the constructor
+//! patterns `Nil` and `Cons`, and cover the type between them as any two do.
 //!
 //! # What it declines to say
 //!
@@ -75,7 +78,7 @@ use super::canonical::{
     PatternField, PatternKind, TypeConstructor, UnionType, Value,
 };
 use super::name::{Name, QualName};
-use super::{Interface, PhaseError, SpanLabel};
+use super::{Interface, PhaseError, SpanLabel, scalars};
 
 /// A `case` expression whose branches do not cover every value of the type it
 /// scrutinises.
@@ -135,7 +138,10 @@ impl PhaseError for Error {
 ///
 /// `interfaces` is what `module` was canonicalized against: a constructor pattern names
 /// a union that an import may have declared, and that union's other constructors are
-/// what the pattern is measured against. Every declaration with a body is read — the
+/// what the pattern is measured against. An opaque union's are read from the declaration
+/// its interface carries beside it ([`Interface::declared_unions`]), because a pattern
+/// can reach constructors no program can name: the `Nil` and `Cons` a list pattern is
+/// read as ([`DEC-30`](../../docs/decisions/dec-30.md)). Every declaration with a body is read — the
 /// module's values, the bindings of a written instance and the bindings of a class's
 /// derivations. A derived instance's bindings are generated out of those derivations, so
 /// they are not read a second time. One uncovered `case` does not hide the next: every
@@ -144,7 +150,9 @@ impl PhaseError for Error {
 pub fn check(module: &Module, interfaces: &HashMap<Name, Interface>) -> Result<(), Vec<Error>> {
     let mut unions: HashMap<QualName, &UnionType> = HashMap::new();
     for interface in interfaces.values() {
-        for (name, union) in &interface.unions {
+        // The whole declaration, so that an opaque union such as `List` has the
+        // constructors its patterns are measured against ([`DEC-30`]).
+        for (name, union) in interface.declared_unions() {
             unions.insert(interface.module_name.qualify_name(name), union);
         }
     }
@@ -479,7 +487,7 @@ impl<'a> Checker<'a> {
                         if let Some(witnesses) = self.uncovered(&specialised, width - 1 + arity)? {
                             let name = variant.name.clone();
                             return Ok(Some(rebuild(witnesses, arity, |args| {
-                                Witness::Constructor(name.clone(), args)
+                                Witness::of_constructor(&lead.tpe, &name, args)
                             })));
                         }
                     }
@@ -499,8 +507,9 @@ impl<'a> Checker<'a> {
                         absent
                             .into_iter()
                             .map(|variant| {
-                                let mut witness = vec![Witness::Constructor(
-                                    variant.name.clone(),
+                                let mut witness = vec![Witness::of_constructor(
+                                    &lead.tpe,
+                                    &variant.name,
                                     vec![Witness::Any; variant.type_parameters.len()],
                                 )];
                                 witness.extend(rest.clone());
@@ -641,8 +650,43 @@ enum Witness {
     Any,
     Unit,
     Constructor(Name, Vec<Witness>),
+    /// The empty list, which a program writes `[]`.
+    Nil,
+    /// A list with a first element, which a program writes `first :: rest` or, when the
+    /// list ends, `[a, b]`.
+    Cons(Box<Witness>, Box<Witness>),
     Tuple(Vec<Witness>),
     Record(Vec<(Name, Witness)>),
+}
+
+impl Witness {
+    /// The witness for `name`, a constructor of the union `union`, applied to `args`.
+    ///
+    /// The two constructors of `List` are not ones a program can name, so a witness for
+    /// them is written the way a pattern for them is: this is the one place the checker
+    /// is told what `List` is, and only to say a missing value in the user's own words.
+    fn of_constructor(union: &QualName, name: &Name, args: Vec<Witness>) -> Witness {
+        if scalars::LIST.declares(union) {
+            match (name.as_str(), args.as_slice()) {
+                (scalars::NIL, []) => return Witness::Nil,
+                (scalars::CONS, [first, rest]) => {
+                    return Witness::Cons(Box::new(first.clone()), Box::new(rest.clone()));
+                }
+                _ => {}
+            }
+        }
+        Witness::Constructor(name.clone(), args)
+    }
+
+    /// Whether the witness has to be parenthesised as the argument of a constructor: it
+    /// is spelt with more than one word.
+    fn is_compound(&self) -> bool {
+        match self {
+            Witness::Constructor(_, args) => !args.is_empty(),
+            Witness::Cons(..) => true,
+            _ => false,
+        }
+    }
 }
 
 impl fmt::Display for Witness {
@@ -650,14 +694,43 @@ impl fmt::Display for Witness {
         match self {
             Witness::Any => write!(f, "_"),
             Witness::Unit => write!(f, "()"),
+            Witness::Nil => write!(f, "[]"),
+            // A list that ends is a bracket pattern, and one that does not is a cons. A
+            // head that is itself a cons is parenthesised, because `::` groups to the
+            // right.
+            Witness::Cons(first, rest) => {
+                let mut elements = vec![&**first];
+                let mut tail = &**rest;
+                while let Witness::Cons(first, rest) = tail {
+                    elements.push(first);
+                    tail = rest;
+                }
+                if matches!(tail, Witness::Nil) {
+                    write!(f, "[")?;
+                    for (index, element) in elements.iter().enumerate() {
+                        if index > 0 {
+                            write!(f, ", ")?;
+                        }
+                        write!(f, "{}", element)?;
+                    }
+                    write!(f, "]")
+                } else {
+                    for element in elements {
+                        match element {
+                            Witness::Cons(..) => write!(f, "({}) :: ", element)?,
+                            _ => write!(f, "{} :: ", element)?,
+                        }
+                    }
+                    write!(f, "{}", tail)
+                }
+            }
             Witness::Constructor(name, args) => {
                 write!(f, "{}", name)?;
                 for arg in args {
-                    match arg {
-                        Witness::Constructor(_, inner) if !inner.is_empty() => {
-                            write!(f, " ({})", arg)?
-                        }
-                        _ => write!(f, " {}", arg)?,
+                    if arg.is_compound() {
+                        write!(f, " ({})", arg)?
+                    } else {
+                        write!(f, " {}", arg)?
                     }
                 }
                 Ok(())

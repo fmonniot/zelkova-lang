@@ -366,8 +366,8 @@ pub(crate) trait Environment<'parent>: std::fmt::Debug {
     /// them from. That is the one reason this exists and the one thing to remember
     /// about it: it is for a phase that names a constructor by its declaration and
     /// never through scope — a list literal's `Nil` and `Cons` (`scalars::LIST`), and
-    /// the cons pattern `LANG-45` adds — and must not be used to resolve a name a
-    /// program wrote, or an importer could name a constructor the declaring module
+    /// the same two in a bracket pattern and a cons pattern — and must not be used to
+    /// resolve a name a program wrote, or an importer could name a constructor the declaring module
     /// withheld ([`DEC-30`](../../../docs/decisions/dec-30.md)).
     fn declared_union(&self, name: &QualName) -> Option<&UnionType>;
 
