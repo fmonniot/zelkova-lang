@@ -9,7 +9,7 @@ together.
 `crates/zelkova-syntax/src/parser/mod.rs`'s `PatternKind`; and `canonical`'s pattern conversion.
 
 **Depends on:** [`LANG-46`](README.md), closed, hard, for the same reason as
-[`LANG-44`](lang-44.md) — a list pattern is a constructor pattern over constructors that have to
+[`LANG-44`](README.md) — a list pattern is a constructor pattern over constructors that have to
 exist.
 
 **Decided (`SPEC-22`, by the language owner; [`DEC-7`](../decisions/dec-7.md) decision 5):** the
@@ -18,8 +18,8 @@ is not the operator [`LANG-46`](README.md) declares and is never looked up, whic
 [`DEC-5`](../decisions/dec-5.md)'s answer for a negative literal's sign applied to the same
 question. [Lists](../spec/lists.md#lists-in-patterns) is the rule.
 
-**Not implemented:** brackets are unconsumed in pattern position exactly as in expression
-position, so `[]`, `[a]` and `[a, b]` are all `UnexpectedToken` at the `[`. `::` fares slightly
+**Not implemented:** no pattern production consumes a bracket, so `[]`, `[a]` and `[a, b]` are
+all `UnexpectedToken` at the `[` in a pattern. `::` fares slightly
 differently and no better: it tokenizes as `Operator("::")`, and a `case` branch reading
 `first :: rest ->` reports `UnexpectedToken` expecting `->`, because the pattern is complete at
 `first` and the grammar wants the arrow. A cons pattern in a declaration head — `f (x :: xs)` —
@@ -27,7 +27,7 @@ reports `UnexpectedToken` expecting `)` or `,`.
 
 **Approach:** add both productions. The bracket form is a comma-separated sequence of whole
 patterns, zero or more, with no trailing comma — the same shape
-[`LANG-44`](lang-44.md) adds one level over. The cons form groups rightward and binds more
+[`LANG-44`](README.md) adds one level over. The cons form groups rightward and binds more
 loosely than a constructor's arguments, so `a :: b :: rest` and `Circle n :: rest` both parse,
 the second as `(Circle n) :: rest`.
 
@@ -42,9 +42,13 @@ and parenthesised in an argument position. [`LANG-89`](README.md) split `Pattern
 atom and whole-pattern tiers this one slots into: `grammar.lalrpop`'s `Pattern` is the whole
 pattern, and an applied constructor is the production its cons tier sits above.
 
-**Desugar in canonicalization**, as [`LANG-44`](lang-44.md) does for the expression half: `[]`
+**Desugar in canonicalization**, as [`LANG-44`](README.md) does for the expression half: `[]`
 becomes the `Nil` pattern, `first :: rest` becomes `Cons first rest`, `[a, b]` becomes
-`Cons a (Cons b Nil)`. Exhaustiveness then gets list coverage for free — `[]` and a cons pattern
+`Cons a (Cons b Nil)`. Name the two constructors as the literal does, by `scalars::LIST` and
+never through scope, since `List` exposes neither; [`DEC-30`](../decisions/dec-30.md) is how
+the phases after canonicalization find them. The typer already reads them there
+(`Interface::declared_unions`); `exhaustiveness::check` builds its union map from
+`Interface::unions`, where `List` has no constructors, and has to read `declared_unions` too. Exhaustiveness then gets list coverage for free — `[]` and a cons pattern
 are the type's two constructors — which is what
 [Lists](../spec/lists.md#lists-in-patterns) claims and what a list-shaped `PatternKind`
 surviving canonicalization would take away.
