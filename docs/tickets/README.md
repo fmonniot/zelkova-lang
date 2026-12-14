@@ -297,7 +297,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-64 | task | — | closed 2026-09-20 | A shift count is clamped into `0 .. 64` |
 | LANG-65 | task | — | closed 2026-09-21 | Three more `std/core` JavaScript functions still read an `Int` as a number |
 | [LANG-66](lang-66.md) | task | — | open | What a negative `Int` exponent means for `pow` is undecided |
-| [LANG-67](lang-67.md) | task | — | open | `pow`'s `bigint` branch can materialize an astronomically large intermediate before masking |
+| LANG-67 | task | — | closed 2026-12-14 | `pow`'s `bigint` branch can materialize an astronomically large intermediate before masking |
 | LANG-68 | task | — | closed 2026-09-28 | An unmarked facade signature is not held to the `Task (Result Failure a)` result shape |
 | LANG-69 | task | — | closed 2026-09-27 | There is no `zelkova test`: nothing runs a package's tests |
 | LANG-70 | task | — | closed 2026-10-04 | A constraint in an annotation is resolved, and its context reaches the canonical module |

@@ -275,6 +275,50 @@ export function powWrapsAt64Bits() {
     assert.equal(pow(2n, 63n), INT_MIN);
 }
 
+// LANG-67: `pow` used to compute the exact `a ** b` and mask only the result,
+// so a large exponent made the engine try to build a value of trillions of bits
+// (V8 throws `RangeError: Maximum BigInt size exceeded`) before the mask ran. It now
+// squares and multiplies with the mask applied at each step. The expected
+// values below were computed independently, with Python's arbitrary-precision
+// integers, as `((a ** b + 2^63) mod 2^64) - 2^63`.
+//
+// Mutation check: with `pow`'s bigint branch put back to
+// `BigInt.asIntN(64, a ** b)`, the first check below throws `RangeError: Maximum
+// BigInt size exceeded` on this Node (run under `timeout 20`, in case another
+// engine allocates instead of throwing; treat a timeout as red). With a shortcut that
+// returns `0n` for any exponent over 64 in place of the loop, the second check
+// goes red, since an odd base is not zeroed by a large exponent.
+
+// PINS pow answers a very large non-negative exponent promptly
+export function powAnswersAHugeExponentPromptly() {
+    const started = Date.now();
+    // Every base here would need a multi-terabit intermediate under the
+    // exact-then-mask computation.
+    assert.equal(pow(2n, 10000000000000n), 0n);
+    assert.equal(pow(3n, 10000000000000n), -8205079125304508415n);
+    assert.equal(pow(-3n, 10000000000001n), 6168493302203973629n);
+    assert.equal(pow(0n, 10000000000000n), 0n);
+    assert.equal(pow(1n, 10000000000000n), 1n);
+    assert.equal(pow(-1n, 10000000000000n), 1n);
+    assert.equal(pow(-1n, 10000000000001n), -1n);
+    assert.equal(pow(INT_MAX, INT_MAX), INT_MAX);
+    assert.equal(pow(INT_MIN, INT_MAX), 0n);
+    // A generous bound: the loop is a few dozen multiplications, where the
+    // exact computation does not finish at all.
+    assert.ok(Date.now() - started < 1000);
+}
+
+// PINS pow reads an odd base past exponent 64 as the wrapped power, not 0
+export function powOfAnOddBaseWrapsPastExponent64() {
+    // `2^64` divides `a ** b` for an even `a` once `b >= 64`, which is why
+    // `pow(2n, 64n)` is `0n`. It does not for an odd `a`.
+    assert.equal(pow(3n, 64n), 8733086111712066817n);
+    assert.equal(pow(3n, 100n), -2984622845537545263n);
+    assert.equal(pow(7n, 1000n), -5479429532463080511n);
+    assert.equal(pow(-3n, 65n), -7752514261426648835n);
+    assert.equal(pow(5n, 63n), -5790225837517463603n);
+}
+
 // `pow` backed both Int and Float arithmetic even before this fix, since
 // `Math.pow` already handled two numbers — this only pins that dispatching
 // on `typeof a` did not disturb it.

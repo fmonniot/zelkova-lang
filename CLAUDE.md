@@ -49,7 +49,7 @@ output or runs its tests. The hand-written runtime, `runtime/js/zelkova.mjs`, ha
 run with `node --test 'runtime/js/tests/**/*.mjs'`. CI's `javascript` job runs all of these; the
 workflow owns the step list.
 
-`cargo run -- test std/core` currently reports **`159 tests: 159 passed, 0 failed, 0 errored`
+`cargo run -- test std/core` currently reports **`161 tests: 161 passed, 0 failed, 0 errored`
 and exits 0**. Any error, failure, or a different count is a regression you introduced.
 
 `.github/workflows/rust.yml` gates a PR on `fmt`, on `clippy`, and on a `rustdoc` job that

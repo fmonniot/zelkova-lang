@@ -36,9 +36,22 @@ function mul(a, b) { return typeof a === 'bigint' ? BigInt.asIntN(64, a * b) : a
 export function fdiv(a, b) { return a / b }
 
 // `pow` dispatches the same way: a `Float` operand keeps `Math.pow`, IEEE's
-// own answer, and a `bigint` operand uses `**`, masked back into 64 bits the
-// way `add`/`sub`/`mul` are, since a power can leave the range that
-// arithmetic can't reach on its own.
+// own answer, and a `bigint` operand is brought back into 64 bits the way
+// `add`/`sub`/`mul` are, since a power can leave the range that arithmetic
+// can't reach on its own.
+//
+// Masking only the final `a ** b` is not enough (LANG-67): `**` builds the
+// exact power first, so `2 ^ 10000000000000` would allocate a value of trillions
+// of bits, or throw `RangeError: Maximum BigInt size exceeded`, before any mask
+// ran. A non-negative exponent is therefore computed by square-and-multiply
+// with the mask applied at every step, so no intermediate is wider than 128
+// bits and the loop runs once per bit of the exponent, at most 63 times for an
+// `Int`. Wrapping at 64 bits is arithmetic modulo `2^64`, which commutes with
+// multiplication, so the answer is the one masking the exact power would give.
+//
+// The shortcut "any exponent of 64 or more gives 0" is true only of an even
+// base: `3 ^ 64` is not a multiple of `2^64`, which is why this is not a
+// short-circuit on a large exponent.
 //
 // A negative `Int` exponent is not handled here. `2 ^ -1` has a real answer
 // (`0.5`) that `Int` has no room for — unlike `n // 0`
@@ -47,7 +60,24 @@ export function fdiv(a, b) { return a / b }
 // itself throws on a negative `BigInt` exponent, so `pow` still throws on
 // that case until `LANG-66` settles it.
 function pow(a, b) {
-  return typeof a === 'bigint' ? BigInt.asIntN(64, a ** b) : Math.pow(a, b);
+  if (typeof a !== 'bigint') {
+    return Math.pow(a, b);
+  }
+  if (b < 0n) {
+    // `**` throws here; see above.
+    return BigInt.asIntN(64, a ** b);
+  }
+  let result = 1n;
+  let base = BigInt.asIntN(64, a);
+  let exponent = b;
+  while (exponent > 0n) {
+    if (exponent & 1n) {
+      result = BigInt.asIntN(64, result * base);
+    }
+    base = BigInt.asIntN(64, base * base);
+    exponent >>= 1n;
+  }
+  return result;
 }
 
 // `negate` and `abs` take one operand and dispatch the same way. The smallest `Int`
