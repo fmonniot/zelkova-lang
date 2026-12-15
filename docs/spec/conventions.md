@@ -90,14 +90,14 @@ different lifetimes. The rule — *this source is rejected* — is permanent. Th
 describing today's error is temporary, and it becomes false the moment someone improves
 the diagnostic.
 
-The Layout chapter has two of these: a `case` branch indented deeper than its siblings
-([ERR-11](../tickets/err-11.md)) and leading indentation before `module`
-([ERR-12](../tickets/err-12.md)). Rejection is the intended behaviour in both cases *and*
-what happens today, so a bare `expect=parse-error` stays green straight through those
-fixes — and the prose explaining that the grammar "trips on the second `->`" would quietly
-become a lie.
+The Layout chapter has one of these: a `case` branch indented deeper than its siblings
+([ERR-11](../tickets/err-11.md)). Rejection is the intended behaviour *and* what happens
+today, so a bare `expect=parse-error` stays green straight through that fix — and the
+prose explaining that the grammar "trips on the second `->`" would quietly become a lie.
+(Leading indentation before `module` was a second; its blocks are tagged
+`expect=parse-error:LayoutError` now that the compiler reports the rule.)
 
-So pin the reason: those blocks are tagged `expect=parse-error:UnexpectedToken`, naming
+So pin the reason: that block is tagged `expect=parse-error:UnexpectedToken`, naming
 the wrong-but-current error deliberately. When ERR-11 lands and the error becomes a proper
 `LayoutError`, that block goes **red**, and whoever fixed the diagnostic has to update the
 paragraph describing it in the same change.

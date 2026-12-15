@@ -164,7 +164,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-9 | task | — | closed 2026-08-28 | Span `parser::Exposed`, so an exposing list can be underlined |
 | [ERR-10](err-10.md) | task | — | open | Give a phase its first real warning: unused imports in canonicalization |
 | [ERR-11](err-11.md) | task | — | open | A `case` branch indented deeper than its siblings is absorbed, and the error names the wrong token |
-| [ERR-12](err-12.md) | task | — | open | Leading indentation before `module` is rejected only by accident, and the caret lands on an unrelated line |
+| ERR-12 | task | — | closed 2026-12-15 | Leading indentation before `module` is rejected only by accident, and the caret lands on an unrelated line |
 | ERR-13 | task | — | closed 2026-10-03 | A type error spells the numeric-literal type `number`, which the language reads as an ordinary type variable |
 | ERR-14 | task | — | closed 2026-12-12 | A qualified name whose module is not imported is reported as a missing value |
 | ERR-15 | task | — | closed 2026-12-12 | `TypeNotFound` carries no "did you mean …?" suggestion |

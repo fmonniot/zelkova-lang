@@ -124,33 +124,20 @@ f x =
 Whitespace before `module` is not. A leading space is invalid under this rule; a leading
 tab is invalid too, but as a tab (above).
 
-The compiler does not enforce this rule as stated. An indented file holding a single
-declaration is accepted:
-
-```zel expect=ok
+```zel expect=parse-error:LayoutError
   module Example exposing (..)
 ```
 
-**Known gap:** that block is tagged `expect=ok` because that is what happens today, and it
-is the gap [`docs/tickets/err-12.md`](../tickets/err-12.md) tracks made visible. The
-language's answer is that this file is invalid.
+The error reads "the first token of the file is preceded by leading whitespace" and points
+at that token, on its own line. A file indented throughout gets the same error, on its first
+token and not on a later declaration:
 
-An indented file with a *second* declaration is rejected, but for a reason one step removed
-from the rule: the second declaration is what fails, not the indentation on line 1.
-
-```zel expect=parse-error:UnexpectedToken
+```zel expect=parse-error:LayoutError
   module Example exposing (f)
 
   f x =
     1
 ```
-
-**Known gap:** that block pins "an indented file with two declarations is rejected", not "a
-file must start at column 1". The diagnostic is bad in the way ERR-12 describes — the caret
-lands on the later declaration and the message asks for `close block`, which the reader
-cannot write. It is tagged `expect=parse-error:UnexpectedToken`, naming that
-wrong-but-current error on purpose: when ERR-12 lands and the message becomes a real one,
-the block goes red.
 
 ## Top-level declarations
 
