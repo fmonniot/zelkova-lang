@@ -1820,6 +1820,7 @@ impl Expression {
                         pattern,
                         expression,
                         span: cb.span,
+                        of_clause: false,
                     })
                 });
 
@@ -2086,7 +2087,7 @@ fn let_value(
     };
 
     let clauses: Vec<&parser::Match> = entry.bindings.iter().map(|b| &b.pattern).collect();
-    let (patterns, body) = clauses_body(scope, &clauses, span, unresolved)?;
+    let (patterns, body) = clauses_body(scope, &entry.name, &clauses, span, unresolved)?;
 
     Ok(match annotation {
         None => Value::Value {
@@ -2463,6 +2464,18 @@ pub struct CaseBranch {
     pub expression: Expression,
     /// The whole branch, pattern and expression together.
     pub span: NodeSpan,
+    /// Whether this branch is a clause of a declaration written as several
+    /// (`clauses_body`) rather than a branch the source wrote under `case … of`. Every
+    /// branch of one `case` has the same value.
+    ///
+    /// The `case` those clauses become is the canonical form's own: the source has no
+    /// `case` there, and a check that spoke of one — `exhaustiveness::check`'s message
+    /// says "the `case` expression in `f`", its witness is the tuple `pack` made of the
+    /// parameters — would speak of something the user did not write. Whether the clauses
+    /// cover their type is [`LANG-93`](../../docs/tickets/lang-93.md)'s, for one clause
+    /// and for several, so `exhaustiveness::check` reads no `case` whose branches are
+    /// clauses until it lands, and this marker is how it tells one apart.
+    pub of_clause: bool,
 }
 
 // end AST
@@ -2592,6 +2605,14 @@ pub enum Error {
     /// disagreement about which side groups first (`a << b >> c`).
     AmbiguousOperatorPrecedence(AmbiguousOperator, AmbiguousOperator, NodeSpan),
     BindingPatternsInvalidLen(NodeSpan),
+    /// A declaration of no parameters written as more than one clause: its name, and where
+    /// the repeated clause and the first were written. One error per repeated clause, each
+    /// naming the first, so a name written three times is two.
+    ///
+    /// [Declarations](../../docs/spec/declarations.md#clauses) gives a declaration of no
+    /// parameters exactly one clause: a second clause would be one no value can reach,
+    /// and a repeated bare name is the commonest way to write one twice by accident.
+    ParameterlessClauseRepeated(Name, NodeSpan, NodeSpan),
     /// A declaration with a type annotation and no body, and where the annotation
     /// was written — which is the only part of it there is to point at.
     NoBindings(NodeSpan),
@@ -3276,6 +3297,10 @@ impl PhaseError for Error {
                 "the arguments of this declaration do not line up with its type annotation"
                     .to_owned()
             }
+            Error::ParameterlessClauseRepeated(name, _, _) => format!(
+                "`{}` is written more than once, and a declaration with no parameters has one clause",
+                name
+            ),
             Error::NoBindings(_) => {
                 "this declaration has a type annotation but no body".to_owned()
             }
@@ -3932,6 +3957,16 @@ impl PhaseError for Error {
             }
             Error::BindingPatternsInvalidLen(span) => primary(span, "declared here"),
             Error::NoBindings(span) => primary(span, "this annotation has no body"),
+            Error::ParameterlessClauseRepeated(name, repeat, first) => {
+                let mut labels = primary(repeat, &format!("`{}` is defined again here", name));
+                labels.extend(first.span().map(|s| SpanLabel {
+                    span: s,
+                    message: format!("`{}` is first defined here", name),
+                    primary: false,
+                    file: None,
+                }));
+                labels
+            }
             Error::InvalidClassHead(span) => primary(span, "not a class name and one variable"),
             Error::ClassNameTaken(name, taken_by, span, other) => {
                 let mut labels = primary(span, &format!("the class `{}` is declared here", name));
@@ -4381,6 +4416,10 @@ impl PhaseError for Error {
                     form.subject()
                 )]
             }
+            Error::ParameterlessClauseRepeated(..) => vec![
+                "a declaration may be written as several clauses only when each takes parameters, which the clauses tell apart"
+                    .to_owned(),
+            ],
             Error::UnsafeOutsideFacade(..) => vec![
                 "`unsafe` asserts that the companion behind a facade signature is a function of its arguments and that it returns"
                     .to_owned(),
@@ -6268,7 +6307,7 @@ fn value_body(
 ) -> Result<(Vec<Pattern>, Expression), Error> {
     let clauses: Vec<&parser::Match> = function.bindings.iter().collect();
 
-    clauses_body(env, &clauses, function.span, unresolved)
+    clauses_body(env, &function.name, &clauses, function.span, unresolved)
 }
 
 /// The prefix of a parameter [`clauses_body`] makes up: `$clause$0`, `$clause$1`, ….
@@ -6278,12 +6317,14 @@ fn value_body(
 /// word that is not a serial keeps it from a derived instance's `$3$x` binder.
 const CLAUSE_PARAMETER: &str = "$clause$";
 
-/// The parameters and the body of a declaration written as `clauses`, one [`parser::Match`]
-/// each, or the first error that kept them from canonicalizing. `span` is where the
-/// declaration was written, for the errors that name the declaration as a whole.
+/// The parameters and the body of the declaration `name`, written as `clauses`, one
+/// [`parser::Match`] each, or the first error that kept them from canonicalizing. `span` is
+/// where the declaration was written, for the errors that name the declaration as a whole.
 ///
 /// Every clause names the same number of parameters ([`Error::BindingPatternsInvalidLen`]),
-/// and a declaration of no clause at all is [`Error::NoBindings`].
+/// a declaration of no clause at all is [`Error::NoBindings`], and a declaration of no
+/// parameters has one clause ([`Error::ParameterlessClauseRepeated`], one error for each
+/// clause after the first, in place of reading any body).
 ///
 /// A declaration of one clause is that clause, read by [`match_body`]. A declaration of
 /// several is one function over *k* fresh parameters, `$clause$0` to `$clause$`*k − 1*,
@@ -6295,10 +6336,13 @@ const CLAUSE_PARAMETER: &str = "$clause$";
 /// one, a tuple for two and three, and for more a tuple of the first two and the packing
 /// of the rest. That keeps one `case` whatever the arity — a `case` per parameter would
 /// have to try a later clause when an earlier parameter's match fails further in — within
-/// the arities [`Tuple`] has. A declaration of no parameters has the unit value and the
-/// unit pattern for them.
+/// the arities [`Tuple`] has.
+///
+/// Each branch is marked [`CaseBranch::of_clause`], so that [`exhaustiveness::check`] leaves
+/// the `case` to the declaration's own coverage rule, which is `LANG-93`'s.
 fn clauses_body(
     env: &dyn Environment,
+    name: &Name,
     clauses: &[&parser::Match],
     span: NodeSpan,
     unresolved: &mut Vec<Error>,
@@ -6312,12 +6356,23 @@ fn clauses_body(
         return Err(Error::BindingPatternsInvalidLen(span));
     }
 
-    let first = match clauses {
+    let (first, second, rest) = match clauses {
         [] => return Err(Error::NoBindings(span)),
         // One clause converts directly to canonical form.
         [only] => return match_body(env, only, unresolved),
-        [first, ..] => first,
+        [first, second, rest @ ..] => (first, second, rest),
     };
+
+    // A second clause of no parameters is one no value can reach, and a clause written
+    // twice by accident looks just so.
+    if first.patterns.is_empty() {
+        let repeated = |repeat: &parser::Match| {
+            Error::ParameterlessClauseRepeated(name.clone(), repeat.span, first.span)
+        };
+        unresolved.extend(rest.iter().map(|repeat| repeated(repeat)));
+
+        return Err(repeated(second));
+    }
 
     // Every clause is read, so one clause's error does not hide the next's; the first is
     // the one returned.
@@ -6371,6 +6426,7 @@ fn clauses_body(
             ),
             expression: body,
             span: clause,
+            of_clause: true,
         })
         .collect();
 

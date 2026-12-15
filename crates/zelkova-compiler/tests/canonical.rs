@@ -1793,14 +1793,7 @@ fn p_int(i: i64) -> canonical::Pattern {
     canonical::Pattern::bare(canonical::PatternKind::Int(i))
 }
 
-fn p_unit() -> canonical::Pattern {
-    canonical::Pattern::bare(canonical::PatternKind::Unit)
-}
-
-fn c_unit() -> canonical::Expression {
-    canonical::Expression::bare(canonical::ExpressionKind::Unit)
-}
-
+/// The `case` a declaration's clauses become, each branch marked as a clause.
 fn c_case(
     scrutinee: canonical::Expression,
     branches: Vec<(canonical::Pattern, canonical::Expression)>,
@@ -1813,6 +1806,7 @@ fn c_case(
                 pattern,
                 expression,
                 span: NodeSpan::none(),
+                of_clause: true,
             })
             .collect(),
     ))
@@ -1999,23 +1993,162 @@ fn more_than_three_parameters_nest_in_the_third_place_of_the_tuple() {
     );
 }
 
-/// A declaration of no parameters has the unit value and the unit pattern to match.
+/// A declaration of no parameters has exactly one clause: each clause after the first is a
+/// [`canonical::Error::ParameterlessClauseRepeated`], with the repeated clause as the primary
+/// label and the first as the secondary one, and a repeated bare binding is the same error in
+/// a `let`.
+///
+/// Mutation-checked in `clauses_body`: deleting the `first.patterns.is_empty()` branch lets
+/// the declaration canonicalize (the unit `case` it was before this rule) and the first
+/// assertion goes red; dropping the `unresolved.extend` line leaves one error where there
+/// are two.
 #[test]
-fn clauses_of_no_parameters_are_matched_as_unit() {
+fn a_declaration_of_no_parameters_has_one_clause() {
+    use zelkova_compiler::PhaseError;
+
     let source = indoc::indoc! {r#"
         module Test exposing (..)
         x : Int
         x = 1
         x = 2
+        x = 3
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("`x` is written three times");
+
+    assert_eq!(errors.len(), 2, "{:?}", errors);
+    let repeats: Vec<_> = errors
+        .iter()
+        .map(|error| {
+            let canonical::Error::ParameterlessClauseRepeated(name, ..) = error else {
+                panic!("expected ParameterlessClauseRepeated, got {:?}", error);
+            };
+            assert_eq!(name.as_str(), "x");
+            let labels = error.labels();
+            assert_eq!(labels.len(), 2, "{:?}", labels);
+            assert!(labels[0].primary && !labels[1].primary, "{:?}", labels);
+            // A clause's span starts after its name, so the text under a label is the
+            // `=` and the body, whatever whitespace leads it.
+            let text = |label: &zelkova_compiler::SpanLabel| {
+                source[label.span.to_range()].trim().to_owned()
+            };
+            (text(&labels[0]), text(&labels[1]))
+        })
+        .collect();
+    assert_eq!(
+        repeats,
+        vec![
+            ("= 2".to_owned(), "= 1".to_owned()),
+            ("= 3".to_owned(), "= 1".to_owned()),
+        ]
+    );
+    assert!(
+        errors[0].message().contains("`x`"),
+        "{}",
+        errors[0].message()
+    );
+
+    let in_a_let = indoc::indoc! {r#"
+        module Test exposing (..)
+        f : Int
+        f =
+          let
+            y = 1
+            y = 2
+          in
+            y
+    "#};
+    let errors = canonicalize_with_scalars(in_a_let).expect_err("`y` is written twice");
+    assert!(
+        errors.iter().any(|e| matches!(
+            e,
+            canonical::Error::ParameterlessClauseRepeated(name, ..) if name.as_str() == "y"
+        )),
+        "{:?}",
+        errors
+    );
+}
+
+/// Every clause is read, so an error in each of several clauses is reported for each: a later
+/// clause is not skipped because an earlier one failed. The first is the one `clauses_body`
+/// returns and the rest go to the accumulator. The mistake is an operator no `infix`
+/// declares, in a body, which ends that clause's reading rather than leaving a hole.
+///
+/// Mutation-checked in `clauses_body`: replacing the second `Err(error) => unresolved.push(error)`
+/// arm with `Err(_) => {}` leaves only the first clause's error, and this goes red.
+#[test]
+fn an_error_in_each_of_several_clauses_is_reported_for_each() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        f : Int -> Int
+        f 0 = 1 +++ 2
+        f 1 = 3 *** 4
+        f n = 5 /// 6
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("no operator is declared");
+
+    let mut named: Vec<&str> = errors
+        .iter()
+        .filter_map(|error| match error {
+            canonical::Error::VariableNotFound(name, ..) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    named.sort();
+    assert_eq!(
+        named,
+        vec!["Test.***", "Test.+++", "Test.///"],
+        "{:?}",
+        errors
+    );
+}
+
+/// Each fresh parameter, and the reference to it the `case` matches, is blamed on the pattern
+/// the first clause wrote in that place; the tuple the references are packed into is the
+/// declaration's. `NodeSpan`'s equality is blind, so the ranges are read.
+///
+/// No diagnostic carries a parameter's span today, so this reads the canonical nodes. Mutation-
+/// checked in `clauses_body`: replacing `written.span` with `span` gives every parameter the
+/// declaration's range and this goes red.
+#[test]
+fn a_parameter_is_blamed_on_the_pattern_the_first_clause_wrote() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        f : Int -> Int -> Int
+        f 10 20 = 1
+        f 30 40 = 2
     "#};
     let module = canonicalize_with_scalars(source).expect("should canonicalize");
+    let (parameters, body) = parameters_and_body(&module, "f");
+    let range = |span: NodeSpan| span.to_range().expect("the node has a position");
 
     assert_eq!(
-        parameters_and_body(&module, "x"),
-        (
-            vec![],
-            c_case(c_unit(), vec![(p_unit(), c_int(1)), (p_unit(), c_int(2))])
-        )
+        parameters
+            .iter()
+            .map(|parameter| range(parameter.span))
+            .collect::<Vec<_>>(),
+        vec![range_of(source, "10"), range_of(source, "20")]
+    );
+
+    let canonical::ExpressionKind::Case(scrutinee, _) = body.kind else {
+        panic!("expected a case");
+    };
+    let canonical::ExpressionKind::Tuple(tuple) = scrutinee.kind else {
+        panic!("expected a tuple, got {:?}", scrutinee.kind);
+    };
+    assert_eq!(
+        tuple
+            .iter()
+            .map(|element| range(element.span))
+            .collect::<Vec<_>>(),
+        vec![range_of(source, "10"), range_of(source, "20")]
+    );
+    // The tuple is the declaration's, which holds both clauses.
+    let whole = range(scrutinee.span);
+    assert!(
+        whole.contains(&range_of(source, "10").start)
+            && whole.contains(&range_of(source, "40").start),
+        "{:?}",
+        whole
     );
 }
 

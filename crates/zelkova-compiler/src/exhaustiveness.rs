@@ -2,11 +2,13 @@
 //!
 //! [Patterns](../../../docs/spec/patterns.md#a-pattern-that-can-fail-and-one-that-cannot)
 //! is the rule. A pattern need not be irrefutable; the patterns in a position have to
-//! **cover** the type between them. [`check`] holds each `case` of a module to it. A
+//! **cover** the type between them. [`check`] holds each `case` the source wrote to it. A
 //! declaration of several clauses is canonicalized into a `case` over its parameters
-//! (`clauses_body` in `canonical/mod.rs`), so its clauses are held to it as branches
-//! are, and the error that results speaks of a `case` the source never wrote. A
-//! declaration of one clause is no `case`, so its head is not checked.
+//! (`clauses_body` in `canonical/mod.rs`), which its branches mark as clauses
+//! (`CaseBranch::of_clause`) and which [`check`] skips: an error about it would speak of a
+//! `case` the source never wrote. A declaration of one clause is no `case` at all. So the
+//! head of a declaration, of one clause or of several, is not read: that is
+//! [`LANG-93`](../../../docs/tickets/lang-93.md)'s.
 //!
 //! # The algorithm
 //!
@@ -294,6 +296,12 @@ impl<'a> Checker<'a> {
 
     /// Report `branches` if some value reaches none of them.
     fn check_case(&mut self, value: &Name, span: NodeSpan, branches: &[CaseBranch]) {
+        // The clauses of a declaration are no `case` the source wrote, and whether they
+        // cover the type is `LANG-93`'s: see `CaseBranch::of_clause`.
+        if branches.iter().any(|branch| branch.of_clause) {
+            return;
+        }
+
         if branches
             .iter()
             .any(|branch| !pattern_is_readable(&branch.pattern))

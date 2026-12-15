@@ -5980,35 +5980,57 @@ fn with_branches(prelude: &str, branches: &str) -> String {
     format!("{}{}", prelude, indented)
 }
 
-/// The clauses of a declaration are checked for coverage as the `case` they become is: a
-/// declaration whose clauses leave `Off` out is reported at them, naming it, where a one-clause
-/// head is not checked at all ([`LANG-93`](../../../docs/tickets/lang-93.md)).
+/// The clauses of a declaration are not held to cover the type, whether there is one or
+/// several: the `case` they become is no `case` the source wrote, so an error about it would
+/// speak of one, and coverage of a declaration's clauses is
+/// [`LANG-93`](../../../docs/tickets/lang-93.md)'s. A `case` the source wrote inside a clause's
+/// body is still checked, which is what `check_case` leaving the clauses' own `case` alone
+/// must not take with it.
 ///
-/// Mutation-checked in `clauses_body` (`crates/zelkova-compiler/src/canonical/mod.rs`): replacing
-/// the `case` with its first branch's body leaves nothing to check, and this goes red.
+/// Mutation-checked in `exhaustiveness::Checker::check_case`: removing its `of_clause` early
+/// return makes the several-clause declarations report `next`'s missing `Amber` and
+/// `ignore`'s `(Off, Off)`, and the second assertion goes red; making `walk` not descend into
+/// a clause `case`'s branches drops the `case` of `pick`, and the last one goes red.
 #[test]
-fn the_clauses_of_a_declaration_are_held_to_cover_the_type() {
+fn the_clauses_of_a_declaration_are_not_checked_for_coverage() {
+    // One clause is a head, which is not read.
     let source = indoc::indoc! {r#"
         module Test exposing (..)
         type Flag = On | Off
         invert : Flag -> Flag
         invert On = Off
     "#};
-    // A single clause is a head, and a head is not read.
     assert!(coverage_errors(source).is_empty());
 
+    // Nor are several, however many parameters they match.
     let source = indoc::indoc! {r#"
         module Test exposing (..)
         type Flag = On | Off
+        type Light = Red | Amber | Green
+        next : Light -> Light
+        next Red = Green
+        next Green = Amber
         ignore : Flag -> Flag -> Flag
         ignore On On = On
         ignore On Off = On
         ignore Off On = Off
     "#};
+    assert!(coverage_errors(source).is_empty());
+
+    // A `case` a clause's body holds is the source's, and is held to coverage.
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        pick : Flag -> Flag -> Flag
+        pick On y =
+          case y of
+            On -> On
+        pick Off y = y
+    "#};
     let (value, _, missing) = one_uncovered_case(source);
 
-    assert_eq!(value, "ignore");
-    assert_eq!(missing, vec!["(Off, Off)".to_owned()]);
+    assert_eq!(value, "pick");
+    assert_eq!(missing, vec!["Off".to_owned()]);
 }
 
 /// A `case` is covered by its branches, and a branch the source does not have is a value
@@ -6761,6 +6783,7 @@ fn a_case_is_found_in_every_position_an_expression_has() {
                         },
                         expression: unit(),
                         span: NodeSpan::none(),
+                        of_clause: false,
                     }],
                 )
             }),

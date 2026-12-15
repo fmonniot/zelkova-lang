@@ -132,9 +132,10 @@ invert On = Off
 invert Off = On
 ```
 
-A declaration whose clauses leave a value out is rejected, as a `case` that does so is:
+A declaration whose clauses leave a value out should be rejected, as a `case` that does so
+is:
 
-```zel expect=exhaustiveness-error
+```zel expect=ok
 module Example exposing (Light, next)
 
 type Light
@@ -162,9 +163,10 @@ ignoreHead On =
   Off
 ```
 
-**Known gap:** that block should be rejected — `ignoreHead Off` has no value to produce. Nothing
-checks the head of a declaration of one clause for coverage, so the block is accepted and the value that matches no
-pattern reaches a runtime abort. [`docs/tickets/lang-93.md`](../tickets/lang-93.md) is the ticket.
+**Known gap:** both blocks should be rejected — `next Amber` and `ignoreHead Off` have no value
+to produce. Nothing checks a declaration's head for coverage, whether it is one clause or
+several, so each block is accepted and the value that matches no pattern reaches a runtime
+abort. [`docs/tickets/lang-93.md`](../tickets/lang-93.md) is the ticket.
 
 Coverage is checked rather than assumed. A `case` with no branch for some value of the type
 it matches is rejected, because that value would reach no branch and the `case` would have

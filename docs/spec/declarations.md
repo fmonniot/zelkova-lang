@@ -214,6 +214,19 @@ f Off On = On
 The check is against the clauses themselves rather than against the annotation, so the block
 above is rejected although it has no annotation to disagree with.
 
+### A declaration with no parameters has one clause
+
+A declaration that takes no parameters has exactly one clause. A second clause would be one no
+value can reach, and writing the same name twice by accident is how it usually happens:
+
+```zel expect=canonical-error:ParameterlessClauseRepeated
+module Example exposing (zero)
+
+zero : Int
+zero = 1
+zero = 2
+```
+
 ### The clauses stand together
 
 A declaration's clauses are consecutive: nothing may come between them but blank lines and
