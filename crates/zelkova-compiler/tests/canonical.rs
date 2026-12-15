@@ -2068,6 +2068,145 @@ fn a_declaration_of_no_parameters_has_one_clause() {
     );
 }
 
+/// A clause written apart from its siblings is a [`canonical::Error::ClauseStandsApart`],
+/// one for each clause that does not directly follow the one before it, with that clause as
+/// the primary label and each of the declaration's other clauses as a secondary one. A clause
+/// that does follow its sibling is not blamed, whatever it follows.
+///
+/// Mutation-checked: replacing the `positions[i] != positions[i - 1] + 1` filter in
+/// `clauses_apart` with one that never holds lets the declaration canonicalize and the
+/// `expect_err` goes red; so does numbering a binding by how many bindings came before it, in
+/// `Module::from_declarations`, in place of its place among all the declarations.
+#[test]
+fn a_clause_apart_from_its_siblings_is_an_error() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, invert)
+        type Flag = On | Off
+
+        invert : Flag -> Flag
+        invert On =
+          Off
+
+        other =
+          On
+
+        invert Off =
+          On
+
+        also =
+          Off
+
+        invert x =
+          x
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("`invert` is split in two");
+
+    let text = |range: std::ops::Range<usize>| source[range].trim().to_owned();
+    let mut found = Vec::new();
+    for error in &errors {
+        let canonical::Error::ClauseStandsApart(name, stray, others) = error else {
+            panic!("expected ClauseStandsApart, got {:?}", error);
+        };
+        assert_eq!(name.as_str(), "invert");
+
+        let labels = error.labels();
+        assert_eq!(labels.len(), 3, "{:?}", labels);
+        assert!(labels[0].primary, "{:?}", labels);
+        assert!(labels[1..].iter().all(|label| !label.primary));
+        assert_eq!(Some(labels[0].span.to_range()), stray.to_range());
+        assert_eq!(others.len(), 2);
+
+        found.push((
+            text(stray.to_range().unwrap()),
+            labels[1..]
+                .iter()
+                .map(|label| text(label.span.to_range()))
+                .collect::<Vec<_>>(),
+        ));
+    }
+
+    // `invert Off` stands apart from `invert On`, and `invert x` from `invert Off`; the
+    // third clause is blamed once, not also for the first.
+    assert_eq!(
+        found,
+        vec![
+            (
+                "Off =\n  On".to_owned(),
+                vec!["On =\n  Off".to_owned(), "x =\n  x".to_owned()]
+            ),
+            (
+                "x =\n  x".to_owned(),
+                vec!["On =\n  Off".to_owned(), "Off =\n  On".to_owned()]
+            ),
+        ]
+    );
+    assert!(
+        errors[0].message().contains("`invert`"),
+        "{}",
+        errors[0].message()
+    );
+}
+
+/// Blank lines and comments between a declaration's clauses leave them together, and so do
+/// clauses that follow one another with nothing between.
+///
+/// Mutation-checked: comparing `positions[i] != positions[i - 1]` in `clauses_apart`, which
+/// blames every clause, turns this red.
+#[test]
+fn blank_lines_and_comments_between_clauses_leave_them_together() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+
+        invert : Flag -> Flag
+        invert On =
+          Off
+
+
+        -- the other way round
+
+        {- and back -}
+        invert Off =
+          On
+    "#};
+
+    canonicalize_with_scalars(source).expect("comments and blank lines are not declarations");
+}
+
+/// The declaration's own annotation, written between its clauses, is a declaration between
+/// them: the clause after it stands apart.
+///
+/// Mutation-checked: numbering a binding in `Module::from_declarations` by how many bindings
+/// came before it, so that the annotation takes no place, makes the clauses consecutive and
+/// this goes red.
+#[test]
+fn an_annotation_between_clauses_stands_between_them() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+
+        invert On =
+          Off
+
+        invert : Flag -> Flag
+
+        invert Off =
+          On
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("the annotation stands between");
+
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            canonical::Error::ClauseStandsApart(name, ..) if name.as_str() == "invert"
+        )),
+        "{:?}",
+        errors
+    );
+}
+
 /// Every clause is read, so an error in each of several clauses is reported for each: a later
 /// clause is not skipped because an earlier one failed. The first is the one `clauses_body`
 /// returns and the rest go to the accumulator. The mistake is an operator no `infix`

@@ -23,6 +23,10 @@ fn module(body: Expression) -> Module {
                 body,
                 span: no_span(),
             }],
+            positions: Positions {
+                annotation: None,
+                bindings: vec![0],
+            },
             span: no_span(),
             annotation_span: no_span(),
         }],

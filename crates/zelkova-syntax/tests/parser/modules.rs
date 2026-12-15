@@ -832,6 +832,10 @@ test_parse_ok!(
             context: None,
             marked_unsafe: true,
             bindings: vec![],
+            positions: Positions {
+                annotation: Some(0),
+                bindings: vec![],
+            },
             span: no_span(),
             annotation_span: no_span(),
         }],
@@ -867,6 +871,10 @@ test_parse_ok!(
             context: None,
             marked_unsafe: false,
             bindings: vec![],
+            positions: Positions {
+                annotation: Some(0),
+                bindings: vec![],
+            },
             span: no_span(),
             annotation_span: no_span(),
         }],
@@ -906,6 +914,10 @@ test_parse_ok!(
                 body: expr_lit(Literal::Int(6)),
                 span: no_span(),
             }],
+            positions: Positions {
+                annotation: None,
+                bindings: vec![0],
+            },
             span: no_span(),
             annotation_span: no_span(),
         }],
@@ -947,6 +959,10 @@ test_parse_ok!(
                 body: expr_var(name("x")),
                 span: no_span(),
             }],
+            positions: Positions {
+                annotation: None,
+                bindings: vec![0],
+            },
             span: no_span(),
             annotation_span: no_span(),
         }],

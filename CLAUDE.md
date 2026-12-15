@@ -242,9 +242,9 @@ does more than `succeed` and `map`
 a `Test` that holds a `Task`).
 **Multi-clause function declarations** — a deliberate divergence from Elm — are
 canonicalized into one `case` over fresh parameters (`clauses_body` in `canonical/mod.rs`
-is the account); nothing yet requires a declaration's clauses to stand together
-(`LANG-26`) or to cover their type (`LANG-93`), and a declaration of no parameters has one
-clause. The standard library under `std/core/src/` carries `.ignored` files for
+is the account), after `clauses_apart` has held them to standing together
+(`Error::ClauseStandsApart`, from `Function::positions`); nothing yet requires them to cover
+their type (`LANG-93`), and a declaration of no parameters has one clause. The standard library under `std/core/src/` carries `.ignored` files for
 modules that do not compile yet.
 
 **Type classes**, without higher-kinded variables, are how a signature says what a type

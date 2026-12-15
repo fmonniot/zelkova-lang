@@ -78,18 +78,20 @@ annotation it saw rather than one, or a `Vec<NodeSpan>` beside it, so the error 
 caret under both.
 
 *Adjacency* is the larger half, and it is two conditions rather than one. The first needs the
-order of declarations, which `from_declarations` throws away: keep the parsed
-`Vec<Declaration>` order and require, while bucketing, that a `FunctionType` for `name` is
-immediately followed by a `Function` for the same `name`. The second is the line-adjacency
+order of declarations, which `from_declarations` used to throw away and now keeps as
+`Function::positions` (the index of the annotation and of each binding among the module's
+declarations): require that the `FunctionType` for `name`'s position is immediately followed
+by the position of the first `Function` for the same `name`. The second is the line-adjacency
 condition in the *Decided* clause above, which declaration order cannot see at all, and which
 is what rules out a blank line or a comment in the gap.
 
 Note this interacts with the multi-line function declarations Zelkova has and Elm does not:
 several `Function` declarations for one name are legal and adjacent, and the annotation
-precedes the run rather than each member of it. Whether the members of such a run must
-themselves be on consecutive lines is *not* decided here — this ticket's rule is about the
-annotation and the declaration it annotates. Don't settle it by accident in the
-implementation.
+precedes the run rather than each member of it. The members of such a run are consecutive —
+nothing between them but blank lines and comments, which is `Error::ClauseStandsApart` and
+[*The clauses stand together*](../spec/declarations.md#the-clauses-stand-together) — so an
+annotation written between two clauses is already that error; this ticket's rule is about the
+annotation and the first clause it annotates.
 
 A `module javascript` facade is annotations with no bodies at all
 ([`docs/spec/interop.md`](../spec/interop.md)) and must keep working — whatever rule is

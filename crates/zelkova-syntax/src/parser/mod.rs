@@ -447,10 +447,35 @@ struct FunctionParts {
     /// before it, and only the merged `span` below still covers the replaced one.
     annotation: Option<FunType>,
     bindings: Vec<Match>,
+    /// Where in the module's declarations the annotation and each binding were read.
+    positions: Positions,
     /// The annotations and every binding read, merged into one span. `merge`
     /// tolerates a missing half, which is what an annotation with no body (a
     /// `module foreign` facade) needs.
     span: NodeSpan,
+}
+
+/// Where the declarations that make one [`Function`] stood among the module's own.
+///
+/// A position is the index of the declaration in the list the grammar handed to
+/// `Module::from_declarations`, which holds every declaration of the module in source
+/// order: types, infixes, classes, instances, other functions' annotations and bindings
+/// all take an index. Two declarations with consecutive indices therefore have no other
+/// declaration between them, only the blank lines and comments the grammar does not
+/// keep. A chunk that failed to parse ([`Module::failed`]) is not in that list and takes
+/// no index.
+///
+/// Gathering a function's declarations by name, as `from_declarations` does, loses where
+/// each stood; this keeps it, for the rules that are about where a declaration is
+/// written rather than what it says.
+#[derive(Debug, PartialEq, Default, Clone)]
+pub struct Positions {
+    /// The position of the annotation, or `None` for a function with no annotation. When
+    /// the name was annotated more than once, the last one's, which is the one kept.
+    pub annotation: Option<usize>,
+    /// The position of each binding, one for each element of [`Function::bindings`], in
+    /// the same order. Increasing, since both are in source order.
+    pub bindings: Vec<usize>,
 }
 
 impl Module {
@@ -474,16 +499,18 @@ impl Module {
         // The declarations that make one function were parsed independently, so
         // each is bucketed under its name as it is read: the annotation in one
         // slot, the bindings in another, both merged into one span.
-        for declaration in declarations {
+        for (position, declaration) in declarations.into_iter().enumerate() {
             match declaration {
                 Declaration::Function(binding) => {
                     let parts = functions.entry(binding.name.clone()).or_default();
                     parts.span = parts.span.merge(binding.span);
+                    parts.positions.bindings.push(position);
                     parts.bindings.push(binding.pattern);
                 }
                 Declaration::FunctionType(annotation) => {
                     let parts = functions.entry(annotation.name.clone()).or_default();
                     parts.span = parts.span.merge(annotation.span);
+                    parts.positions.annotation = Some(position);
                     // TODO Error if more than function type is defined
                     parts.annotation = Some(annotation);
                 }
@@ -500,6 +527,7 @@ impl Module {
                 let FunctionParts {
                     annotation,
                     bindings,
+                    positions,
                     span,
                 } = parts;
 
@@ -521,6 +549,7 @@ impl Module {
                         context,
                         marked_unsafe,
                         bindings,
+                        positions,
                         span,
                         annotation_span,
                     },
@@ -530,6 +559,7 @@ impl Module {
                         context: None,
                         marked_unsafe: false,
                         bindings,
+                        positions,
                         span,
                         annotation_span: NodeSpan::none(),
                     },
@@ -581,6 +611,9 @@ pub struct Function {
     /// with no annotation is never marked. See [`FunType::marked_unsafe`].
     pub marked_unsafe: bool,
     pub bindings: Vec<Match>,
+    /// Where the annotation and each binding stood among the module's declarations; see
+    /// [`Positions`].
+    pub positions: Positions,
     /// The annotation and every binding, merged into one span.
     ///
     /// A `Function` is assembled in `Module::from_declarations` out of
