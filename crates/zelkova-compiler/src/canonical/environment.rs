@@ -679,13 +679,22 @@ pub(crate) fn new_environment(
 /// or an `exposing` list is counted without being compared to the first line's, so an
 /// identical one sets the flag too.
 ///
-/// The imports the compiler adds on its own are not part of this list, so a written
-/// alias is not compared against their module names
-/// ([`LANG-94`](../../../docs/tickets/lang-94.md)).
+/// The default imports the file does not replace are not lines of the list, and are
+/// never rejected, but a written alias is read against their module names as it is
+/// against a written line's, as the last of the checks above —
+/// [`EnvError::AliasCollidesWithDefaultImport`]. A default is in force when the module
+/// is not of `zelkova-core` (which receives none of the eight) and no line of `imports`
+/// names it, since a written `import` of one replaces it. Whether the package can
+/// *provide* the default does not matter, unlike for the names it would bring in
+/// ([`implicit_imports`](crate::default_imports::implicit_imports) drops an entry its
+/// interfaces cannot satisfy): the chapter says every module behaves as though it began
+/// with all eight imports, so `import Widget as Char` is an error while `Char` is still an
+/// `.ignored` file.
 fn check_import_list(
     module_name: &ModuleName,
     imports: &[parser::Import],
 ) -> (Vec<EnvError>, Vec<bool>, bool) {
+    let is_core = module_name.package().is_core();
     let mut errors = Vec::new();
     let mut rejected = Vec::with_capacity(imports.len());
     let mut incomplete = false;
@@ -716,17 +725,30 @@ fn check_import_list(
                 offender_is_alias: false,
             })
         } else {
-            // This line's alias is spelled like the module an earlier line imports.
-            import
-                .alias
-                .as_ref()
-                .and_then(|alias| by_module.get(alias))
-                .map(|module| EnvError::AliasCollidesWithModule {
-                    name: module.name.clone(),
-                    offender: import.span,
-                    first: module.span,
-                    offender_is_alias: true,
-                })
+            // This line's alias is spelled like the module an earlier line imports,
+            // or like a default import the file did not replace. The default has no
+            // line to point at, so it gets its own error rather than a `first` span.
+            import.alias.as_ref().and_then(|alias| {
+                by_module
+                    .get(alias)
+                    .map(|module| EnvError::AliasCollidesWithModule {
+                        name: module.name.clone(),
+                        offender: import.span,
+                        first: module.span,
+                        offender_is_alias: true,
+                    })
+                    .or_else(|| {
+                        (!is_core
+                            && default_imports::DEFAULT_IMPORTS
+                                .iter()
+                                .any(|default| default.name() == *alias)
+                            && !imports.iter().any(|written| written.name == *alias))
+                        .then(|| EnvError::AliasCollidesWithDefaultImport {
+                            name: alias.clone(),
+                            offender: import.span,
+                        })
+                    })
+            })
         };
 
         rejected.push(error.is_some());
@@ -1347,6 +1369,13 @@ pub enum EnvError {
         first: NodeSpan,
         offender_is_alias: bool,
     },
+    /// An alias spelled like the name of a default import the file does not replace:
+    /// that name, and the `import … as` line giving the alias. The default import has no
+    /// line of its own, so there is no second span.
+    AliasCollidesWithDefaultImport {
+        name: Name,
+        offender: NodeSpan,
+    },
     Multiple(Vec<EnvError>),
 }
 
@@ -1399,6 +1428,10 @@ impl PhaseError for EnvError {
             }
             EnvError::AliasCollidesWithModule { name, .. } => format!(
                 "`{}` is both an alias and the name of an imported module",
+                name
+            ),
+            EnvError::AliasCollidesWithDefaultImport { name, .. } => format!(
+                "`{}` is both an alias and the name of a default import",
                 name
             ),
             EnvError::Multiple(errors) => match errors.as_slice() {
@@ -1507,6 +1540,10 @@ impl PhaseError for EnvError {
                 };
                 with_first(primary(offender, here), first, there)
             }
+            EnvError::AliasCollidesWithDefaultImport { offender, .. } => primary(
+                offender,
+                "this alias is also the name of a default import".into(),
+            ),
             EnvError::Multiple(errors) => errors.iter().flat_map(|e| e.labels()).collect(),
         }
     }
@@ -1523,6 +1560,11 @@ impl PhaseError for EnvError {
             )],
             EnvError::ClassHasNoConstructors(name, _) => vec![format!(
                 "write `{}` without `(..)`: naming a class imports it with every member",
+                name
+            )],
+            EnvError::AliasCollidesWithDefaultImport { name, .. } => vec![format!(
+                "`{}` is one of the default imports every module receives without writing it, \
+                 and an alias may not be the name of an imported module; choose another alias",
                 name
             )],
             _ => Vec::new(),

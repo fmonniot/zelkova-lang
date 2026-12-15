@@ -809,14 +809,14 @@ import Alone
 x = 1
 ```
 
-**Not implemented:** an alias may not collide with the name of a [default
-import](#the-default-imports) either, since a default entry participates in ambiguity exactly
-as a written import does. `import Widget as Basics` should be rejected as the lines above
-are, and is accepted: `Basics.label` reaches `Widget` and `Basics.not` reaches the `Basics`
-module, both through the one prefix
-([`docs/tickets/lang-94.md`](../tickets/lang-94.md)).
+An alias may not collide with the name of a [default import](#the-default-imports) either:
+every module behaves as though it began with all eight imports, so a default is an imported
+module like any other. The default that counts is one the file does not replace: `import
+Basics as B` replaces it, so `B` collides with nothing, but `import Widget as Basics` leaves
+`Basics` in force. It counts whether or not the package can yet provide it, so `import
+Widget as Char` is an error while `Char` is still [a gap](#the-default-imports).
 
-```zel expect=ok package=duplicates
+```zel expect=canonical-error:EnvironmentErrors package=duplicates
 module Merged exposing ()
 
 import Widget as Basics
@@ -824,6 +824,14 @@ import Widget as Basics
 x = Basics.label
 
 y = Basics.not
+```
+
+```zel expect=canonical-error:EnvironmentErrors package=duplicates
+module Unprovided exposing ()
+
+import Widget as Char
+
+x = Char.label
 ```
 
 ### Imports may not form a cycle
