@@ -392,7 +392,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | TEST-6 | task | — | closed 2026-12-13 | The `crates/zelkova/tests/cli.rs` tests that run `zelkova` on a shared fixture write one `build/` between them |
 | TEST-7 | task | — | closed 2026-09-29 | `std/core`'s companion checks are run by `node --test` and not as Zelkova tests |
 | TEST-8 | task | — | closed 2026-12-12 | CI never runs the runtime's own checks, `runtime/js/tests/zelkovaChecks.mjs` |
-| [TEST-9](test-9.md) | task | — | open | A test companion's import of a companion under test that the build does not rewrite fails at run time, with a build path in the message |
+| TEST-9 | task | — | closed 2026-12-15 | A test companion's import of a companion under test that the build does not rewrite fails at run time, with a build path in the message |
 | TOOL-1 | task | — | closed 2026-10-01 | No editor highlights a `.zel` file |
 | TOOL-2 | task | — | closed 2026-10-01 | A source file can only be read from disk, so nothing can check an unsaved buffer |
 | TOOL-3 | task | — | closed 2026-10-01 | Checking a package always prints to stderr and writes JavaScript |

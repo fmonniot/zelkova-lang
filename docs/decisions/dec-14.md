@@ -129,7 +129,12 @@ a package's `src/` at all, and it is [`GEN-1`](../tickets/gen-1.md)'s.
 The layout runs: `std/core`'s three test facades under `tests/Js/` declare every check as an
 effect, `zelkova test` runs each one through `Test.succeeds`, and each test companion imports
 the companion it checks by its path across the two roots, which the build rewrites to where it
-placed that companion. What no pass observes is the rules themselves. A `.mjs` file under
-`tests/` that no facade names is ignored, a test facade marked `unsafe` compiles, and a test
-companion that reaches its target by any path but the shortest one is copied as written and
-fails to load. Those are kept by whoever places the next file.
+placed that companion. A string literal in a test companion that reaches the companion of
+a `src/` facade by any other path, `./../../src/Js/Basics.mjs` for `../../src/Js/Basics.mjs`,
+is refused with the file it reaches and the spelling to use. That check reads the `.mjs` as
+text and does not parse it, so it also refuses such a literal in a comment or in a string that
+is not an import; a literal naming a built companion by another spelling is wrong wherever it
+sits, and a parse of the file was not worth the machinery to spare it. What no pass observes
+is the rest of the rules. A `.mjs` file under `tests/` that no facade names is
+ignored, and a test facade marked `unsafe` compiles. Those are kept by whoever places the next
+file.

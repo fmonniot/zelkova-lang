@@ -1665,6 +1665,121 @@ fn a_test_companion_imports_the_companion_it_checks_by_its_build_path() {
     );
 }
 
+/// A package whose `tests/Js/NativeChecks.mjs` is `companion`, checking `src/Js/Native`'s
+/// companion, laid out under a fresh directory named after `test`.
+fn package_with_test_companion(test: &str, companion: &str) -> std::path::PathBuf {
+    let package = fresh_build_dir(test);
+    std::fs::create_dir_all(package.join("src/Js")).unwrap();
+    std::fs::create_dir_all(package.join("tests/Js")).unwrap();
+    std::fs::write(
+        package.join("zelkova.toml"),
+        "name = \"nested-companion\"\nversion = \"0.1.0\"\nprivate-modules = []\n\n[dependencies]\n\n[test-dependencies]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("src/Js/Native.zel"),
+        indoc::indoc! {r#"
+            module foreign Js.Native exposing (answer)
+
+            unsafe answer : ()
+        "#},
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("src/Js/Native.mjs"),
+        "export const answer = undefined;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("tests/Js/NativeChecks.zel"),
+        indoc::indoc! {r#"
+            module foreign Js.NativeChecks exposing (answerIsUnit)
+
+            unsafe answerIsUnit : ()
+        "#},
+    )
+    .unwrap();
+    std::fs::write(package.join("tests/Js/NativeChecks.mjs"), companion).unwrap();
+    package
+}
+
+/// A test companion that reaches the companion it checks by a longer path than the one the
+/// build rewrites — `./../../src/Js/Native.mjs` for `../../src/Js/Native.mjs` — is copied
+/// as written and fails when the build's file is loaded, naming a path the author never
+/// wrote. The build refuses it instead, with a diagnostic naming the file the literal
+/// reaches and the spelling to use, and writes nothing.
+///
+/// Mutation-checked by deleting the `unrewritten_test_companion_imports` call in
+/// `compile`: the build succeeds and `expect_err` turns this red.
+#[test]
+fn a_test_companion_import_the_build_does_not_rewrite_is_refused() {
+    let package = package_with_test_companion(
+        "a_test_companion_import_the_build_does_not_rewrite_is_refused_package",
+        "import { answer } from './../../src/Js/Native.mjs';\nexport const answerIsUnit = answer;\n",
+    );
+    let build_dir = package.join("build");
+
+    let error = zelkova::compile_package_with_tests_into(&package, &build_dir)
+        .expect_err("a literal the build does not rewrite must fail the build");
+
+    let BuildError::Many(errors) = &error else {
+        panic!("expected Many, got {:?}", error);
+    };
+    let [BuildError::InFile(inner, _)] = errors.as_slice() else {
+        panic!("expected one error in a file, got {:?}", errors);
+    };
+    assert!(
+        matches!(
+            &**inner,
+            BuildError::Emit(emit_errors, module)
+                if module.as_str() == "Js.NativeChecks"
+                    && matches!(
+                        emit_errors.as_slice(),
+                        [zelkova_js::Error::UnrewrittenCompanionImport { literal, expected, .. }]
+                            if literal == "./../../src/Js/Native.mjs"
+                                && expected == "../../src/Js/Native.mjs"
+                    )
+        ),
+        "got {:?}",
+        errors
+    );
+
+    let message = errors[0].as_diagnostic().message;
+    assert!(
+        message.contains("src/Js/Native.mjs") && message.contains("`../../src/Js/Native.mjs`"),
+        "got {message}"
+    );
+    assert!(!build_dir.exists(), "got {:?}", files_under(&build_dir));
+}
+
+/// The spelling the build rewrites, and a literal that reaches no companion of `src/` —
+/// a path out of the package, a bare package specifier, a `.mjs` no facade owns, even by a
+/// longer path — all compile, in a test companion two directories below the package's root.
+///
+/// Mutation-checked by replacing the `targets` lookup in
+/// `unrewritten_test_companion_imports` with one that accepts any module name: the
+/// `./../../src/Js/Other.mjs` literal, which reaches no facade's companion, is reported
+/// and this turns red.
+#[test]
+fn a_test_companion_spelled_the_way_the_build_rewrites_it_compiles() {
+    let package = package_with_test_companion(
+        "a_test_companion_spelled_the_way_the_build_rewrites_it_compiles_package",
+        "import { answer } from '../../src/Js/Native.mjs';\nimport assert from 'node:assert';\nconst unowned = './../../src/Js/Other.mjs';\nconst outside = '../../../elsewhere.mjs';\nexport const answerIsUnit = answer;\n",
+    );
+    let build_dir = package.join("build");
+
+    zelkova::compile_package_with_tests_into(&package, &build_dir).unwrap();
+
+    let written = std::fs::read_to_string(
+        build_dir.join("test/js/nested-companion/Js/NativeChecks.companion.mjs"),
+    )
+    .unwrap();
+    assert!(
+        written.starts_with("import { answer } from '../Js/Native.companion.mjs';"),
+        "got {written}"
+    );
+}
+
 // ── Test 14: a type error reaches the user as a real diagnostic ──────────────
 
 /// `ERR-2`: a type error must render as an `error` naming both types.
