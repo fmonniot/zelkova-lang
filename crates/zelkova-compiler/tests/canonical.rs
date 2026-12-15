@@ -2207,6 +2207,44 @@ fn an_annotation_between_clauses_stands_between_them() {
     );
 }
 
+/// An `infix` declaration or a type declaration between a declaration's clauses is a
+/// declaration between them too, as a function is: the clause after it stands apart.
+///
+/// Mutation-checked with the one `an_annotation_between_clauses_stands_between_them` names:
+/// numbering a binding in `Module::from_declarations` by how many bindings came before it
+/// makes the clauses consecutive and both assertions go red.
+#[test]
+fn an_infix_or_a_type_between_clauses_stands_between_them() {
+    let between = |declaration: &str| {
+        let source = format!(
+            "module Test exposing (..)\n\
+             type Flag = On | Off\n\
+             \n\
+             both : Flag -> Flag -> Flag\n\
+             both On y = y\n\
+             \n\
+             {}\n\
+             \n\
+             both Off y = Off\n",
+            declaration
+        );
+        canonicalize_with_scalars(&source)
+    };
+
+    for declaration in ["infix left 6 (&&&) = both", "type Other = Only"] {
+        let errors = between(declaration).expect_err(declaration);
+        assert!(
+            errors.iter().any(|error| matches!(
+                error,
+                canonical::Error::ClauseStandsApart(name, ..) if name.as_str() == "both"
+            )),
+            "{}: {:?}",
+            declaration,
+            errors
+        );
+    }
+}
+
 /// Every clause is read, so an error in each of several clauses is reported for each: a later
 /// clause is not skipped because an earlier one failed. The first is the one `clauses_body`
 /// returns and the rest go to the accumulator. The mistake is an operator no `infix`

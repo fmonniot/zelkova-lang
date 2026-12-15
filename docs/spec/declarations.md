@@ -250,7 +250,7 @@ invert Off =
   On
 ```
 
-Blank lines and comments between clauses are free:
+Blank lines and comments may stand between the clauses:
 
 ```zel expect=ok
 module Example exposing (Flag, invert)
@@ -264,6 +264,25 @@ invert On =
   Off
 
 -- the other way round
+
+invert Off =
+  On
+```
+
+Every other declaration counts as something between them, an `infix` or a type declaration
+as much as another function, and so does the declaration's own annotation:
+
+```zel expect=canonical-error:ClauseStandsApart
+module Example exposing (Flag, invert)
+
+type Flag
+  = On
+  | Off
+
+invert On =
+  Off
+
+invert : Flag -> Flag
 
 invert Off =
   On
