@@ -91,7 +91,10 @@ precedes the run rather than each member of it. The members of such a run are co
 nothing between them but blank lines and comments, which is `Error::ClauseStandsApart` and
 [*The clauses stand together*](../spec/declarations.md#the-clauses-stand-together) — so an
 annotation written between two clauses is already that error; this ticket's rule is about the
-annotation and the first clause it annotates.
+annotation and the first clause it annotates. That same source is also a break of this rule,
+since the annotation then follows a clause rather than preceding the run, so whether the
+mistake gets one error or two is this ticket's to settle, for instance by skipping a function
+that already has a `ClauseStandsApart`.
 
 A `module javascript` facade is annotations with no bodies at all
 ([`docs/spec/interop.md`](../spec/interop.md)) and must keep working — whatever rule is
