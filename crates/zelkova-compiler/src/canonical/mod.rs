@@ -6361,17 +6361,27 @@ fn value_body(
 /// follow the clause before it among the module's declarations
 /// ([`parser::Positions`]), in the order the clauses were written.
 ///
-/// A function whose positions do not line up with its bindings is one nobody read from
-/// source, a hand-built one, and none of its clauses is judged.
+/// A clause is judged against the one before it only when both have a position:
+/// `from_declarations` records one for every clause, which is the invariant
+/// [`parser::Positions::bindings`] states, so for a function read from source that is all of
+/// them. A `Function` built by hand with fewer positions than clauses (`Positions::default()`
+/// has none) has its clauses past the last position left unjudged, with no index to read
+/// out of range, since a place nobody recorded cannot be said to be apart.
 fn clauses_apart(function: &parser::Function) -> Vec<Error> {
-    let positions = &function.positions.bindings;
-    if positions.len() != function.bindings.len() {
-        return Vec::new();
-    }
+    let placed: Vec<(usize, &parser::Match)> = function
+        .positions
+        .bindings
+        .iter()
+        .copied()
+        .zip(&function.bindings)
+        .collect();
 
-    (1..positions.len())
-        .filter(|&i| positions[i] != positions[i - 1] + 1)
-        .map(|stray| {
+    placed
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| pair[1].0 != pair[0].0 + 1)
+        .map(|(before, pair)| {
+            let stray = before + 1;
             let others = function
                 .bindings
                 .iter()
@@ -6380,7 +6390,7 @@ fn clauses_apart(function: &parser::Function) -> Vec<Error> {
                 .map(|(_, clause)| clause.span)
                 .collect();
 
-            Error::ClauseStandsApart(function.name.clone(), function.bindings[stray].span, others)
+            Error::ClauseStandsApart(function.name.clone(), pair[1].1.span, others)
         })
         .collect()
 }
@@ -7189,5 +7199,53 @@ mod tests {
             "got {:?}",
             untouched
         );
+    }
+
+    /// A function read from source has a position for each clause, and one with fewer is
+    /// judged only as far as its positions go, never by indexing past them: the clause with no
+    /// place is not blamed, and the ones that have one still are.
+    ///
+    /// Mutation-checked: replacing the `!=` in `clauses_apart`'s filter with `==` blames no
+    /// clause, and the first assertion goes red.
+    #[test]
+    fn a_function_with_fewer_positions_than_clauses_is_judged_as_far_as_they_go() {
+        let source = indoc::indoc! {r#"
+            module Test exposing (..)
+            type Flag = On | Off
+
+            invert On =
+              Off
+
+            other =
+              On
+
+            invert Off =
+              On
+
+            invert x =
+              x
+        "#};
+        let module = parser::parse(&codespan_reporting::files::SimpleFile::new(
+            "Test.zel".to_owned(),
+            source.to_owned(),
+        ))
+        .expect("should parse");
+        let mut invert = module
+            .functions
+            .into_iter()
+            .find(|f| f.name.as_str() == "invert")
+            .expect("`invert` is declared");
+
+        assert_eq!(invert.positions.bindings.len(), invert.bindings.len());
+        assert_eq!(clauses_apart(&invert).len(), 1);
+
+        invert.positions.bindings.truncate(2);
+        assert_eq!(clauses_apart(&invert).len(), 1);
+
+        invert.positions.bindings.truncate(1);
+        assert!(clauses_apart(&invert).is_empty());
+
+        invert.positions = parser::Positions::default();
+        assert!(clauses_apart(&invert).is_empty());
     }
 }

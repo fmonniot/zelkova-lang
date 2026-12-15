@@ -463,7 +463,9 @@ struct FunctionParts {
 /// all take an index. Two declarations with consecutive indices therefore have no other
 /// declaration between them, only the blank lines and comments the grammar does not
 /// keep. A chunk that failed to parse ([`Module::failed`]) is not in that list and takes
-/// no index.
+/// no index, so two clauses with only a failed chunk between them read as consecutive. That
+/// never blames a clause that is not apart; it only leaves one that is apart unreported
+/// until the chunk parses, and the build has failed on the chunk by then.
 ///
 /// Gathering a function's declarations by name, as `from_declarations` does, loses where
 /// each stood; this keeps it, for the rules that are about where a declaration is
