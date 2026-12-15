@@ -57,6 +57,11 @@ pub enum LayoutError {
         token: Spanned<Position, Token>,
         member_column: usize,
     },
+    /// The first token of the file does not start in column 1: something, in practice
+    /// spaces, comes before it on its line. `docs/spec/layout.md`, *A file starts at
+    /// column 1*, has the rule. `token` is that first token, and its start column is how
+    /// far in it sits.
+    LeadingIndentation { token: Spanned<Position, Token> },
 }
 
 /// What [`Layout::members_step`] did with a token.
@@ -200,6 +205,10 @@ impl Context {
             Context::CaseBranch => "the body of a `case … of` branch",
             Context::Let(_) | Context::LetBindings => "the bindings of a `let`",
             Context::LetBinding => "a binding of a `let`",
+            // No `LayoutError::LayoutError` names this context today: that error is
+            // raised for a token left of its context's `min_indent()`, a top-level
+            // declaration's is column 1, and no token starts left of column 1. The arm
+            // stays because the match is exhaustive.
             Context::TopLevelDeclaration => "a top level declaration",
             Context::FirstMember | Context::Members => "the members of a `class` or `instance`",
             Context::Member => "a member of a `class` or `instance`",
@@ -691,6 +700,39 @@ where
             })
     }
 
+    /// Open the context of a top-level declaration on `token`, the first token of the
+    /// declaration, and emit the `OpenBlock` that begins it.
+    ///
+    /// A top-level declaration begins in column 1 and a context is only opened on an
+    /// empty stack, so `token` is the first token of its [`Chunk`](super::chunk::Chunk):
+    /// the module header's `module`, or a token the chunker cut before in column 1.
+    /// Only the header's can be anywhere else, and a file whose first token is not in
+    /// column 1 is refused here as [`LayoutError::LeadingIndentation`]
+    /// (`docs/spec/layout.md`, *A file starts at column 1*). The context's `indent` is
+    /// that column, `1`, which is also what step 3 compares a token's column to when it
+    /// decides that a new declaration has begun.
+    fn open_top_level_declaration(
+        &mut self,
+        token: Spanned<Position, Token>,
+    ) -> Result<Spanned<Position, Token>, Error> {
+        let start = token.span.start;
+
+        if start.column != 1 {
+            return Err(LayoutError::LeadingIndentation { token }.into());
+        }
+
+        self.contexts.push(Offside {
+            context: Context::TopLevelDeclaration,
+            indent: 1,
+            line: start.line,
+        });
+        self.awaiting_where = matches!(token.value, Token::Class | Token::Instance);
+        self.in_class = token.value == Token::Class;
+
+        self.reprocess_tokens.push(token);
+        Ok(spanned(start, start, Token::OpenBlock))
+    }
+
     /// A simple function which manage the internal lookahead structure
     /// in tandem with the source iterator.
     ///
@@ -777,20 +819,7 @@ where
         // level declaration (or it's a bug)
         let offside = match self.contexts.stack.last_mut() {
             Some(offside) => offside,
-            None => {
-                let start = token.span.start;
-                let off = Offside {
-                    context: Context::TopLevelDeclaration,
-                    indent: start.column,
-                    line: start.line,
-                };
-                self.contexts.push(off);
-                self.awaiting_where = matches!(token.value, Token::Class | Token::Instance);
-                self.in_class = token.value == Token::Class;
-
-                self.reprocess_tokens.push(token);
-                return Ok(spanned(start, start, Token::OpenBlock));
-            }
+            None => return self.open_top_level_declaration(token),
         };
 
         trace!("step 1: {:?}, offside: {:?}", token.value, offside);
@@ -913,20 +942,7 @@ where
             // and
             let offside = match self.contexts.last() {
                 Some(offside) => offside,
-                None => {
-                    let start = token.span.start;
-                    let off = Offside {
-                        context: Context::TopLevelDeclaration,
-                        indent: start.column,
-                        line: start.line,
-                    };
-                    self.contexts.push(off);
-                    self.awaiting_where = matches!(token.value, Token::Class | Token::Instance);
-                    self.in_class = token.value == Token::Class;
-
-                    self.reprocess_tokens.push(token);
-                    return Ok(spanned(start, start, Token::OpenBlock));
-                }
+                None => return self.open_top_level_declaration(token),
             };
 
             let token_column = token.span.start.column;
@@ -984,12 +1000,9 @@ where
         // ever pushed onto an empty stack, but a list of members can be popped
         // away beneath it, so being the innermost context does not make it the
         // only one: `members_step` refuses a line that left such a list and is
-        // still indented, before it gets here. Only a declaration which itself began in
-        // column 1 counts: one that did not is a file whose top level is
-        // indented as a whole, and its first line is where that goes wrong.
+        // still indented, before it gets here.
         let start = token.span.start;
         if offside.context == Context::TopLevelDeclaration
-            && offside.indent == 1
             && start.line > offside.line
             && start.column > 1
             && self.line_start.map(|first| first.absolute) == Some(start.absolute)
@@ -1745,11 +1758,10 @@ mod tests {
     /// A consumer which keeps polling past a `LayoutError` must not see that
     /// same error again, and iteration has to terminate (`BUG-4`).
     ///
-    /// The source starts its first top level declaration at column 3, which
-    /// sets the top level context's minimum indentation to 3. The `|` on the
-    /// following line sits at column 1 and so violates it. Note that column 1
-    /// is *also* what the implicit-block-closing rule keys on, but that rule
-    /// runs after the indentation check, so what comes out here is the
+    /// The source's `y` is at column 3, left of the column 5 its `case` branch
+    /// block requires, and so violates that block's minimum indentation. Note that
+    /// column 3 is *also* what the implicit-block-closing rule would key on, but
+    /// that rule runs after the indentation check, so what comes out here is the
     /// indentation error and not a `CloseBlock`.
     ///
     /// Verified to fail by neutralising both halves of the fix: restoring the
@@ -1760,19 +1772,12 @@ mod tests {
     /// last three of which are the identical error at the identical position.
     #[test]
     fn layout_error_is_never_reported_twice() {
-        const CAP: usize = 6;
+        const CAP: usize = 40;
 
-        let source = vec![
-            indent(), // the first declaration starts at column 3, not column 1
-            Token::Type,
-            ident_token("Maybe"),
-            newline(),
-            Token::Pipe, // column 1: below the minimum indentation of its context
-            ident_token("Nothing"),
-            newline(),
-        ];
+        let source = "f x =\n  case x of\n    Just y ->\n  y\n";
+        let tokens = tokenizer::make_tokenizer(source).map(|r| r.map_err(Error::from));
 
-        let mut iter = layout(tokens_to_spanned(&source).into_iter(), Position::default());
+        let mut iter = layout(tokens, chunk::end_of(source));
         let items = drain_bounded(&mut iter, CAP);
 
         assert!(
@@ -1793,10 +1798,9 @@ mod tests {
 
         match items.last() {
             Some(Err(Error::Layout(LayoutError::LayoutError { token, offside }))) => {
-                assert_eq!(token.value, Token::Pipe);
-                assert_eq!(token.start().column, 1);
-                assert_eq!(offside.context, Context::TopLevelDeclaration);
-                assert_eq!(offside.indent, 3);
+                assert_eq!(token.value, ident_token("y"));
+                assert_eq!(token.start().column, 3);
+                assert_eq!(offside.context, Context::CaseBlock(Some(5)));
             }
             other => panic!("expected a trailing layout error, got {:?}", other),
         }

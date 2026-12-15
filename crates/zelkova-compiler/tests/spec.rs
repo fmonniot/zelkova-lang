@@ -2144,8 +2144,8 @@ fn a_type_error_does_not_withhold_the_modules_interface() {
 /// `expect=parse-error:<reason>` must check the reason, not just that the parse failed.
 ///
 /// This is what lets a chapter describe a *known-bad* diagnostic in prose and be forced
-/// to update that prose when the diagnostic improves — see `ERR-11` and `ERR-12`, whose
-/// blocks in `docs/spec/layout.md` pin the wrong-but-current error deliberately. Without
+/// to update that prose when the diagnostic improves — see `ERR-11`, whose
+/// block in `docs/spec/layout.md` pins the wrong-but-current error deliberately. Without
 /// the reason check, both the bad and the improved diagnostic satisfy a bare
 /// `parse-error`, and the stale sentence survives.
 ///

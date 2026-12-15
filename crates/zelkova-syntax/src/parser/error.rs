@@ -280,6 +280,17 @@ impl Error {
                     "every member of a `class` or `instance` starts on the column of the first one".to_owned()
                 ]),
 
+            Error::Layout(LayoutError::LeadingIndentation { token }) => Diagnostic::error()
+                .with_message("the first token of the file does not start in column 1")
+                .with_labels(vec![Label::primary(name, non_empty(token_range(token)))
+                    .with_message(format!(
+                        "this token starts at column {}, but the first token of a file starts in column 1",
+                        token.span.start.column
+                    ))])
+                .with_notes(vec![
+                    "remove whatever comes before it on its line, whitespace or a comment".to_owned()
+                ]),
+
             Error::Layout(LayoutError::MisplacedIn {
                 token,
                 let_column,
@@ -501,37 +512,39 @@ mod tests {
         }
     }
 
-    /// A mis-indented source reaches the user through `diagnostic`, so it must
-    /// not panic on the way. Verified to fail by restoring the `e => todo!()`
-    /// catch-all: this test then panics inside `diagnostic` instead of
-    /// asserting.
-    ///
-    /// The source opens its top level declaration at column 3, which sets that
-    /// context's minimum indentation, and then puts `|` at column 1.
+    /// A file whose first token is indented reaches the user through `diagnostic`, so
+    /// it must not panic on the way, and it must say what is wrong: the column the
+    /// token starts in, on the line the token is on. Verified to fail by removing the
+    /// `LeadingIndentation` arm of `diagnostic` (the match then does not compile) and
+    /// by changing its message, which the first assertion pins.
     #[test]
-    fn layout_error_of_a_mis_indented_top_level_declaration() {
-        let error = layout_error(indoc! {"
-              type Maybe
-            | Nothing
-        "});
+    fn layout_error_of_a_file_whose_first_token_is_indented() {
+        let source = "  type Maybe\n";
+        let error = layout_error(source);
 
         assert!(
-            matches!(error, Error::Layout(_)),
-            "expected a layout error, got {:?}",
+            matches!(error, Error::Layout(LayoutError::LeadingIndentation { .. })),
+            "expected leading indentation, got {:?}",
             error
         );
 
         let diagnostic = error.diagnostic(());
 
-        assert_prose_message(&diagnostic, "this line is not indented far enough");
+        assert_prose_message(
+            &diagnostic,
+            "the first token of the file does not start in column 1",
+        );
         assert_points_at_source(&diagnostic);
+        assert_eq!(diagnostic.labels[0].range, 2..6);
         assert_eq!(
             diagnostic.labels[0].message,
-            "this token starts at column 1, but its block requires column 3 or more"
+            "this token starts at column 3, but the first token of a file starts in column 1"
         );
         assert_eq!(
             diagnostic.notes,
-            vec!["the block it belongs to (a top level declaration) starts on line 1".to_string()]
+            vec![
+                "remove whatever comes before it on its line, whitespace or a comment".to_string()
+            ]
         );
     }
 

@@ -110,8 +110,8 @@ f x =
 ## A file starts at column 1
 
 The first **token** of a source file is the `module` keyword, and it sits in column 1. A
-comment may precede it — comments are consumed as part of the indentation scan, so they
-are invisible to this rule:
+comment on an earlier line may precede it — comments are consumed as part of the
+indentation scan, so they are invisible to this rule:
 
 ```zel expect=ok
 -- Comments before the header are fine.
@@ -124,33 +124,26 @@ f x =
 Whitespace before `module` is not. A leading space is invalid under this rule; a leading
 tab is invalid too, but as a tab (above).
 
-The compiler does not enforce this rule as stated. An indented file holding a single
-declaration is accepted:
-
-```zel expect=ok
+```zel expect=parse-error:LayoutError
   module Example exposing (..)
 ```
 
-**Known gap:** that block is tagged `expect=ok` because that is what happens today, and it
-is the gap [`docs/tickets/err-12.md`](../tickets/err-12.md) tracks made visible. The
-language's answer is that this file is invalid.
+The error reads "the first token of the file does not start in column 1" and points at
+that token. The rule is about the token's column, so a block comment on the same line as
+`module`, ahead of it, is refused too:
 
-An indented file with a *second* declaration is rejected, but for a reason one step removed
-from the rule: the second declaration is what fails, not the indentation on line 1.
+```zel expect=parse-error:LayoutError
+{- header -} module Example exposing (..)
+```
 
-```zel expect=parse-error:UnexpectedToken
+A file indented throughout gets the same error, on its first token:
+
+```zel expect=parse-error:LayoutError
   module Example exposing (f)
 
   f x =
     1
 ```
-
-**Known gap:** that block pins "an indented file with two declarations is rejected", not "a
-file must start at column 1". The diagnostic is bad in the way ERR-12 describes — the caret
-lands on the later declaration and the message asks for `close block`, which the reader
-cannot write. It is tagged `expect=parse-error:UnexpectedToken`, naming that
-wrong-but-current error on purpose: when ERR-12 lands and the message becomes a real one,
-the block goes red.
 
 ## Top-level declarations
 

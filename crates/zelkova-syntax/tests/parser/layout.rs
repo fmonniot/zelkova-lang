@@ -15,7 +15,8 @@
 //!
 //! The tests at the end pin *Top-level declarations* from the same chapter: a
 //! declaration whose first token is not in column 1 continues the one above,
-//! and when that one was already complete the error names the indentation.
+//! and when that one was already complete the error names the indentation. A
+//! file whose first token is not in column 1 is refused for that.
 use super::support::*;
 use codespan_reporting::files::SimpleFile;
 use zelkova_syntax::parser;
@@ -481,21 +482,94 @@ fn an_indented_continuation_line_still_parses() {
     }
 }
 
-/// A file whose top level is indented as a whole is `ERR-12`'s concern: its
-/// first declaration does not begin in column 1 either, so an indented line
-/// after it is not reported as an indented declaration.
+/// A file whose first token is not in column 1 is refused as
+/// [`LayoutError::LeadingIndentation`], and the caret sits on that token on the
+/// first line, not on the second declaration, which is where the grammar tripped
+/// before the rule was checked (`docs/spec/layout.md`, *A file starts at column 1*).
+/// The message names the column, not whitespace, since a comment can be what precedes
+/// the token (see the test after next).
 ///
-/// Verified to fail by dropping the `offside.indent == 1` condition where
-/// `Layout::handle_next_token` records `top_level_continuation`: `f` is then
-/// reported as an `IndentedDeclaration`.
+/// Verified to fail by deleting the `start.column != 1` guard in
+/// `Layout::open_top_level_declaration`: the source is then rejected as an
+/// `UnexpectedToken` on `f`, on line 3, and `layout_error` panics on it.
 #[test]
-fn an_indented_file_is_not_reported_as_an_indented_declaration() {
+fn a_file_indented_as_a_whole_is_refused_at_its_first_token() {
     // Not `indoc!`: it would strip the leading indentation this is about.
-    assert_left_to_the_grammar(
-        "  module Example exposing (f)\n\n  f x =\n    1\n",
-        f(),
-        "a file indented as a whole",
+    let source = "  module Example exposing (f)\n\n  f x =\n    1\n";
+    let (error, range) = layout_error(source);
+
+    let LayoutError::LeadingIndentation { token } = error else {
+        panic!("expected leading indentation, got {:?}", error);
+    };
+    assert_eq!(token.value, Token::Module);
+    assert_eq!((token.span.start.line, token.span.start.column), (1, 3));
+    assert_eq!(range, 2..8, "the caret must sit on `module`, on line 1");
+
+    let file = SimpleFile::new("test".to_owned(), source.to_owned());
+    let diagnostic = parser::parse(&file).unwrap_err().diagnostic(());
+    assert!(
+        diagnostic.message.contains("column 1"),
+        "the message must name column 1, got {:?}",
+        diagnostic.message
     );
+}
+
+/// The rule is about the file's first *token*: blank lines and comments before an
+/// indented `module` change the line it is on, not the verdict, and the caret
+/// follows the token.
+///
+/// Verified to fail with the test above: the same guard.
+#[test]
+fn an_indented_first_token_after_a_comment_is_refused_where_it_stands() {
+    let source = "-- header\n\n    module Example exposing (..)\n";
+    let (error, range) = layout_error(source);
+
+    let LayoutError::LeadingIndentation { token } = error else {
+        panic!("expected leading indentation, got {:?}", error);
+    };
+    assert_eq!((token.span.start.line, token.span.start.column), (3, 5));
+    assert_eq!(range, 15..21, "the caret must sit on `module`, on line 3");
+}
+
+/// The rule is about the first token's column, so a block comment on the line of
+/// `module` is refused too, and the message must not call that comment whitespace.
+///
+/// Verified to fail by putting "leading whitespace" back into the diagnostic's
+/// message: the second assertion then fails.
+#[test]
+fn a_first_token_after_a_comment_on_its_line_is_refused_without_calling_it_whitespace() {
+    let source = "{- c -} module Example exposing (f)\n";
+    let (error, range) = layout_error(source);
+
+    let LayoutError::LeadingIndentation { token } = error else {
+        panic!("expected leading indentation, got {:?}", error);
+    };
+    assert_eq!((token.span.start.line, token.span.start.column), (1, 9));
+    assert_eq!(range, 8..14, "the caret must sit on `module`");
+
+    let file = SimpleFile::new("test".to_owned(), source.to_owned());
+    let diagnostic = parser::parse(&file).unwrap_err().diagnostic(());
+    assert!(
+        !diagnostic.message.contains("whitespace"),
+        "a comment is not whitespace, got {:?}",
+        diagnostic.message
+    );
+}
+
+/// A first token in column 1 is not refused, so the rule fires on indentation and
+/// not on every file; `module` after a comment is the case the shared bootstrap is
+/// most likely to get wrong.
+///
+/// Verified to fail by making the guard in `Layout::open_top_level_declaration`
+/// `start.column != 0`: the source is then refused as leading indentation.
+#[test]
+fn a_first_token_in_column_one_is_not_refused() {
+    let source = "-- header\nmodule Example exposing (f)\n\nf x =\n  1\n";
+    let file = SimpleFile::new("test".to_owned(), source.to_owned());
+
+    if let Err(error) = parser::parse(&file) {
+        panic!("expected the file to parse, got {:?}", error);
+    }
 }
 
 /// An indented line the grammar rejects while the declaration above is still
