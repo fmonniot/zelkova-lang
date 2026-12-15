@@ -15,8 +15,8 @@ that cannot*):** the patterns in a position cover the type between them — "a `
 branches, a function declaration with its clauses". `LANG-19` held a
 `case` to it; a declaration's clauses are the other position.
 
-**Problem:** a declaration is a single clause today, so its parameter patterns have to cover
-the type on their own, and nothing checks that they do. Given `type Flag = On | Off`:
+**Problem:** a declaration's parameter patterns have to cover the type between its clauses, or
+on their own when it has one, and nothing checks that they do. Given `type Flag = On | Off`:
 
 ```zel
 ignoreHead : Flag -> Flag
@@ -38,11 +38,14 @@ exist.
    the head of a declaration), with a message and a caret that name the one it is, or a second
    variant sits beside it. The span is the declaration's head in the second case.
 2. *Multi-clause declarations.* A declaration of several clauses is canonicalized into a `case`
-   over its parameters, so `exhaustiveness::check` already holds its clauses to coverage, and
-   reports a miss as a `case` in the declaration, which the source never wrote. This ticket
-   owns what that error says when the position is a declaration's clauses, along with the head
-   of a one-clause declaration, which is no `case` and is not read at all. Whichever lands
-   second extends the rows, and the matrix `Checker::uncovered` takes is already width-generic.
+   over its parameters, with each branch marked `CaseBranch::of_clause`, and
+   `exhaustiveness::check` skips a `case` so marked: its error would speak of a `case` the
+   source never wrote, and a tuple of fresh parameters it never named. So neither the head of a
+   one-clause declaration nor the clauses of a several-clause one is read, and this ticket
+   carries both. Reading the several-clause form is a matter of taking the matrix from the
+   marked `case` with its own error position and witness, which `Checker::uncovered`, already
+   width-generic, answers. The type checker's own wording for that `case` ("this branch of the
+   `case`", "this tuple") is a separate matter, [`LANG-98`](lang-98.md).
 
 **Acceptance:** `ignoreHead` above is rejected with an exhaustiveness error that names `Off`
 and points at the declaration's head, with a test in `crates/zelkova-compiler/tests/typer.rs`
@@ -50,6 +53,6 @@ beside the `case` ones; one for a head that covers the type through a wildcard o
 and one for a head of two parameters whose patterns each cover their own column but leave a
 combination out. `cargo run -- compile std/core` still lists all ten modules as checked. In
 [`docs/spec/patterns.md`](../spec/patterns.md) the `**Known gap:**` that cites this ticket is
-deleted and the `ignoreHead` block is retagged `expect=exhaustiveness-error`: it is tagged
-`expect=ok` today and goes red on the day the head is read, because `tests/spec.rs` runs the
-phase.
+deleted and the `ignoreHead` and `next` blocks are retagged `expect=exhaustiveness-error`: they
+are tagged `expect=ok` today and go red on the day the head is read, because `tests/spec.rs`
+runs the phase.
