@@ -462,7 +462,6 @@ fn variant_names(errors: &[canonical::Error]) -> Vec<&'static str> {
             AmbiguousClasses(..) => vec!["AmbiguousClasses"],
             AmbiguousOperators(..) => vec!["AmbiguousOperators"],
             InvalidTupleSize(..) => vec!["InvalidTupleSize"],
-            MultipleBindingsUnsupported(..) => vec!["MultipleBindingsUnsupported"],
             InvalidClassHead(..) => vec!["InvalidClassHead"],
             ClassNameTaken(..) => vec!["ClassNameTaken"],
             ClassNotFound(..) => vec!["ClassNotFound"],

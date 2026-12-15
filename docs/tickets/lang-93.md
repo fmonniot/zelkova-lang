@@ -37,11 +37,12 @@ exist.
 1. *The error.* Either `Error::NonExhaustiveMatch` gains a second position (the `case`, or
    the head of a declaration), with a message and a caret that name the one it is, or a second
    variant sits beside it. The span is the declaration's head in the second case.
-2. *Multi-clause declarations.* [`LANG-20`](lang-20.md) makes a declaration several clauses,
-   and the same matrix then has one row per clause. This ticket owns "a declaration's clauses
-   cover the type" for both the one-clause form and the many-clause one; `LANG-20`'s
-   Acceptance does not carry it, and its note says so. Whichever lands second extends the
-   rows, and the matrix `Checker::uncovered` takes is already width-generic.
+2. *Multi-clause declarations.* A declaration of several clauses is canonicalized into a `case`
+   over its parameters, so `exhaustiveness::check` already holds its clauses to coverage, and
+   reports a miss as a `case` in the declaration, which the source never wrote. This ticket
+   owns what that error says when the position is a declaration's clauses, along with the head
+   of a one-clause declaration, which is no `case` and is not read at all. Whichever lands
+   second extends the rows, and the matrix `Checker::uncovered` takes is already width-generic.
 
 **Acceptance:** `ignoreHead` above is rejected with an exhaustiveness error that names `Off`
 and points at the declaration's head, with a test in `crates/zelkova-compiler/tests/typer.rs`

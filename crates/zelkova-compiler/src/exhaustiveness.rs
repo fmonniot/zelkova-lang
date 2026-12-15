@@ -2,10 +2,11 @@
 //!
 //! [Patterns](../../../docs/spec/patterns.md#a-pattern-that-can-fail-and-one-that-cannot)
 //! is the rule. A pattern need not be irrefutable; the patterns in a position have to
-//! **cover** the type between them. [`check`] holds each `case` of a module to it, for
-//! the one position the language has today: a declaration is a single clause, so its
-//! head is not checked, and the head of a multi-clause declaration will be the same
-//! question once `LANG-20` lets one be written.
+//! **cover** the type between them. [`check`] holds each `case` of a module to it. A
+//! declaration of several clauses is canonicalized into a `case` over its parameters
+//! (`clauses_body` in `canonical/mod.rs`), so its clauses are held to it as branches
+//! are, and the error that results speaks of a `case` the source never wrote. A
+//! declaration of one clause is no `case`, so its head is not checked.
 //!
 //! # The algorithm
 //!

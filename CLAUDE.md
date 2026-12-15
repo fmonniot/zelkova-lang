@@ -240,10 +240,11 @@ does more than `succeed` and `map`
 (`std/core` declares `Task`,
 `Failure`, `succeed` and `map`; `zelkova run` runs a package's `main`, and `zelkova test` runs
 a `Test` that holds a `Task`).
-**Multi-clause function declarations** — a deliberate
-divergence from Elm — parse but are rejected by canonicalization
-(`Error::MultipleBindingsUnsupported`); `LANG-20` is the ticket. The standard library under
-`std/core/src/` carries `.ignored` files for modules that do not compile yet.
+**Multi-clause function declarations** — a deliberate divergence from Elm — are
+canonicalized into one `case` over fresh parameters (`clauses_body` in `canonical/mod.rs`
+is the account); nothing yet requires a declaration's clauses to stand together
+(`LANG-26`). The standard library under `std/core/src/` carries `.ignored` files for
+modules that do not compile yet.
 
 **Type classes**, without higher-kinded variables, are how a signature says what a type
 variable may be: [`docs/spec/type-classes.md`](docs/spec/type-classes.md) specifies the mechanism,

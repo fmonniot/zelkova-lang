@@ -1885,8 +1885,8 @@ struct LetName<'a> {
 /// name wherever the two stand in the `let`.
 ///
 /// A `let` binds each name once ([`Error::LetNameRepeated`]); an annotation needs a
-/// binding ([`Error::NoBindings`]) and a function one binding
-/// ([`Error::MultipleBindingsUnsupported`], as at the top level); an annotation of a name a
+/// binding ([`Error::NoBindings`]), and a function may be written as several clauses, as at
+/// the top level ([`clauses_body`]); an annotation of a name a
 /// destructuring pattern binds has no binding of its own to describe
 /// ([`Error::LetAnnotationOfPatternVariable`]); `unsafe` is a facade's
 /// word ([`Error::UnsafeOutsideFacade`]); a destructuring pattern cannot fail
@@ -2057,14 +2057,10 @@ fn let_value(
         |acc, b| acc.merge(b.span),
     );
 
-    let binding = match entry.bindings.as_slice() {
-        [] => {
-            let at = entry.annotation.map(|a| a.span).unwrap_or(span);
-            return Err(Error::NoBindings(at));
-        }
-        [only] => only,
-        _ => return Err(Error::MultipleBindingsUnsupported(entry.name.clone(), span)),
-    };
+    if entry.bindings.is_empty() {
+        let at = entry.annotation.map(|a| a.span).unwrap_or(span);
+        return Err(Error::NoBindings(at));
+    }
 
     let annotation = match entry.annotation {
         None => None,
@@ -2089,7 +2085,8 @@ fn let_value(
         )),
     };
 
-    let (patterns, body) = match_body(scope, &binding.pattern, unresolved)?;
+    let clauses: Vec<&parser::Match> = entry.bindings.iter().map(|b| &b.pattern).collect();
+    let (patterns, body) = clauses_body(scope, &clauses, span, unresolved)?;
 
     Ok(match annotation {
         None => Value::Value {
@@ -2708,9 +2705,6 @@ pub enum Error {
     /// designated rejection path should a future source of tuples (a REPL, a
     /// desugaring pass) build one from a list.
     InvalidTupleSize(usize),
-    /// A function was declared with multiple bindings (multi-clause definitions),
-    /// which the compiler does not support yet.
-    MultipleBindingsUnsupported(Name, NodeSpan),
     /// A class head that is not an uppercase name applied to exactly one type variable,
     /// and where the head was written, context excluded.
     InvalidClassHead(NodeSpan),
@@ -3340,10 +3334,6 @@ impl PhaseError for Error {
                 "a tuple has two or three elements, this one has {}",
                 size
             ),
-            Error::MultipleBindingsUnsupported(name, _) => format!(
-                "`{}` is declared over several bindings, which is not supported yet",
-                name
-            ),
             Error::InvalidClassHead(_) => {
                 "a class head is the class's name applied to one type variable".to_owned()
             }
@@ -3942,7 +3932,6 @@ impl PhaseError for Error {
             }
             Error::BindingPatternsInvalidLen(span) => primary(span, "declared here"),
             Error::NoBindings(span) => primary(span, "this annotation has no body"),
-            Error::MultipleBindingsUnsupported(_, span) => primary(span, "declared here"),
             Error::InvalidClassHead(span) => primary(span, "not a class name and one variable"),
             Error::ClassNameTaken(name, taken_by, span, other) => {
                 let mut labels = primary(span, &format!("the class `{}` is declared here", name));
@@ -6270,31 +6259,144 @@ fn annotation(env: &RootEnvironment, function: &parser::Function) -> Annotation 
 /// The parameters and the body of `function`, a value declaration of a module that is
 /// not a facade, or the first error that kept them from canonicalizing. Every name they
 /// could not resolve is a hole, with its error pushed onto `unresolved`.
+///
+/// A declaration of several clauses is read by [`clauses_body`].
 fn value_body(
     env: &RootEnvironment,
     function: &parser::Function,
     unresolved: &mut Vec<Error>,
 ) -> Result<(Vec<Pattern>, Expression), Error> {
-    // TODO Better error message with position of mismatch
-    let bindings_size = function
-        .bindings
-        .iter()
-        .all(|v| v.patterns.len() == function.bindings[0].patterns.len());
+    let clauses: Vec<&parser::Match> = function.bindings.iter().collect();
 
-    if !bindings_size {
-        return Err(Error::BindingPatternsInvalidLen(function.span));
+    clauses_body(env, &clauses, function.span, unresolved)
+}
+
+/// The prefix of a parameter [`clauses_body`] makes up: `$clause$0`, `$clause$1`, ….
+///
+/// A Zelkova identifier never holds a `$`, so no name the source wrote can be one. The
+/// second `$` keeps it from the emitter's own `$` and a word (`$scrutinee`, `$k`), and a
+/// word that is not a serial keeps it from a derived instance's `$3$x` binder.
+const CLAUSE_PARAMETER: &str = "$clause$";
+
+/// The parameters and the body of a declaration written as `clauses`, one [`parser::Match`]
+/// each, or the first error that kept them from canonicalizing. `span` is where the
+/// declaration was written, for the errors that name the declaration as a whole.
+///
+/// Every clause names the same number of parameters ([`Error::BindingPatternsInvalidLen`]),
+/// and a declaration of no clause at all is [`Error::NoBindings`].
+///
+/// A declaration of one clause is that clause, read by [`match_body`]. A declaration of
+/// several is one function over *k* fresh parameters, `$clause$0` to `$clause$`*k − 1*,
+/// whose body is a `case` over them with one branch for each clause, in the order
+/// written, so that the clauses are tried in that order and each one's names are in scope
+/// in its own body and no other's. Each clause is read by [`match_body`], so its patterns
+/// are one binding position ([`Error::PatternNameRepeated`]). The branches' patterns and the
+/// `case`'s scrutinee have the shape [`pack`] gives *k* elements: the element itself for
+/// one, a tuple for two and three, and for more a tuple of the first two and the packing
+/// of the rest. That keeps one `case` whatever the arity — a `case` per parameter would
+/// have to try a later clause when an earlier parameter's match fails further in — within
+/// the arities [`Tuple`] has. A declaration of no parameters has the unit value and the
+/// unit pattern for them.
+fn clauses_body(
+    env: &dyn Environment,
+    clauses: &[&parser::Match],
+    span: NodeSpan,
+    unresolved: &mut Vec<Error>,
+) -> Result<(Vec<Pattern>, Expression), Error> {
+    // TODO Better error message with position of mismatch
+    let same_arity = clauses
+        .iter()
+        .all(|clause| clause.patterns.len() == clauses[0].patterns.len());
+
+    if !same_arity {
+        return Err(Error::BindingPatternsInvalidLen(span));
     }
 
-    match function.bindings.len() {
-        0 => Err(Error::NoBindings(function.span)),
-        // if one binding, we can convert directly to canonical format
-        1 => match_body(env, &function.bindings[0], unresolved),
-        _ => {
-            // if multiple bindings, we need to create synthetics variables and put all bindings into a case expression
-            Err(Error::MultipleBindingsUnsupported(
-                function.name.clone(),
-                function.span,
-            ))
+    let first = match clauses {
+        [] => return Err(Error::NoBindings(span)),
+        // One clause converts directly to canonical form.
+        [only] => return match_body(env, only, unresolved),
+        [first, ..] => first,
+    };
+
+    // Every clause is read, so one clause's error does not hide the next's; the first is
+    // the one returned.
+    let mut read = Vec::new();
+    let mut first_failure = None;
+    for clause in clauses {
+        match match_body(env, clause, unresolved) {
+            Ok((patterns, body)) => read.push((clause.span, patterns, body)),
+            Err(error) if first_failure.is_none() => first_failure = Some(error),
+            Err(error) => unresolved.push(error),
+        }
+    }
+    if let Some(error) = first_failure {
+        return Err(error);
+    }
+
+    // A parameter is blamed on the pattern the first clause wrote in its place.
+    let names: Vec<(Name, NodeSpan)> = first
+        .patterns
+        .iter()
+        .enumerate()
+        .map(|(position, written)| {
+            (
+                Name::new(format!("{CLAUSE_PARAMETER}{position}")),
+                written.span,
+            )
+        })
+        .collect();
+
+    let parameters: Vec<Pattern> = names
+        .iter()
+        .map(|(name, at)| Pattern::new(*at, PatternKind::Variable(name.clone())))
+        .collect();
+
+    let scrutinee = pack(
+        names
+            .iter()
+            .map(|(name, at)| Expression::new(*at, ExpressionKind::VarLocal(name.clone())))
+            .collect(),
+        &|| Expression::new(span, ExpressionKind::Unit),
+        &|tuple| Expression::new(span, ExpressionKind::Tuple(tuple)),
+    );
+
+    let branches = read
+        .into_iter()
+        .map(|(clause, patterns, body)| CaseBranch {
+            pattern: pack(
+                patterns,
+                &|| Pattern::new(clause, PatternKind::Unit),
+                &|tuple| Pattern::new(clause, PatternKind::Tuple(tuple)),
+            ),
+            expression: body,
+            span: clause,
+        })
+        .collect();
+
+    let body = Expression::new(span, ExpressionKind::Case(Box::new(scrutinee), branches));
+
+    Ok((parameters, body))
+}
+
+/// `nodes` as the one node a `case` over a declaration's parameters matches, or has a
+/// branch match: `unit()` for none, the node itself for one, a tuple of two or three,
+/// and for more the first two with the packing of the rest as the third.
+fn pack<T>(nodes: Vec<T>, unit: &dyn Fn() -> T, tuple: &dyn Fn(Tuple<T>) -> T) -> T {
+    let mut nodes = nodes.into_iter();
+
+    match (nodes.next(), nodes.next(), nodes.next()) {
+        (None, ..) => unit(),
+        (Some(only), None, _) => only,
+        (Some(first), Some(second), None) => tuple(Tuple::two(first, second)),
+        (Some(first), Some(second), Some(third)) => {
+            let rest: Vec<T> = nodes.collect();
+            let third = if rest.is_empty() {
+                third
+            } else {
+                pack(std::iter::once(third).chain(rest).collect(), unit, tuple)
+            };
+            tuple(Tuple::three(first, second, third))
         }
     }
 }

@@ -648,6 +648,50 @@ fn case_branches_type_mismatch() {
     );
 }
 
+/// The clauses of a declaration are one function, so their bodies have one type: the second
+/// clause here disagrees with the annotation's `Int` and is the one underlined, as the
+/// `Nothing` branch of the `case` above is.
+///
+/// Mutation-checked in `clauses_body` (`crates/zelkova-compiler/src/canonical/mod.rs`): dropping
+/// every branch after the first leaves the declaration well typed, and this goes red.
+#[test]
+fn clauses_with_bodies_of_different_types_are_a_type_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        bad : Flag -> Int
+        bad On = 1
+        bad Off = True
+    "#};
+    let error = one_type_error(source);
+
+    assert_eq!(
+        ranges(&error.labels()),
+        vec![
+            range_of(source, "True"),
+            range_of(source, "bad : Flag -> Int")
+        ]
+    );
+}
+
+/// Clauses whose bodies share a type are well typed, whatever the number of parameters.
+#[test]
+fn clauses_with_bodies_of_one_type_type_check() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        both : Flag -> Flag -> Int
+        both On On = 1
+        both On _ = 2
+        both Off _ = 3
+    "#};
+    assert!(
+        run(source).is_ok(),
+        "{:?}",
+        run(source).err().map(|e| e.as_diagnostic())
+    );
+}
+
 /// A pattern variable that shadows an outer name ends with its branch, and the outer name is
 /// bound again in the branches after it: `False`'s `n` is the parameter, not the `n` the
 /// `True` branch's inner `case` bound.
@@ -5934,6 +5978,37 @@ fn with_branches(prelude: &str, branches: &str) -> String {
         })
         .collect();
     format!("{}{}", prelude, indented)
+}
+
+/// The clauses of a declaration are checked for coverage as the `case` they become is: a
+/// declaration whose clauses leave `Off` out is reported at them, naming it, where a one-clause
+/// head is not checked at all ([`LANG-93`](../../../docs/tickets/lang-93.md)).
+///
+/// Mutation-checked in `clauses_body` (`crates/zelkova-compiler/src/canonical/mod.rs`): replacing
+/// the `case` with its first branch's body leaves nothing to check, and this goes red.
+#[test]
+fn the_clauses_of_a_declaration_are_held_to_cover_the_type() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        invert : Flag -> Flag
+        invert On = Off
+    "#};
+    // A single clause is a head, and a head is not read.
+    assert!(coverage_errors(source).is_empty());
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        ignore : Flag -> Flag -> Flag
+        ignore On On = On
+        ignore On Off = On
+        ignore Off On = Off
+    "#};
+    let (value, _, missing) = one_uncovered_case(source);
+
+    assert_eq!(value, "ignore");
+    assert_eq!(missing, vec!["(Off, Off)".to_owned()]);
 }
 
 /// A `case` is covered by its branches, and a branch the source does not have is a value

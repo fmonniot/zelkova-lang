@@ -120,7 +120,7 @@ kinds. The language requires the patterns in a position to
 clauses. Both are tried in the order written, so an earlier branch or clause wins over a later
 one that would also have matched:
 
-```zel expect=canonical-error:MultipleBindingsUnsupported
+```zel expect=ok
 module Example exposing (Flag, invert)
 
 type Flag
@@ -132,11 +132,20 @@ invert On = Off
 invert Off = On
 ```
 
-**Not implemented:** a declaration may be written as several clauses, one per line, each with
-its own patterns and its own body. Every clause names the same number of parameters. The
-compiler parses them and then reports that a name declared over more than one binding is not
-supported, so today a declaration has exactly one clause and any pattern that can fail has to
-go in a `case`. [`docs/tickets/lang-20.md`](../tickets/lang-20.md) is the ticket.
+A declaration whose clauses leave a value out is rejected, as a `case` that does so is:
+
+```zel expect=exhaustiveness-error
+module Example exposing (Light, next)
+
+type Light
+  = Red
+  | Amber
+  | Green
+
+next : Light -> Light
+next Red = Green
+next Green = Amber
+```
 
 The rule applies to a declaration's head too: where one clause is all there is, its parameter
 patterns have to cover the type on their own.
@@ -154,7 +163,7 @@ ignoreHead On =
 ```
 
 **Known gap:** that block should be rejected — `ignoreHead Off` has no value to produce. Nothing
-checks a declaration's head for coverage, so the block is accepted and the value that matches no
+checks the head of a declaration of one clause for coverage, so the block is accepted and the value that matches no
 pattern reaches a runtime abort. [`docs/tickets/lang-93.md`](../tickets/lang-93.md) is the ticket.
 
 Coverage is checked rather than assumed. A `case` with no branch for some value of the type

@@ -251,7 +251,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-17 | task | — | closed 2026-12-12 | A constructor pattern's arity is never checked |
 | LANG-18 | task | — | closed 2026-12-12 | A pattern may bind the same name more than once |
 | LANG-19 | task | — | closed 2026-12-09 | Nothing checks that a `case` covers its type |
-| [LANG-20](lang-20.md) | task | — | open | A declaration may have only one clause |
+| LANG-20 | task | — | closed 2026-12-15 | A declaration may have only one clause |
 | [LANG-21](lang-21.md) | task | — | open | A `case … of` cannot be parenthesised, so it is not an expression |
 | LANG-22 | task | — | closed 2026-12-13 | An operator's right operand may not be an `if`, a `case`, or a negation |
 | LANG-23 | task | — | closed 2026-12-13 | An operator cannot be named in an expression, so an exported one is unusable as a value |

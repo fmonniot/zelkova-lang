@@ -1783,24 +1783,390 @@ fn unknown_constructor_pattern_is_error() {
     );
 }
 
-// ── Scenario 10: Multi-clause functions are a diagnostic, not a panic ────────
+// ── Scenario 10: A declaration of several clauses ───────────────────────────
+//
+// `docs/spec/declarations.md#clauses`. The clauses become one `case` over fresh
+// parameters, which is what these tests read back: `$clause$0`, `$clause$1`, … are the
+// parameters, and the `case`'s branches are the clauses in the order written.
 
+fn p_int(i: i64) -> canonical::Pattern {
+    canonical::Pattern::bare(canonical::PatternKind::Int(i))
+}
+
+fn p_unit() -> canonical::Pattern {
+    canonical::Pattern::bare(canonical::PatternKind::Unit)
+}
+
+fn c_unit() -> canonical::Expression {
+    canonical::Expression::bare(canonical::ExpressionKind::Unit)
+}
+
+fn c_case(
+    scrutinee: canonical::Expression,
+    branches: Vec<(canonical::Pattern, canonical::Expression)>,
+) -> canonical::Expression {
+    canonical::Expression::bare(canonical::ExpressionKind::Case(
+        Box::new(scrutinee),
+        branches
+            .into_iter()
+            .map(|(pattern, expression)| canonical::CaseBranch {
+                pattern,
+                expression,
+                span: NodeSpan::none(),
+            })
+            .collect(),
+    ))
+}
+
+/// The parameter patterns and the body of the declaration `name`.
+fn parameters_and_body(
+    module: &canonical::Module,
+    name: &str,
+) -> (Vec<canonical::Pattern>, canonical::Expression) {
+    match module.values.get(&name.into()) {
+        Some(canonical::Value::Value { patterns, body, .. }) => (patterns.clone(), body.clone()),
+        Some(canonical::Value::TypedValue { patterns, body, .. }) => (
+            patterns
+                .iter()
+                .map(|(pattern, _)| pattern.clone())
+                .collect(),
+            body.clone(),
+        ),
+        None => panic!("no declaration `{}` in {:?}", name, module.values),
+    }
+}
+
+/// The clauses of a declaration are the branches of one `case`, in the order they were
+/// written, over one parameter a clause with one pattern is read against.
+///
+/// Mutation-checked in `clauses_body`: building the branches from `read.into_iter().rev()`
+/// reverses the two branches below and the comparison goes red.
 #[test]
-fn multiple_bindings_is_error() {
+fn the_clauses_of_a_declaration_are_the_branches_of_a_case_in_the_order_written() {
     let source = indoc::indoc! {r#"
         module Test exposing (..)
-        isZero : Int -> Bool
-        isZero 0 = true
-        isZero n = false
+        f : Int -> Int
+        f 0 = 10
+        f n = n
     "#};
+    let module = canonicalize_with_scalars(source).expect("should canonicalize");
 
-    let errors = canonicalize_standalone(source).expect_err("multi-clause fn should error");
+    assert_eq!(
+        parameters_and_body(&module, "f"),
+        (
+            vec![p_var("$clause$0")],
+            c_case(
+                c_var_local("$clause$0"),
+                vec![(p_int(0), c_int(10)), (p_var("n"), c_var_local("n"))],
+            )
+        )
+    );
+}
+
+/// The same clauses written the other way round are the same branches the other way round:
+/// the order is the source's and nothing is sorted.
+#[test]
+fn the_order_of_the_clauses_is_the_order_of_the_branches() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        f : Int -> Int
+        f n = n
+        f 0 = 10
+    "#};
+    let module = canonicalize_with_scalars(source).expect("should canonicalize");
+
+    assert_eq!(
+        parameters_and_body(&module, "f").1,
+        c_case(
+            c_var_local("$clause$0"),
+            vec![(p_var("n"), c_var_local("n")), (p_int(0), c_int(10))],
+        )
+    );
+}
+
+/// Two or three parameters are matched as a tuple of fresh parameters, each clause's
+/// patterns as the tuple pattern of the same size.
+#[test]
+fn the_parameters_of_two_and_three_are_matched_as_a_tuple() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        two : Int -> Int -> Int
+        two 0 b = b
+        two a _ = a
+
+        three : Int -> Int -> Int -> Int
+        three 0 b c = b
+        three a _ _ = a
+    "#};
+    let module = canonicalize_with_scalars(source).expect("should canonicalize");
+
+    let (parameters, body) = parameters_and_body(&module, "two");
+    assert_eq!(parameters, vec![p_var("$clause$0"), p_var("$clause$1")]);
+    assert_eq!(
+        body,
+        c_case(
+            c_tuple(Tuple::two(
+                c_var_local("$clause$0"),
+                c_var_local("$clause$1")
+            )),
+            vec![
+                (p_tuple(Tuple::two(p_int(0), p_var("b"))), c_var_local("b")),
+                (
+                    p_tuple(Tuple::two(
+                        p_var("a"),
+                        canonical::Pattern::bare(canonical::PatternKind::Anything)
+                    )),
+                    c_var_local("a")
+                ),
+            ],
+        )
+    );
+
+    let (parameters, body) = parameters_and_body(&module, "three");
+    assert_eq!(
+        parameters,
+        vec![p_var("$clause$0"), p_var("$clause$1"), p_var("$clause$2")]
+    );
+    let canonical::ExpressionKind::Case(scrutinee, branches) = body.kind else {
+        panic!("expected a case, got {:?}", body);
+    };
+    assert_eq!(
+        *scrutinee,
+        c_tuple(Tuple::three(
+            c_var_local("$clause$0"),
+            c_var_local("$clause$1"),
+            c_var_local("$clause$2")
+        ))
+    );
+    assert_eq!(branches.len(), 2);
+}
+
+/// More than three parameters are more than a tuple holds, so the third element of the
+/// tuple is the tuple of the rest, in the scrutinee and in every branch alike.
+///
+/// Mutation-checked in `pack`: replacing the recursive call with `third` leaves the fourth
+/// parameter out of the scrutinee, and the comparison goes red.
+#[test]
+fn more_than_three_parameters_nest_in_the_third_place_of_the_tuple() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        four : Int -> Int -> Int -> Int -> Int
+        four 0 b c d = d
+        four a b c d = a
+
+        five : Int -> Int -> Int -> Int -> Int -> Int
+        five 0 b c d e = e
+        five a b c d e = a
+    "#};
+    let module = canonicalize_with_scalars(source).expect("should canonicalize");
+
+    let var = |i: usize| c_var_local(&format!("$clause${}", i));
+
+    let (parameters, body) = parameters_and_body(&module, "four");
+    assert_eq!(parameters.len(), 4);
+    let canonical::ExpressionKind::Case(scrutinee, branches) = body.kind else {
+        panic!("expected a case, got {:?}", body);
+    };
+    assert_eq!(
+        *scrutinee,
+        c_tuple(Tuple::three(
+            var(0),
+            var(1),
+            c_tuple(Tuple::two(var(2), var(3)))
+        ))
+    );
+    assert_eq!(
+        branches[0].pattern,
+        p_tuple(Tuple::three(
+            p_int(0),
+            p_var("b"),
+            p_tuple(Tuple::two(p_var("c"), p_var("d")))
+        ))
+    );
+
+    let (parameters, body) = parameters_and_body(&module, "five");
+    assert_eq!(parameters.len(), 5);
+    let canonical::ExpressionKind::Case(scrutinee, _) = body.kind else {
+        panic!("expected a case, got {:?}", body);
+    };
+    assert_eq!(
+        *scrutinee,
+        c_tuple(Tuple::three(
+            var(0),
+            var(1),
+            c_tuple(Tuple::three(var(2), var(3), var(4)))
+        ))
+    );
+}
+
+/// A declaration of no parameters has the unit value and the unit pattern to match.
+#[test]
+fn clauses_of_no_parameters_are_matched_as_unit() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        x : Int
+        x = 1
+        x = 2
+    "#};
+    let module = canonicalize_with_scalars(source).expect("should canonicalize");
+
+    assert_eq!(
+        parameters_and_body(&module, "x"),
+        (
+            vec![],
+            c_case(c_unit(), vec![(p_unit(), c_int(1)), (p_unit(), c_int(2))])
+        )
+    );
+}
+
+/// A clause's names are in scope in that clause's body and in no other: `b` is bound by the
+/// second clause only, so the first clause's reference to it is not a name in scope, and
+/// each clause's own `a` is its own.
+///
+/// Mutation-checked in `clauses_body`: reading every clause in a scope that already holds
+/// `b` leaves the first clause's `b` resolved, and the `VariableNotFound` goes missing.
+#[test]
+fn a_clauses_names_are_in_scope_in_its_own_body_only() {
+    let leaks = indoc::indoc! {r#"
+        module Test exposing (..)
+        g : Int -> Int -> Int
+        g a 0 = b
+        g 0 b = b
+    "#};
+    let errors = canonicalize_with_scalars(leaks).expect_err("`b` is not in scope");
     assert!(
         errors
             .iter()
-            .any(|e| matches!(e, canonical::Error::MultipleBindingsUnsupported(..))),
-        "expected a MultipleBindingsUnsupported error, got {:?}",
+            .any(|e| matches!(e, canonical::Error::VariableNotFound(name, ..) if name.as_str() == "Test.b")),
+        "expected VariableNotFound for `b`, got {:?}",
         errors
+    );
+
+    let apart = indoc::indoc! {r#"
+        module Test exposing (..)
+        g : Int -> Int -> Int
+        g a 0 = a
+        g 0 a = a
+    "#};
+    let module = canonicalize_with_scalars(apart).expect("each clause binds its own `a`");
+    let canonical::ExpressionKind::Case(_, branches) = parameters_and_body(&module, "g").1.kind
+    else {
+        panic!("expected a case");
+    };
+    assert_eq!(
+        branches
+            .iter()
+            .map(|branch| branch.expression.clone())
+            .collect::<Vec<_>>(),
+        vec![c_var_local("a"), c_var_local("a")]
+    );
+}
+
+/// A name bound twice by one clause is an error, one clause at a time: `f a a` repeats `a`,
+/// and the same name bound by two different clauses does not.
+///
+/// Mutation-checked in `clauses_body`: reading the clauses as one binding position (the
+/// patterns of every clause given to a single `repeated_binders`) reports the second
+/// clause's `a` as a repeat, and the second half goes red.
+#[test]
+fn a_name_repeated_in_one_clause_is_an_error_and_across_clauses_is_not() {
+    let repeated = indoc::indoc! {r#"
+        module Test exposing (..)
+        f : Int -> Int -> Int
+        f 0 b = b
+        f a a = a
+    "#};
+    let errors = canonicalize_with_scalars(repeated).expect_err("`a` is bound twice");
+    assert!(
+        errors.iter().any(
+            |e| matches!(e, canonical::Error::PatternNameRepeated(name, ..) if name.as_str() == "a")
+        ),
+        "{:?}",
+        errors
+    );
+
+    let across = indoc::indoc! {r#"
+        module Test exposing (..)
+        f : Int -> Int -> Int
+        f a 0 = a
+        f 0 a = a
+        f a b = b
+    "#};
+    canonicalize_with_scalars(across).expect("one name per clause is not a repeat");
+}
+
+/// A clause that names more parameters than the annotation has arrows is rejected as a
+/// declaration of one clause is, and so are clauses that disagree about how many they name.
+///
+/// Mutation-checked in `clauses_body` (the arity check removed): the clauses that disagree
+/// with each other no longer report `BindingPatternsInvalidLen`. The first source is
+/// `value_declaration`'s check against the annotation, which the desugaring leaves where it
+/// was.
+#[test]
+fn clauses_must_agree_with_each_other_and_with_the_annotation() {
+    let beyond_annotation = indoc::indoc! {r#"
+        module Test exposing (..)
+        f : Int -> Int
+        f 0 y = 1
+        f n y = 2
+    "#};
+    let errors = canonicalize_with_scalars(beyond_annotation)
+        .expect_err("two parameters is more than the annotation has");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::BindingPatternsInvalidLen(..)]
+        ),
+        "{:?}",
+        errors
+    );
+
+    let disagree = indoc::indoc! {r#"
+        module Test exposing (..)
+        f : Int -> Int -> Int
+        f 0 = 1
+        f a b = b
+    "#};
+    let errors = canonicalize_with_scalars(disagree).expect_err("the clauses disagree");
+    assert!(
+        errors
+            .iter()
+            .any(|e| matches!(e, canonical::Error::BindingPatternsInvalidLen(..))),
+        "{:?}",
+        errors
+    );
+}
+
+/// A function of a `let` may be written as several clauses, and is read as a declaration is.
+#[test]
+fn a_let_function_may_be_written_as_several_clauses() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        f : Int -> Int
+        f x =
+          let
+            g 0 = 1
+            g n = n
+          in
+            g x
+    "#};
+    let module = canonicalize_with_scalars(source).expect("should canonicalize");
+
+    let canonical::ExpressionKind::Let(bindings, _) = parameters_and_body(&module, "f").1.kind
+    else {
+        panic!("expected a let");
+    };
+    let canonical::LetBinding::Value(canonical::Value::Value { patterns, body, .. }) = &bindings[0]
+    else {
+        panic!("expected a value, got {:?}", bindings);
+    };
+    assert_eq!(patterns, &vec![p_var("$clause$0")]);
+    assert_eq!(
+        body,
+        &c_case(
+            c_var_local("$clause$0"),
+            vec![(p_int(0), c_int(1)), (p_var("n"), c_var_local("n"))]
+        )
     );
 }
 

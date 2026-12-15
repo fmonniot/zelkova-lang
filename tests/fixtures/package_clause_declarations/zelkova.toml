@@ -1,0 +1,14 @@
+# The fixture `tests/js/ClauseChecks.mjs` runs `zelkova test` against. `src/Clauses.zel`
+# declares functions as several clauses, of one to five parameters; `tests/ClauseTests.zel`
+# holds the Zelkova tests, each judged by the value it computes.
+# `cargo test` never loads it; `cargo run -- test` and `node --test 'tests/js/**/*.mjs'` do.
+name = "package-clause-declarations"
+version = "0.1.0"
+private-modules = []
+
+[dependencies.zelkova-core]
+path = "../../../std/core"
+
+[test-dependencies.zelkova-test]
+path = "../../../std/test"
+wrapped = false
