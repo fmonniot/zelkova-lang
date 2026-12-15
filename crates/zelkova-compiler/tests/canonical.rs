@@ -2523,6 +2523,63 @@ fn a_facade_keeps_its_signatures_and_holds_them_to_one_each() {
     );
 }
 
+/// A repeated signature in a facade does not hide what is wrong with the first one: the
+/// first is held to the facade rules (here, no type variable) and the repeat is reported
+/// beside it, in that order.
+///
+/// Mutation-checked: returning `repeated` alone from the facade branch of
+/// `canonicalize_recovering` (leaving out the `check_facade_signature` call before it) leaves
+/// the `AnnotationRepeated` alone, and the `matches!` goes red.
+#[test]
+fn a_repeated_facade_signature_does_not_hide_the_first_one_s_error() {
+    let source = indoc::indoc! {r#"
+        module foreign Test exposing (same)
+
+        unsafe same : a -> a
+        unsafe same : a -> a
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("`same` is annotated twice");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [
+                canonical::Error::FacadeTypeNotAdmitted(first, ..),
+                canonical::Error::AnnotationRepeated(second, ..),
+            ] if first.as_str() == "same" && second.as_str() == "same"
+        ),
+        "{:?}",
+        errors
+    );
+}
+
+/// A repeated signature of a name whose binding failed to parse is still reported: the
+/// failed chunk keeps the name from being judged for a missing body, not for a repeat.
+///
+/// Mutation-checked: dropping `repeated` from the `unparsed` branch of the facade path in
+/// `canonicalize_recovering` leaves no error, and the `matches!` goes red.
+#[test]
+fn a_repeated_facade_signature_is_reported_beside_a_failed_chunk() {
+    let source = indoc::indoc! {r#"
+        module foreign Test exposing (f)
+
+        unsafe f : Int -> Int
+        unsafe f : Int
+        f x = = x
+    "#};
+
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_partly_parsed(source, &scalar_interfaces());
+
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::AnnotationRepeated(name, ..)] if name.as_str() == "f"
+        ),
+        "{:?}",
+        errors
+    );
+}
+
 /// A source written with `\r\n` line ends is judged for where its annotations stand as the
 /// same source with `\n` is. The tokenizer reads each `\r\n` as one `\n`, so a byte offset is
 /// into that text, and a count of lines over the raw source drifts one byte per line above

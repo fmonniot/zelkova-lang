@@ -5259,30 +5259,43 @@ pub fn canonicalize_recovering(
                 .as_ref()
                 .map(|tpe| Type::from_parser_type(&env, tpe));
 
+            // A signature written again is reported with the first one, which is held to
+            // the facade rules as it would be alone: a repeat does not hide what is wrong
+            // with the signature it repeats.
+            let repeated = annotations_repeated(function);
+
             // A declaration a failed chunk names is broken whatever parsed of it, and
             // only its annotation, when one parsed, is checked: a missing signature or
             // a binding beside it may be the chunk that failed.
             if let Some(chunk) = unparsed.get(&function.name) {
                 return Err(match tpe {
                     Some(Ok(tpe)) => {
-                        let errors = check_facade_signature(function, &tpe).err();
-                        Rejected::unparsed(
-                            function,
-                            Some((tpe, Vec::new())),
-                            errors.into_iter().collect(),
-                            *chunk,
-                        )
+                        let mut errors: Vec<Error> = check_facade_signature(function, &tpe)
+                            .err()
+                            .into_iter()
+                            .collect();
+                        errors.extend(repeated);
+                        Rejected::unparsed(function, Some((tpe, Vec::new())), errors, *chunk)
                     }
-                    Some(Err(error)) => Rejected::unparsed(function, None, vec![error], *chunk),
-                    None => Rejected::unparsed(function, None, vec![], *chunk),
+                    Some(Err(error)) => {
+                        let mut errors = vec![error];
+                        errors.extend(repeated);
+                        Rejected::unparsed(function, None, errors, *chunk)
+                    }
+                    None => Rejected::unparsed(function, None, repeated, *chunk),
                 });
             }
 
-            // A facade signature is held to the same one annotation as any other.
-            let repeated = annotations_repeated(function);
             if !repeated.is_empty() {
                 return Err(match tpe {
-                    Some(Ok(tpe)) => Rejected::new(function, Some((tpe, Vec::new())), repeated),
+                    Some(Ok(tpe)) => {
+                        let mut errors: Vec<Error> = check_facade_signature(function, &tpe)
+                            .err()
+                            .into_iter()
+                            .collect();
+                        errors.extend(repeated);
+                        Rejected::new(function, Some((tpe, Vec::new())), errors)
+                    }
                     Some(Err(error)) => {
                         let mut errors = vec![error];
                         errors.extend(repeated);
