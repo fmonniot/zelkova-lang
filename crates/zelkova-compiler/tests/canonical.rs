@@ -2301,9 +2301,13 @@ fn a_repeated_annotation_is_an_error() {
     assert!(third.to_range().unwrap().start > first.to_range().unwrap().start);
 }
 
-/// The three ways an annotation can stand apart from the declaration it annotates, each a
+/// The ways an annotation can stand apart from the declaration it annotates, each a
 /// [`canonical::Error::AnnotationApart`] naming the declaration, with the annotation as the
-/// primary label and the declaration's first clause as the secondary one.
+/// primary label and the declaration's first clause as the secondary one. The clause is the
+/// whole of it, name included: the caret that blames it has the declaration's name under it.
+///
+/// Mutation-checked: building the error from `function.bindings[0].span`, which starts after
+/// the name, in `annotation_misplaced` fails the text comparison below.
 fn assert_annotation_apart(source: &str) {
     use zelkova_compiler::PhaseError;
 
@@ -2317,8 +2321,8 @@ fn assert_annotation_apart(source: &str) {
         source[annotation.to_range().unwrap()].trim(),
         "first : Flag"
     );
-    // A clause's span is its parameters and body, after the name.
-    assert_eq!(source[clause.to_range().unwrap()].trim(), "=\n  On");
+    // The clause as written, name included: the caret is under the whole declaration.
+    assert_eq!(source[clause.to_range().unwrap()].trim(), "first =\n  On");
 
     let labels = errors[0].labels();
     assert_eq!(labels.len(), 2, "{:?}", labels);
@@ -2362,31 +2366,38 @@ fn a_blank_line_between_an_annotation_and_its_declaration_is_an_error() {
     "#});
 }
 
-/// A comment on a line of its own between an annotation and the declaration it annotates,
-/// whether a line comment or a block one.
+/// A comment between an annotation and the declaration it annotates, whether on a line of its
+/// own or after the annotation on its own last line, and whether a line comment or a block
+/// one.
 ///
-/// Mutation-checked with the one the blank-line test names: a condition on declaration order
-/// in `annotation_misplaced` lets both sources canonicalize.
+/// Mutation-checked: a condition on declaration order in `annotation_misplaced` (the first
+/// binding's position being the annotation's plus one) lets every source here canonicalize,
+/// and the `expect_err` goes red. The single-line trailing ones also go red when
+/// `TokenizedText::directly_above` ignores whatever stands before the first newline of the
+/// gap (reading `split_once('\n')` in place of `strip_prefix('\n')`).
 #[test]
 fn a_comment_between_an_annotation_and_its_declaration_is_an_error() {
-    assert_annotation_apart(indoc::indoc! {r#"
-        module Test exposing (Flag, first)
-        type Flag = On | Off
-
-        first : Flag
-        -- the first flag
-        first =
-          On
-    "#});
-    assert_annotation_apart(indoc::indoc! {r#"
-        module Test exposing (Flag, first)
-        type Flag = On | Off
-
-        first : Flag
-        {- the first flag -}
-        first =
-          On
-    "#});
+    for comment_line in [
+        "-- the first flag\nfirst =",
+        "{- the first flag -}\nfirst =",
+        "{- the first\n   flag -}\nfirst =",
+    ] {
+        assert_annotation_apart(&format!(
+            "module Test exposing (Flag, first)\ntype Flag = On | Off\n\nfirst : Flag\n{}\n  On\n",
+            comment_line
+        ));
+    }
+    // A comment on the annotation's own line is still between the two.
+    for trailing in [
+        "-- the first flag",
+        "{- the first flag -}",
+        "{- the first\n   flag -}",
+    ] {
+        assert_annotation_apart(&format!(
+            "module Test exposing (Flag, first)\ntype Flag = On | Off\n\nfirst : Flag {}\nfirst =\n  On\n",
+            trailing
+        ));
+    }
 }
 
 /// An annotation written below the declaration it annotates is not above it, though the two
@@ -2416,15 +2427,15 @@ fn an_annotation_below_its_declaration_is_an_error() {
 }
 
 /// An annotation directly above its declaration canonicalize: one carried onto several
-/// lines, one above a declaration of several clauses, one under a comment that sits above it,
-/// and one with a comment after it on its own last line.
+/// lines, one above a declaration of several clauses, and one under a comment that sits
+/// above it.
 ///
-/// Mutation-checked: comparing `*starts_on == ends_on` in `annotation_misplaced` in place of
-/// `ends_on + 1` rejects every one of these, and the `expect` goes red.
+/// Mutation-checked: making `TokenizedText::directly_above` demand `"\n\n"` in place of
+/// `"\n"` rejects every one of these, and the `expect` goes red.
 #[test]
 fn an_annotation_directly_above_its_declaration_is_accepted() {
     let source = indoc::indoc! {r#"
-        module Test exposing (Flag, combine, invert, first, second)
+        module Test exposing (Flag, combine, invert, first)
         type Flag = On | Off
 
         combine :
@@ -2443,9 +2454,6 @@ fn an_annotation_directly_above_its_declaration_is_accepted() {
         -- The first flag.
         first : Flag
         first = On
-
-        second : Flag -- the other one
-        second = Off
     "#};
 
     canonicalize_with_scalars(source).expect("each annotation is directly above");
@@ -2513,6 +2521,54 @@ fn a_facade_keeps_its_signatures_and_holds_them_to_one_each() {
         "{:?}",
         errors
     );
+}
+
+/// A source written with `\r\n` line ends is judged for where its annotations stand as the
+/// same source with `\n` is. The tokenizer reads each `\r\n` as one `\n`, so a byte offset is
+/// into that text, and a count of lines over the raw source drifts one byte per line above
+/// the declaration until the clause is taken to start on the annotation's own line.
+///
+/// Mutation-checked: building `TokenizedText` from the raw source, in place of
+/// `tokenizer::collapse_newlines(source)`, makes the first source an `AnnotationApart` and the
+/// `expect` goes red.
+#[test]
+fn a_crlf_source_is_judged_as_the_same_source_with_lf() {
+    let placed = indoc::indoc! {r#"
+        module Test exposing (Flag, first, second)
+        type Flag = On | Off
+
+        -- The first flag.
+        first : Flag
+        first = On
+
+        second : Flag
+        second = first
+    "#};
+    canonicalize_with_scalars(&placed.replace('\n', "\r\n"))
+        .expect("each annotation is directly above");
+
+    // The offsets of the error are into the collapsed text, so only its variant is read.
+    let apart = indoc::indoc! {r#"
+        module Test exposing (Flag, first)
+        type Flag = On | Off
+
+        first : Flag
+
+        first =
+          On
+    "#};
+    let trailing = "module Test exposing (Flag, first)\r\ntype Flag = On | Off\r\n\r\nfirst : Flag -- note\r\nfirst =\r\n  On\r\n";
+    for source in [apart.replace('\n', "\r\n"), trailing.to_owned()] {
+        let errors = canonicalize_with_scalars(&source).expect_err("the annotation stands apart");
+        assert!(
+            matches!(
+                errors.as_slice(),
+                [canonical::Error::AnnotationApart(name, ..)] if name.as_str() == "first"
+            ),
+            "{:?}",
+            errors
+        );
+    }
 }
 
 /// Every clause is read, so an error in each of several clauses is reported for each: a later

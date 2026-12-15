@@ -2633,12 +2633,13 @@ pub enum Error {
     AnnotationRepeated(Name, NodeSpan, NodeSpan),
     /// An annotation that is not written on the line directly above the declaration it
     /// annotates: the name, where the annotation was written, and where the declaration's
-    /// first clause was.
+    /// first clause was, its name included.
     ///
     /// [Where an annotation goes](../../docs/spec/types.md#where-an-annotation-goes) puts
     /// the annotation directly above its declaration with nothing between them: not another
-    /// declaration, not a comment, not a blank line. An annotation written below its
-    /// declaration is this error too.
+    /// declaration, not a comment, not a blank line. A comment after the annotation on its
+    /// own line is a comment between them. An annotation written below its declaration is
+    /// this error too.
     AnnotationApart(Name, NodeSpan, NodeSpan),
     /// A declaration with a type annotation and no body, and where the annotation
     /// was written — which is the only part of it there is to point at.
@@ -6467,13 +6468,14 @@ fn clauses_apart(function: &parser::Function) -> Vec<Error> {
 /// [`Error::AnnotationApart`] if the annotation is not written on the line directly above
 /// the first clause.
 ///
-/// Directly above is read off the lines [`parser::Lines`] keeps: the first clause starts
-/// on the line after the one the annotation ends on. Everything that can stand between
-/// the two takes a line of its own — another declaration, a blank line, a comment on a line
-/// of its own — and a clause written above its annotation starts on an earlier line, so
-/// the lines alone decide it; the declarations' order ([`parser::Positions::annotation`])
-/// would add nothing. A comment after the annotation on its own last line is on no line
-/// between them, and is not counted.
+/// Directly above is read off [`parser::Placement`], which looks at the source text between
+/// the end of the annotation and the start of the first clause: it must be one newline and
+/// the clause's indentation, and nothing else. Whatever else can stand there is a violation,
+/// whether it takes a line of its own (another declaration, a blank line, a comment) or
+/// not (a comment after the annotation, on its own last line); a clause written above its
+/// annotation leaves no such gap at all. The declarations' order
+/// ([`parser::Positions::annotation`]) would add nothing: a blank line and a comment leave
+/// it unchanged.
 ///
 /// A repeated annotation is reported alone: which of the annotations the placement rule
 /// would be measured from is the question the repeat leaves open. A declaration whose
@@ -6481,7 +6483,7 @@ fn clauses_apart(function: &parser::Function) -> Vec<Error> {
 /// annotation written between two clauses is the one mistake both errors would describe.
 /// A declaration with no clause is not judged for placement: that is a `module foreign`
 /// facade's signature, or [`Error::NoBindings`]. A place nobody recorded — a `Function`
-/// built by hand, whose positions or lines are missing — is not judged either.
+/// built by hand — is not judged either.
 fn annotation_misplaced(function: &parser::Function, clauses_together: bool) -> Vec<Error> {
     if !function.repeated_annotations.is_empty() {
         return annotations_repeated(function);
@@ -6490,24 +6492,15 @@ fn annotation_misplaced(function: &parser::Function, clauses_together: bool) -> 
         return Vec::new();
     }
 
-    let lines = &function.positions.lines;
-    let placed = (
-        lines.annotation_ends_on,
-        lines.bindings_start_on.first(),
-        function.bindings.first(),
-    );
-    let (Some(ends_on), Some(starts_on), Some(first)) = placed else {
-        return Vec::new();
-    };
-
-    if *starts_on == ends_on + 1 {
-        Vec::new()
-    } else {
+    let placement = &function.positions.placement;
+    if placement.annotation_directly_above == Some(false) {
         vec![Error::AnnotationApart(
             function.name.clone(),
             function.annotation_span,
-            first.span,
+            placement.first_binding,
         )]
+    } else {
+        Vec::new()
     }
 }
 

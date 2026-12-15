@@ -521,6 +521,15 @@ pub fn make_tokenizer<'a>(
     Tokenizer::new(c)
 }
 
+/// `source` as the tokenizer reads it: each `\r\n` collapsed into one `\n`.
+///
+/// The [`BytePos`] of every token is an offset into this text, not into `source`, since
+/// `make_tokenizer` counts bytes of what the collapser hands it. Anything that turns one of
+/// those offsets back into a place in the source has to read this text.
+pub(super) fn collapse_newlines(source: &str) -> String {
+    NewlineCollapser::new(source.chars()).collect()
+}
+
 /// A structure taking an char iterator and collapsing newlines
 /// control characters into `\n`.
 struct NewlineCollapser<T: Iterator<Item = char>> {

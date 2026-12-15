@@ -530,7 +530,7 @@ first : Size
 first = Small
 ```
 
-An annotation with another declaration between it and its own is an error:
+Another declaration between an annotation and the declaration it annotates is an error:
 
 ```zel expect=canonical-error:AnnotationApart
 module Example exposing (Size, first, second)
@@ -546,7 +546,8 @@ second = Small
 first = Small
 ```
 
-A blank line between the two is an error too, as is a comment on a line of its own:
+A blank line between the two is an error too, as is a comment, whether on a line of its own or
+after the annotation:
 
 ```zel expect=canonical-error:AnnotationApart
 module Example exposing (Size, spaced)
@@ -568,6 +569,16 @@ type Size
 remarked : Size
 -- the only size there is
 remarked = Small
+```
+
+```zel expect=canonical-error:AnnotationApart
+module Example exposing (Size, noted)
+
+type Size
+  = Small
+
+noted : Size -- the only size there is
+noted = Small
 ```
 
 A second annotation of the same name is an error, whatever the two say:

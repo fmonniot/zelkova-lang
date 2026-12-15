@@ -72,7 +72,7 @@ pub fn parse(source_file: &SimpleFile<String, String>) -> Result<Module, Error> 
             imports,
             declarations,
             vec![],
-            &LineStarts::of(source_file.source()),
+            &TokenizedText::of(source_file.source()),
         )),
     }
 }
@@ -145,7 +145,7 @@ pub fn parse_recovering(source_file: &SimpleFile<String, String>) -> Parsed {
                         declares: failure.declares.clone(),
                     })
                     .collect(),
-                &LineStarts::of(source_file.source()),
+                &TokenizedText::of(source_file.source()),
             )),
             failures,
         },
@@ -471,8 +471,8 @@ struct FunctionParts {
 /// each stood; this keeps it, for the rules that are about where a declaration is
 /// written rather than what it says.
 ///
-/// An index cannot see what the grammar does not keep, so the lines the declarations
-/// were written on are kept beside it, in [`Positions::lines`].
+/// An index cannot see what the grammar does not keep, so whether anything lies between
+/// the annotation and the first clause is kept beside it, in [`Positions::placement`].
 #[derive(Debug, PartialEq, Default, Clone)]
 pub struct Positions {
     /// The position of the annotation, or `None` for a function with no annotation. When
@@ -481,76 +481,73 @@ pub struct Positions {
     /// The position of each binding, one for each element of [`Function::bindings`], in
     /// the same order. Increasing, since both are in source order.
     pub bindings: Vec<usize>,
-    /// The lines the annotation and the bindings were written on.
-    pub lines: Lines,
+    /// Where the annotation was written in relation to the first binding.
+    pub placement: Placement,
 }
 
-/// The source lines the declarations of one [`Function`] were written on: the line the
-/// annotation ends on and the line each binding starts on, each counted from 1.
+/// Where the annotation of one [`Function`] stands in relation to its first binding, read
+/// off the source text, which the [`Positions`] index and the grammar's spans cannot say:
+/// the grammar keeps neither a comment nor a blank line.
 ///
-/// Two declarations whose lines are consecutive have nothing between them, not even a
-/// blank line or a comment on a line of its own, which their [`Positions`] index cannot
-/// tell: the grammar keeps neither.
-///
-/// `PartialEq` always returns `true`, for the reason [`NodeSpan`]'s does: a line is where
-/// a node was written, which a module literal built by hand in a parser test cannot know.
-/// A test that cares about a line asserts on the field. `Lines::default()` records no line
-/// at all, which is what a `Function` built by hand has.
+/// `PartialEq` always returns `true`, for the reason [`NodeSpan`]'s does: this is where
+/// something was written, which a module literal built by hand in a parser test cannot
+/// know. A test that cares asserts on the field. `Placement::default()` records nothing,
+/// which is what a `Function` built by hand has.
 #[derive(Debug, Default, Clone)]
-pub struct Lines {
-    /// The line on which the kept annotation's last token ends, or `None` when
-    /// [`Positions::annotation`] is, or when the annotation has no position.
-    pub annotation_ends_on: Option<usize>,
-    /// The line on which each binding's first token starts, one for each element of
-    /// [`Function::bindings`], in the same order.
-    pub bindings_start_on: Vec<usize>,
+pub struct Placement {
+    /// Whether the first binding starts on the line after the one the kept annotation ends
+    /// on, with nothing but that newline and the binding's indentation in the source text
+    /// between the two: no other declaration, no comment, not even one on the annotation's
+    /// own line, and no blank line. `None` when the function has no annotation, or no
+    /// binding, or either has no position.
+    ///
+    /// A binding written above its annotation is `Some(false)`.
+    pub annotation_directly_above: Option<bool>,
+    /// The first binding as written, name included, which the `Match` it holds does not
+    /// cover ([`Match::span`]). `NodeSpan::none()` when the function has no binding.
+    pub first_binding: NodeSpan,
 }
 
-impl PartialEq for Lines {
-    fn eq(&self, _other: &Lines) -> bool {
+impl PartialEq for Placement {
+    fn eq(&self, _other: &Placement) -> bool {
         true
     }
 }
 
-/// Where each line of a source starts, to turn a byte offset into the line it is on.
-struct LineStarts(Vec<usize>);
+/// The text a module's byte offsets index, to say what lies between two of its spans.
+///
+/// The offsets a span carries are into the text the tokenizer read, in which each `\r\n` is
+/// one `\n` ([`tokenizer::collapse_newlines`]), and not into the raw source: indexing the raw
+/// source drifts one byte per `\r\n` above the span. A line ends at a `\n` and nowhere else,
+/// as it does for the tokenizer, so a lone `\r` is an ordinary character of its line.
+struct TokenizedText(String);
 
-impl LineStarts {
-    fn of(source: &str) -> LineStarts {
-        LineStarts(codespan_reporting::files::line_starts(source).collect())
+impl TokenizedText {
+    fn of(source: &str) -> TokenizedText {
+        TokenizedText(tokenizer::collapse_newlines(source))
     }
 
-    /// The line, counted from 1, that holds the byte at `offset`. A newline belongs to the
-    /// line it ends, so the exclusive end of a span is on the line of its last byte when
-    /// that byte is the last one before a newline.
-    fn of_offset(&self, offset: BytePos) -> usize {
-        let offset = offset.0 as usize;
-        match self.0.binary_search(&offset) {
-            Ok(line) => line + 1,
-            Err(next) => next,
-        }
-    }
+    /// Whether the text from the end of `above` to the start of `below` is one newline and
+    /// the spaces that indent `below`, or `None` when either has no position. A `below` that
+    /// starts before `above` ends is not.
+    fn directly_above(&self, above: NodeSpan, below: NodeSpan) -> Option<bool> {
+        let (above, below) = (above.span()?, below.span()?);
+        let (from, to) = (above.end.0 as usize, below.start.0 as usize);
 
-    /// The line `span` starts on, or `None` for a span with no position.
-    fn start(&self, span: NodeSpan) -> Option<usize> {
-        span.span().map(|span| self.of_offset(span.start))
-    }
-
-    /// The line `span` ends on, or `None` for a span with no position.
-    fn end(&self, span: NodeSpan) -> Option<usize> {
-        span.span().map(|span| self.of_offset(span.end))
+        let gap = self.0.get(from..to).and_then(|gap| gap.strip_prefix('\n'));
+        Some(gap.is_some_and(|indent| indent.bytes().all(|b| b == b' ')))
     }
 }
 
 impl Module {
     /// The module `header` heads, its declarations gathered by kind and a function's by
-    /// name. `lines` is where each line of the module's source starts.
+    /// name. `text` is what the spans' byte offsets index.
     fn from_declarations(
         header: Header,
         imports: Vec<Import>,
         declarations: Vec<Declaration>,
         failed: Vec<Failed>,
-        lines: &LineStarts,
+        text: &TokenizedText,
     ) -> Module {
         let (modifier, name, exposing, exposing_span) = header;
         let binding_foreign = matches!(modifier, Some(tokenizer::Token::Foreign));
@@ -569,12 +566,10 @@ impl Module {
                 Declaration::Function(binding) => {
                     let parts = functions.entry(binding.name.clone()).or_default();
                     parts.span = parts.span.merge(binding.span);
+                    if parts.positions.bindings.is_empty() {
+                        parts.positions.placement.first_binding = binding.span;
+                    }
                     parts.positions.bindings.push(position);
-                    parts
-                        .positions
-                        .lines
-                        .bindings_start_on
-                        .extend(lines.start(binding.span));
                     parts.bindings.push(binding.pattern);
                 }
                 Declaration::FunctionType(annotation) => {
@@ -586,7 +581,6 @@ impl Module {
                         parts.repeated_annotations.push(annotation.span);
                     } else {
                         parts.positions.annotation = Some(position);
-                        parts.positions.lines.annotation_ends_on = lines.end(annotation.span);
                         parts.annotation = Some(annotation);
                     }
                 }
@@ -604,9 +598,14 @@ impl Module {
                     annotation,
                     repeated_annotations,
                     bindings,
-                    positions,
+                    mut positions,
                     span,
                 } = parts;
+
+                if let Some(annotation) = &annotation {
+                    positions.placement.annotation_directly_above =
+                        text.directly_above(annotation.span, positions.placement.first_binding);
+                }
 
                 // `annotation_span` is the annotation on its own, kept beside the
                 // merged span because a type error points at the annotation to say

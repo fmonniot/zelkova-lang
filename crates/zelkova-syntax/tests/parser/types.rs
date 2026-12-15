@@ -49,7 +49,7 @@ fn module_constrained_function_type(
             positions: Positions {
                 annotation: Some(0),
                 bindings: vec![],
-                lines: Lines::default(),
+                placement: Placement::default(),
             },
             span: no_span(),
             annotation_span: no_span(),
