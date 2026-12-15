@@ -324,7 +324,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [LANG-91](lang-91.md) | task | — | open | A lone surrogate passes the `Char` and `String` boundary checks, and `Comparable` misorders it |
 | [LANG-92](lang-92.md) | task | — | open | A `let` binding's annotation may not name a type variable or a context |
 | [LANG-93](lang-93.md) | task | — | open | A declaration's head patterns are never checked for coverage |
-| [LANG-94](lang-94.md) | task | — | open | An alias that collides with a default import's module name is not rejected |
+| LANG-94 | task | — | closed 2026-12-15 | An alias that collides with a default import's module name is not rejected |
 | LANG-95 | task | — | closed 2026-12-13 | Two imports exposing one class are not reported as ambiguous; the last import wins |
 | LANG-96 | task | — | closed 2026-12-13 | A declared constructor, operator or class silently replaces an import's |
 | [LANG-97](lang-97.md) | task | — | open | Whether a `let … in` may be an operator's right operand is unsettled |
