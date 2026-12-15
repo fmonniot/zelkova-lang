@@ -315,13 +315,28 @@ written twice and one the signature does not call for are each an error naming t
 so is a derivation for a name the class does not declare as a member, or a second one for a member
 that has one.
 
-**Known gap:** a binding may take more parameters than the walk supplies it, because `R` may
-itself be a function type. A member at `hashWith : a -> Int -> Int` has `R = Int -> Int`, and
-`atConstructor p n = n` has the type `Position -> Int -> Int` that this section gives
-`atConstructor`. That block should be accepted and is rejected, because canonical code has no
-lambda to place a binding with a parameter the walk did not supply it, so a derivation for such a
-member can only be written without the extra parameter.
-[`LANG-87`](../tickets/lang-87.md) is the ticket.
+`R` may itself be a function type, and a binding may then be written with a parameter for each
+of its arrows in addition to the ones the walk supplies. A member at `hashWith : a -> Int -> Int`
+has `R = Int -> Int`, and `atConstructor p n = n` has the type `Position -> Int -> Int` that this
+section gives `atConstructor`. The member a derivation generates takes the same parameters, one
+for each arrow of `R`, after the values it walks.
+
+```zel expect=ok
+module Example exposing (HashWith)
+
+class HashWith a where
+  hashWith : a -> Int -> Int
+
+  derived hashWith
+    atConstructor p n =
+      n
+
+    combine x y =
+      x
+```
+
+A binding written with more parameters than the walk supplies and `R` has arrows is an error
+naming the binding.
 
 ```zel expect=canonical-error:DerivationBindingTakesTooMany
 module Example exposing (HashWith)
@@ -330,7 +345,7 @@ class HashWith a where
   hashWith : a -> Int -> Int
 
   derived hashWith
-    atConstructor p n =
+    atConstructor p n m =
       n
 
     combine x y =

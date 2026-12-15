@@ -32,6 +32,11 @@ each a `case` of the hidden one marked `CaseForm::Destructure`. `abort_descripti
 has the message for a `Destructure` case that matched nothing, which canonicalization's
 irrefutability check makes unreachable from source.
 
+A `let` is also what canonicalization writes for a derived member whose answer type is a
+function and whose derivation binds a parameter of it
+(`crates/zelkova-compiler/src/canonical/derivation.rs`, `Generated::lambda`): until a `let`
+is emitted, such a member is refused by name as any other `let` is.
+
 **Approach:** the ticket does not choose; it is a decision for whoever takes it.
 
 1. **Where a `let` goes.** A `let` is an expression, and JavaScript's `const` is a statement.

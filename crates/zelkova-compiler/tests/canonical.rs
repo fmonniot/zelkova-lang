@@ -11623,11 +11623,61 @@ fn a_repeated_binding_in_a_derivation_is_an_error() {
     );
 }
 
-/// A binding with more parameters than the walk supplies it cannot be placed, so it is an
-/// error at the binding.
+/// A binding may be written with a parameter for each arrow of `R`, in addition to the ones
+/// the walk supplies: a member at `a -> Int -> Int` has `R = Int -> Int`, and
+/// `atConstructor p n = n` is the type the chapter gives `atConstructor`. The class
+/// canonicalizes and the instance derived for it has a member that takes the extra parameter.
+///
+/// Mutation-checked by holding a binding to the walk's parameters alone in
+/// `class_derivations` (`role.parameters()` for `most`): the class is rejected with
+/// `DerivationBindingTakesTooMany` and `canonicalizes` panics.
+#[test]
+fn a_derivation_binding_may_take_a_parameter_for_each_arrow_of_the_answer() {
+    let source = with_derivation(indoc::indoc! {r#"
+        class HashWith a where
+          hashWith : a -> Int -> Int
+
+          derived hashWith
+            atConstructor p n =
+              n
+
+            combine x y =
+              x
+
+        instance HashWith Colour where
+          derived
+    "#});
+    let module = canonicalize_with_scalars(&source).expect("the module canonicalizes");
+
+    let signature = &module.classes[&"HashWith".into()].signature;
+    let derivation = signature
+        .derivation(&"hashWith".into())
+        .expect("a derivation of `hashWith`");
+    assert_eq!(
+        derivation.result,
+        canonical::Type::Arrow(Box::new(int_t()), Box::new(int_t()))
+    );
+    let canonical::DerivationBindings::Single { at_constructor, .. } = &derivation.bindings else {
+        panic!("a derivation over one value, got {:?}", derivation.bindings);
+    };
+    assert_eq!(at_constructor.arity(), 2);
+
+    // The member generated takes the value and the extra parameter.
+    let [member] = module.instances[0].bindings.as_slice() else {
+        panic!("one member, got {:?}", module.instances[0].bindings);
+    };
+    assert_eq!(member.arity(), 2);
+}
+
+/// A binding written with more parameters than the walk supplies and `R` has arrows is an
+/// error at the binding, naming how many it may take: the walk's, and one for each arrow.
+/// `combine` over `Bool` has `R = Bool`, no arrow, so it takes the walk's two and no more.
 ///
 /// Mutation-checked by never finding a binding with too many parameters in
-/// `class_derivations` (`false &&` in front of the count): the module canonicalizes.
+/// `class_derivations` (`false &&` in front of the count): the module canonicalizes; and by
+/// leaving the arrows of `R` out of the count (`most` as `role.parameters()`): the second
+/// half, a member at `a -> Int -> Int` whose `atConstructor` is written with three parameters,
+/// is reported as taking at most 1 and the count assertion goes red.
 #[test]
 fn a_derivation_binding_with_too_many_parameters_is_an_error() {
     let source = with_derivation(indoc::indoc! {r#"
@@ -11650,6 +11700,32 @@ fn a_derivation_binding_with_too_many_parameters_is_an_error() {
     assert_eq!(*most, 2);
     assert_eq!(labels.len(), 1);
     assert_eq!(labels[0].1, range_of(&source, "combine x y z =\n      y"));
+
+    // One arrow in `R` is one more parameter, and no more than that.
+    let source = with_derivation(indoc::indoc! {r#"
+        class HashWith a where
+          hashWith : a -> Int -> Int
+
+          derived hashWith
+            atConstructor p n m =
+              n
+
+            combine x y =
+              x
+    "#});
+    let (error, labels) = one_class_error(&source);
+
+    let canonical::Error::DerivationBindingTakesTooMany(binding, member, most, _) = &error else {
+        panic!("expected DerivationBindingTakesTooMany, got {:?}", error);
+    };
+    assert_eq!(binding.as_str(), "atConstructor");
+    assert_eq!(member.as_str(), "hashWith");
+    assert_eq!(*most, 2);
+    assert_eq!(labels.len(), 1);
+    assert_eq!(
+        labels[0].1,
+        range_of(&source, "atConstructor p n m =\n      n")
+    );
 }
 
 /// A member has at most one derivation: the second is an error, with the first beside it.
