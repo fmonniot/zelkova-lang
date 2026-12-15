@@ -2087,7 +2087,7 @@ fn let_value(
     };
 
     let clauses: Vec<&parser::Match> = entry.bindings.iter().map(|b| &b.pattern).collect();
-    let (patterns, body) = clauses_body(scope, &entry.name, &clauses, span, unresolved)?;
+    let (patterns, body) = clauses_body(scope, entry.name, &clauses, span, unresolved)?;
 
     Ok(match annotation {
         None => Value::Value {
