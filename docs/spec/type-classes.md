@@ -318,8 +318,7 @@ that has one.
 `R` may itself be a function type, and a binding may then be written with a parameter for each
 of its arrows in addition to the ones the walk supplies. A member at `hashWith : a -> Int -> Int`
 has `R = Int -> Int`, and `atConstructor p n = n` has the type `Position -> Int -> Int` that this
-section gives `atConstructor`. The member a derivation generates takes the same parameters, one
-for each arrow of `R`, after the values it walks.
+section gives `atConstructor`.
 
 ```zel expect=ok
 module Example exposing (HashWith)
@@ -335,8 +334,12 @@ class HashWith a where
       x
 ```
 
-A binding written with more parameters than the walk supplies and `R` has arrows is an error
-naming the binding.
+**Not implemented:** the JavaScript backend refuses every instance derived from a class whose
+derivation writes such a parameter, with an error that names a `let` expression the program does
+not contain. [`GEN-27`](../tickets/gen-27.md) is the ticket.
+
+A binding written with more parameters than the walk supplies plus one for each arrow of `R` is an
+error naming the binding.
 
 ```zel expect=canonical-error:DerivationBindingTakesTooMany
 module Example exposing (HashWith)
