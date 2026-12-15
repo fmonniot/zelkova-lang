@@ -595,8 +595,7 @@ pub(crate) fn new_environment(
     // problems is a property of two lines together, which `process_import` never sees.
     // An import it rejects is not resolved, so the scope may lack what it would have
     // brought in, and when it may, the error just collected is what says so.
-    let (list_errors, rejected, list_incomplete) =
-        check_import_list(module_name, imports, &implicit);
+    let (list_errors, rejected, list_incomplete) = check_import_list(module_name, imports);
     if list_incomplete {
         env.incomplete = true;
     }
@@ -680,17 +679,22 @@ pub(crate) fn new_environment(
 /// or an `exposing` list is counted without being compared to the first line's, so an
 /// identical one sets the flag too.
 ///
-/// `implicit` is what [`implicit_imports`](crate::default_imports::implicit_imports)
-/// returned for this module: the default imports the file does not replace. They are not
-/// lines of the list, and are never rejected, but a written alias is read against their
-/// module names as it is against a written line's, as the last of the checks above —
-/// [`EnvError::AliasCollidesWithDefaultImport`]. A default import the file replaces, or
-/// that the package cannot provide, is absent from `implicit` and claims no name.
+/// The default imports the file does not replace are not lines of the list, and are
+/// never rejected, but a written alias is read against their module names as it is
+/// against a written line's, as the last of the checks above —
+/// [`EnvError::AliasCollidesWithDefaultImport`]. A default is in force when the module
+/// is not of `zelkova-core` (which receives none of the eight) and no line of `imports`
+/// names it, since a written `import` of one replaces it. Whether the package can
+/// *provide* the default does not matter, unlike for the names it would bring in
+/// ([`implicit_imports`](crate::default_imports::implicit_imports) drops an entry its
+/// interfaces cannot satisfy): the chapter says every module behaves as though it began
+/// with all eight imports, so `import Widget as Char` is an error while `Char` is still an
+/// `.ignored` file.
 fn check_import_list(
     module_name: &ModuleName,
     imports: &[parser::Import],
-    implicit: &[parser::Import],
 ) -> (Vec<EnvError>, Vec<bool>, bool) {
+    let is_core = module_name.package().is_core();
     let mut errors = Vec::new();
     let mut rejected = Vec::with_capacity(imports.len());
     let mut incomplete = false;
@@ -734,13 +738,15 @@ fn check_import_list(
                         offender_is_alias: true,
                     })
                     .or_else(|| {
-                        implicit
-                            .iter()
-                            .any(|default| default.name == *alias)
-                            .then(|| EnvError::AliasCollidesWithDefaultImport {
-                                name: alias.clone(),
-                                offender: import.span,
-                            })
+                        (!is_core
+                            && default_imports::DEFAULT_IMPORTS
+                                .iter()
+                                .any(|default| default.name() == *alias)
+                            && !imports.iter().any(|written| written.name == *alias))
+                        .then(|| EnvError::AliasCollidesWithDefaultImport {
+                            name: alias.clone(),
+                            offender: import.span,
+                        })
                     })
             })
         };

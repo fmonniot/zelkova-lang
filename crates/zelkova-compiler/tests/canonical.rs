@@ -13728,8 +13728,8 @@ fn an_alias_spelled_like_another_module_is_reported_at_the_second_line() {
 /// of its own, so there is no secondary label. `Char` is one of the defaults, and
 /// `import Maybe as Char` replaces `Maybe`'s default, not `Char`'s.
 ///
-/// Mutation-checked by dropping the `implicit.iter().any(..)` comparison in
-/// `check_import_list`: the module canonicalizes and `expect_err` panics.
+/// Mutation-checked by dropping the `DEFAULT_IMPORTS` comparison in `check_import_list`:
+/// the module canonicalizes and `expect_err` panics.
 #[test]
 fn an_alias_spelled_like_a_default_import_is_reported_at_its_line() {
     use zelkova_compiler::PhaseError;
@@ -13761,12 +13761,14 @@ fn an_alias_spelled_like_a_default_import_is_reported_at_its_line() {
     );
 }
 
-/// The collision is with the default the file leaves in force. `import Basics as B`
-/// replaces the default `Basics`, so `B` is no default's name and nothing is reported;
-/// and an alias that is no default's name is accepted beside it.
+/// The collision is with the default the file leaves in force. `import Char as Char`
+/// replaces the default `Char`, so the alias collides with nothing. The first call is
+/// the ticket's `import Basics as B` shown accepted: `B` and `C` are no default's name
+/// replaced or not, so it pins acceptance only and does not cover the filter.
 ///
-/// Mutation-checked by comparing the alias against every entry of `DEFAULT_IMPORTS`
-/// instead of `implicit`: `import Char as Char` is rejected and its `expect` panics.
+/// Mutation-checked by dropping the `!imports.iter().any(..)` filter in
+/// `check_import_list`: `import Char as Char` is rejected and the second call's `expect`
+/// panics.
 #[test]
 fn an_alias_is_not_checked_against_a_default_import_the_file_replaces() {
     let interfaces = HashMap::from([basics_interface(), maybe_interface(), char_interface()]);
@@ -13791,6 +13793,33 @@ fn an_alias_is_not_checked_against_a_default_import_the_file_replaces() {
         &interfaces,
     )
     .expect("the written `Char` replaces the default, so its own name is no collision");
+}
+
+/// A default import claims its name whether or not the package can provide it: `Char` is
+/// an `.ignored` file in `std/core`, so no `Char` interface exists, and `import Maybe as
+/// Char` is still an error, as it is once `Char` compiles. A module of `zelkova-core`
+/// receives none of the eight, so the same line there collides with nothing.
+///
+/// Mutation-checked by comparing the alias against `implicit_imports`' result instead of
+/// `DEFAULT_IMPORTS` (which drops `Char` for lack of an interface): the module
+/// canonicalizes and `expect_err` panics. Mutation-checked likewise by dropping the
+/// `is_core` guard: the core module's `expect` panics.
+#[test]
+fn an_alias_spelled_like_a_default_the_package_cannot_provide_is_reported() {
+    let source = indoc::indoc! {"
+        module Test exposing ()
+
+        import Maybe as Char
+    "};
+    let interfaces = HashMap::from([maybe_interface()]);
+    let errors = canonicalize_with_interfaces(source, &interfaces)
+        .expect_err("`Char` is a default import, provided or not");
+    let [canonical::Error::EnvironmentErrors(_)] = errors.as_slice() else {
+        panic!("expected one EnvironmentErrors, got {:?}", errors);
+    };
+
+    canonical::canonicalize(&PackageName::core(), &interfaces, &parse_source(source))
+        .expect("`zelkova-core` receives no default import, so `Char` is no collision");
 }
 
 /// A module importing itself is a self-import, not a module that cannot be found.
