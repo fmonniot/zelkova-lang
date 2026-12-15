@@ -242,7 +242,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-8 | task | — | closed 2026-09-13 | There is no default import list |
 | LANG-9 | task | — | closed 2026-09-27 | A type argument must be a bare name, so `Maybe (Maybe Int)` does not parse |
 | LANG-10 | task | — | closed 2026-12-13 | A trailing `\|` and a variant-less `type T =` are both accepted |
-| [LANG-11](lang-11.md) | task | — | open | A type annotation may sit anywhere in the file, and a repeated one silently wins |
+| LANG-11 | task | — | closed 2026-12-15 | A type annotation may sit anywhere in the file, and a repeated one silently wins |
 | LANG-12 | task | — | closed 2026-10-06 | An annotation more general than its body is accepted and silently specialised |
 | LANG-13 | task | — | closed 2026-09-19 | A package has no manifest, and its name is hardcoded |
 | LANG-14 | task | — | closed 2026-09-20 | Nothing implements a package boundary |

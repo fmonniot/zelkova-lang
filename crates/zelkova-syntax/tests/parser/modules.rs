@@ -835,9 +835,11 @@ test_parse_ok!(
             positions: Positions {
                 annotation: Some(0),
                 bindings: vec![],
+                lines: Lines::default(),
             },
             span: no_span(),
             annotation_span: no_span(),
+            repeated_annotations: vec![],
         }],
         failed: vec![],
     }
@@ -874,9 +876,11 @@ test_parse_ok!(
             positions: Positions {
                 annotation: Some(0),
                 bindings: vec![],
+                lines: Lines::default(),
             },
             span: no_span(),
             annotation_span: no_span(),
+            repeated_annotations: vec![],
         }],
         failed: vec![],
     }
@@ -917,9 +921,11 @@ test_parse_ok!(
             positions: Positions {
                 annotation: None,
                 bindings: vec![0],
+                lines: Lines::default(),
             },
             span: no_span(),
             annotation_span: no_span(),
+            repeated_annotations: vec![],
         }],
         failed: vec![],
     }
@@ -962,9 +968,11 @@ test_parse_ok!(
             positions: Positions {
                 annotation: None,
                 bindings: vec![0],
+                lines: Lines::default(),
             },
             span: no_span(),
             annotation_span: no_span(),
+            repeated_annotations: vec![],
         }],
         failed: vec![],
     }
