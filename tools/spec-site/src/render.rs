@@ -9,7 +9,7 @@
 use std::fmt;
 
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd};
-use spec_doc::{Block, Expect, extract_zel_blocks, header_anchors};
+use spec_doc::{Block, Expect, extract_zel_blocks, header_anchors, is_external_target};
 
 const GITHUB_BLOB_BASE: &str = "https://github.com/fmonniot/zelkova-lang/blob/main/";
 
@@ -26,12 +26,37 @@ impl fmt::Display for RenderError {
     }
 }
 
-/// Render one chapter's markdown to a full HTML fragment (no `<html>`/`<body>`
-/// wrapper — the caller lays that around it).
+/// One rendered chapter: the HTML fragment, and the local images it references.
+#[derive(Debug)]
+pub(crate) struct RenderedChapter {
+    /// The chapter's HTML (no `<html>`/`<body>` wrapper — the caller lays that around it).
+    pub(crate) html: String,
+    /// Every local image a `![alt](dest)` in the chapter names, in first-use order, each
+    /// once. An entry is the file's path relative to `docs/spec/`, normalised lexically
+    /// by [`local_image_path`] (so `./d.png` and `a/../d.png` are both `d.png`, one
+    /// entry); the caller copies each to the same
+    /// relative path beside the rendered page, which is why the page's `src` can stay as
+    /// written. A destination [`is_external_target`] accepts is not listed.
+    pub(crate) local_images: Vec<String>,
+}
+
+/// Render one chapter's markdown to a [`RenderedChapter`].
 ///
 /// `label` is the chapter's display name, used only in a [`RenderError`] to say which
 /// file a bad block came from.
-pub(crate) fn render_chapter(label: &str, content: &str) -> Result<String, RenderError> {
+///
+/// A `![alt](dest)` is deliberately not sent through [`rewrite_link`]: that function
+/// turns a sibling destination into `<stem>.html`, which for `diagram.png` produces
+/// `diagram.png.html`. An image's `src` is left as written instead, and a local one is
+/// reported in [`RenderedChapter::local_images`] so the build can copy it to where that
+/// `src` resolves. "Local" is the spec harness's rule, [`is_external_target`], so a
+/// chapter passes `cargo test --test spec` and this build for the same images; a local
+/// destination that is empty or that resolves outside `docs/spec/` is a [`RenderError`].
+///
+/// Images are recognised only in markdown syntax, as `Tag::Image`. A raw `<img>` in the
+/// chapter's HTML passes through as `Event::Html`, unscanned: it is neither copied nor
+/// checked, so one naming a local file would not be published.
+pub(crate) fn render_chapter(label: &str, content: &str) -> Result<RenderedChapter, RenderError> {
     let anchors = header_anchors(content);
     let zel_blocks = extract_zel_blocks(content, label);
 
@@ -68,6 +93,7 @@ pub(crate) fn render_chapter(label: &str, content: &str) -> Result<String, Rende
     let mut anchor_iter = anchors.into_iter();
     let mut block_iter = zel_blocks.into_iter();
     let mut events: Vec<Event> = Vec::new();
+    let mut local_images: Vec<String> = Vec::new();
     let mut source = source.drain(..);
 
     while let Some(event) = source.next() {
@@ -119,13 +145,63 @@ pub(crate) fn render_chapter(label: &str, content: &str) -> Result<String, Rende
                     id,
                 }));
             }
+            Event::Start(Tag::Image { ref dest_url, .. }) => {
+                if !is_external_target(dest_url) {
+                    let path = local_image_path(dest_url).map_err(|reason| {
+                        RenderError(format!("{}: image `{}` {}", label, dest_url, reason))
+                    })?;
+                    if !local_images.contains(&path) {
+                        local_images.push(path);
+                    }
+                }
+                events.push(event);
+            }
             other => events.push(other),
         }
     }
 
     let mut html = String::new();
     pulldown_cmark::html::push_html(&mut html, events.into_iter());
-    Ok(html)
+    Ok(RenderedChapter { html, local_images })
+}
+
+/// The path, relative to `docs/spec/`, of the file a local image destination names, or
+/// why it names none the build can copy. A `#fragment` or `?query` is not cut off: it is
+/// part of the file name, so the file is not found, which is also what the harness's
+/// check of an image's `#anchor` reports.
+///
+/// `.` and `..` are resolved lexically, as `crates/zelkova-compiler/tests/spec.rs` does
+/// before it looks the file up, so `a/../d.png` and `./d.png` are both `d.png`. Chapters
+/// sit directly under `docs/spec/`, so a `..` with nothing left to pop, or a `/`-rooted
+/// destination, leaves it: the site carries nothing from there, so that is an error
+/// rather than a silently broken `<img>`.
+fn local_image_path(dest: &str) -> Result<String, &'static str> {
+    if dest.is_empty() {
+        return Err("names no file");
+    }
+    if dest.starts_with('/') {
+        return Err(
+            "is rooted at `/`, outside docs/spec/; only an image under docs/spec/ can be published",
+        );
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for segment in dest.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                if parts.pop().is_none() {
+                    return Err(
+                        "leaves docs/spec/; only an image under docs/spec/ can be published",
+                    );
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        return Err("names the directory docs/spec/, not a file");
+    }
+    Ok(parts.join("/"))
 }
 
 /// A fence opens a `zel` block when the first whitespace-delimited token of its info
@@ -225,7 +301,7 @@ pub(crate) fn escape_html(text: &str) -> String {
 /// `#anchor`, a scheme link (`https://…`) or a `mailto:` link is left exactly as
 /// written.
 fn rewrite_link(dest: &str) -> String {
-    if dest.starts_with('#') || dest.contains("://") || dest.starts_with("mailto:") {
+    if dest.starts_with('#') || is_external_target(dest) {
         return dest.to_string();
     }
 
@@ -275,7 +351,9 @@ mod tests {
     use super::*;
 
     fn render(content: &str) -> String {
-        render_chapter("chapter.md", content).expect("chapter should render")
+        render_chapter("chapter.md", content)
+            .expect("chapter should render")
+            .html
     }
 
     /// Each of the seven `Expect` variants renders its own family class and its
@@ -495,5 +573,181 @@ mod tests {
             "error should name both counts, got: {}",
             err.0
         );
+    }
+
+    /// A same-directory image keeps its `src` as written, and is reported so the build
+    /// copies it. Routing it through `rewrite_link` would give `diagram.png.html`.
+    ///
+    /// Pins: the `Tag::Image` arm of `render_chapter`. Neutralised by deleting that
+    /// arm: this test goes red because `local_images` is empty. (The `src` assertion
+    /// pins the other half of the ticket, that the destination is not `.html`-rewritten;
+    /// it was seen red by sending `Tag::Image` through `rewrite_link`.) Restored afterwards.
+    #[test]
+    fn local_image_keeps_its_src_and_is_reported() {
+        let chapter = render_chapter("chapter.md", "![a diagram](diagram.png)\n")
+            .expect("chapter should render");
+        assert!(
+            chapter
+                .html
+                .contains("<img src=\"diagram.png\" alt=\"a diagram\""),
+            "got: {}",
+            chapter.html
+        );
+        assert_eq!(chapter.local_images, vec!["diagram.png".to_string()]);
+    }
+
+    /// An image named twice is reported once, in first-use order; a path with a
+    /// subdirectory is reported as written. `./d.png`, `a/../d.png` and `d.png` are one
+    /// file after normalisation, so one entry, while each `src` stays as written.
+    ///
+    /// Pins: the `contains` dedupe and the normalisation of `local_image_path`.
+    /// Neutralised by pushing every path unconditionally: this test goes red because
+    /// `img/a.svg` and `d.png` are listed more than once. Restored afterwards.
+    #[test]
+    fn local_images_are_reported_once_each_in_first_use_order() {
+        let chapter = render_chapter(
+            "chapter.md",
+            "![a](img/a.svg) ![b](b.png) ![again](img/a.svg) ![c](./d.png) ![d](a/../d.png) \
+             ![e](d.png)\n",
+        )
+        .expect("chapter should render");
+        assert_eq!(
+            chapter.local_images,
+            vec![
+                "img/a.svg".to_string(),
+                "b.png".to_string(),
+                "d.png".to_string()
+            ]
+        );
+        assert!(
+            chapter.html.contains("src=\"./d.png\""),
+            "got: {}",
+            chapter.html
+        );
+        assert!(
+            chapter.html.contains("src=\"a/../d.png\""),
+            "got: {}",
+            chapter.html
+        );
+    }
+
+    /// Whether an image is local is the spec harness's rule, `spec_doc::is_external_target`
+    /// (`cross_reference_failures` skips a link target exactly when it holds `://` or
+    /// starts with `mailto:`), not RFC 3986's. Every destination below is one the harness
+    /// would not skip and so would look up as a file: the renderer must either normalise
+    /// it to a path under `docs/spec/` or reject it, never leave it untouched and unchecked
+    /// the way a scheme rule would for `data:`.
+    ///
+    /// Pins: the `is_external_target` test in `render_chapter`'s `Tag::Image` arm.
+    /// Neutralised by replacing it with an RFC 3986 scheme check: this test goes red
+    /// because `data:image/png;base64,AAAA` is then external and unreported. Restored
+    /// afterwards.
+    #[test]
+    fn local_images_follow_the_spec_harnesss_rule() {
+        let local = |dest: &str| {
+            render_chapter("chapter.md", &format!("![x]({})\n", dest))
+                .map(|chapter| chapter.local_images)
+        };
+        // External, exactly as the harness skips them: untouched, nothing to copy.
+        for dest in ["https://x/y.png", "mailto:x@example.com"] {
+            assert_eq!(
+                local(dest).expect("external"),
+                Vec::<String>::new(),
+                "{}",
+                dest
+            );
+        }
+        // Local, as the harness looks them up: normalised the way it normalises them.
+        for (dest, path) in [
+            ("d.png", "d.png"),
+            ("./d.png", "d.png"),
+            ("a/../d.png", "d.png"),
+            ("a/b:c.png", "a/b:c.png"),
+            ("d.png#frag", "d.png#frag"),
+            ("data:image/png;base64,AAAA", "data:image/png;base64,AAAA"),
+        ] {
+            assert_eq!(
+                local(dest).expect("local"),
+                vec![path.to_string()],
+                "{}",
+                dest
+            );
+        }
+        // Local but not a file the site can carry from `docs/spec/`.
+        for dest in [
+            "/static/c.png",
+            "//cdn.example.com/d.png",
+            "../x.png",
+            "a/../../x.png",
+            "",
+            "img/..",
+        ] {
+            let err = local(dest).expect_err(dest);
+            assert!(
+                err.0.contains("chapter.md") && err.0.contains(&format!("`{}`", dest)),
+                "got: {}",
+                err.0
+            );
+        }
+    }
+
+    /// An image inside a link keeps both: the link is rewritten to its `.html` page and
+    /// the image keeps its `src` and is reported. They share one event stream, which is
+    /// where an image first broke the `Tag::Link` arm.
+    ///
+    /// Pins: the `Tag::Image` arm's `events.push(event)` against the `Tag::Link` arm.
+    /// Neutralised by sending the image's `dest_url` through `rewrite_link` (`src` becomes
+    /// `d.png.html`): this test goes red. Restored afterwards.
+    #[test]
+    fn image_inside_a_link_keeps_both_destinations() {
+        let chapter = render_chapter("chapter.md", "[![a](d.png)](other.md)\n")
+            .expect("chapter should render");
+        assert!(
+            chapter.html.contains("href=\"other.html\""),
+            "got: {}",
+            chapter.html
+        );
+        assert!(
+            chapter.html.contains("src=\"d.png\""),
+            "got: {}",
+            chapter.html
+        );
+        assert_eq!(chapter.local_images, vec!["d.png".to_string()]);
+    }
+
+    /// An image is recognised only in markdown syntax: a raw `<img>` passes through as
+    /// HTML, unreported and unchecked. A limitation, pinned so it is changed on purpose.
+    ///
+    /// Pins: the limitation `render_chapter`'s doc comment states. There is no
+    /// behaviour to neutralise, since it describes an arm that does not exist; the test
+    /// goes red if raw HTML starts being scanned.
+    #[test]
+    fn raw_html_img_is_not_scanned() {
+        let chapter =
+            render_chapter("chapter.md", "<img src=\"raw.png\">\n").expect("chapter should render");
+        assert!(chapter.local_images.is_empty());
+        assert!(
+            chapter.html.contains("src=\"raw.png\""),
+            "got: {}",
+            chapter.html
+        );
+    }
+
+    /// A `..` that leaves `docs/spec/` is a hard failure naming the chapter and the path,
+    /// not a silently broken `<img>`; one that comes back in is not.
+    ///
+    /// Pins: the empty-stack `..` arm of `local_image_path`. Neutralised by ignoring a
+    /// `..` with nothing to pop (`let _ = parts.pop();`): this test goes red because the
+    /// chapter renders `Ok`. Restored afterwards.
+    #[test]
+    fn image_leaving_the_chapter_directory_is_a_hard_failure() {
+        let err = render_chapter("chapter.md", "![x](../secret.png)\n")
+            .expect_err("should fail to render");
+        assert!(
+            err.0.contains("chapter.md") && err.0.contains("../secret.png"),
+            "got: {}",
+            err.0
+        );
+        assert!(render_chapter("chapter.md", "![x](a/../secret.png)\n").is_ok());
     }
 }

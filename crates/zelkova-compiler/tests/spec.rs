@@ -1204,7 +1204,7 @@ fn cross_reference_failures(root: &Path, chapters: &[Chapter]) -> Vec<String> {
             };
 
             // Anything addressed by scheme is somebody else's to keep alive.
-            if file_part.contains("://") || file_part.starts_with("mailto:") {
+            if spec_doc::is_external_target(file_part) {
                 continue;
             }
 

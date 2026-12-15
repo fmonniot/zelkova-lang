@@ -4,6 +4,15 @@
 //! page under `assets/`. The rustdoc and the deploy step live in
 //! `.github/workflows/rustdoc.yml`; this binary only ever writes to `--out`.
 //!
+//! A chapter may embed an image with `![alt](diagram.png)`: a destination the spec
+//! harness would look up as a file (anything but a `://` or `mailto:` one, the rule
+//! `spec_doc::is_external_target` holds for both) is normalised lexically and, if it
+//! stays under `docs/spec/`, copied to the same relative path under `site/spec/`, its
+//! `src` left as written; an image no chapter names is not copied; a missing one, a
+//! directory, or one that resolves outside `docs/spec/` fails the build. Only markdown
+//! images are found: [`render::render_chapter`] says why an image does not go through the
+//! link rewrite, and that a raw `<img>` is not scanned.
+//!
 //! ```sh
 //! cargo run -p spec-site -- --out site
 //! ```
@@ -106,7 +115,36 @@ fn build_site(spec_dir: &Path, assets_dir: &Path, out_dir: &Path) -> Result<(), 
             .into_owned();
         let label = format!("docs/spec/{}.md", stem);
         let content = fs::read_to_string(path).map_err(io_err(format!("reading {}", label)))?;
-        let body = render::render_chapter(&label, &content).map_err(|e| e.to_string())?;
+        let rendered = render::render_chapter(&label, &content).map_err(|e| e.to_string())?;
+        let body = rendered.html;
+
+        // An image is published beside the page that names it, at the relative path the
+        // page's `src` already carries — only the ones a chapter references, so no
+        // orphan ships, and a missing one fails the build rather than 404ing.
+        for image in &rendered.local_images {
+            let from = spec_dir.join(image);
+            if from.is_dir() {
+                return Err(format!(
+                    "{}: image `{}` is a directory under docs/spec/, not an image file",
+                    label, image
+                ));
+            }
+            if !from.is_file() {
+                return Err(format!(
+                    "{}: image `{}` does not exist under docs/spec/",
+                    label, image
+                ));
+            }
+            let to = out_dir.join("spec").join(image);
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent).map_err(io_err(format!(
+                    "creating the directory for image `{}`",
+                    image
+                )))?;
+            }
+            fs::copy(&from, &to)
+                .map_err(io_err(format!("{}: copying image `{}`", label, image)))?;
+        }
 
         let out_name = if stem == "README" {
             "index".to_string()
@@ -372,4 +410,178 @@ fn toc_list_items(headers: &[spec_doc::Header]) -> String {
         ));
     }
     html
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A directory under `std::env::temp_dir()`, unique per call and removed on drop.
+    /// `build_site` takes its three directories as arguments, so a test builds a whole
+    /// throwaway docs tree rather than touching `docs/spec/`.
+    struct TempDir(PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Distinguishes the calls of `tempdir` made by this process's parallel test threads.
+    static NEXT_TEMPDIR: AtomicUsize = AtomicUsize::new(0);
+
+    fn tempdir() -> Result<TempDir, std::io::Error> {
+        let path = std::env::temp_dir().join(format!(
+            "spec-site-test-{}-{}",
+            std::process::id(),
+            NEXT_TEMPDIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path)?;
+        Ok(TempDir(path))
+    }
+
+    /// A one-chapter docs tree: a `README.md` whose two tables list that chapter, the
+    /// chapter itself, and an assets directory with the one file `build_site` expects.
+    /// Returns the tree's `(spec, assets)` directories.
+    fn docs_tree(root: &Path, chapter: &str) -> Result<(PathBuf, PathBuf), std::io::Error> {
+        let spec = root.join("spec");
+        let assets = root.join("assets");
+        fs::create_dir_all(&spec)?;
+        fs::create_dir_all(&assets)?;
+        fs::write(assets.join("style.css"), "")?;
+        fs::write(
+            spec.join("README.md"),
+            "# Spec\n\n## Chapters\n\n| Chapter | Covers |\n|---|---|\n| [One](one.md) | x |\n\n\
+             ## Appendices\n\n| Appendix | Covers |\n|---|---|\n| [One](one.md) | x |\n",
+        )?;
+        fs::write(spec.join("one.md"), chapter)?;
+        Ok((spec, assets))
+    }
+
+    /// A chapter naming `![alt](diagram.png)` publishes a page whose `<img>` target
+    /// exists in the output directory, and an image no chapter names is not copied.
+    ///
+    /// Pins: the copy loop in `build_site`. Neutralised by deleting the `fs::copy` call:
+    /// this test goes red because `spec/diagram.png` is not in the output. Restored
+    /// afterwards.
+    #[test]
+    fn referenced_image_is_copied_beside_its_page_and_an_orphan_is_not() -> Result<(), String> {
+        let tmp = tempdir().map_err(|e| e.to_string())?;
+        let (spec, assets) =
+            docs_tree(&tmp.0, "# One\n\n![alt](diagram.png)\n").map_err(|e| e.to_string())?;
+        fs::write(spec.join("diagram.png"), b"png-bytes").map_err(|e| e.to_string())?;
+        fs::write(spec.join("orphan.png"), b"unused").map_err(|e| e.to_string())?;
+        let out = tmp.0.join("site");
+
+        build_site(&spec, &assets, &out)?;
+
+        let page = fs::read_to_string(out.join("spec/one.html")).map_err(|e| e.to_string())?;
+        assert!(page.contains("<img src=\"diagram.png\""), "got: {}", page);
+        assert_eq!(
+            fs::read(out.join("spec/diagram.png")).map_err(|e| e.to_string())?,
+            b"png-bytes"
+        );
+        assert!(!out.join("spec/orphan.png").exists());
+        Ok(())
+    }
+
+    /// An image in a subdirectory lands at the same relative path under `spec/`.
+    ///
+    /// Pins: the `create_dir_all` of the copy loop. Neutralised by deleting it: the copy
+    /// then fails because `spec/img/` does not exist, so this test goes red. Restored
+    /// afterwards.
+    #[test]
+    fn image_in_a_subdirectory_keeps_its_relative_path() -> Result<(), String> {
+        let tmp = tempdir().map_err(|e| e.to_string())?;
+        let (spec, assets) =
+            docs_tree(&tmp.0, "# One\n\n![alt](img/d.svg)\n").map_err(|e| e.to_string())?;
+        fs::create_dir_all(spec.join("img")).map_err(|e| e.to_string())?;
+        fs::write(spec.join("img/d.svg"), "<svg/>").map_err(|e| e.to_string())?;
+        let out = tmp.0.join("site");
+
+        build_site(&spec, &assets, &out)?;
+
+        assert!(out.join("spec/img/d.svg").is_file());
+        Ok(())
+    }
+
+    /// A referenced image that is not there fails the build, naming the chapter and the
+    /// path, rather than shipping a page with a broken `<img>`.
+    ///
+    /// Pins: the `is_file` check. Neutralised by deleting it: the copy then fails with
+    /// an I/O message that names neither the chapter's own wording nor "does not exist",
+    /// so this test goes red. Restored afterwards.
+    #[test]
+    fn missing_image_fails_the_build() -> Result<(), String> {
+        let tmp = tempdir().map_err(|e| e.to_string())?;
+        let (spec, assets) =
+            docs_tree(&tmp.0, "# One\n\n![alt](gone.png)\n").map_err(|e| e.to_string())?;
+        let out = tmp.0.join("site");
+
+        let Err(message) = build_site(&spec, &assets, &out) else {
+            return Err("a missing image should fail the build".to_string());
+        };
+        assert!(
+            message.contains("docs/spec/one.md")
+                && message.contains("gone.png")
+                && message.contains("does not exist"),
+            "got: {}",
+            message
+        );
+        Ok(())
+    }
+
+    /// An image that resolves outside `docs/spec/` fails the build, naming the chapter and
+    /// the path, and an external one does not need a file at all.
+    ///
+    /// Pins: the `local_image_path` error reaching `build_site`'s `Err`, and the
+    /// `is_external_target` test that lets `https://` through. Neutralised by (a) making
+    /// `local_image_path` ignore a `..` with nothing to pop: the build then fails as a
+    /// missing file with no "leaves" wording, so the first half goes red; and (b) making
+    /// the external test always false: the second build then fails as a missing file.
+    /// Restored afterwards.
+    #[test]
+    fn escaping_image_fails_and_external_image_needs_no_file() -> Result<(), String> {
+        let tmp = tempdir().map_err(|e| e.to_string())?;
+        let (spec, assets) =
+            docs_tree(&tmp.0, "# One\n\n![alt](../x.png)\n").map_err(|e| e.to_string())?;
+        let Err(message) = build_site(&spec, &assets, &tmp.0.join("site")) else {
+            return Err("an escaping image should fail the build".to_string());
+        };
+        assert!(
+            message.contains("docs/spec/one.md")
+                && message.contains("../x.png")
+                && message.contains("leaves docs/spec/"),
+            "got: {}",
+            message
+        );
+
+        fs::write(
+            spec.join("one.md"),
+            "# One\n\n![alt](https://example.com/x.png)\n",
+        )
+        .map_err(|e| e.to_string())?;
+        build_site(&spec, &assets, &tmp.0.join("site2"))
+    }
+
+    /// A destination naming a directory fails with that said, rather than "does not
+    /// exist".
+    ///
+    /// Pins: the `is_dir` check of the copy loop. Neutralised by deleting it: the build
+    /// then reports "does not exist" for the directory, so this test goes red. Restored
+    /// afterwards.
+    #[test]
+    fn directory_image_is_named_as_such() -> Result<(), String> {
+        let tmp = tempdir().map_err(|e| e.to_string())?;
+        let (spec, assets) =
+            docs_tree(&tmp.0, "# One\n\n![alt](img/)\n").map_err(|e| e.to_string())?;
+        fs::create_dir_all(spec.join("img")).map_err(|e| e.to_string())?;
+        let Err(message) = build_site(&spec, &assets, &tmp.0.join("site")) else {
+            return Err("a directory should fail the build".to_string());
+        };
+        assert!(message.contains("is a directory"), "got: {}", message);
+        Ok(())
+    }
 }
