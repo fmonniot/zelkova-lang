@@ -181,10 +181,10 @@ impl DerivationRole {
         }
     }
 
-    /// How many parameters the binding may be written with: the arguments the walk
-    /// supplies it. A binding written with fewer is applied to the rest, and one written
-    /// with more would need a function to be built from the walk, which canonical code
-    /// has no form for.
+    /// How many parameters the walk supplies the binding. A binding written with fewer is
+    /// applied to the rest. One written with more is for a member whose `R` is a function
+    /// type, which takes a parameter for each of its arrows and hands it on: the binding
+    /// may be written with that many more than this.
     pub fn parameters(&self) -> usize {
         match self {
             DerivationRole::Matched => 0,

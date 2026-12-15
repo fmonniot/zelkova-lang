@@ -86,6 +86,25 @@
 //! reads only what the module it checks imports, so such a binding is left unchecked, as
 //! one naming any other name the typer cannot read is.
 //!
+//! # An answer that is a function
+//!
+//! `R` may be a function type: a member at `hashWith : a -> Int -> Int` has `R = Int ->
+//! Int`, and its derivation may write `atConstructor p n = n`, a parameter for each arrow of
+//! `R` beyond the walk's own. The generated member takes one more parameter for each arrow
+//! (`$p1`, `$p2`, …), after the values it walks, and where the walk ends in an answer — the
+//! outermost `combine`, `matched`, `differed` or `atConstructor` — that answer is placed
+//! with them as the arguments past the walk's, so a binding's extra parameters are bound
+//! to them as its own are to what the walk supplies.
+//!
+//! Every other answer is an `R` that something else consumes: the answer `combine` is handed
+//! as its first argument, and the rest of the walk it is handed as its second. Where one of
+//! those is a binding written with parameters the walk does not supply, it is a function and
+//! canonical code has no lambda, so it is a `let` of one function and that function's name
+//! ([`Generated::lambda`]). A binding written without them, or with the walk's alone, is
+//! placed as it always was, and a class whose `R` is not a function generates what it did.
+//! The JavaScript backend does not emit a `let` yet (`GEN-27`), so a member that holds one is
+//! refused there by name; the member is otherwise checked and in the IR like any other.
+//!
 //! # What the code costs
 //!
 //! The rest of the walk is copied at every place `combine`'s body names its second
@@ -93,7 +112,8 @@
 //! `k^n` copies of the rest, so the size of a derived member is exponential in a
 //! constructor's arity whenever `k` is more than one, and nothing here bounds it. At run
 //! time each path evaluates the rest at most once, which is what the rule asks; it is the
-//! generated code that is large. `LANG-88` tracks it.
+//! generated code that is large. `LANG-88` tracks it. A function of its own around the rest
+//! of the walk is a constant added to each copy, and does not change that.
 
 use super::classes::mentions;
 use super::environment::{Environment, RootEnvironment};
@@ -175,6 +195,26 @@ fn walk_of(tpe: &Type, variable: &Name) -> Result<Walk, DerivationSignatureProbl
             DerivationSignatureProblem::Shape
         },
     )
+}
+
+/// The type `walk`'s member answers with: `R`.
+fn walk_result(walk: &Walk) -> &Type {
+    match walk {
+        Walk::Pair(result) | Walk::Single(result) => result,
+    }
+}
+
+/// How many parameters an answer of type `result` takes before it is not a function: the
+/// arrows along the right of the type. A member whose `R` is `Int -> Int` takes one more
+/// parameter than the walk gives it, and so does every binding that stands for an `R`.
+fn answer_arity(result: &Type) -> usize {
+    let mut arity = 0;
+    let mut rest = result;
+    while let Type::Arrow(_, next) = rest {
+        arity += 1;
+        rest = next;
+    }
+    arity
 }
 
 /// The names a derivation's bindings are written under for `walk`, in the order the
@@ -303,11 +343,12 @@ pub(super) fn class_derivations(
 
             match value {
                 Some(value) => {
-                    if value.arity() > role.parameters() {
+                    let most = role.parameters() + answer_arity(walk_result(&walk));
+                    if value.arity() > most {
                         errors.push(Error::DerivationBindingTakesTooMany(
                             binding.name.clone(),
                             derivation.member.clone(),
-                            role.parameters(),
+                            most,
                             binding.span,
                         ));
                     } else {
@@ -987,6 +1028,19 @@ fn right_argument(index: usize) -> Name {
     Name::new(format!("$b{}", index + 1))
 }
 
+/// The name of a member's `index`th parameter beyond the values it walks, which a member
+/// whose `R` is a function type takes: `$p1`, `$p2`, and so on.
+fn extra_parameter(index: usize) -> Name {
+    Name::new(format!("$p{}", index + 1))
+}
+
+/// One answer of a walk, before it is folded: an expression already written, or a binding
+/// of the derivation and the arguments the walk hands it.
+enum Part<'v> {
+    Plain(Expression),
+    Placed(&'v Value, Vec<Expression>),
+}
+
 /// The members of one derived instance, written out as canonical code.
 struct Generated<'a> {
     /// Where the word `derived` was written: the span of every node generated.
@@ -1059,21 +1113,28 @@ impl<'a> Generated<'a> {
     }
 
     fn member(&self, member: &Member, derivation: &Derivation) -> Value {
+        // `R` may be a function type, and the member then takes a parameter for each of its
+        // arrows, which the walk hands on to the answer it ends at.
+        let extra: Vec<Name> = (0..answer_arity(&derivation.result))
+            .map(extra_parameter)
+            .collect();
+        let extras: Vec<Expression> = extra.iter().map(|name| self.local(name)).collect();
+
         let (parameters, body) = match &derivation.bindings {
             DerivationBindings::Pair {
                 matched,
                 differed,
                 combine,
             } => (
-                vec![LEFT, RIGHT],
-                self.walk_pair(member, matched, differed, combine),
+                vec![Name::new(LEFT), Name::new(RIGHT)],
+                self.walk_pair(member, matched, differed, combine, &extras),
             ),
             DerivationBindings::Single {
                 at_constructor,
                 combine,
             } => (
-                vec![VALUE],
-                self.walk_single(member, at_constructor, combine),
+                vec![Name::new(VALUE)],
+                self.walk_single(member, at_constructor, combine, &extras),
             ),
         };
 
@@ -1081,7 +1142,8 @@ impl<'a> Generated<'a> {
             name: member.name.clone(),
             patterns: parameters
                 .into_iter()
-                .map(|name| self.pattern(PatternKind::Variable(Name::new(name))))
+                .chain(extra)
+                .map(|name| self.pattern(PatternKind::Variable(name)))
                 .collect(),
             body,
             span: self.span,
@@ -1089,13 +1151,15 @@ impl<'a> Generated<'a> {
     }
 
     /// The walk over two values: take the first apart, take the second apart, and fold the
-    /// arguments of the pair when the two are of one constructor.
+    /// arguments of the pair when the two are of one constructor. Where the walk ends in an
+    /// answer, `extras` are the parameters the member takes beyond the two values.
     fn walk_pair(
         &self,
         member: &Member,
         matched: &Value,
         differed: &Value,
         combine: &Value,
+        extras: &[Expression],
     ) -> Expression {
         let alternatives = self.shape.alternatives();
 
@@ -1108,14 +1172,18 @@ impl<'a> Generated<'a> {
 
                 // The answer for each pair of arguments, folded right-nested onto what the
                 // walk ends at when nothing told the two values apart.
-                let mut rest = self.place(matched, Vec::new());
-                for (left, right) in left_names.iter().zip(&right_names).rev() {
-                    let answer = self.apply(
-                        self.apply(self.member_reference(member), self.local(left)),
-                        self.local(right),
-                    );
-                    rest = self.place_combine(combine, answer, rest);
-                }
+                let mut parts: Vec<Part> = left_names
+                    .iter()
+                    .zip(&right_names)
+                    .map(|(left, right)| {
+                        Part::Plain(self.apply(
+                            self.apply(self.member_reference(member), self.local(left)),
+                            self.local(right),
+                        ))
+                    })
+                    .collect();
+                parts.push(Part::Placed(matched, Vec::new()));
+                let rest = self.fold(combine, parts, extras);
 
                 // The second value is the same constructor, or it is not and `differed`
                 // answers for the pair, handed where each was declared.
@@ -1129,7 +1197,11 @@ impl<'a> Generated<'a> {
                             self.alternative_pattern(other, None),
                             self.place(
                                 differed,
-                                vec![self.position(index), self.position(other_index)],
+                                [
+                                    vec![self.position(index), self.position(other_index)],
+                                    extras.to_vec(),
+                                ]
+                                .concat(),
                             ),
                         ));
                     }
@@ -1146,8 +1218,15 @@ impl<'a> Generated<'a> {
     }
 
     /// The walk over one value: take it apart, and fold the answer for its constructor with
-    /// the answer for each argument.
-    fn walk_single(&self, member: &Member, at_constructor: &Value, combine: &Value) -> Expression {
+    /// the answer for each argument. Where the walk ends in an answer, `extras` are the
+    /// parameters the member takes beyond the value.
+    fn walk_single(
+        &self,
+        member: &Member,
+        at_constructor: &Value,
+        combine: &Value,
+        extras: &[Expression],
+    ) -> Expression {
         let alternatives = self.shape.alternatives();
 
         let branches = alternatives
@@ -1159,22 +1238,23 @@ impl<'a> Generated<'a> {
                 // `combine p (combine a1 (… an))`: the constructor's answer when it has
                 // one, and each argument's, the last of them standing for the rest of the
                 // walk where the one before it asks for it.
-                let mut answers: Vec<Expression> = Vec::new();
+                let mut parts: Vec<Part> = Vec::new();
                 if alternative.constructor.is_some() {
-                    answers.push(self.place(at_constructor, vec![self.position(index)]));
+                    parts.push(Part::Placed(at_constructor, vec![self.position(index)]));
                 }
                 for name in &names {
-                    answers.push(self.apply(self.member_reference(member), self.local(name)));
+                    parts.push(Part::Plain(
+                        self.apply(self.member_reference(member), self.local(name)),
+                    ));
                 }
 
-                let body = match answers.pop() {
-                    Some(last) => answers.into_iter().rev().fold(last, |rest, answer| {
-                        self.place_combine(combine, answer, rest)
-                    }),
+                let body = if parts.is_empty() {
                     // A tuple or `()` with no element to begin at has no answer; a class
                     // that walks one value is not derived for `()`, and a tuple has
                     // elements, so this is not reached.
-                    None => self.expression(ExpressionKind::Unit),
+                    self.expression(ExpressionKind::Unit)
+                } else {
+                    self.fold(combine, parts, extras)
                 };
 
                 (self.alternative_pattern(alternative, Some(&names)), body)
@@ -1184,9 +1264,111 @@ impl<'a> Generated<'a> {
         self.case(self.local_str(VALUE), branches)
     }
 
+    /// `combine` folded over `parts`, right-nested: `combine p0 (combine p1 (… pn))`, with
+    /// the last part standing for the rest of the walk where the one before it asks for it.
+    ///
+    /// The walk ends in the outermost `combine`, so that one is saturated with `extras`, the
+    /// parameters the member takes beyond its values. Every other part is an `R` that
+    /// something else consumes, and is placed as the value it is ([`Generated::lambda`]).
+    fn fold(&self, combine: &Value, mut parts: Vec<Part>, extras: &[Expression]) -> Expression {
+        let Some(last) = parts.pop() else {
+            return self.expression(ExpressionKind::Unit);
+        };
+        if parts.is_empty() {
+            return self.saturated(last, extras);
+        }
+
+        let mut rest = self.value_of(last);
+        while parts.len() > 1 {
+            if let Some(part) = parts.pop() {
+                let answer = self.value_of(part);
+                rest = self.combine_value(combine, answer, rest);
+            }
+        }
+        match parts.pop() {
+            Some(first) => {
+                let answer = self.value_of(first);
+                self.place_combine(combine, answer, rest, extras.to_vec())
+            }
+            None => rest,
+        }
+    }
+
+    /// `part` as an `R`: a function when `R` is one, however many parameters its binding
+    /// was written with.
+    fn value_of(&self, part: Part) -> Expression {
+        match part {
+            Part::Plain(expression) => expression,
+            Part::Placed(binding, arguments) => {
+                let missing = binding.arity().saturating_sub(arguments.len());
+                self.lambda(missing, |parameters| {
+                    self.place(binding, [arguments, parameters].concat())
+                })
+            }
+        }
+    }
+
+    /// `part` applied to `extras`, the answer the walk ends at.
+    fn saturated(&self, part: Part, extras: &[Expression]) -> Expression {
+        match part {
+            Part::Plain(expression) => extras.iter().fold(expression, |function, extra| {
+                self.apply(function, extra.clone())
+            }),
+            Part::Placed(binding, arguments) => {
+                self.place(binding, [arguments, extras.to_vec()].concat())
+            }
+        }
+    }
+
+    /// `combine` placed as an `R`, for the answer and rest it is given.
+    fn combine_value(&self, combine: &Value, answer: Expression, rest: Expression) -> Expression {
+        let missing = combine.arity().saturating_sub(2);
+        self.lambda(missing, |parameters| {
+            self.place_combine(combine, answer, rest, parameters)
+        })
+    }
+
+    /// A function of `parameters` parameters, which `build` is given the references to and
+    /// writes the body of. The language has no lambda, so it is a `let` of one function,
+    /// named by a fresh name, and that name: `let $3$lambda $4$p = … in $3$lambda`. With no
+    /// parameters it is what `build` writes.
+    fn lambda(
+        &self,
+        parameters: usize,
+        build: impl FnOnce(Vec<Expression>) -> Expression,
+    ) -> Expression {
+        if parameters == 0 {
+            return build(Vec::new());
+        }
+
+        let names: Vec<Name> = (0..parameters)
+            .map(|_| self.fresh(&Name::new("extra")))
+            .collect();
+        let function = self.fresh(&Name::new("lambda"));
+        let body = build(names.iter().map(|name| self.local(name)).collect());
+
+        let binding = Value::Value {
+            name: function.clone(),
+            patterns: names
+                .into_iter()
+                .map(|name| self.pattern(PatternKind::Variable(name)))
+                .collect(),
+            body,
+            span: self.span,
+        };
+
+        self.expression(ExpressionKind::Let(
+            vec![LetBinding::Value(binding)],
+            Box::new(self.local(&function)),
+        ))
+    }
+
     /// The binding of the derivation placed for `arguments`: each parameter bound, by a
     /// `case` of one branch, to the argument it receives, and any argument beyond the
     /// parameters the binding was written with applied to the body.
+    ///
+    /// Every parameter the binding was written with is given an argument: one that is not
+    /// is an `R` the caller builds with [`Generated::lambda`].
     fn place(&self, binding: &Value, arguments: Vec<Expression>) -> Expression {
         let (patterns, body) = value_parts(binding);
 
@@ -1207,43 +1389,69 @@ impl<'a> Generated<'a> {
         self.bind(bound, applied)
     }
 
-    /// `combine` placed for the answer to one part and the rest of the walk.
+    /// `combine` placed for the answer to one part, the rest of the walk, and the `extras`
+    /// the member takes beyond its values.
     ///
     /// The first parameter is bound once, to the answer. The second is replaced by the
     /// rest, wherever the body names it and nowhere else, so that the rest is evaluated
-    /// where the body reaches it. A binding written with fewer parameters is applied to
-    /// what it did not bind, which makes the rest an argument as a call would.
-    fn place_combine(&self, combine: &Value, answer: Expression, rest: Expression) -> Expression {
+    /// where the body reaches it. A parameter after those is bound to the next of `extras`,
+    /// and an extra beyond the parameters is applied to the body. A binding written with
+    /// fewer parameters than the answer and the rest is applied to what it did not bind,
+    /// which makes the rest an argument as a call would.
+    fn place_combine(
+        &self,
+        combine: &Value,
+        answer: Expression,
+        rest: Expression,
+        extras: Vec<Expression>,
+    ) -> Expression {
         let (patterns, body) = value_parts(combine);
         let mut scope = Scope::default();
+        let apply_all = |function: Expression, arguments: Vec<Expression>| {
+            arguments.into_iter().fold(function, |function, argument| {
+                self.apply(function, argument)
+            })
+        };
 
         match patterns.as_slice() {
-            [] => self.apply(self.apply(self.rewrite(body, &scope), answer), rest),
+            [] => {
+                let placed = self.rewrite(body, &scope);
+                apply_all(placed, [vec![answer, rest], extras].concat())
+            }
             [first] => {
                 let first = self.bind_pattern(first, &mut scope);
-                let applied = self.apply(self.rewrite(body, &scope), rest);
+                let placed = self.rewrite(body, &scope);
+                let applied = apply_all(placed, [vec![rest], extras].concat());
                 self.bind(vec![(first, answer)], applied)
             }
-            [first, second, ..] => {
+            [first, second, after @ ..] => {
                 let first = self.bind_pattern(first, &mut scope);
+                let mut bound = vec![(first, answer)];
+
                 match &second.kind {
                     PatternKind::Variable(name) => {
                         scope.replaced = Some((name, &rest));
-                        let placed = self.rewrite(body, &scope);
-                        self.bind(vec![(first, answer)], placed)
                     }
                     // The rest is never named, so it is never evaluated.
-                    PatternKind::Anything => {
-                        let placed = self.rewrite(body, &scope);
-                        self.bind(vec![(first, answer)], placed)
-                    }
+                    PatternKind::Anything => {}
                     // A pattern that takes the rest apart has to have it to do so.
                     _ => {
                         let second = self.bind_pattern(second, &mut scope);
-                        let placed = self.rewrite(body, &scope);
-                        self.bind(vec![(first, answer), (second, rest)], placed)
+                        bound.push((second, rest));
                     }
                 }
+
+                let mut extras = extras.into_iter();
+                for pattern in after {
+                    let Some(extra) = extras.next() else {
+                        break;
+                    };
+                    bound.push((self.bind_pattern(pattern, &mut scope), extra));
+                }
+
+                let placed = self.rewrite(body, &scope);
+                let applied = apply_all(placed, extras.collect());
+                self.bind(bound, applied)
             }
         }
     }

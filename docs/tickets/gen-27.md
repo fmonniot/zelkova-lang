@@ -32,6 +32,12 @@ each a `case` of the hidden one marked `CaseForm::Destructure`. `abort_descripti
 has the message for a `Destructure` case that matched nothing, which canonicalization's
 irrefutability check makes unreachable from source.
 
+A `let` is also what canonicalization writes for a derived member whose answer type is a
+function and whose derivation binds a parameter of it
+(`crates/zelkova-compiler/src/canonical/derivation.rs`, `Generated::lambda`): until a `let`
+is emitted, such a member is refused by name as any other `let` is, and the refusal says the
+member "uses a `let` expression" and points at `derived`, a construct the program never wrote.
+
 **Approach:** the ticket does not choose; it is a decision for whoever takes it.
 
 1. **Where a `let` goes.** A `let` is an expression, and JavaScript's `const` is a statement.
@@ -58,4 +64,8 @@ irrefutability check makes unreachable from source.
 destructuring binding and two mutually recursive functions; a fixture under `tests/fixtures/`
 with a `let` runs under `node --test 'tests/js/**/*.mjs'`; the **Not implemented:** paragraph in
 [`docs/spec/evaluation-semantics.md`](../spec/evaluation-semantics.md)'s *`let` follows the
-same rule* is deleted; `Construct::Let` is gone or its doc comment says why it remains.
+same rule* is deleted; `Construct::Let` is gone or its doc comment says why it remains; a derived
+member whose derivation writes a parameter of a function-typed `R` (the *Not implemented:*
+paragraph after the `HashWith` block in
+[`docs/spec/type-classes.md`](../spec/type-classes.md)) is emitted and runs, and that paragraph is
+deleted.

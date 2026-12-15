@@ -2802,10 +2802,10 @@ pub enum Error {
     /// A binding written twice in one derivation: the binding, the member, the second
     /// one's span and the first's.
     DerivationBindingRepeated(Name, Name, NodeSpan, NodeSpan),
-    /// A binding in a derivation written with more parameters than the walk supplies it:
-    /// the binding, the member, how many parameters it may take, and the binding's span.
-    /// The compiler's limit rather than the language's: canonical code has no lambda to place
-    /// such a binding with, and `LANG-87` is the ticket.
+    /// A binding in a derivation written with more parameters than the walk supplies it
+    /// and the member's answer takes: the binding, the member, how many parameters it may
+    /// take, and the binding's span. What it may take is the walk's own and one for each
+    /// arrow of the member's `R`.
     DerivationBindingTakesTooMany(Name, Name, usize, NodeSpan),
     /// A class that derives some of its members and not the rest: the class, the members
     /// left out, and the class's head line.
@@ -3498,7 +3498,7 @@ impl PhaseError for Error {
                 member, binding
             ),
             Error::DerivationBindingTakesTooMany(binding, member, most, _) => format!(
-                "`{}` in the derivation of `{}` takes at most {}, the ones the walk gives it",
+                "`{}` in the derivation of `{}` takes at most {}: the ones the walk gives it, and one for each arrow of the member's answer",
                 binding,
                 member,
                 parameter_count(*most)
@@ -4105,7 +4105,7 @@ impl PhaseError for Error {
             }
             Error::DerivationBindingTakesTooMany(_, _, most, span) => primary(
                 span,
-                &format!("more than the {} the walk supplies", parameter_count(*most)),
+                &format!("more than the {} it may take", parameter_count(*most)),
             ),
             Error::DerivationIncomplete(_, left_out, span) => {
                 primary(span, &format!("no derivation for {}", name_list(left_out)))

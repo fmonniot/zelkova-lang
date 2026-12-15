@@ -1747,7 +1747,16 @@ fn shown(term: &TypedTerm) -> String {
                 .unwrap_or(&reference.name)
                 .to_owned(),
         },
-        TypedTermKind::Apply { fun, arg, .. } => format!("{} {}", shown(fun), argument(arg)),
+        TypedTermKind::Apply { fun, arg, .. } => format!(
+            "{} {}",
+            match &fun.kind {
+                // Without the parentheses `(let … in f) x` reads as `let … in (f x)`.
+                TypedTermKind::Case { .. } | TypedTermKind::Let { .. } =>
+                    format!("({})", shown(fun)),
+                _ => shown(fun),
+            },
+            argument(arg)
+        ),
         TypedTermKind::Case {
             scrutinee,
             branches,
@@ -1755,7 +1764,8 @@ fn shown(term: &TypedTerm) -> String {
         } => format!(
             "case {} of {{ {} }}",
             match &scrutinee.kind {
-                TypedTermKind::Case { .. } => format!("({})", shown(scrutinee)),
+                TypedTermKind::Case { .. } | TypedTermKind::Let { .. } =>
+                    format!("({})", shown(scrutinee)),
                 _ => shown(scrutinee),
             },
             branches
@@ -1764,6 +1774,25 @@ fn shown(term: &TypedTerm) -> String {
                 .collect::<Vec<_>>()
                 .join("; ")
         ),
+        TypedTermKind::Let { groups, body } => {
+            let bindings: Vec<String> = groups
+                .iter()
+                .flatten()
+                .map(|binding| {
+                    // A binding written with parameters is a function of each, outermost
+                    // first.
+                    let mut parameters = Vec::new();
+                    let mut value = &binding.value;
+                    while let TypedTermKind::Fun { param, body } = &value.kind {
+                        parameters.push(param.name.clone());
+                        value = body;
+                    }
+                    parameters.insert(0, binding.binder.name.clone());
+                    format!("{} = {}", parameters.join(" "), shown(value))
+                })
+                .collect();
+            format!("let {{ {} }} in {}", bindings.join("; "), shown(body))
+        }
         TypedTermKind::Int(i) => i.to_string(),
         TypedTermKind::Unit => "()".to_owned(),
         TypedTermKind::Tuple(tuple) => format!(
@@ -4379,5 +4408,178 @@ fn a_case_over_a_list_lowers_to_tests_of_nil_and_cons() {
                 fail("lastOr"),
             ),
         )
+    );
+}
+
+// ── LANG-87: a derivation binding with a parameter the walk does not supply ──
+
+/// A member at `hashWith : a -> Int -> Int` has `R = Int -> Int`: the generated member takes
+/// the `Int` as `$p1` after the value it walks, and the walk's answers are applied to it
+/// where the walk ends. `atConstructor p n = n` is given `$p1` for `n` where it is the last
+/// answer, and is a function of its own where `combine` is handed it as a value.
+///
+/// Mutation-checked by generating no parameter beyond the walk's in `Generated::member`
+/// (an empty `extra`): the member has arity 1, the text has no `$p1` and the typer rejects
+/// the member, so `derived_member`'s assertion on `unchecked` goes red; and by never making
+/// the answer `combine` is handed a function of its own (`missing` as 0 in
+/// `Generated::value_of`): `n` is then unbound in the first branch and the member is
+/// rejected the same way.
+#[test]
+fn a_member_whose_answer_is_a_function_takes_the_parameters_of_its_arrows() {
+    let module = ir_of(indoc! {r#"
+        module Test exposing (..)
+
+        class HashWith a where
+          hashWith : a -> Int -> Int
+
+          derived hashWith
+            atConstructor p n =
+              n
+
+            combine x y =
+              x
+
+        instance HashWith Int where
+          hashWith a n =
+            n
+
+        type Shape
+          = One Int
+          | Zero
+
+        instance HashWith Shape where
+          derived
+    "#});
+    let member = derived_member(&module, 1);
+
+    assert_eq!(member.arity, 2);
+    assert_eq!(
+        plain(body(member, "hashWith")),
+        "case $value of { \
+         (One $a1) -> case (let { lambda extra = case Position 0 of { p -> case extra of { n -> n } } } \
+         in lambda) of { x -> x $p1 }; \
+         Zero -> case Position 1 of { p -> case $p1 of { n -> n } } }"
+    );
+}
+
+/// A binding written without the parameters `R`'s arrows would allow is placed as before, for
+/// an `R` that is a function: `atConstructor p = step` and `combine x y = y` are handed the
+/// member's `$p1` where the walk ends and no more, so the member holds no `let`, which the
+/// JavaScript backend does not emit (`GEN-27`).
+///
+/// Mutation-checked by eta-expanding a placed answer to one more parameter than its binding
+/// is written with (`missing` as `(binding.arity() + 1).saturating_sub(arguments.len())` in
+/// `Generated::value_of`): `combine` is then handed a `let`-bound function and the test goes
+/// red on the `let`.
+#[test]
+fn a_point_free_binding_for_a_function_answer_is_placed_without_a_let() {
+    let module = ir_of(indoc! {r#"
+        module Test exposing (..)
+
+        step : Int -> Int
+        step n =
+          n
+
+        class HashWith a where
+          hashWith : a -> Int -> Int
+
+          derived hashWith
+            atConstructor p =
+              step
+
+            combine x y =
+              y
+
+        instance HashWith Int where
+          hashWith a n =
+            n
+
+        type Pair
+          = Pair Int Int
+          | Nil
+
+        instance HashWith Pair where
+          derived
+    "#});
+    let member = derived_member(&module, 1);
+
+    assert_eq!(member.arity, 2);
+    let text = plain(body(member, "hashWith"));
+    assert!(!text.contains("let"), "got {}", text);
+    assert_eq!(
+        text,
+        "case $value of { \
+         (Pair $a1 $a2) -> case (case Position 0 of { p -> step }) of { \
+         x -> (case hashWith $a1 of { x -> hashWith $a2 }) $p1 }; \
+         Nil -> case Position 1 of { p -> step $p1 } }"
+    );
+}
+
+/// Every role takes the extra parameter when it is written with one, over two values as over
+/// one: `matched n`, `differed i j n` and `combine x y n` are each handed the member's `$p1`
+/// where the walk ends, and `combine`'s `x` and `y` are `R`s, so the rest of the walk is a
+/// function of its own where `combine` names it.
+///
+/// Mutation-checked by placing `combine` without the extras in `Generated::fold` (an empty
+/// vector for the outermost `place_combine`): the third parameter is never bound and the
+/// member does not type check. And by giving every `extra` the same name in
+/// `Generated::lambda` (`Name::new("extra")` for `self.fresh(..)`): the member still type
+/// checks, and the check that the two nested functions bind different names goes red.
+#[test]
+fn every_role_takes_the_parameters_the_answer_has_arrows() {
+    let module = ir_of(indoc! {r#"
+        module Test exposing (..)
+
+        class Score a where
+          score : a -> a -> Int -> Int
+
+          derived score
+            matched n =
+              n
+
+            differed i j n =
+              n
+
+            combine x y n =
+              x (y n)
+
+        instance Score Int where
+          score a b n =
+            n
+
+        type Pair
+          = Pair Int Int
+          | Nil
+
+        instance Score Pair where
+          derived
+    "#});
+    let member = derived_member(&module, 1);
+
+    assert_eq!(member.arity, 3);
+
+    // `plain` cannot show which binder an `extra` refers to; the serials can, so the two
+    // nested functions' binders must be different names.
+    let unstripped = shown(body(member, "score"));
+    let binders: Vec<&str> = unstripped
+        .split_whitespace()
+        .zip(unstripped.split_whitespace().skip(1))
+        .filter(|(name, next)| name.ends_with("extra") && *next == "=")
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(binders.len(), 2, "got {}", unstripped);
+    assert_ne!(binders[0], binders[1], "got {}", unstripped);
+
+    assert_eq!(
+        plain(body(member, "score")),
+        "case $left of { \
+         (Pair $a1 $a2) -> case $right of { \
+         (Pair $b1 $b2) -> case score $a1 $b1 of { x -> case $p1 of { n -> \
+         x ((let { lambda extra = case score $a2 $b2 of { x -> case extra of { n -> \
+         x ((let { lambda extra = case extra of { n -> n } } in lambda) n) } } } in lambda) n) } }; \
+         Nil -> case Position 0 of { i -> case Position 1 of { j -> case $p1 of { n -> n } } } }; \
+         Nil -> case $right of { \
+         Nil -> case $p1 of { n -> n }; \
+         (Pair _ _) -> case Position 1 of { i -> case Position 0 of { j -> case $p1 of { n -> n } } } } }"
     );
 }
