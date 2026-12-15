@@ -2878,6 +2878,143 @@ fn a_function_that_needs_itself_at_a_larger_type_is_the_limits_error() {
     }
 }
 
+/// What `specialise` makes of a constrained declaration whose context holds a variable that
+/// the use gives no type to: [`ir::SpecialiseError::Unmatched`], on the use, and nothing
+/// changed.
+///
+/// No program reaches it, which is the point of the error: the type checker's contexts are on
+/// variables of the declaration's own type, and the use carries one predicate for each. So
+/// this test checks a real package and then breaks the one fact the pass depends on, by hand.
+/// For a function, it adds a predicate over another declaration's variable to `f`'s context,
+/// which the use of `f` (with its one predicate) cannot bind. For a member of an instance with
+/// a context, it replaces the member's type with one that holds none of the variables its
+/// context is over, so reading it against the type of the use binds nothing.
+///
+/// Mutation-checked by restoring the skip (`bind` dropping the variable the assignment has no
+/// type for): each half goes red on its own. The function's `specialise_all` then succeeds
+/// with a shorter key; the member's finds a different error, `NotGround`, in the copy it
+/// went on to make.
+#[test]
+fn a_constrained_variable_the_use_gives_no_type_is_an_error_on_the_use() {
+    let source = indoc! {r#"
+        module Unmatched exposing (..)
+
+        type Box a
+          = Box a
+
+        class Eq a where
+          eq : a -> a -> Bool
+
+        instance Eq Int where
+          eq a b =
+            True
+
+        instance Eq a => Eq (Box a) where
+          eq (Box left) (Box right) =
+            eq left right
+
+        f : Eq a => a -> Bool
+        f x =
+          eq x x
+
+        g : Eq a => a -> Bool
+        g y =
+          eq y y
+
+        useFunction : Bool
+        useFunction =
+          f 1
+
+        useMember : Bool
+        useMember =
+          eq (Box 1) (Box 2)
+    "#};
+
+    // Untouched, the build specialises.
+    specialised_package(&[source]);
+
+    for tamper in ["function", "member"] {
+        let mut modules = check_package_modules(&[source]);
+        let ir = &mut modules[0].ir;
+
+        match tamper {
+            "function" => {
+                let other = ir
+                    .declarations
+                    .iter()
+                    .find(|declaration| declaration.name == Name::new("g"))
+                    .expect("g is declared")
+                    .context[0]
+                    .clone();
+                let f = ir
+                    .declarations
+                    .iter_mut()
+                    .find(|declaration| declaration.name == Name::new("f"))
+                    .expect("f is declared");
+                assert_eq!(f.context.len(), 1);
+                f.context.push(other);
+            }
+            _ => {
+                let instance = ir
+                    .instances
+                    .iter_mut()
+                    .find(|instance| !instance.context.is_empty())
+                    .expect("the instance with a context");
+                instance.members[0].tpe = Type::Unit;
+            }
+        }
+
+        let Err(failures) = specialise_all(&mut modules) else {
+            panic!("{tamper}: expected the unmatched variable to be an error");
+        };
+        let [failure] = failures.as_slice() else {
+            panic!("{tamper}: expected one module's errors, got {:?}", failures);
+        };
+        let [
+            error @ ir::SpecialiseError::Unmatched {
+                class,
+                within,
+                span,
+                ..
+            },
+        ] = failure.errors.as_slice()
+        else {
+            panic!(
+                "{tamper}: expected one `Unmatched`, got {:?}",
+                failure.errors
+            );
+        };
+        assert_eq!(class, &Name::new("Eq"), "{tamper}");
+
+        // The caret is on the use, and `within` is the declaration it is written in.
+        // `written` finds the use; the caret is under the name it uses, `used`, and no more.
+        let (user, written, used) = match tamper {
+            "function" => ("useFunction", "f 1", "f"),
+            _ => ("useMember", "eq (Box 1)", "eq"),
+        };
+        assert_eq!(within, &Name::new(user), "{tamper}");
+        let start = source.find(written).expect("the use is written");
+        let range = span.to_range().expect("the use has a position");
+        assert_eq!(range, start..start + used.len(), "{tamper}");
+
+        let message = zelkova_compiler::PhaseError::message(error);
+        assert!(
+            message.contains("`Eq`") && message.contains(user) && message.contains("for `a`"),
+            "{message}"
+        );
+        let labels = zelkova_compiler::PhaseError::labels(error);
+        let [label] = labels.as_slice() else {
+            panic!("{tamper}: expected one label, got {labels:?}");
+        };
+        assert!(label.primary, "{tamper}");
+        assert_eq!(label.message, "this use", "{tamper}");
+        assert_eq!(label.span.to_range(), range, "{tamper}");
+
+        // Nothing was changed.
+        assert!(modules[0].ir.specialisations.is_empty(), "{tamper}");
+    }
+}
+
 /// Run the whole of `check_package_modules` and `specialise_all` on `sources` on a thread of its
 /// own, and give back what each error of the pass says, or the modules' specialisations when it
 /// found none. A pass that never returns is a failure of this test and not of the whole suite:

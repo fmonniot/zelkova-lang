@@ -69,14 +69,25 @@
 //!
 //! A member of an instance with a context is specialised at the ground types of the variables
 //! its own context constrains. They are found by reading the member's declared type against
-//! the type of the use, and not by reading the instance's head: the member's IR is over the
-//! variables its own inference gave it, which are the head's only when its patterns happen to
-//! pin them there (`same = sameWrap` does not).
+//! the type of the use, and not by reading the instance's head: the declared type is the one
+//! the member's context is over, whatever the member's patterns do (`same = sameWrap` is no
+//! exception).
 //!
 //! Only what the key is made of has to be a type. The instance a use asks for is found from
 //! the name at the front of its type, so a use at `Phantom b`, which no one can make ground,
 //! is the instance of `Phantom` all the same; and a variable with no constraint is not in the
 //! key. A constrained variable that is still a variable is [`Error::NotGround`].
+//!
+//! Every constrained variable has a place in the key. A [`context`](Declaration::context) is
+//! what an annotation, or an instance's head, wrote: each predicate is a class on one type
+//! variable, and canonicalization has refused one on a variable the annotated type or the head
+//! does not mention. A declaration's variables are rigid, so its type is the annotation's and
+//! holds each of them, and the use of a constrained name carries one predicate for each of the
+//! declaration's, in the same order. Reading one against the other therefore gives every
+//! constrained variable a type. A variable it gives none is not a case with a meaning of its
+//! own, and a body that fixed a constrained variable to a type is not one, since a rigid
+//! variable does not allow it: it is the type checker and this pass disagreeing about a
+//! declaration, and it is [`Error::Unmatched`].
 //!
 //! # The limit
 //!
@@ -136,10 +147,11 @@ pub const SPECIALISATION_LIMIT: usize = 32;
 ///
 /// [`Unbounded`](Self::Unbounded) is a mistake in a program the type checker cannot see.
 /// [`NotGround`](Self::NotGround) is a program it accepted whose use asks for a constrained
-/// function at a type that is still a variable, one that has no copy to make. The other two
-/// are what is left if a module reaches this pass that the type checker did not accept, which
-/// nothing does today: a build with an error never gets here. They are errors and not panics
-/// so that a caller holding one is told which declaration it was reading.
+/// function at a type that is still a variable, one that has no copy to make. The other three
+/// are what is left if a module reaches this pass that the type checker did not accept, or
+/// that it accepted and this pass reads differently, which nothing does today: a build with
+/// an error never gets here. They are errors and not panics so that a caller holding one is
+/// told which declaration it was reading.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Error {
     /// A constrained declaration whose specialisations never end: it needs itself, directly
@@ -177,6 +189,19 @@ pub enum Error {
         used_in: Name,
         span: NodeSpan,
     },
+    /// A use of a constrained name, or of a class member whose instance has a context, where
+    /// a type variable the declaration constrains has nothing at the use to stand for it: the
+    /// declaration's type, or the use's context, was not read the way the type checker built
+    /// it, and there is no key to copy at.
+    Unmatched {
+        /// The class that constrains the variable.
+        class: Name,
+        /// The type the class is required of, as the declaration wrote it: the variable.
+        tpe: Type,
+        within: Name,
+        used_in: Name,
+        span: NodeSpan,
+    },
     /// A use of a constrained name whose declaration, or whose instance's member, has no IR to
     /// copy: the type checker could not check it.
     NoDeclaration {
@@ -206,6 +231,14 @@ impl PhaseError for Error {
                 class, tpe, within, ..
             } => format!(
                 "the use of an instance of `{}` in `{}` is at `{}`, which is not a type yet",
+                class.as_str(),
+                within.as_str(),
+                tpe.written_with_letters()
+            ),
+            Error::Unmatched {
+                class, tpe, within, ..
+            } => format!(
+                "the use of an instance of `{}` in `{}` has no type for `{}`, which the declaration it uses constrains",
                 class.as_str(),
                 within.as_str(),
                 tpe.written_with_letters()
@@ -247,6 +280,10 @@ impl PhaseError for Error {
             Error::NotGround { used_in, .. } | Error::NoDeclaration { used_in, .. } => {
                 vec![format!("while compiling `{}`", used_in.as_str())]
             }
+            Error::Unmatched { used_in, .. } => vec![
+                format!("while compiling `{}`", used_in.as_str()),
+                "the type checker accepted this use, so the mistake is the compiler's and not the program's".to_string(),
+            ],
         }
     }
 
@@ -255,6 +292,7 @@ impl PhaseError for Error {
             Error::Unbounded { span, .. } => (span, "this declaration"),
             Error::NoInstance { span, .. }
             | Error::NotGround { span, .. }
+            | Error::Unmatched { span, .. }
             | Error::NoDeclaration { span, .. } => (span, "this use"),
         };
 
@@ -989,36 +1027,58 @@ impl Reader<'_, '_> {
     /// of them, is as good as any: what has to be a type is what the key is made of.
     ///
     /// A variable that is still a variable here, or still holds one, is [`Error::NotGround`]
-    /// and `None`. A variable `assignment` has nothing for is left out of the key.
+    /// and `None`. A variable `assignment` has nothing for is [`Error::Unmatched`] and `None`:
+    /// reading the declaration against the use binds every variable of the context (see
+    /// *What a key is*), so one left over is a disagreement to report and not a variable to
+    /// leave out of the key.
     fn bind(
         &mut self,
         context: &[Predicate],
         assignment: &Assignment,
         span: NodeSpan,
     ) -> Option<Vec<(TypeVariable, Type)>> {
-        let bound: Vec<(TypeVariable, Type)> = constrained(context)
-            .into_iter()
-            .filter_map(|variable| {
-                let tpe = assignment.get(&variable)?.clone();
-                Some((variable, tpe))
-            })
-            .collect();
+        // The predicates in order and each one's variables in order: the order `constrained`
+        // gives, with the predicate that names a variable at hand for an error about it.
+        let mut bound: Vec<(TypeVariable, Type)> = Vec::new();
+        // The predicate of the first variable that is not ground, for the error about it.
+        let mut open: Option<&Predicate> = None;
+        for predicate in context {
+            for variable in constrained(std::slice::from_ref(predicate)) {
+                if bound.iter().any(|(seen, _)| seen == &variable) {
+                    continue;
+                }
+                let Some(tpe) = assignment.get(&variable) else {
+                    self.unmatched(&predicate.class, &Type::Variable(variable), span);
+                    return None;
+                };
+                if open.is_none() && !is_ground(tpe) {
+                    open = Some(predicate);
+                }
+                bound.push((variable, tpe.clone()));
+            }
+        }
 
-        let Some((variable, _)) = bound.iter().find(|(_, tpe)| !is_ground(tpe)) else {
-            return Some(bound);
-        };
-        if let Some(predicate) = context
-            .iter()
-            .find(|predicate| constrained(std::slice::from_ref(predicate)).contains(variable))
-        {
+        if let Some(predicate) = open {
             let tpe = apply(&predicate.tpe, assignment);
             self.not_ground(&predicate.class, &tpe, span);
+            return None;
         }
-        None
+        Some(bound)
     }
 
     fn not_ground(&mut self, class: &QualName, tpe: &Type, span: NodeSpan) {
         let error = Error::NotGround {
+            class: class.unqualified_name(),
+            tpe: tpe.clone(),
+            within: self.within.clone(),
+            used_in: self.used_in(),
+            span,
+        };
+        self.error(error);
+    }
+
+    fn unmatched(&mut self, class: &QualName, tpe: &Type, span: NodeSpan) {
+        let error = Error::Unmatched {
             class: class.unqualified_name(),
             tpe: tpe.clone(),
             within: self.within.clone(),
@@ -1110,9 +1170,10 @@ impl Reader<'_, '_> {
 
         // What each constrained variable of the member is at comes from the member's own
         // type read against the type of the use, and not from the instance's head: the
-        // member's IR is over the variables its own inference gave it, which are the head's
-        // only when the member's patterns pinned them to it (`same = sameWrap` does not).
+        // member's type is the type its context is over, whatever its patterns do
+        // (`same = sameWrap` is no exception).
         let mut assignment = Assignment::new();
+        // The answer is not read, for the reason it is not in `resolve_declaration`.
         match_type(&declaration.tpe, use_tpe, &mut assignment);
         let bound = self.bind(&declaration.context, &assignment, span)?;
 
@@ -1156,7 +1217,9 @@ impl Reader<'_, '_> {
 
         let mut assignment = Assignment::new();
         for (pattern, predicate) in declaration.context.iter().zip(ground) {
-            // What the pattern does not bind stays out of `assignment`, as `bind` reads it.
+            // The answer is not read: a variable the match leaves without a type is what
+            // `bind` reports, and a shape that does not match and still binds each variable
+            // is a key all the same.
             match_type(&pattern.tpe, &predicate.tpe, &mut assignment);
         }
         let bound = self.bind(&declaration.context, &assignment, span)?;
