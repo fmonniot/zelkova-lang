@@ -486,7 +486,8 @@ fn an_indented_continuation_line_still_parses() {
 /// [`LayoutError::LeadingIndentation`], and the caret sits on that token on the
 /// first line, not on the second declaration, which is where the grammar tripped
 /// before the rule was checked (`docs/spec/layout.md`, *A file starts at column 1*).
-/// The message names the leading whitespace.
+/// The message names the column, not whitespace, since a comment can be what precedes
+/// the token (see the test after next).
 ///
 /// Verified to fail by deleting the `start.column != 1` guard in
 /// `Layout::open_top_level_declaration`: the source is then rejected as an
@@ -507,8 +508,8 @@ fn a_file_indented_as_a_whole_is_refused_at_its_first_token() {
     let file = SimpleFile::new("test".to_owned(), source.to_owned());
     let diagnostic = parser::parse(&file).unwrap_err().diagnostic(());
     assert!(
-        diagnostic.message.contains("leading whitespace"),
-        "the message must name the leading whitespace, got {:?}",
+        diagnostic.message.contains("column 1"),
+        "the message must name column 1, got {:?}",
         diagnostic.message
     );
 }
@@ -528,6 +529,31 @@ fn an_indented_first_token_after_a_comment_is_refused_where_it_stands() {
     };
     assert_eq!((token.span.start.line, token.span.start.column), (3, 5));
     assert_eq!(range, 15..21, "the caret must sit on `module`, on line 3");
+}
+
+/// The rule is about the first token's column, so a block comment on the line of
+/// `module` is refused too, and the message must not call that comment whitespace.
+///
+/// Verified to fail by putting "leading whitespace" back into the diagnostic's
+/// message: the second assertion then fails.
+#[test]
+fn a_first_token_after_a_comment_on_its_line_is_refused_without_calling_it_whitespace() {
+    let source = "{- c -} module Example exposing (f)\n";
+    let (error, range) = layout_error(source);
+
+    let LayoutError::LeadingIndentation { token } = error else {
+        panic!("expected leading indentation, got {:?}", error);
+    };
+    assert_eq!((token.span.start.line, token.span.start.column), (1, 9));
+    assert_eq!(range, 8..14, "the caret must sit on `module`");
+
+    let file = SimpleFile::new("test".to_owned(), source.to_owned());
+    let diagnostic = parser::parse(&file).unwrap_err().diagnostic(());
+    assert!(
+        !diagnostic.message.contains("whitespace"),
+        "a comment is not whitespace, got {:?}",
+        diagnostic.message
+    );
 }
 
 /// A first token in column 1 is not refused, so the rule fires on indentation and

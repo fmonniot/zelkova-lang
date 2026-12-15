@@ -281,14 +281,14 @@ impl Error {
                 ]),
 
             Error::Layout(LayoutError::LeadingIndentation { token }) => Diagnostic::error()
-                .with_message("the first token of the file is preceded by leading whitespace")
+                .with_message("the first token of the file does not start in column 1")
                 .with_labels(vec![Label::primary(name, non_empty(token_range(token)))
                     .with_message(format!(
-                        "the first token of the file starts at column {}, after leading whitespace",
+                        "this token starts at column {}, but the first token of a file starts in column 1",
                         token.span.start.column
                     ))])
                 .with_notes(vec![
-                    "the first token of a source file starts in column 1; remove the whitespace before it".to_owned()
+                    "remove whatever comes before it on its line, whitespace or a comment".to_owned()
                 ]),
 
             Error::Layout(LayoutError::MisplacedIn {
@@ -513,8 +513,8 @@ mod tests {
     }
 
     /// A file whose first token is indented reaches the user through `diagnostic`, so
-    /// it must not panic on the way, and it must say what is wrong: the leading
-    /// whitespace, on the line the first token is on. Verified to fail by removing the
+    /// it must not panic on the way, and it must say what is wrong: the column the
+    /// token starts in, on the line the token is on. Verified to fail by removing the
     /// `LeadingIndentation` arm of `diagnostic` (the match then does not compile) and
     /// by changing its message, which the first assertion pins.
     #[test]
@@ -532,19 +532,18 @@ mod tests {
 
         assert_prose_message(
             &diagnostic,
-            "the first token of the file is preceded by leading whitespace",
+            "the first token of the file does not start in column 1",
         );
         assert_points_at_source(&diagnostic);
         assert_eq!(diagnostic.labels[0].range, 2..6);
         assert_eq!(
             diagnostic.labels[0].message,
-            "the first token of the file starts at column 3, after leading whitespace"
+            "this token starts at column 3, but the first token of a file starts in column 1"
         );
         assert_eq!(
             diagnostic.notes,
             vec![
-                "the first token of a source file starts in column 1; remove the whitespace before it"
-                    .to_string()
+                "remove whatever comes before it on its line, whitespace or a comment".to_string()
             ]
         );
     }

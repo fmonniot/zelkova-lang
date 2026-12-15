@@ -205,6 +205,10 @@ impl Context {
             Context::CaseBranch => "the body of a `case … of` branch",
             Context::Let(_) | Context::LetBindings => "the bindings of a `let`",
             Context::LetBinding => "a binding of a `let`",
+            // No `LayoutError::LayoutError` names this context today: that error is
+            // raised for a token left of its context's `min_indent()`, a top-level
+            // declaration's is column 1, and no token starts left of column 1. The arm
+            // stays because the match is exhaustive.
             Context::TopLevelDeclaration => "a top level declaration",
             Context::FirstMember | Context::Members => "the members of a `class` or `instance`",
             Context::Member => "a member of a `class` or `instance`",

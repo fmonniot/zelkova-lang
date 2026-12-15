@@ -94,8 +94,6 @@ The Layout chapter has one of these: a `case` branch indented deeper than its si
 ([ERR-11](../tickets/err-11.md)). Rejection is the intended behaviour *and* what happens
 today, so a bare `expect=parse-error` stays green straight through that fix — and the
 prose explaining that the grammar "trips on the second `->`" would quietly become a lie.
-(Leading indentation before `module` was a second; its blocks are tagged
-`expect=parse-error:LayoutError` now that the compiler reports the rule.)
 
 So pin the reason: that block is tagged `expect=parse-error:UnexpectedToken`, naming
 the wrong-but-current error deliberately. When ERR-11 lands and the error becomes a proper

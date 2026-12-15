@@ -110,8 +110,8 @@ f x =
 ## A file starts at column 1
 
 The first **token** of a source file is the `module` keyword, and it sits in column 1. A
-comment may precede it — comments are consumed as part of the indentation scan, so they
-are invisible to this rule:
+comment on an earlier line may precede it — comments are consumed as part of the
+indentation scan, so they are invisible to this rule:
 
 ```zel expect=ok
 -- Comments before the header are fine.
@@ -128,9 +128,15 @@ tab is invalid too, but as a tab (above).
   module Example exposing (..)
 ```
 
-The error reads "the first token of the file is preceded by leading whitespace" and points
-at that token, on its own line. A file indented throughout gets the same error, on its first
-token and not on a later declaration:
+The error reads "the first token of the file does not start in column 1" and points at
+that token. The rule is about the token's column, so a block comment on the same line as
+`module`, ahead of it, is refused too:
+
+```zel expect=parse-error:LayoutError
+{- header -} module Example exposing (..)
+```
+
+A file indented throughout gets the same error, on its first token:
 
 ```zel expect=parse-error:LayoutError
   module Example exposing (f)
