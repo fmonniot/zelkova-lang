@@ -675,7 +675,8 @@ const RESERVED: &[&str] = &[
 /// alone has no `$`, a renamed one starts with the only `$` it has, and the prefix is
 /// removed by reading past it.
 ///
-/// Every other name an emitted module declares is the emitter's own, and each is built
+/// Every other name an emitted module declares is the compiler's own, the emitter's or an
+/// earlier phase's, and each is built
 /// so that it cannot be one this function returns, nor one another item here returns:
 ///
 /// - the runtime's helpers, `$curry`, `$abort` and `$effect`, the `$scrutinee` a `case`
@@ -706,7 +707,11 @@ const RESERVED: &[&str] = &[
 /// - a wildcard parameter, [`wildcard`]: `$_` and a number, and `_0`, `_1`, … are not in
 ///   [`RESERVED`];
 /// - a parameter written as a pattern, [`ir::pattern_parameter`]: `$` and a number,
-///   which this function leaves as it is, since nothing in [`RESERVED`] holds a `$`.
+///   which this function leaves as it is, since nothing in [`RESERVED`] holds a `$`;
+/// - a parameter of a declaration written as several clauses, which canonicalization names
+///   `$clause$0`, `$clause$1`, …: `$clause$` and the parameter's position. It is a `$`, a
+///   word that is not in [`RESERVED`] and exactly one more `$`, as the companion alias is, so
+///   the word tells them apart, and this function leaves it as it is.
 ///
 /// Two imports, or two hoisted constructors, are told apart by their segments: none of
 /// them holds a `$`, so the segments come back out by splitting at it, and together

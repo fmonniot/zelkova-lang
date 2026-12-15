@@ -648,6 +648,50 @@ fn case_branches_type_mismatch() {
     );
 }
 
+/// The clauses of a declaration are one function, so their bodies have one type: the second
+/// clause here disagrees with the annotation's `Int` and is the one underlined, as the
+/// `Nothing` branch of the `case` above is.
+///
+/// Mutation-checked in `clauses_body` (`crates/zelkova-compiler/src/canonical/mod.rs`): dropping
+/// every branch after the first leaves the declaration well typed, and this goes red.
+#[test]
+fn clauses_with_bodies_of_different_types_are_a_type_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        bad : Flag -> Int
+        bad On = 1
+        bad Off = True
+    "#};
+    let error = one_type_error(source);
+
+    assert_eq!(
+        ranges(&error.labels()),
+        vec![
+            range_of(source, "True"),
+            range_of(source, "bad : Flag -> Int")
+        ]
+    );
+}
+
+/// Clauses whose bodies share a type are well typed, whatever the number of parameters.
+#[test]
+fn clauses_with_bodies_of_one_type_type_check() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        both : Flag -> Flag -> Int
+        both On On = 1
+        both On _ = 2
+        both Off _ = 3
+    "#};
+    assert!(
+        run(source).is_ok(),
+        "{:?}",
+        run(source).err().map(|e| e.as_diagnostic())
+    );
+}
+
 /// A pattern variable that shadows an outer name ends with its branch, and the outer name is
 /// bound again in the branches after it: `False`'s `n` is the parameter, not the `n` the
 /// `True` branch's inner `case` bound.
@@ -5936,6 +5980,59 @@ fn with_branches(prelude: &str, branches: &str) -> String {
     format!("{}{}", prelude, indented)
 }
 
+/// The clauses of a declaration are not held to cover the type, whether there is one or
+/// several: the `case` they become is no `case` the source wrote, so an error about it would
+/// speak of one, and coverage of a declaration's clauses is
+/// [`LANG-93`](../../../docs/tickets/lang-93.md)'s. A `case` the source wrote inside a clause's
+/// body is still checked, which is what `check_case` leaving the clauses' own `case` alone
+/// must not take with it.
+///
+/// Mutation-checked in `exhaustiveness::Checker::check_case`: removing its `of_clause` early
+/// return makes the several-clause declarations report `next`'s missing `Amber` and
+/// `ignore`'s `(Off, Off)`, and the second assertion goes red; making `walk` not descend into
+/// a clause `case`'s branches drops the `case` of `pick`, and the last one goes red.
+#[test]
+fn the_clauses_of_a_declaration_are_not_checked_for_coverage() {
+    // One clause is a head, which is not read.
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        invert : Flag -> Flag
+        invert On = Off
+    "#};
+    assert!(coverage_errors(source).is_empty());
+
+    // Nor are several, however many parameters they match.
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        type Light = Red | Amber | Green
+        next : Light -> Light
+        next Red = Green
+        next Green = Amber
+        ignore : Flag -> Flag -> Flag
+        ignore On On = On
+        ignore On Off = On
+        ignore Off On = Off
+    "#};
+    assert!(coverage_errors(source).is_empty());
+
+    // A `case` a clause's body holds is the source's, and is held to coverage.
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        pick : Flag -> Flag -> Flag
+        pick On y =
+          case y of
+            On -> On
+        pick Off y = y
+    "#};
+    let (value, _, missing) = one_uncovered_case(source);
+
+    assert_eq!(value, "pick");
+    assert_eq!(missing, vec!["Off".to_owned()]);
+}
+
 /// A `case` is covered by its branches, and a branch the source does not have is a value
 /// that reaches none: `Off` here. The caret is under the whole `case`, from its keyword
 /// to the end of its last branch, and the error names the missing constructor.
@@ -6686,6 +6783,7 @@ fn a_case_is_found_in_every_position_an_expression_has() {
                         },
                         expression: unit(),
                         span: NodeSpan::none(),
+                        of_clause: false,
                     }],
                 )
             }),

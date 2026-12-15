@@ -251,7 +251,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-17 | task | — | closed 2026-12-12 | A constructor pattern's arity is never checked |
 | LANG-18 | task | — | closed 2026-12-12 | A pattern may bind the same name more than once |
 | LANG-19 | task | — | closed 2026-12-09 | Nothing checks that a `case` covers its type |
-| [LANG-20](lang-20.md) | task | — | open | A declaration may have only one clause |
+| LANG-20 | task | — | closed 2026-12-15 | A declaration may have only one clause |
 | [LANG-21](lang-21.md) | task | — | open | A `case … of` cannot be parenthesised, so it is not an expression |
 | LANG-22 | task | — | closed 2026-12-13 | An operator's right operand may not be an `if`, a `case`, or a negation |
 | LANG-23 | task | — | closed 2026-12-13 | An operator cannot be named in an expression, so an exported one is unusable as a value |
@@ -329,6 +329,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-95 | task | — | closed 2026-12-13 | Two imports exposing one class are not reported as ambiguous; the last import wins |
 | LANG-96 | task | — | closed 2026-12-13 | A declared constructor, operator or class silently replaces an import's |
 | [LANG-97](lang-97.md) | task | — | open | Whether a `let … in` may be an operator's right operand is unsettled |
+| [LANG-98](lang-98.md) | task | — | open | A type error in a multi-clause declaration speaks of a `case` and a tuple the source never wrote |
 | SITE-1 | task | — | closed 2026-09-11 | Publish a landing page and the rendered spec alongside the rustdoc on GitHub Pages |
 | SITE-2 | task | — | closed 2026-12-14 | An image reference in a chapter is not rewritten, and has nowhere to land |
 | [SITE-3](site-3.md) | task | — | open | A doc comment's link into `docs/` resolves nowhere, and nothing checks it |

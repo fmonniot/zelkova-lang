@@ -1561,6 +1561,7 @@ impl<'a> Generated<'a> {
                             pattern,
                             expression: self.rewrite(&branch.expression, &inner),
                             span: self.span,
+                            of_clause: branch.of_clause,
                         }
                     })
                     .collect(),
@@ -1730,6 +1731,7 @@ impl<'a> Generated<'a> {
                     pattern,
                     expression,
                     span: self.span,
+                    of_clause: false,
                 })
                 .collect(),
         ))

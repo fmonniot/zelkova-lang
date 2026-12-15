@@ -1,0 +1,52 @@
+module Clauses exposing (..)
+
+import Basics exposing (..)
+
+
+type Flag
+  = On
+  | Off
+
+
+instance Eq Flag where
+  derived
+
+
+-- One parameter: the clauses are tried in the order written.
+
+invert : Flag -> Flag
+invert On = Off
+invert Off = On
+
+
+-- A clause that matches anything shadows every clause after it.
+
+firstWins : Int -> Int
+firstWins 0 = 10
+firstWins _ = 20
+firstWins 1 = 30
+
+
+-- Two parameters: each clause binds its own names.
+
+both : Flag -> Flag -> Int
+both On On = 1
+both On other = 2
+both Off On = 3
+both Off Off = 4
+
+
+-- Three parameters.
+
+pick : Int -> Flag -> Int -> Int
+pick 0 On n = n
+pick 0 Off n = n + 100
+pick m _ n = m + n
+
+
+-- Five parameters, which a tuple cannot hold at once.
+
+fifth : Flag -> Flag -> Flag -> Flag -> Int -> Int
+fifth On On On On n = n
+fifth _ _ _ Off n = n + 1000
+fifth _ _ _ _ n = n + 2000

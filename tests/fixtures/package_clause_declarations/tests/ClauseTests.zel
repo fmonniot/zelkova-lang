@@ -1,0 +1,71 @@
+-- A declaration of several clauses, judged by the value it computes.
+module ClauseTests exposing (..)
+
+import Basics exposing (..)
+import Clauses exposing (..)
+import Test exposing (Test)
+
+
+invertTurnsOnOff : Test
+invertTurnsOnOff =
+  Test.equal (invert On) Off
+
+
+invertTurnsOffOn : Test
+invertTurnsOffOn =
+  Test.equal (invert Off) On
+
+
+firstWinsTakesTheFirstClauseThatMatches : Test
+firstWinsTakesTheFirstClauseThatMatches =
+  Test.equal (firstWins 0) 10
+
+
+aWildcardClauseShadowsTheOnesAfterIt : Test
+aWildcardClauseShadowsTheOnesAfterIt =
+  Test.equal (firstWins 1) 20
+
+
+bothMatchesTheFirstClause : Test
+bothMatchesTheFirstClause =
+  Test.equal (both On On) 1
+
+
+bothBindsAVariableInItsOwnClause : Test
+bothBindsAVariableInItsOwnClause =
+  Test.equal (both On Off) 2
+
+
+bothReachesTheLastClause : Test
+bothReachesTheLastClause =
+  Test.equal (both Off Off) 4
+
+
+pickUsesTheNameTheFirstClauseBinds : Test
+pickUsesTheNameTheFirstClauseBinds =
+  Test.equal (pick 0 On 7) 7
+
+
+pickUsesTheSecondClause : Test
+pickUsesTheSecondClause =
+  Test.equal (pick 0 Off 7) 107
+
+
+pickUsesTheNamesTheLastClauseBinds : Test
+pickUsesTheNamesTheLastClauseBinds =
+  Test.equal (pick 3 On 4) 7
+
+
+fifthMatchesEveryParameter : Test
+fifthMatchesEveryParameter =
+  Test.equal (fifth On On On On 1) 1
+
+
+fifthMatchesTheFourthParameter : Test
+fifthMatchesTheFourthParameter =
+  Test.equal (fifth On Off On Off 1) 1001
+
+
+fifthFallsThroughToTheLastClause : Test
+fifthFallsThroughToTheLastClause =
+  Test.equal (fifth Off Off Off On 1) 2001

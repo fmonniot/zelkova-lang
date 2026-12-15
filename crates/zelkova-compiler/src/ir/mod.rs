@@ -731,7 +731,10 @@ pub(crate) fn destructured_value(serial: u32) -> String {
 /// identifier never contains a `$`, and it cannot meet another parameter's, because two
 /// parameters of one declaration never share a position. A declaration's parameters are
 /// the only names its body is in scope of besides the ones a pattern binds, which are
-/// source names, so that is every name it could meet.
+/// source names, so that is every name it could meet — but for the parameters of a
+/// declaration written as several clauses, which are not this function's: they are named
+/// `$clause$<n>` by `clauses_body` in `canonical/mod.rs`, and meet neither a source name nor
+/// a `$<n>` for the same reason.
 pub(crate) fn pattern_parameter(position: usize) -> String {
     format!("${}", position)
 }

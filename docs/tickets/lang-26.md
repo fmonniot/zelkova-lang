@@ -32,19 +32,19 @@ annotation sitting anywhere among the declarations rather than directly above it
 are `from_declarations` discarding the order it was handed, and whichever lands first should
 keep the position that the other one then reads.
 
-**Blocked by [`LANG-20`](lang-20.md)** in the sense that matters for the test: a declaration
-may not have more than one clause at all today, so the chapter's block is rejected for that
-reason and this rule is unobservable. Landing `LANG-20` without this one turns that block
-green and the chapter wrong.
+**After `LANG-20`:** a declaration may have several clauses, and the chapter's block is
+accepted, so [`docs/spec/declarations.md`](../spec/declarations.md) tags it `expect=ok` under a
+**Known gap:** paragraph that cites this ticket. `LANG-20` keeps each clause's `Match` in the
+order `from_declarations` was handed them, and a `Match` carries its span.
 
 **Approach:** keep each declaration's index as `from_declarations` walks the list, and when a
 name's declarations are assembled into a `Function`, check that its bindings' indices are
 consecutive. A new `canonical::Error` variant — or a parser-level one, depending on where
-`LANG-20` ends up putting the grouping — naming the clause that stands apart, with the
+the grouping ends up — naming the clause that stands apart, with the
 declaration's other clauses as secondary labels.
 
-**Acceptance:** the `expect=canonical-error:MultipleBindingsUnsupported` block under *The
-clauses stand together* in [`docs/spec/declarations.md`](../spec/declarations.md) still fails,
-now for the new error — retag it with that variant and delete the **Known gap:** paragraph.
-The multi-clause block under *Clauses*, whose clauses are adjacent, must be `expect=ok` once
-`LANG-20` has landed. A test for each, seen to fail before the fix.
+**Acceptance:** the `expect=ok` block under *The clauses stand together* in
+[`docs/spec/declarations.md`](../spec/declarations.md) is retagged `expect=canonical-error:` with
+the new error's variant, and the **Known gap:** paragraph beside it is deleted. The multi-clause
+block under *Clauses*, whose clauses are adjacent, stays `expect=ok`. A test for each, seen to
+fail before the fix.

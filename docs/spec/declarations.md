@@ -173,11 +173,10 @@ is annotations with no bodies, because the bodies are in the companion file.
 
 ## Clauses
 
-**Not implemented:** a binding may be written as several **clauses**, one per line, each with
-its own parameters and its own body. The clauses share a name, and that is what makes them one
-declaration ([`docs/tickets/lang-20.md`](../tickets/lang-20.md)).
+A binding may be written as several **clauses**, one per line, each with its own parameters
+and its own body. The clauses share a name, and that is what makes them one declaration.
 
-```zel expect=canonical-error:MultipleBindingsUnsupported
+```zel expect=ok
 module Example exposing (Flag, invert)
 
 type Flag
@@ -189,9 +188,6 @@ invert On = Off
 invert Off = On
 ```
 
-The compiler parses the clauses and then reports that a name declared over more than one
-binding is not supported, so a declaration has exactly one clause today and any pattern that
-can fail has to go in a `case`.
 [Patterns](patterns.md#a-pattern-that-can-fail-and-one-that-cannot) specifies the pattern half
 of the construct: the clauses are tried in the order written, they must cover the type between
 them, and they are one binding position each.
@@ -218,12 +214,25 @@ f Off On = On
 The check is against the clauses themselves rather than against the annotation, so the block
 above is rejected although it has no annotation to disagree with.
 
+### A declaration with no parameters has one clause
+
+A declaration that takes no parameters has exactly one clause. A second clause would be one no
+value can reach, and writing the same name twice by accident is how it usually happens:
+
+```zel expect=canonical-error:ParameterlessClauseRepeated
+module Example exposing (zero)
+
+zero : Int
+zero = 1
+zero = 2
+```
+
 ### The clauses stand together
 
 A declaration's clauses are consecutive: nothing may come between them but blank lines and
 comments. A clause written apart from its siblings is an error.
 
-```zel expect=canonical-error:MultipleBindingsUnsupported
+```zel expect=ok
 module Example exposing (Flag, invert)
 
 type Flag
@@ -241,9 +250,8 @@ invert Off =
   On
 ```
 
-**Known gap:** that block is rejected today only because a declaration may not have more than
-one clause at all. Clauses are gathered by name from anywhere in the module, so once several
-are supported the block above would be accepted
+**Known gap:** that block should be rejected. Clauses are gathered by name from anywhere in the
+module, so it is accepted as one declaration of two clauses with an unrelated one between them
 ([`docs/tickets/lang-26.md`](../tickets/lang-26.md)).
 
 Order among the clauses decides which one is tried first, so a clause is not something a reader
