@@ -385,6 +385,23 @@ fn compile(
             .filter(|to_emit| to_emit.companion.is_some())
         {
             let checks = to_emit.module.canonical.name.name();
+            // A literal naming a companion of `src/` any other way is copied as written
+            // and reaches nothing in the build, so it is refused here rather than
+            // failing when the file is loaded. A companion that cannot be read is
+            // reported by the write, which reads it again.
+            let stray = to_emit
+                .companion
+                .as_deref()
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .map(|text| zelkova_js::unrewritten_test_companion_imports(&text, checks, &targets))
+                .unwrap_or_default();
+            if !stray.is_empty() {
+                let error = BuildError::Emit(stray, checks.clone());
+                errors.push(match to_emit.file {
+                    Some(id) => BuildError::InFile(Box::new(error), id),
+                    None => error,
+                });
+            }
             to_emit.companion_imports = targets
                 .iter()
                 .map(|target| zelkova_js::test_companion_import(checks, target))

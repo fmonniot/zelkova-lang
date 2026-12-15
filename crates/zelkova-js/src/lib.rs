@@ -346,6 +346,24 @@ pub enum Error {
     /// [`emit`] has no path of its own to check a companion's presence on disk with —
     /// its caller does, and says so through [`emit`]'s `has_companion` parameter.
     MissingCompanion { module: Name, target: &'static str },
+    /// A test companion's string literal that names the companion of a facade of the same
+    /// package's `src/` by a path other than the one the build rewrites
+    /// ([`test_companion_import`]), so it is copied as written and reaches nothing in the
+    /// build ([`unrewritten_test_companion_imports`]).
+    ///
+    /// Raised by the driver, which holds the companion's text; [`emit`] never sees it.
+    /// There is no label: a position in a `.mjs` file is not a position in any source the
+    /// diagnostic renderer holds.
+    UnrewrittenCompanionImport {
+        /// The test facade whose companion holds the literal.
+        module: Name,
+        /// The literal, without its quotes, as written.
+        literal: String,
+        /// The facade of `src/` whose companion it reaches.
+        target: Name,
+        /// The spelling the build rewrites: [`test_companion_import`]'s first element.
+        expected: String,
+    },
     /// A facade signature not marked `unsafe` whose result type is not `Task (Result
     /// Failure a)`, so there is no payload for the wrapper to check
     /// ([An effectful facade](../docs/spec/interop.md#an-effectful-facade)).
@@ -474,6 +492,23 @@ impl PhaseError for Error {
                 module.as_str(),
                 target
             ),
+            Error::UnrewrittenCompanionImport {
+                module,
+                literal,
+                target,
+                expected,
+            } => {
+                let file = |root: &str, name: &Name| {
+                    format!("{}/{}.mjs", root, name.as_str().replace('.', "/"))
+                };
+                format!(
+                    "the test companion `{}` names `{}` as `{}`, which the build does not rewrite, so it cannot be loaded from the build; spell it `{}`",
+                    file("tests", module),
+                    file("src", target),
+                    literal,
+                    expected
+                )
+            }
             Error::NotAnEffect { name, .. } => format!(
                 "`{}` is not marked `unsafe`, and its result is not `Task (Result Failure a)`, so no wrapper can be built for it",
                 name.as_str()
@@ -535,7 +570,9 @@ impl PhaseError for Error {
             // or canonical AST carries the module header's position, only each
             // declaration's — so this names the facade and the target in `message()`
             // alone.
-            Error::MissingCompanion { .. } => return Vec::new(),
+            Error::MissingCompanion { .. } | Error::UnrewrittenCompanionImport { .. } => {
+                return Vec::new();
+            }
             Error::NotAnEffect { span, .. } => (span, "not marked `unsafe`"),
             Error::NoSignature { span, .. } => (span, "this declaration"),
             Error::Unchecked { span, .. } => (span, "this declaration"),
@@ -1019,7 +1056,8 @@ fn companion_specifier(module: &Name) -> String {
 /// for `target`, the one the facade `target` calls.
 ///
 /// Only the shortest spelling is produced: a specifier that reaches the same file by a
-/// longer path, `./../../src/Js/Basics.mjs`, is not this one.
+/// longer path, `./../../src/Js/Basics.mjs`, is not this one, and
+/// [`unrewritten_test_companion_imports`] reports it.
 pub fn test_companion_import(checks: &Name, target: &Name) -> (String, String) {
     let target_path = target.as_str().replace('.', "/");
     let source = format!("{}src/{}.mjs", "../".repeat(depth(checks) + 1), target_path);
@@ -1028,6 +1066,128 @@ pub fn test_companion_import(checks: &Name, target: &Name) -> (String, String) {
         depth => format!("{}{}.companion.mjs", "../".repeat(depth), target_path),
     };
     (source, build)
+}
+
+/// Every string literal of `text`, the companion of the test facade `checks`, that
+/// reaches the companion of one of `targets` — facades of the same package's `src/` — by a
+/// path other than the one [`test_companion_import`] gives, as an
+/// [`Error::UnrewrittenCompanionImport`] each, in the order they first appear.
+///
+/// [`rewrite_imports`] replaces only the exact spelling, so a literal that reaches the
+/// same file another way — `./../../src/Js/Basics.mjs` for `../../src/Js/Basics.mjs` — is
+/// copied as written and fails when the build's file is loaded. A literal is read as a
+/// path from the directory `checks`' companion sits in beside the source, and resolved
+/// lexically: `.` and `..` segments are folded, nothing is looked up on disk.
+///
+/// The text is not parsed, for the reason [`rewrite_imports`] gives, so this reads a
+/// literal in a comment or in an unrelated string as it reads one in an `import`. A
+/// literal runs from a `'` or `"` to the next of the same quote on the same line, a
+/// backslash escaping the character after it. It is not told where a comment begins, so an
+/// apostrophe in one, as in `// it's './../../src/Js/Basics.mjs'`, pairs with the next
+/// quote of its line and leaves the real literal unpaired: the check can miss a literal,
+/// and a missed import fails later, when the build's file is loaded.
+pub fn unrewritten_test_companion_imports(
+    text: &str,
+    checks: &Name,
+    targets: &[&Name],
+) -> Vec<Error> {
+    // The directory `checks`' companion sits in, from the package's root: `tests/`, and
+    // the segments of its module name but the last.
+    let mut directory = vec!["tests"];
+    let segments: Vec<&str> = checks.as_str().split('.').collect();
+    directory.extend(&segments[..segments.len().saturating_sub(1)]);
+
+    let mut errors: Vec<Error> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for literal in string_literals(text) {
+        if seen.contains(&literal) {
+            continue;
+        }
+        seen.push(literal);
+
+        let Some(target) = resolves_to_source_companion(literal, &directory) else {
+            continue;
+        };
+        let Some(target) = targets.iter().find(|name| name.as_str() == target) else {
+            continue;
+        };
+        let (expected, _) = test_companion_import(checks, target);
+        if literal != expected {
+            errors.push(Error::UnrewrittenCompanionImport {
+                module: checks.clone(),
+                literal: literal.to_string(),
+                target: (*target).clone(),
+                expected,
+            });
+        }
+    }
+    errors
+}
+
+/// The contents of each `'…'` or `"…"` literal of `text`, in order. A backslash escapes
+/// the character after it, so an escaped quote does not close a literal. One with no
+/// closing quote on its line is not a literal, and the scan resumes after its opening
+/// quote.
+fn string_literals(text: &str) -> Vec<&str> {
+    let mut literals = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find(['\'', '"']) {
+        let quote = rest[open..].chars().next().unwrap_or('"');
+        let after = &rest[open + 1..];
+        let mut close = None;
+        let mut chars = after.char_indices();
+        while let Some((index, c)) = chars.next() {
+            if c == '\n' {
+                break;
+            }
+            if c == '\\' {
+                chars.next();
+            } else if c == quote {
+                close = Some(index);
+                break;
+            }
+        }
+        match close {
+            Some(close) => {
+                literals.push(&after[..close]);
+                rest = &after[close + 1..];
+            }
+            None => rest = after,
+        }
+    }
+    literals
+}
+
+/// The name of the module whose companion `literal` reaches, read as a path from
+/// `directory` — a path from the package's root, `tests/Js` — when it is a relative path
+/// to a `.mjs` file under `src/`; `None` for anything else, a path that climbs out of the
+/// package included.
+fn resolves_to_source_companion(literal: &str, directory: &[&str]) -> Option<String> {
+    if !(literal.starts_with("./") || literal.starts_with("../")) {
+        return None;
+    }
+    let mut path: Vec<&str> = directory.to_vec();
+    for segment in literal.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                path.pop()?;
+            }
+            segment => path.push(segment),
+        }
+    }
+    let (first, rest) = path.split_first()?;
+    let (file, directories) = rest.split_last()?;
+    if *first != "src" {
+        return None;
+    }
+    let stem = file.strip_suffix(".mjs")?;
+    let mut name = directories.join(".");
+    if !name.is_empty() {
+        name.push('.');
+    }
+    name.push_str(stem);
+    Some(name)
 }
 
 /// `text` with every string literal spelling one of `imports`' first specifiers replaced
@@ -3019,6 +3179,71 @@ mod tests {
              import { b } from \"./A.companion.mjs\";\n\
              const c = '../src/A.mjs.bak';\n\
              const d = `../src/A.mjs`;\n"
+        );
+    }
+
+    /// A literal reaching the companion of a facade of `src/` by any spelling but the one
+    /// the build rewrites is reported, with the spelling to use; the rewritten spelling,
+    /// a literal reaching no facade's companion, and one that leaves the package are not.
+    ///
+    /// Mutation-checked by making `unrewritten_test_companion_imports` skip the
+    /// `literal != expected` comparison (reporting nothing): the first assertion goes red;
+    /// by accepting any module name in the `targets` lookup (reporting `Js.Other` too): the second
+    /// does; by dropping the `seen` check: the last `import` line, which repeats a literal
+    /// already reported, adds a second error; by dropping the backslash arm of
+    /// `string_literals`: the `it\'s` line pairs its quotes wrongly and swallows its literal. The
+    /// comment line, `./././../../src/Js/Basics.mjs`, pins that a literal in a comment is read as
+    /// one.
+    #[test]
+    fn a_literal_reaching_a_companion_by_another_path_is_reported() {
+        let checks = Name::new("Js.BasicsChecks");
+        let basics = Name::new("Js.Basics");
+        let text = "import { a } from '../../src/Js/Basics.mjs';\n\
+                    import { b } from \"./../../src/Js/Basics.mjs\";\n\
+                    import { c } from '../Js/../../src/Js/Basics.mjs';\n\
+                    // './././../../src/Js/Basics.mjs'\n\
+                    const g = 'it\\'s'; import h from \"././../../src/Js/Basics.mjs\"; const j = 'x';\n\
+                    import { i } from '../../src/Js/Basics.mjs'; // './../../src/Js/Basics.mjs'\n\
+                    const d = '../../../src/Js/Basics.mjs';\n\
+                    const e = '../../src/Js/Basics.mjs.bak';\n\
+                    const f = 'src/Js/Basics.mjs';\n";
+        assert_eq!(
+            unrewritten_test_companion_imports(text, &checks, &[&basics]),
+            vec![
+                Error::UnrewrittenCompanionImport {
+                    module: checks.clone(),
+                    literal: "./../../src/Js/Basics.mjs".to_string(),
+                    target: basics.clone(),
+                    expected: "../../src/Js/Basics.mjs".to_string(),
+                },
+                Error::UnrewrittenCompanionImport {
+                    module: checks.clone(),
+                    literal: "../Js/../../src/Js/Basics.mjs".to_string(),
+                    target: basics.clone(),
+                    expected: "../../src/Js/Basics.mjs".to_string(),
+                },
+                Error::UnrewrittenCompanionImport {
+                    module: checks.clone(),
+                    literal: "./././../../src/Js/Basics.mjs".to_string(),
+                    target: basics.clone(),
+                    expected: "../../src/Js/Basics.mjs".to_string(),
+                },
+                Error::UnrewrittenCompanionImport {
+                    module: checks.clone(),
+                    literal: "././../../src/Js/Basics.mjs".to_string(),
+                    target: basics.clone(),
+                    expected: "../../src/Js/Basics.mjs".to_string(),
+                },
+            ]
+        );
+        // `Js.Other` is no facade of this package, so naming its file is no concern.
+        assert_eq!(
+            unrewritten_test_companion_imports(
+                "const x = './../../src/Js/Other.mjs';\n",
+                &checks,
+                &[&basics]
+            ),
+            vec![]
         );
     }
 
