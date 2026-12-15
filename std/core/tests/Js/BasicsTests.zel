@@ -29,6 +29,8 @@ module Js.BasicsTests exposing
   , toFloatLosesPrecisionAbove2To53
   , powComputesOnTwoInts
   , powWrapsAt64Bits
+  , powAnswersAHugeExponentPromptly
+  , powOfAnOddBaseWrapsPastExponent64
   , powComputesOnFloats
   , powThrowsOnANegativeIntExponent
   , negateOnIntsWrapsAt64Bits
@@ -173,6 +175,16 @@ powComputesOnTwoInts =
 powWrapsAt64Bits : Test
 powWrapsAt64Bits =
   Test.succeeds Checks.powWrapsAt64Bits
+
+
+powAnswersAHugeExponentPromptly : Test
+powAnswersAHugeExponentPromptly =
+  Test.succeeds Checks.powAnswersAHugeExponentPromptly
+
+
+powOfAnOddBaseWrapsPastExponent64 : Test
+powOfAnOddBaseWrapsPastExponent64 =
+  Test.succeeds Checks.powOfAnOddBaseWrapsPastExponent64
 
 
 powComputesOnFloats : Test
