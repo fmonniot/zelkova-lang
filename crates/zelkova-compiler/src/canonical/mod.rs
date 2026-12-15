@@ -2613,6 +2613,17 @@ pub enum Error {
     /// parameters exactly one clause: a second clause would be one no value can reach,
     /// and a repeated bare name is the commonest way to write one twice by accident.
     ParameterlessClauseRepeated(Name, NodeSpan, NodeSpan),
+    /// A clause of a declaration of several that stands apart from the clause before it:
+    /// the declaration's name, where the stray clause was written, and where each of the
+    /// declaration's other clauses was.
+    ///
+    /// [Declarations](../../docs/spec/declarations.md#the-clauses-stand-together) makes a
+    /// declaration's clauses consecutive, with nothing between them but blank lines and
+    /// comments, because their order decides which is tried first. One error for each
+    /// clause that does not directly follow the one before it, so a declaration split in
+    /// two places is two errors, and the clauses that do follow it are not blamed.
+    /// Whatever stands between, even the declaration's own annotation, makes them apart.
+    ClauseStandsApart(Name, NodeSpan, Vec<NodeSpan>),
     /// A declaration with a type annotation and no body, and where the annotation
     /// was written — which is the only part of it there is to point at.
     NoBindings(NodeSpan),
@@ -3301,6 +3312,10 @@ impl PhaseError for Error {
                 "`{}` is written more than once, and a declaration with no parameters has one clause",
                 name
             ),
+            Error::ClauseStandsApart(name, _, _) => format!(
+                "a clause of `{}` stands apart from the clause before it",
+                name
+            ),
             Error::NoBindings(_) => {
                 "this declaration has a type annotation but no body".to_owned()
             }
@@ -3967,6 +3982,24 @@ impl PhaseError for Error {
                 }));
                 labels
             }
+            Error::ClauseStandsApart(name, stray, others) => {
+                let mut labels = primary(
+                    stray,
+                    &format!(
+                        "this clause of `{}` does not follow the one before it",
+                        name
+                    ),
+                );
+                labels.extend(others.iter().filter_map(|other| {
+                    other.span().map(|s| SpanLabel {
+                        span: s,
+                        message: format!("another clause of `{}`", name),
+                        primary: false,
+                        file: None,
+                    })
+                }));
+                labels
+            }
             Error::InvalidClassHead(span) => primary(span, "not a class name and one variable"),
             Error::ClassNameTaken(name, taken_by, span, other) => {
                 let mut labels = primary(span, &format!("the class `{}` is declared here", name));
@@ -4418,6 +4451,10 @@ impl PhaseError for Error {
             }
             Error::ParameterlessClauseRepeated(..) => vec![
                 "a declaration may be written as several clauses only when each takes parameters, which the clauses tell apart"
+                    .to_owned(),
+            ],
+            Error::ClauseStandsApart(..) => vec![
+                "the clauses of a declaration are consecutive: only blank lines and comments may come between them, because the order they are written in is the order they are tried in"
                     .to_owned(),
             ],
             Error::UnsafeOutsideFacade(..) => vec![
@@ -6299,15 +6336,63 @@ fn annotation(env: &RootEnvironment, function: &parser::Function) -> Annotation 
 /// not a facade, or the first error that kept them from canonicalizing. Every name they
 /// could not resolve is a hole, with its error pushed onto `unresolved`.
 ///
-/// A declaration of several clauses is read by [`clauses_body`].
+/// A declaration of several clauses is read by [`clauses_body`], once its clauses are
+/// known to stand together ([`Error::ClauseStandsApart`], one error for each clause that
+/// does not, in place of reading any body).
 fn value_body(
     env: &RootEnvironment,
     function: &parser::Function,
     unresolved: &mut Vec<Error>,
 ) -> Result<(Vec<Pattern>, Expression), Error> {
+    let mut apart = clauses_apart(function);
+    if !apart.is_empty() {
+        let first = apart.remove(0);
+        unresolved.extend(apart);
+
+        return Err(first);
+    }
+
     let clauses: Vec<&parser::Match> = function.bindings.iter().collect();
 
     clauses_body(env, &function.name, &clauses, function.span, unresolved)
+}
+
+/// One [`Error::ClauseStandsApart`] for each clause of `function` that does not directly
+/// follow the clause before it among the module's declarations
+/// ([`parser::Positions`]), in the order the clauses were written.
+///
+/// A clause is judged against the one before it only when both have a position:
+/// `from_declarations` records one for every clause, which is the invariant
+/// [`parser::Positions::bindings`] states, so for a function read from source that is all of
+/// them. A `Function` built by hand with fewer positions than clauses (`Positions::default()`
+/// has none) has its clauses past the last position left unjudged, with no index to read
+/// out of range, since a place nobody recorded cannot be said to be apart.
+fn clauses_apart(function: &parser::Function) -> Vec<Error> {
+    let placed: Vec<(usize, &parser::Match)> = function
+        .positions
+        .bindings
+        .iter()
+        .copied()
+        .zip(&function.bindings)
+        .collect();
+
+    placed
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| pair[1].0 != pair[0].0 + 1)
+        .map(|(before, pair)| {
+            let stray = before + 1;
+            let others = function
+                .bindings
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != stray)
+                .map(|(_, clause)| clause.span)
+                .collect();
+
+            Error::ClauseStandsApart(function.name.clone(), pair[1].1.span, others)
+        })
+        .collect()
 }
 
 /// The prefix of a parameter [`clauses_body`] makes up: `$clause$0`, `$clause$1`, ….
@@ -7114,5 +7199,53 @@ mod tests {
             "got {:?}",
             untouched
         );
+    }
+
+    /// A function read from source has a position for each clause, and one with fewer is
+    /// judged only as far as its positions go, never by indexing past them: the clause with no
+    /// place is not blamed, and the ones that have one still are.
+    ///
+    /// Mutation-checked: replacing the `!=` in `clauses_apart`'s filter with `==` blames no
+    /// clause, and the first assertion goes red.
+    #[test]
+    fn a_function_with_fewer_positions_than_clauses_is_judged_as_far_as_they_go() {
+        let source = indoc::indoc! {r#"
+            module Test exposing (..)
+            type Flag = On | Off
+
+            invert On =
+              Off
+
+            other =
+              On
+
+            invert Off =
+              On
+
+            invert x =
+              x
+        "#};
+        let module = parser::parse(&codespan_reporting::files::SimpleFile::new(
+            "Test.zel".to_owned(),
+            source.to_owned(),
+        ))
+        .expect("should parse");
+        let mut invert = module
+            .functions
+            .into_iter()
+            .find(|f| f.name.as_str() == "invert")
+            .expect("`invert` is declared");
+
+        assert_eq!(invert.positions.bindings.len(), invert.bindings.len());
+        assert_eq!(clauses_apart(&invert).len(), 1);
+
+        invert.positions.bindings.truncate(2);
+        assert_eq!(clauses_apart(&invert).len(), 1);
+
+        invert.positions.bindings.truncate(1);
+        assert!(clauses_apart(&invert).is_empty());
+
+        invert.positions = parser::Positions::default();
+        assert!(clauses_apart(&invert).is_empty());
     }
 }

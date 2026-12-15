@@ -46,6 +46,10 @@ fn module_constrained_function_type(
             }),
             marked_unsafe: false,
             bindings: vec![],
+            positions: Positions {
+                annotation: Some(0),
+                bindings: vec![],
+            },
             span: no_span(),
             annotation_span: no_span(),
         }],

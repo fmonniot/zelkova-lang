@@ -664,6 +664,11 @@ f n =
   x
 ```
 
+**Known gap:** the clauses of one `let` binding that stand apart should be rejected, and are
+accepted: `let g On = Off; z = 2; g Off = On in z`, written one binding to a line, reads `g`'s
+two bindings as the clauses of one binding although `z` stands between them.
+[`LANG-99`](../tickets/lang-99.md) is the ticket.
+
 A variable a destructuring pattern binds has no binding of its own for an annotation to
 describe, and annotating one is an error:
 

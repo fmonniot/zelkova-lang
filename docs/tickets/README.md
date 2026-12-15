@@ -257,7 +257,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-23 | task | — | closed 2026-12-13 | An operator cannot be named in an expression, so an exported one is unusable as a value |
 | LANG-24 | task | — | closed 2026-12-12 | An `infix` precedence outside 0–9 is accepted |
 | LANG-25 | task | — | closed 2026-12-13 | A declaration may not name fewer parameters than its annotation has arrows |
-| [LANG-26](lang-26.md) | task | — | open | A declaration's clauses need not stand together |
+| LANG-26 | task | — | closed 2026-12-15 | A declaration's clauses need not stand together |
 | LANG-27 | task | — | closed 2026-12-12 | An operator may carry more than one `infix` declaration, and the last silently wins |
 | [LANG-28](lang-28.md) | task | — | open | An `infix` declaration's function is never checked to take two arguments |
 | LANG-29 | task | — | closed 2026-12-13 | A top-level declaration silently shadows a name imported unqualified |
@@ -330,6 +330,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-96 | task | — | closed 2026-12-13 | A declared constructor, operator or class silently replaces an import's |
 | [LANG-97](lang-97.md) | task | — | open | Whether a `let … in` may be an operator's right operand is unsettled |
 | [LANG-98](lang-98.md) | task | — | open | A type error in a multi-clause declaration speaks of a `case` and a tuple the source never wrote |
+| [LANG-99](lang-99.md) | task | — | open | The clauses of a `let` binding may stand apart, where the chapter makes them an error |
 | SITE-1 | task | — | closed 2026-09-11 | Publish a landing page and the rendered spec alongside the rustdoc on GitHub Pages |
 | SITE-2 | task | — | closed 2026-12-14 | An image reference in a chapter is not rewritten, and has nowhere to land |
 | [SITE-3](site-3.md) | task | — | open | A doc comment's link into `docs/` resolves nowhere, and nothing checks it |

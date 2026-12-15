@@ -232,7 +232,7 @@ zero = 2
 A declaration's clauses are consecutive: nothing may come between them but blank lines and
 comments. A clause written apart from its siblings is an error.
 
-```zel expect=ok
+```zel expect=canonical-error:ClauseStandsApart
 module Example exposing (Flag, invert)
 
 type Flag
@@ -250,9 +250,43 @@ invert Off =
   On
 ```
 
-**Known gap:** that block should be rejected. Clauses are gathered by name from anywhere in the
-module, so it is accepted as one declaration of two clauses with an unrelated one between them
-([`docs/tickets/lang-26.md`](../tickets/lang-26.md)).
+Blank lines and comments may stand between the clauses:
+
+```zel expect=ok
+module Example exposing (Flag, invert)
+
+type Flag
+  = On
+  | Off
+
+invert : Flag -> Flag
+invert On =
+  Off
+
+-- the other way round
+
+invert Off =
+  On
+```
+
+Every other declaration counts as something between them, an `infix` or a type declaration
+as much as another function, and so does the declaration's own annotation:
+
+```zel expect=canonical-error:ClauseStandsApart
+module Example exposing (Flag, invert)
+
+type Flag
+  = On
+  | Off
+
+invert On =
+  Off
+
+invert : Flag -> Flag
+
+invert Off =
+  On
+```
 
 Order among the clauses decides which one is tried first, so a clause is not something a reader
 can afford to find by searching.
