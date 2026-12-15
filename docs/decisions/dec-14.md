@@ -133,8 +133,10 @@ placed that companion. A string literal in a test companion that reaches the com
 a `src/` facade by any other path, `./../../src/Js/Basics.mjs` for `../../src/Js/Basics.mjs`,
 is refused with the file it reaches and the spelling to use. That check reads the `.mjs` as
 text and does not parse it, so it also refuses such a literal in a comment or in a string that
-is not an import; a literal naming a built companion by another spelling is wrong wherever it
-sits, and a parse of the file was not worth the machinery to spare it. What no pass observes
-is the rest of the rules. A `.mjs` file under `tests/` that no facade names is
+is not an import, and a parse of the file was not worth the machinery to spare it. The scan
+does not know where a comment begins, so an apostrophe before a literal on the same line
+(`// it's './../../src/Js/Basics.mjs'`) pairs with the next quote and the literal is missed. A
+miss in an import is then found when the build's file is loaded and fails to resolve. What no
+pass observes is the rest of the rules. A `.mjs` file under `tests/` that no facade names is
 ignored, and a test facade marked `unsafe` compiles. Those are kept by whoever places the next
 file.

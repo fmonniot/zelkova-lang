@@ -1080,9 +1080,12 @@ pub fn test_companion_import(checks: &Name, target: &Name) -> (String, String) {
 /// lexically: `.` and `..` segments are folded, nothing is looked up on disk.
 ///
 /// The text is not parsed, for the reason [`rewrite_imports`] gives, so this reads a
-/// literal in a comment or in an unrelated string as it reads one in an `import`: a
-/// literal naming a built companion by another spelling is wrong wherever it sits. A
-/// literal runs from a `'` or `"` to the next of the same quote on the same line.
+/// literal in a comment or in an unrelated string as it reads one in an `import`. A
+/// literal runs from a `'` or `"` to the next of the same quote on the same line, a
+/// backslash escaping the character after it. It is not told where a comment begins, so an
+/// apostrophe in one, as in `// it's './../../src/Js/Basics.mjs'`, pairs with the next
+/// quote of its line and leaves the real literal unpaired: the check can miss a literal,
+/// and a missed import fails later, when the build's file is loaded.
 pub fn unrewritten_test_companion_imports(
     text: &str,
     checks: &Name,
@@ -1121,16 +1124,30 @@ pub fn unrewritten_test_companion_imports(
     errors
 }
 
-/// The contents of each `'…'` or `"…"` literal of `text`, in order. One with no closing
-/// quote on its line is not a literal, and the scan resumes after its opening quote.
+/// The contents of each `'…'` or `"…"` literal of `text`, in order. A backslash escapes
+/// the character after it, so an escaped quote does not close a literal. One with no
+/// closing quote on its line is not a literal, and the scan resumes after its opening
+/// quote.
 fn string_literals(text: &str) -> Vec<&str> {
     let mut literals = Vec::new();
     let mut rest = text;
     while let Some(open) = rest.find(['\'', '"']) {
         let quote = rest[open..].chars().next().unwrap_or('"');
         let after = &rest[open + 1..];
-        let line = after.find('\n').unwrap_or(after.len());
-        match after[..line].find(quote) {
+        let mut close = None;
+        let mut chars = after.char_indices();
+        while let Some((index, c)) = chars.next() {
+            if c == '\n' {
+                break;
+            }
+            if c == '\\' {
+                chars.next();
+            } else if c == quote {
+                close = Some(index);
+                break;
+            }
+        }
+        match close {
             Some(close) => {
                 literals.push(&after[..close]);
                 rest = &after[close + 1..];
@@ -3172,7 +3189,11 @@ mod tests {
     /// Mutation-checked by making `unrewritten_test_companion_imports` skip the
     /// `literal != expected` comparison (reporting nothing): the first assertion goes red;
     /// by accepting any module name in the `targets` lookup (reporting `Js.Other` too): the second
-    /// does.
+    /// does; by dropping the `seen` check: the last `import` line, which repeats a literal
+    /// already reported, adds a second error; by dropping the backslash arm of
+    /// `string_literals`: the `it\'s` line pairs its quotes wrongly and swallows its literal. The
+    /// comment line, `./././../../src/Js/Basics.mjs`, pins that a literal in a comment is read as
+    /// one.
     #[test]
     fn a_literal_reaching_a_companion_by_another_path_is_reported() {
         let checks = Name::new("Js.BasicsChecks");
@@ -3180,7 +3201,9 @@ mod tests {
         let text = "import { a } from '../../src/Js/Basics.mjs';\n\
                     import { b } from \"./../../src/Js/Basics.mjs\";\n\
                     import { c } from '../Js/../../src/Js/Basics.mjs';\n\
-                    // it's '../../src/Js/Other.mjs'\n\
+                    // './././../../src/Js/Basics.mjs'\n\
+                    const g = 'it\\'s'; import h from \"././../../src/Js/Basics.mjs\"; const j = 'x';\n\
+                    import { i } from '../../src/Js/Basics.mjs'; // './../../src/Js/Basics.mjs'\n\
                     const d = '../../../src/Js/Basics.mjs';\n\
                     const e = '../../src/Js/Basics.mjs.bak';\n\
                     const f = 'src/Js/Basics.mjs';\n";
@@ -3196,6 +3219,18 @@ mod tests {
                 Error::UnrewrittenCompanionImport {
                     module: checks.clone(),
                     literal: "../Js/../../src/Js/Basics.mjs".to_string(),
+                    target: basics.clone(),
+                    expected: "../../src/Js/Basics.mjs".to_string(),
+                },
+                Error::UnrewrittenCompanionImport {
+                    module: checks.clone(),
+                    literal: "./././../../src/Js/Basics.mjs".to_string(),
+                    target: basics.clone(),
+                    expected: "../../src/Js/Basics.mjs".to_string(),
+                },
+                Error::UnrewrittenCompanionImport {
+                    module: checks.clone(),
+                    literal: "././../../src/Js/Basics.mjs".to_string(),
                     target: basics.clone(),
                     expected: "../../src/Js/Basics.mjs".to_string(),
                 },
