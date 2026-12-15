@@ -171,7 +171,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-16 | task | — | closed 2026-12-12 | `ModuleNameCollision` and `ReservedModuleName` have a file to point at and don't |
 | [ERR-17](err-17.md) | task | — | open | A mistyped bare identifier or constructor body gets no caret of its own |
 | ERR-18 | task | — | closed 2026-12-13 | An unexpected-token error names the token by its Rust variant, not as the user wrote it |
-| [ERR-19](err-19.md) | task | — | open | A module name used as a constructor is reported as a missing constructor of the current module |
+| ERR-19 | task | — | closed 2026-12-14 | A module name used as a constructor is reported as a missing constructor of the current module |
 | [ERR-20](err-20.md) | task | — | open | A body using a name a record pattern binds at the wrong type is reported at the pattern |
 | [ERR-21](err-21.md) | task | — | open | A four-element tuple type at the front of an annotation is reported as a missing `=>` |
 | ERR-22 | task | — | closed 2026-12-13 | A type error between a scalar and a same-named union spells both types alike |
