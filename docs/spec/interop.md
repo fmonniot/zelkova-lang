@@ -132,11 +132,6 @@ companion holding a number converts before returning it, and one taking an `Int`
 A JavaScript string is a sequence of UTF-16 units and may hold a surrogate that is half of no
 pair. Such a string is no `String`, and a lone surrogate no `Char`, so both fail their checks.
 
-**Known gap:** a string holding a lone surrogate should fail the `String` check, and a lone
-surrogate the `Char` check. Both pass today, and
-[`Comparable` orders the value](evaluation-semantics.md#ordering) above every character up to
-U+FFFF. [`docs/tickets/lang-91.md`](../tickets/lang-91.md) tracks it.
-
 The first five rows are [the scalar types](types.md#scalar-types), which the compiler knows by
 the qualified name of each declaration. They are admitted by identity and not by spelling: a
 module declaring its own `Int` names an ordinary union in a facade signature, admitted — if at

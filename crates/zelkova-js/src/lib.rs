@@ -1785,12 +1785,23 @@ impl Predicates<'_> {
                 Some(scalars::BOOL) => Ok(format!("typeof {} === \"boolean\"", value)),
                 // One code point: a string of one UTF-16 unit, or of the two a code
                 // point past `0xFFFF` takes. An empty string's `codePointAt(0)` is
-                // `undefined`, which asks for a length of one and fails it.
+                // `undefined`, which asks for a length of one and fails it. A lone
+                // surrogate is one unit and passes that length, so `isWellFormed`
+                // refuses it: a `Char` is a scalar value, and a surrogate is none.
+                // `isWellFormed` needs Node 20 or a browser as new as Safari 16.4; the
+                // emitted predicate has no fallback, so an older runtime throws a
+                // `TypeError` on every `String` and `Char` crossing. That floor was
+                // chosen by this spelling, not by the language's owner.
                 Some(scalars::CHAR) => Ok(format!(
-                    "typeof {v} === \"string\" && {v}.length === ({v}.codePointAt(0) > 0xFFFF ? 2 : 1)",
+                    "typeof {v} === \"string\" && {v}.length === ({v}.codePointAt(0) > 0xFFFF ? 2 : 1) && {v}.isWellFormed()",
                     v = value
                 )),
-                Some(scalars::STRING) => Ok(format!("typeof {} === \"string\"", value)),
+                // A string with no surrogate outside a pair, which is what
+                // `isWellFormed` asks.
+                Some(scalars::STRING) => Ok(format!(
+                    "typeof {v} === \"string\" && {v}.isWellFormed()",
+                    v = value
+                )),
                 _ => {
                     let function = self.union(name)?;
                     let mut call = vec![value.to_string()];

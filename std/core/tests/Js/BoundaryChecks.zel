@@ -1,0 +1,22 @@
+-- The test facade behind `Js.BoundaryTests`: companions, in `BoundaryChecks.mjs`, each declared
+-- as an effect and each returning a bare JavaScript string where the signature says `String` or
+-- `Char`. A `Char` is a Unicode scalar value and a `String` a sequence of them, so a surrogate
+-- that is half of no pair is a value of neither, and the wrapper the compiler emits around the
+-- call has to turn such a result into `Err (Malformed ..)`.
+module foreign Js.BoundaryChecks exposing
+  ( loneSurrogateString
+  , loneSurrogateWithinString
+  , loneSurrogateChar
+  , pairedSurrogatesString
+  , pairedSurrogatesChar
+  )
+
+import Result exposing (Result)
+import Task exposing (Task, Failure)
+
+
+loneSurrogateString : Task (Result Failure String)
+loneSurrogateWithinString : Task (Result Failure String)
+loneSurrogateChar : Task (Result Failure Char)
+pairedSurrogatesString : Task (Result Failure String)
+pairedSurrogatesChar : Task (Result Failure Char)

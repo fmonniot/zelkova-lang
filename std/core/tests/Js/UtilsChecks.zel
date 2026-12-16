@@ -12,6 +12,7 @@ module foreign Js.UtilsChecks exposing
   , ltFloatOrdersTwoFloatsAndNotNan
   , ltCharAndStringOrderByCodePoint
   , orderingRefusesAValueOfAnotherType
+  , aLoneSurrogateIsRefused
   , appendStringConcatenatesTwoStrings
   , appendStringRefusesWhatIsNotAString
   )
@@ -28,5 +29,6 @@ ltIntOrdersTwoInts : Task (Result Failure ())
 ltFloatOrdersTwoFloatsAndNotNan : Task (Result Failure ())
 ltCharAndStringOrderByCodePoint : Task (Result Failure ())
 orderingRefusesAValueOfAnotherType : Task (Result Failure ())
+aLoneSurrogateIsRefused : Task (Result Failure ())
 appendStringConcatenatesTwoStrings : Task (Result Failure ())
 appendStringRefusesWhatIsNotAString : Task (Result Failure ())

@@ -160,6 +160,25 @@ export function orderingRefusesAValueOfAnotherType() {
     }
 }
 
+// a surrogate that is half of no pair is no Char and sits in no String, so every
+// primitive over either refuses it, whichever side it is on; a pair is accepted
+export function aLoneSurrogateIsRefused() {
+    for (const lone of ['\uD800', '\uDFFF']) {
+        assert.throws(() => equalChar(lone, lone), refusal);
+        assert.throws(() => ltChar('a', lone), refusal);
+        assert.throws(() => ltChar(lone, 'a'), refusal);
+    }
+    for (const lone of ['\uD800', 'a\uDC00b', '\uDC00\uD800', 'ab\uD800']) {
+        assert.throws(() => equalString(lone, lone), refusal);
+        assert.throws(() => ltString('a', lone), refusal);
+        assert.throws(() => ltString(lone, 'a'), refusal);
+        assert.throws(() => appendString('a', lone), refusal);
+        assert.throws(() => appendString(lone, 'a'), refusal);
+    }
+    assert.equal(equalChar('\u{10000}', '\u{10000}'), true);
+    assert.equal(equalString('a\u{1F600}b', 'a\u{1F600}b'), true);
+}
+
 // APPEND
 
 // appendString concatenates two strings

@@ -1595,6 +1595,7 @@ fn a_tuple_result_is_checked_element_by_element() {
             "return Array.isArray($returned) && $returned.length === 3 \
              && typeof $returned[0] === \"string\" \
              && $returned[0].length === ($returned[0].codePointAt(0) > 0xFFFF ? 2 : 1) \
+             && $returned[0].isWellFormed() \
              && typeof $returned[1] === \"boolean\" \
              && $returned[2] === undefined ? $returned : $abort("
         ),
@@ -1720,7 +1721,8 @@ fn a_recursive_parameterised_union_calls_itself_with_its_variable() {
     assert!(
         text.contains(
             "return $is$test_project$Tree$Tree($returned, ($v0) => typeof $v0 === \"string\" \
-             && $v0.length === ($v0.codePointAt(0) > 0xFFFF ? 2 : 1)) ? $returned : $abort("
+             && $v0.length === ($v0.codePointAt(0) > 0xFFFF ? 2 : 1) \
+             && $v0.isWellFormed()) ? $returned : $abort("
         ),
         "got:\n{}",
         text
@@ -2776,7 +2778,7 @@ fn a_facade_result_that_is_a_record_is_checked_by_its_labels() {
               } catch ($thrown) {
                 return $abort("`Test.point`'s companion threw" + ($thrown instanceof Error ? ": " + $thrown.message : " a value that is not an `Error`"));
               }
-              return typeof $returned === "object" && $returned !== null && !Array.isArray($returned) && Reflect.ownKeys($returned).length === 2 && Object.keys($returned).length === 2 && Object.hasOwn($returned, "x") && typeof $returned.x === "string" && $returned.x.length === ($returned.x.codePointAt(0) > 0xFFFF ? 2 : 1) && Object.hasOwn($returned, "y") && typeof $returned.y === "bigint" && BigInt.asIntN(64, $returned.y) === $returned.y ? $returned : $abort("`Test.point`'s companion returned a value its declared type, `{ x : Char, y : Int }`, does not admit");
+              return typeof $returned === "object" && $returned !== null && !Array.isArray($returned) && Reflect.ownKeys($returned).length === 2 && Object.keys($returned).length === 2 && Object.hasOwn($returned, "x") && typeof $returned.x === "string" && $returned.x.length === ($returned.x.codePointAt(0) > 0xFFFF ? 2 : 1) && $returned.x.isWellFormed() && Object.hasOwn($returned, "y") && typeof $returned.y === "bigint" && BigInt.asIntN(64, $returned.y) === $returned.y ? $returned : $abort("`Test.point`'s companion returned a value its declared type, `{ x : Char, y : Int }`, does not admit");
             }
 
             export { point };
