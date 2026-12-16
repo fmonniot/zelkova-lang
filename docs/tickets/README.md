@@ -191,6 +191,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-35](err-35.md) | task | — | open | An operator after a pattern that is not `::` is reported with no expected tokens |
 | ERR-36 | task | — | closed 2026-12-16 | A facade signature that has a body is reported as an argument-count mismatch |
 | ERR-37 | task | — | closed 2026-12-16 | A facade declaration with a body hides the error in its own signature |
+| [ERR-38](err-38.md) | task | — | open | A facade signature written twice, with a body, hides the body's error |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |
@@ -256,7 +257,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-18 | task | — | closed 2026-12-12 | A pattern may bind the same name more than once |
 | LANG-19 | task | — | closed 2026-12-09 | Nothing checks that a `case` covers its type |
 | LANG-20 | task | — | closed 2026-12-15 | A declaration may have only one clause |
-| [LANG-21](lang-21.md) | task | — | open | A `case … of` cannot be parenthesised, so it is not an expression |
+| LANG-21 | task | — | closed 2026-12-16 | A `case … of` cannot be parenthesised, so it is not an expression |
 | LANG-22 | task | — | closed 2026-12-13 | An operator's right operand may not be an `if`, a `case`, or a negation |
 | LANG-23 | task | — | closed 2026-12-13 | An operator cannot be named in an expression, so an exported one is unusable as a value |
 | LANG-24 | task | — | closed 2026-12-12 | An `infix` precedence outside 0–9 is accepted |

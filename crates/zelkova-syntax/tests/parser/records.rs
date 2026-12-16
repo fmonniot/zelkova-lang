@@ -681,3 +681,55 @@ fn a_record_pattern_entry_is_spanned_at_its_label() {
     );
     assert_eq!(fields[1].label_span.span(), at(source, "expected"));
 }
+
+/// A `case` is the value of a field like any other expression: the `,` that separates
+/// the next field ends the branches opened inside the braces, and a `,` in a record in a
+/// branch body does not.
+///
+/// Mutation-checked by making `Layout::bracket_step` ignore `{`: the `,` after the branch
+/// body is then read against no bracket, and the source is rejected there.
+#[test]
+fn a_case_is_the_value_of_a_field() {
+    let expr = body(indoc::indoc! {r#"
+        module Main exposing (..)
+
+        main =
+          { a = case v of
+                  On ->
+                    { b = 1, c = 2 }
+          , d = 3
+          }
+    "#});
+
+    let ExpressionKind::Record(fields) = &expr.kind else {
+        panic!("expected a record, got {:?}", expr.kind);
+    };
+    assert_eq!(fields.len(), 2);
+    assert!(matches!(fields[0].value.kind, ExpressionKind::Case(..)));
+    assert_eq!(fields[1], field("d", expr_lit(Literal::Int(3))));
+}
+
+/// A `case` that is the value of the last field ends on the `}`, on the line of its last
+/// branch: the `}` closes the branches, as a dedent would.
+///
+/// Mutation-checked by removing `Token::RBrace` from the `matches!` in
+/// `Layout::bracket_step`: the `}` is then read inside the open `case` block and the
+/// source is rejected there.
+#[test]
+fn a_case_may_end_on_the_closing_brace() {
+    let expr = body(indoc::indoc! {r#"
+        module Main exposing (..)
+
+        main =
+          { d = 3
+          , a = case v of
+                  On -> 1}
+    "#});
+
+    let ExpressionKind::Record(fields) = &expr.kind else {
+        panic!("expected a record, got {:?}", expr.kind);
+    };
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields[0], field("d", expr_lit(Literal::Int(3))));
+    assert!(matches!(fields[1].value.kind, ExpressionKind::Case(..)));
+}

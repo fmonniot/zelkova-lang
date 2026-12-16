@@ -548,16 +548,17 @@ both a b =
       Off
 ```
 
-The same is true of parenthesisation, so a `case` may also appear as an argument, a tuple
-element, or an operand:
+A `case` may be parenthesised, so it may also appear as an argument, a tuple element, an
+operand, or the scrutinee of another `case`:
 
-```zel expect=parse-error:UnexpectedToken
+```zel expect=ok
 module Example exposing (Flag, f)
 
 type Flag
   = On
   | Off
 
+f : (Flag -> Flag) -> Flag -> Flag
 f g v =
   g (case v of
       On ->
@@ -567,10 +568,49 @@ f g v =
         On)
 ```
 
-**Known gap:** that should be `expect=ok`. A `case` cannot be parenthesised at all today, in
-any position — the closing `)` arrives while the branch block is still open — so it cannot be
-an argument, a tuple element, an operator's left or middle operand, or another `case`'s
-scrutinee. [`LANG-21`](../tickets/lang-21.md) is the ticket.
+```zel expect=ok
+module Example exposing ()
+
+type Flag
+  = On
+  | Off
+
+infix left 6 (+) = add
+
+add a b =
+  a
+
+pair v =
+  (case v of
+    On ->
+      1
+
+    Off ->
+      2, 3)
+
+sum v =
+  (case v of
+    On ->
+      1
+
+    Off ->
+      2) + 4
+
+nested v w =
+  case (case v of
+          On ->
+            w
+
+          Off ->
+            On) of
+    On ->
+      1
+
+    Off ->
+      2
+```
+
+Where a bracketed `case` ends on the page is [Layout](layout.md#a-closing-bracket-ends-the-case-inside-it)'s.
 
 A `case` may be the last right operand of an operator, with its branches indented past the
 line the operator ends. The last branch's body extends as far to the right as any branch
