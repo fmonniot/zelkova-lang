@@ -189,7 +189,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-33 | task | — | closed 2026-12-14 | An applied constructor pattern that is ambiguous, or whose module prefix is not imported, is underlined with its arguments |
 | [ERR-34](err-34.md) | task | — | open | A list literal's type error names an application the user never wrote |
 | [ERR-35](err-35.md) | task | — | open | An operator after a pattern that is not `::` is reported with no expected tokens |
-| [ERR-36](err-36.md) | task | — | open | A facade signature that has a body is reported as an argument-count mismatch |
+| ERR-36 | task | — | closed 2026-12-16 | A facade signature that has a body is reported as an argument-count mismatch |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |

@@ -36,6 +36,18 @@ unsafe idiv : Int -> Int -> Int
 Two signatures rather than one, because a facade names the types the code behind it really
 handles: the division behind `fdiv` divides, the one behind `idiv` truncates.
 
+A declaration with a body has no place in a facade; the code a signature describes is its
+companion's.
+
+```zel expect=canonical-error:FacadeBindingDeclared
+module foreign Core.Prim exposing
+  ( twice
+  )
+
+unsafe twice : Int -> Int
+twice x = x
+```
+
 ## A facade names a boundary, not a backend
 
 Zelkova compiles to more than one target, and a facade is written once for all of them. What

@@ -2605,6 +2605,14 @@ pub enum Error {
     /// disagreement about which side groups first (`a << b >> c`).
     AmbiguousOperatorPrecedence(AmbiguousOperator, AmbiguousOperator, NodeSpan),
     BindingPatternsInvalidLen(NodeSpan),
+    /// A `module foreign` facade declaring a body: the declaration's name, where its first
+    /// clause was written, and where its signature was, which is [`NodeSpan::none`] when it
+    /// has none.
+    ///
+    /// [Foreign interoperability](../../docs/spec/interop.md) lets a facade hold signatures
+    /// only, the code behind each being its companion's. One error for a declaration,
+    /// whatever its clauses, since it is the declaration that has no place in a facade.
+    FacadeBindingDeclared(Name, NodeSpan, NodeSpan),
     /// A declaration of no parameters written as more than one clause: its name, and where
     /// the repeated clause and the first were written. One error per repeated clause, each
     /// naming the first, so a name written three times is two.
@@ -3325,6 +3333,10 @@ impl PhaseError for Error {
                 "the arguments of this declaration do not line up with its type annotation"
                     .to_owned()
             }
+            Error::FacadeBindingDeclared(name, _, _) => format!(
+                "`{}` has a body, and a facade declares signatures only",
+                name
+            ),
             Error::ParameterlessClauseRepeated(name, _, _) => format!(
                 "`{}` is written more than once, and a declaration with no parameters has one clause",
                 name
@@ -3995,6 +4007,20 @@ impl PhaseError for Error {
                 labels
             }
             Error::BindingPatternsInvalidLen(span) => primary(span, "declared here"),
+            Error::FacadeBindingDeclared(name, binding, signature) => {
+                let mut labels = primary(
+                    binding,
+                    &format!("the body of `{}` has no place here", name),
+                );
+                labels.extend(secondary(
+                    signature,
+                    format!(
+                        "`{}` is a signature, and the code behind it is its companion's",
+                        name
+                    ),
+                ));
+                labels
+            }
             Error::NoBindings(span) => primary(span, "this annotation has no body"),
             Error::ParameterlessClauseRepeated(name, repeat, first) => {
                 let mut labels = primary(repeat, &format!("`{}` is defined again here", name));
@@ -4493,6 +4519,10 @@ impl PhaseError for Error {
                     form.subject()
                 )]
             }
+            Error::FacadeBindingDeclared(..) => vec![
+                "a facade holds signatures only: remove the body, and write the code the signature describes in the facade's companion file"
+                    .to_owned(),
+            ],
             Error::ParameterlessClauseRepeated(..) => vec![
                 "a declaration may be written as several clauses only when each takes parameters, which the clauses tell apart"
                     .to_owned(),
@@ -5310,8 +5340,14 @@ pub fn canonicalize_recovering(
                 // The signature's own error is reported too, as `do_values` does for a
                 // body beside a failed annotation: the annotation's first, then the
                 // binding's. A missing signature is that error as well.
-                // TODO More specific error
-                let binding = Error::BindingPatternsInvalidLen(function.span);
+                let binding = Error::FacadeBindingDeclared(
+                    function.name.clone(),
+                    function
+                        .bindings
+                        .first()
+                        .map_or(function.span, |clause| clause.span),
+                    function.annotation_span,
+                );
                 return Err(match tpe {
                     Some(Ok(tpe)) => {
                         Rejected::new(function, Some((tpe, Vec::new())), vec![binding])
