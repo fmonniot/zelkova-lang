@@ -308,14 +308,16 @@
 //! # What is refused
 //!
 //! [`emit`] answers an [`Error`] rather than a module missing a part: for a declaration
-//! with no IR ([`ir::Module::unchecked`]), for a facade declaration with no type signature,
+//! with no IR ([`ir::Module::unchecked`]), for a binding of a class's derivation the type
+//! checker could not check ([`Error::UncheckedDerivation`]), for a facade declaration with no type signature,
 //! for a facade signature not marked `unsafe` whose result is not `Task (Result Failure a)`,
 //! for a facade with no companion for the target being built, for a facade result no
 //! predicate can decide, for an instance the type checker rejected ([`Error::RejectedInstance`]),
 //! for a reference that still asks for an instance because [`ir::specialise`] did not
 //! resolve it ([`Error::Unspecialised`]), and for a construct it does not emit
-//! ([`Construct`]), a name that did not resolve among them. A class is not refused: it has no
-//! code. Neither is a constrained declaration, which is emitted where it is specialised.
+//! ([`Construct`]), a name that did not resolve among them. A class is not refused for having
+//! no code, only for a derivation binding the type checker could not check. Neither is a
+//! constrained declaration, which is emitted where it is specialised.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -379,6 +381,18 @@ pub enum Error {
     /// A declaration the typer could not check has no IR to emit, and a module emitted
     /// without it would be missing a value its source declares.
     Unchecked { name: Name, span: NodeSpan },
+    /// A binding of a derivation of one of the module's classes that the typer could not
+    /// check ([`ir::Module::unchecked_derivations`]). The class has no code of its own, but
+    /// a module emitted with it would hold a derivation nothing checked.
+    UncheckedDerivation {
+        /// The class, as the module declares it.
+        class: Name,
+        /// The member the derivation is for.
+        member: Name,
+        /// The binding, `combine`.
+        binding: Name,
+        span: NodeSpan,
+    },
     /// A facade signature whose result type has no predicate, so the value its
     /// companion hands back cannot be checked ([Which types may cross the
     /// boundary](../docs/spec/interop.md#which-types-may-cross-the-boundary)).
@@ -521,6 +535,17 @@ impl PhaseError for Error {
                 "`{}` cannot be compiled to JavaScript, because the type checker could not check it",
                 name.as_str()
             ),
+            Error::UncheckedDerivation {
+                class,
+                member,
+                binding,
+                ..
+            } => format!(
+                "the derivation of `{}` in the class `{}` cannot be compiled to JavaScript, because the type checker could not check its binding `{}`",
+                member.as_str(),
+                class.as_str(),
+                binding.as_str()
+            ),
             Error::RejectedInstance { class, .. } => format!(
                 "an instance of `{}` cannot be compiled to JavaScript, because the type checker rejected it",
                 class.as_str()
@@ -576,6 +601,7 @@ impl PhaseError for Error {
             Error::NotAnEffect { span, .. } => (span, "not marked `unsafe`"),
             Error::NoSignature { span, .. } => (span, "this declaration"),
             Error::Unchecked { span, .. } => (span, "this declaration"),
+            Error::UncheckedDerivation { span, .. } => (span, "this binding"),
             Error::RejectedInstance { span, .. } => (span, "this instance"),
             Error::Unspecialised { span, .. } => (span, "this use asks for an instance"),
             Error::NoPredicate { span, .. } => (span, "this signature"),
@@ -1305,6 +1331,17 @@ pub fn emit(
             span: unchecked.span,
         })
         .collect();
+
+    errors.extend(
+        ir.unchecked_derivations
+            .iter()
+            .map(|unchecked| Error::UncheckedDerivation {
+                class: unchecked.class.clone(),
+                member: unchecked.member.clone(),
+                binding: unchecked.binding.name.clone(),
+                span: unchecked.binding.span,
+            }),
+    );
 
     // An instance that did not check is missing a binding its source declares, or the
     // instance itself; either way a module emitted without it would not be what was written.

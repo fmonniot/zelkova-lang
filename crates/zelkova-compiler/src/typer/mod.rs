@@ -41,7 +41,8 @@ use super::scalars;
 use crate::ir::{
     CaseForm, Constructor, Field, LetTerm, LiteralValue, Predicate, Reference, ReferenceKind,
     Saturation, Solved, SolvedInstance, SubPattern, Term, TermKind, TermPattern, TermPatternKind,
-    TypeBinder, TypedLetTerm, TypedTerm, TypedTermKind, destructured_value, pattern_parameter,
+    TypeBinder, TypedLetTerm, TypedTerm, TypedTermKind, Unchecked, UncheckedDerivation,
+    destructured_value, pattern_parameter,
 };
 use crate::name::{Name, QualName};
 use crate::{Interface, ModuleName, PhaseError, SpanLabel};
@@ -1169,6 +1170,12 @@ pub struct TypeCheck {
     /// The classes of this module with a derivation binding that was rejected, by name.
     /// The error is in [`errors`](Self::errors), at the class.
     pub rejected_derivations: Vec<Name>,
+    /// Every binding of this module's classes' derivations that did not check, classes in
+    /// the order of their names: one whose check reported an error, which is in
+    /// [`errors`](Self::errors), and one the typer walked past — a name its environment does
+    /// not hold ([`Solved::UnboundName`]), or a binding or an answer type it cannot
+    /// translate.
+    pub unchecked_derivations: Vec<UncheckedDerivation>,
     /// Every error inference reported, one per rejected declaration, binding or instance.
     /// Empty means the module type checked.
     pub errors: Vec<Error>,
@@ -1248,6 +1255,7 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
                 .collect(),
             instances: Vec::new(),
             rejected_derivations: Vec::new(),
+            unchecked_derivations: Vec::new(),
             errors: Vec::new(),
         };
     }
@@ -1454,13 +1462,19 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
     // checked all the same, and an error in one is at the class, where it was written. It
     // runs before the instances so that an instance derived from a class whose derivation
     // is wrong does not report the same mistake again in the members it was given.
+    let mut unchecked_derivations = Vec::new();
     let rejected_derivations = DerivationCheck {
         global: &global,
         table: &table,
         translation: &translation,
         spellings: &spellings,
     }
-    .of(module, &mut counter, &mut errors);
+    .of(
+        module,
+        &mut counter,
+        &mut errors,
+        &mut unchecked_derivations,
+    );
     let rejected: HashSet<QualName> = rejected_derivations
         .iter()
         .map(|class| module.name.qualify_name(class))
@@ -1488,6 +1502,7 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
         solved,
         instances,
         rejected_derivations,
+        unchecked_derivations,
         errors,
     }
 }
@@ -1759,15 +1774,22 @@ impl DerivationCheck<'_> {
     /// annotated with the type the chapter gives its role over the type the member
     /// answers with — `matched : R`, `differed : Position -> Position -> R`,
     /// `atConstructor : Position -> R` and `combine : R -> R -> R`. Errors are pushed onto
-    /// `errors`, classes in the order of their names. The classes with a binding that did
-    /// not check come back by name, in that order.
+    /// `errors`, classes in the order of their names. The classes with a binding that was
+    /// rejected come back by name, in that order, and every binding that did not check,
+    /// rejected or walked past, is pushed onto `unchecked`.
     ///
     /// No context is given to a binding: none of them mentions the class variable, so each
     /// stands for every type that derives the class, and what one needs of a type is an
     /// instance in scope or an error. A variable the answer type holds is the member
     /// signature's own, and is rigid. `Comparable`'s `differed i j = compare i j` needs
     /// `Comparable Position`.
-    fn of(&self, module: &Module, counter: &mut u32, errors: &mut Vec<Error>) -> Vec<Name> {
+    fn of(
+        &self,
+        module: &Module,
+        counter: &mut u32,
+        errors: &mut Vec<Error>,
+        unchecked: &mut Vec<UncheckedDerivation>,
+    ) -> Vec<Name> {
         let mut classes: Vec<_> = module.classes.iter().collect();
         classes.sort_by(|left, right| left.0.cmp(right.0));
 
@@ -1776,7 +1798,34 @@ impl DerivationCheck<'_> {
             let before = errors.len();
             for derivation in &class.signature.derivations {
                 for (role, value) in derivation.bindings.roles() {
-                    self.binding(derivation, role, value, counter, errors);
+                    let canonical::Value::Value { name: binding, .. } = value else {
+                        continue;
+                    };
+                    // A binding the typer walked past is accounted for the way a declaration
+                    // is: no error stands behind it unless its body holds a hole.
+                    let reported = match self.binding(derivation, role, value, counter) {
+                        Some(Ok(Solved::Typed { .. })) => continue,
+                        Some(Ok(_)) | None => value.holds_hole(),
+                        Some(Err(kind)) => {
+                            errors.push(Error {
+                                kind,
+                                span: value.span(),
+                                declaration: binding.clone(),
+                                within: Within::Derivation(derivation.member.to_string()),
+                                spellings: self.spellings.clone(),
+                            });
+                            true
+                        }
+                    };
+                    unchecked.push(UncheckedDerivation {
+                        class: name.clone(),
+                        member: derivation.member.clone(),
+                        binding: Unchecked {
+                            name: binding.clone(),
+                            span: value.span(),
+                            reported,
+                        },
+                    });
                 }
             }
             if errors.len() > before {
@@ -1786,27 +1835,20 @@ impl DerivationCheck<'_> {
         rejected
     }
 
+    /// One binding of a derivation, inferred against the type its role has over the
+    /// derivation's answer type, to what [`solve`] answers for it. `None` when the binding or
+    /// the answer type does not translate.
     fn binding(
         &self,
         derivation: &canonical::Derivation,
         role: canonical::DerivationRole,
         value: &canonical::Value,
         counter: &mut u32,
-        errors: &mut Vec<Error>,
-    ) {
-        let canonical::Value::Value { name, .. } = value else {
-            return;
-        };
-        let Some((term, _)) = value_to_term_and_annotation(value, self.translation, counter) else {
-            return;
-        };
+    ) -> Option<Result<Solved, ErrorKind>> {
+        let (term, _) = value_to_term_and_annotation(value, self.translation, counter)?;
 
         let mut variables: HashMap<String, TypeVariable> = HashMap::new();
-        let Some(answer) =
-            canonical_type_to_typer_type(&derivation.result, &mut variables, counter)
-        else {
-            return;
-        };
+        let answer = canonical_type_to_typer_type(&derivation.result, &mut variables, counter)?;
         // A variable of the answer type is one the member's signature binds beyond the
         // class's, which every caller of the member chooses for itself: a binding is held
         // to every type it may stand for.
@@ -1849,15 +1891,7 @@ impl DerivationCheck<'_> {
             written: Written::Derivation,
         };
 
-        if let Err(kind) = solve(term, Some(annotation), self.global, self.table) {
-            errors.push(Error {
-                kind,
-                span: value.span(),
-                declaration: name.clone(),
-                within: Within::Derivation(derivation.member.to_string()),
-                spellings: self.spellings.clone(),
-            });
-        }
+        Some(solve(term, Some(annotation), self.global, self.table))
     }
 }
 

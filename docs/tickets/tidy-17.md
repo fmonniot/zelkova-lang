@@ -8,7 +8,8 @@ only. Either grows if
 **Location:** `crates/zelkova-compiler/src/ir/mod.rs` — `Solved::Untranslatable` and the arm of
 `declare` that matches it beside `Solved::UnboundName`; `crates/zelkova-compiler/src/typer/mod.rs`
 — `type_check`'s `else` branch on `value_to_term_and_annotation`, the `None => Solved::Untranslatable`
-arm for an instance's binding, `value_to_term_and_annotation`, `canonical_expr_to_term`,
+arm for an instance's binding, the `None` arm `DerivationCheck::of` records as an unchecked
+derivation binding, `value_to_term_and_annotation`, `canonical_expr_to_term`,
 `translate_pattern`, `translate_sub_pattern`, `wrap_with_patterns` and
 `canonical_type_to_typer_type`.
 

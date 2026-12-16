@@ -180,6 +180,16 @@ pub struct Module {
     ///
     /// Sorted by name, the same as [`declarations`](Self::declarations).
     pub unchecked: Vec<Unchecked>,
+    /// The bindings of this module's classes' derivations that did not check, classes in
+    /// the order of their names.
+    ///
+    /// A class has no code of its own, and a binding that checked is held nowhere: what an
+    /// instance derived from the class runs is its own members, built out of the bindings
+    /// and checked as its members. A binding that did not check is held here, so that a
+    /// class nothing derives does not pass for one whose derivation checked. A backend
+    /// refuses a module while this holds one, as it refuses one with an entry in
+    /// [`unchecked`](Self::unchecked).
+    pub unchecked_derivations: Vec<UncheckedDerivation>,
     /// The instances this module declares, in the order they were written, each with the
     /// body it was checked with. An instance of another module that this one can use is
     /// that module's, and is not repeated here.
@@ -378,6 +388,22 @@ pub struct Unchecked {
     /// reported or standing in the failure that made the scope incomplete); `false` for
     /// one the typer walked past with no hole in it.
     pub reported: bool,
+}
+
+/// A binding of a derivation of one of the module's classes that did not check: which
+/// class, which member the derivation is for, and the binding as an [`Unchecked`] entry.
+///
+/// The typer decides the entry where it checks the binding, by the rule [`build`] applies
+/// to a declaration: [`reported`](Unchecked::reported) for a binding whose check reported
+/// an error, and for one the typer walked past whose body holds a hole.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UncheckedDerivation {
+    /// The class, as the module declares it.
+    pub class: Name,
+    /// The member the derivation is for, `eq`.
+    pub member: Name,
+    /// The binding, `combine`, and where it was written.
+    pub binding: Unchecked,
 }
 
 // ── Specialisation ────────────────────────────────────────────────────────────
@@ -1155,10 +1181,14 @@ pub struct SolvedInstance {
 /// [`instances`](canonical::Module::instances), in the same order. Every binding of an
 /// instance is accounted for the way a value is: in the instance's
 /// [`members`](Instance::members) or in its [`unchecked`](Instance::unchecked).
+///
+/// `unchecked_derivations` is what the typer answered for the derivations of the module's
+/// classes, and becomes [`Module::unchecked_derivations`] as it is.
 pub fn build(
     module: &canonical::Module,
     solved: HashMap<Name, Solved>,
     instances: Vec<SolvedInstance>,
+    unchecked_derivations: Vec<UncheckedDerivation>,
 ) -> Module {
     let mut unions: Vec<Union> = module
         .types
@@ -1229,6 +1259,7 @@ pub fn build(
         unions,
         declarations,
         unchecked,
+        unchecked_derivations,
         instances,
         initialisation_order,
         specialisations: Vec::new(),
