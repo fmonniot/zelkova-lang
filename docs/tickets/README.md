@@ -335,7 +335,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-96 | task | — | closed 2026-12-13 | A declared constructor, operator or class silently replaces an import's |
 | [LANG-97](lang-97.md) | task | — | open | Whether a `let … in` may be an operator's right operand is unsettled |
 | [LANG-98](lang-98.md) | task | — | open | A type error in a multi-clause declaration speaks of a `case` and a tuple the source never wrote |
-| [LANG-99](lang-99.md) | task | — | open | The clauses of a `let` binding may stand apart, where the chapter makes them an error |
+| LANG-99 | task | — | closed 2026-12-16 | The clauses of a `let` binding may stand apart, where the chapter makes them an error |
 | SITE-1 | task | — | closed 2026-09-11 | Publish a landing page and the rendered spec alongside the rustdoc on GitHub Pages |
 | SITE-2 | task | — | closed 2026-12-14 | An image reference in a chapter is not rewritten, and has nowhere to land |
 | [SITE-3](site-3.md) | task | — | open | A doc comment's link into `docs/` resolves nowhere, and nothing checks it |

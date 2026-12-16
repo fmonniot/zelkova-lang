@@ -2074,7 +2074,7 @@ fn a_declaration_of_no_parameters_has_one_clause() {
 /// that does follow its sibling is not blamed, whatever it follows.
 ///
 /// Mutation-checked: replacing the `positions[i] != positions[i - 1] + 1` filter in
-/// `clauses_apart` with one that never holds lets the declaration canonicalize and the
+/// `stray_clauses` with one that never holds lets the declaration canonicalize and the
 /// `expect_err` goes red; so does numbering a binding by how many bindings came before it, in
 /// `Module::from_declarations`, in place of its place among all the declarations.
 #[test]
@@ -2152,7 +2152,7 @@ fn a_clause_apart_from_its_siblings_is_an_error() {
 /// Blank lines and comments between a declaration's clauses leave them together, and so do
 /// clauses that follow one another with nothing between.
 ///
-/// Mutation-checked: comparing `positions[i] != positions[i - 1]` in `clauses_apart`, which
+/// Mutation-checked: comparing `positions[i] != positions[i - 1]` in `stray_clauses`, which
 /// blames every clause, turns this red.
 #[test]
 fn blank_lines_and_comments_between_clauses_leave_them_together() {
@@ -2173,6 +2173,108 @@ fn blank_lines_and_comments_between_clauses_leave_them_together() {
     "#};
 
     canonicalize_with_scalars(source).expect("comments and blank lines are not declarations");
+}
+
+/// A clause of a `let` binding written apart from its siblings is a
+/// [`canonical::Error::ClauseStandsApart`], as a declaration's is: another binding of the
+/// `let` between them, or the binding's own annotation, makes the clause after it stand apart,
+/// with that clause as the primary label and the binding's other clause as a secondary one.
+///
+/// Mutation-checked: dropping the `stray_clauses` check from `canonicalize_let` lets both
+/// sources canonicalize, `g` read as one binding of two clauses, and the `expect_err`s go red;
+/// numbering an annotation after every binding in `canonicalize_let`, so that it takes no place
+/// between two, turns the second red alone.
+#[test]
+fn a_let_clause_apart_from_its_siblings_is_an_error() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+
+        f : Int -> Int
+        f n =
+          let
+            g On = Off
+            z = 2
+            g Off = On
+          in
+          z
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("`z` stands between `g`'s clauses");
+
+    let [error @ canonical::Error::ClauseStandsApart(name, stray, others)] = errors.as_slice()
+    else {
+        panic!("expected one ClauseStandsApart, got {:?}", errors);
+    };
+    assert_eq!(name.as_str(), "g");
+    let text = |range: std::ops::Range<usize>| source[range].trim().to_owned();
+    assert_eq!(text(stray.to_range().unwrap()), "Off = On");
+    assert_eq!(
+        others
+            .iter()
+            .map(|other| text(other.to_range().unwrap()))
+            .collect::<Vec<_>>(),
+        vec!["On = Off".to_owned()]
+    );
+    let labels = error.labels();
+    assert_eq!(labels.len(), 2, "{:?}", labels);
+    assert!(labels[0].primary && !labels[1].primary, "{:?}", labels);
+
+    let annotated_between = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+
+        f : Int -> Int
+        f n =
+          let
+            g On = Off
+            g : Flag -> Flag
+            g Off = On
+          in
+          n
+    "#};
+    let errors = canonicalize_with_scalars(annotated_between)
+        .expect_err("the annotation stands between `g`'s clauses");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::ClauseStandsApart(name, ..)] if name.as_str() == "g"
+        ),
+        "{:?}",
+        errors
+    );
+}
+
+/// Blank lines and comments between a `let` binding's clauses leave them together, as they
+/// do a declaration's, and so does the binding's annotation written above its clauses.
+///
+/// Mutation-checked: comparing `positions[i] != positions[i - 1]` in `stray_clauses`, which
+/// blames every clause, turns this red.
+#[test]
+fn blank_lines_and_comments_between_let_clauses_leave_them_together() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+
+        f : Flag -> Flag
+        f n =
+          let
+            g : Flag -> Flag
+            g On =
+              Off
+
+
+            -- the other way round
+
+            {- and back -}
+            g Off =
+              On
+          in
+          g n
+    "#};
+
+    canonicalize_with_scalars(source).expect("comments and blank lines are not bindings");
 }
 
 /// The declaration's own annotation, written between its clauses, is a declaration between

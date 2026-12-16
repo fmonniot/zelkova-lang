@@ -1874,6 +1874,9 @@ struct LetName<'a> {
     name: &'a Name,
     annotation: Option<&'a parser::FunType>,
     bindings: Vec<&'a parser::FunBinding>,
+    /// The position in the `let` of each of `bindings`, one for one, which is what
+    /// [`stray_clauses`] reads to find a clause written apart from the one before it.
+    positions: Vec<usize>,
 }
 
 /// The canonical form of `let bindings in body`, or every error that kept it from
@@ -1887,7 +1890,10 @@ struct LetName<'a> {
 ///
 /// A `let` binds each name once ([`Error::LetNameRepeated`]); an annotation needs a
 /// binding ([`Error::NoBindings`]), and a function may be written as several clauses, as at
-/// the top level ([`clauses_body`]); an annotation of a name a
+/// the top level ([`clauses_body`]), which stand together as a declaration's do
+/// ([`Error::ClauseStandsApart`], one for each clause that does not directly follow the one
+/// before it: any other binding of the `let`, or an annotation, the name's own included,
+/// stands between them); an annotation of a name a
 /// destructuring pattern binds has no binding of its own to describe
 /// ([`Error::LetAnnotationOfPatternVariable`]); `unsafe` is a facade's
 /// word ([`Error::UnsafeOutsideFacade`]); a destructuring pattern cannot fail
@@ -1934,6 +1940,7 @@ fn canonicalize_let(
                         name: &annotation.name,
                         annotation: Some(annotation),
                         bindings: Vec::new(),
+                        positions: Vec::new(),
                     }),
                 }
             }
@@ -1944,6 +1951,7 @@ fn canonicalize_let(
                             bind(&function.name, function.span, &mut errors);
                         }
                         entry.bindings.push(function);
+                        entry.positions.push(order);
                     }
                     None => {
                         bind(&function.name, function.span, &mut errors);
@@ -1952,6 +1960,7 @@ fn canonicalize_let(
                             name: &function.name,
                             annotation: None,
                             bindings: vec![function],
+                            positions: vec![order],
                         });
                     }
                 }
@@ -2004,6 +2013,19 @@ fn canonicalize_let(
                 annotation.span,
                 *pattern,
             ));
+            continue;
+        }
+
+        let clauses: Vec<NodeSpan> = entry.bindings.iter().map(|b| b.pattern.span).collect();
+        let placed: Vec<(usize, NodeSpan)> = entry
+            .positions
+            .iter()
+            .copied()
+            .zip(clauses.iter().copied())
+            .collect();
+        let apart = stray_clauses(entry.name, &placed, &clauses);
+        if !apart.is_empty() {
+            errors.extend(apart);
             continue;
         }
 
@@ -2632,6 +2654,8 @@ pub enum Error {
     /// clause that does not directly follow the one before it, so a declaration split in
     /// two places is two errors, and the clauses that do follow it are not blamed.
     /// Whatever stands between, even the declaration's own annotation, makes them apart.
+    /// A `let` binding's clauses are held to the same rule among the `let`'s bindings
+    /// ([*`let … in`*](../../docs/spec/expressions.md#let--in)).
     ClauseStandsApart(Name, NodeSpan, Vec<NodeSpan>),
     /// A name annotated more than once: the name, where the repeated annotation was
     /// written, and where the first was. One error for each annotation after the first,
@@ -4529,7 +4553,7 @@ impl PhaseError for Error {
                     .to_owned(),
             ],
             Error::ClauseStandsApart(..) => vec![
-                "the clauses of a declaration are consecutive: only blank lines and comments may come between them, because the order they are written in is the order they are tried in"
+                "the clauses of a declaration, at the top level or in a `let`, are consecutive: only blank lines and comments may come between them, because the order they are written in is the order they are tried in"
                     .to_owned(),
             ],
             Error::AnnotationRepeated(..) => vec![
@@ -6493,29 +6517,40 @@ fn value_body(
 /// has none) has its clauses past the last position left unjudged, with no index to read
 /// out of range, since a place nobody recorded cannot be said to be apart.
 fn clauses_apart(function: &parser::Function) -> Vec<Error> {
-    let placed: Vec<(usize, &parser::Match)> = function
+    let clauses: Vec<NodeSpan> = function.bindings.iter().map(|c| c.span).collect();
+    let placed: Vec<(usize, NodeSpan)> = function
         .positions
         .bindings
         .iter()
         .copied()
-        .zip(&function.bindings)
+        .zip(clauses.iter().copied())
         .collect();
 
+    stray_clauses(&function.name, &placed, &clauses)
+}
+
+/// One [`Error::ClauseStandsApart`] for each of `placed` whose position is not the one
+/// directly after the position of the clause before it, in the order the clauses were
+/// written. `placed` is the clauses of `name` that have a position, with it, in order;
+/// `clauses` is every clause of `name`, each of which but the stray one is named in its
+/// error. A module's declarations ([`clauses_apart`]) and a `let`'s bindings
+/// ([`canonicalize_let`]) count positions each in their own sequence, so whatever else
+/// that sequence holds between two clauses makes them apart.
+fn stray_clauses(name: &Name, placed: &[(usize, NodeSpan)], clauses: &[NodeSpan]) -> Vec<Error> {
     placed
         .windows(2)
         .enumerate()
         .filter(|(_, pair)| pair[1].0 != pair[0].0 + 1)
         .map(|(before, pair)| {
             let stray = before + 1;
-            let others = function
-                .bindings
+            let others = clauses
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| *i != stray)
-                .map(|(_, clause)| clause.span)
+                .map(|(_, span)| *span)
                 .collect();
 
-            Error::ClauseStandsApart(function.name.clone(), pair[1].1.span, others)
+            Error::ClauseStandsApart(name.clone(), pair[1].1, others)
         })
         .collect()
 }
