@@ -450,6 +450,7 @@ fn variant_names(errors: &[canonical::Error]) -> Vec<&'static str> {
             InfixReferenceInvalidValue(..) => vec!["InfixReferenceInvalidValue"],
             AmbiguousOperatorPrecedence(..) => vec!["AmbiguousOperatorPrecedence"],
             BindingPatternsInvalidLen(..) => vec!["BindingPatternsInvalidLen"],
+            FacadeBindingDeclared(..) => vec!["FacadeBindingDeclared"],
             NoBindings(..) => vec!["NoBindings"],
             ParameterlessClauseRepeated(..) => vec!["ParameterlessClauseRepeated"],
             ClauseStandsApart(..) => vec!["ClauseStandsApart"],

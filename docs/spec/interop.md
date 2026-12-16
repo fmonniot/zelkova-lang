@@ -1,8 +1,8 @@
 # Foreign interoperability
 
 A package reaches code the compiler did not compile through a **facade**: a module marked
-`foreign` after the `module` keyword. In a facade only signatures are accepted — no bodies, no
-infix declarations, no type declarations. A signature may be a function's or, as
+`foreign` after the `module` keyword. In a facade only signatures are accepted — no infix
+declarations, no type declarations. A signature may be a function's or, as
 [below](#facade-constants), a constant's. Only
 [a subset of the Zelkova types](#which-types-may-cross-the-boundary) may appear as a parameter
 or return type in one of those signatures.
@@ -35,6 +35,17 @@ unsafe idiv : Int -> Int -> Int
 
 Two signatures rather than one, because a facade names the types the code behind it really
 handles: the division behind `fdiv` divides, the one behind `idiv` truncates.
+
+A declaration with a body in a facade is an error.
+
+```zel expect=canonical-error:FacadeBindingDeclared
+module foreign Core.Prim exposing
+  ( twice
+  )
+
+unsafe twice : Int -> Int
+twice x = x
+```
 
 ## A facade names a boundary, not a backend
 

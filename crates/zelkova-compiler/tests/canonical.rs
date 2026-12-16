@@ -2580,6 +2580,142 @@ fn a_repeated_facade_signature_is_reported_beside_a_failed_chunk() {
     );
 }
 
+/// A facade declaration with a body is a [`canonical::Error::FacadeBindingDeclared`], not
+/// a mismatch between its arguments and its annotation: the primary label is the body and
+/// the secondary one the signature, in either order of writing. A declaration of several
+/// clauses is one error, and its primary label is the first clause. The message and the
+/// note are pinned too.
+///
+/// Mutation-checked: raising `Error::BindingPatternsInvalidLen(function.span)` in the
+/// facade branch of `canonicalize_recovering` again, in place of the new variant, turns the
+/// `matches!` red.
+#[test]
+fn a_facade_declaration_with_a_body_is_not_an_argument_count_mismatch() {
+    use zelkova_compiler::PhaseError;
+
+    let signature_first = indoc::indoc! {r#"
+        module foreign Test exposing (f)
+
+        unsafe f : Int -> Int
+        f x = x
+    "#};
+    let errors = canonicalize_with_scalars(signature_first).expect_err("a facade declares no body");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::FacadeBindingDeclared(name, ..)] if name.as_str() == "f"
+        ),
+        "{:?}",
+        errors
+    );
+    let labels = errors[0].labels();
+    let [body, signature] = labels.as_slice() else {
+        panic!(
+            "expected a body label and a signature label, got {:?}",
+            labels
+        );
+    };
+    assert!(body.primary && !signature.primary, "{:?}", labels);
+    assert_eq!(body.span.to_range(), range_of(signature_first, "x = x"));
+    assert_eq!(
+        errors[0].message(),
+        "`f` has a body, and a facade declares signatures only"
+    );
+    let notes = errors[0].notes();
+    let [note] = notes.as_slice() else {
+        panic!("expected one note, got {:?}", notes);
+    };
+    assert!(note.contains("write the code the signature describes in the facade's companion file"));
+    assert_eq!(
+        signature.span.to_range(),
+        range_of(signature_first, "unsafe f : Int -> Int")
+    );
+
+    // Written in the other order the body is still the primary label.
+    let body_first = indoc::indoc! {r#"
+        module foreign Test exposing (f)
+
+        f x = x
+        unsafe f : Int -> Int
+    "#};
+    let errors = canonicalize_with_scalars(body_first).expect_err("a facade declares no body");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::FacadeBindingDeclared(name, ..)] if name.as_str() == "f"
+        ),
+        "{:?}",
+        errors
+    );
+    let labels = errors[0].labels();
+    let [body, signature] = labels.as_slice() else {
+        panic!(
+            "expected a body label and a signature label, got {:?}",
+            labels
+        );
+    };
+    assert!(body.primary && !signature.primary, "{:?}", labels);
+    assert_eq!(body.span.to_range(), range_of(body_first, "x = x"));
+    assert_eq!(
+        signature.span.to_range(),
+        range_of(body_first, "unsafe f : Int -> Int")
+    );
+
+    // With no signature, the missing signature is reported first, and the body has no
+    // signature to point at.
+    let unannotated = indoc::indoc! {r#"
+        module foreign Test exposing (f)
+
+        f x = x
+    "#};
+    let errors = canonicalize_with_scalars(unannotated).expect_err("a facade declares no body");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [
+                canonical::Error::NoTypeInBinding(first, ..),
+                canonical::Error::FacadeBindingDeclared(second, ..),
+            ] if first.as_str() == "f" && second.as_str() == "f"
+        ),
+        "{:?}",
+        errors
+    );
+    let labels = errors[1].labels();
+    let [body] = labels.as_slice() else {
+        panic!("expected only a body label, got {:?}", labels);
+    };
+    assert!(body.primary);
+    assert_eq!(body.span.to_range(), range_of(unannotated, "x = x"));
+
+    // A declaration of several clauses is one error, not one per clause, and its primary
+    // label is the first clause.
+    let clauses = indoc::indoc! {r#"
+        module foreign Test exposing (f)
+
+        unsafe f : Int -> Int
+        f 0 = 1
+        f n = n
+    "#};
+    let errors = canonicalize_with_scalars(clauses).expect_err("a facade declares no body");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::FacadeBindingDeclared(name, ..)] if name.as_str() == "f"
+        ),
+        "{:?}",
+        errors
+    );
+    let labels = errors[0].labels();
+    let [body, signature] = labels.as_slice() else {
+        panic!(
+            "expected a body label and a signature label, got {:?}",
+            labels
+        );
+    };
+    assert!(body.primary && !signature.primary, "{:?}", labels);
+    assert_eq!(body.span.to_range(), range_of(clauses, "0 = 1"));
+}
+
 /// A source written with `\r\n` line ends is judged for where its annotations stand as the
 /// same source with `\n` is. The tokenizer reads each `\r\n` as one `\n`, so a byte offset is
 /// into that text, and a count of lines over the raw source drifts one byte per line above
@@ -8631,7 +8767,7 @@ fn a_rejected_facade_signature_is_broken_and_keeps_its_type() {
 /// signature at all.
 ///
 /// Mutation-checked by restoring `tpe.and_then(Result::ok)` in the facade's binding
-/// check, which reports `BindingPatternsInvalidLen` alone, or by dropping the
+/// check, which reports `FacadeBindingDeclared` alone, or by dropping the
 /// `NoTypeInBinding` of a missing signature: the error list goes red either way.
 #[test]
 fn a_facade_signature_with_a_binding_still_reports_its_own_error() {
@@ -8667,7 +8803,7 @@ fn a_facade_signature_with_a_binding_still_reports_its_own_error() {
         errors
     );
     assert_eq!(
-        count(|e| matches!(e, canonical::Error::BindingPatternsInvalidLen(..))),
+        count(|e| matches!(e, canonical::Error::FacadeBindingDeclared(..))),
         3,
         "got {:?}",
         errors
