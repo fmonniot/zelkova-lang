@@ -1788,6 +1788,10 @@ impl Predicates<'_> {
                 // `undefined`, which asks for a length of one and fails it. A lone
                 // surrogate is one unit and passes that length, so `isWellFormed`
                 // refuses it: a `Char` is a scalar value, and a surrogate is none.
+                // `isWellFormed` needs Node 20 or a browser as new as Safari 16.4; the
+                // emitted predicate has no fallback, so an older runtime throws a
+                // `TypeError` on every `String` and `Char` crossing. That floor was
+                // chosen by this spelling, not by the language's owner.
                 Some(scalars::CHAR) => Ok(format!(
                     "typeof {v} === \"string\" && {v}.length === ({v}.codePointAt(0) > 0xFFFF ? 2 : 1) && {v}.isWellFormed()",
                     v = value
