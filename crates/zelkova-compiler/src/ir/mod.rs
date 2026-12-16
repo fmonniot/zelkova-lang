@@ -189,6 +189,10 @@ pub struct Module {
     /// class nothing derives does not pass for one whose derivation checked. A backend
     /// refuses a module while this holds one, as it refuses one with an entry in
     /// [`unchecked`](Self::unchecked).
+    ///
+    /// A module that holds one is refused whether or not a class is derived anywhere: when
+    /// it is, the copies of the binding in the instances' members land in an instance's
+    /// `unchecked` as well, so the module gets two refusals for the one cause.
     pub unchecked_derivations: Vec<UncheckedDerivation>,
     /// The instances this module declares, in the order they were written, each with the
     /// body it was checked with. An instance of another module that this one can use is

@@ -1798,6 +1798,10 @@ impl DerivationCheck<'_> {
             let before = errors.len();
             for derivation in &class.signature.derivations {
                 for (role, value) in derivation.bindings.roles() {
+                    // Unreachable today: a class's derivation bindings are built by
+                    // `binding_value` (`canonical/derivation.rs`), which only builds
+                    // `Value::Value`. The arm is the one place here that records nothing,
+                    // so a second kind of value would pass for a checked binding.
                     let canonical::Value::Value { name: binding, .. } = value else {
                         continue;
                     };
