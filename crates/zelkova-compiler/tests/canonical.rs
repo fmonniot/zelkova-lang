@@ -17303,3 +17303,77 @@ fn a_list_pattern_is_refutable_in_a_let() {
         );
     }
 }
+
+/// Independent errors in different functions come back in the order the functions are
+/// written. Each run of `canonicalize_with_scalars` builds the module afresh, so the
+/// module is canonicalized twenty-five times: an order that depended on a hash map's
+/// per-map seed would come out differently on at least one of them, and one run of six
+/// would match the source's order by chance only one time in 720 (`BUG-54`).
+#[test]
+fn independent_errors_come_back_in_source_order() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (a, b, c, d, e, f)
+
+        a : Int
+        a = missing1
+
+        b : Int
+        b = missing2
+
+        c : Int
+        c = missing3
+
+        d : Int
+        d = missing4
+
+        e : Int
+        e = missing5
+
+        f : Int
+        f = missing6
+    "#};
+    let expected = (1..=6)
+        .map(|n| format!("Test.missing{}", n))
+        .collect::<Vec<_>>();
+
+    for run in 0..25 {
+        let errors = canonicalize_with_scalars(source).expect_err("no `missingN` exists");
+        let names = errors
+            .iter()
+            .map(|error| match error {
+                canonical::Error::VariableNotFound(name, ..) => name.to_string(),
+                other => panic!("expected VariableNotFound, got {:?}", other),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(names, expected, "run {}", run);
+    }
+}
+
+/// A function's place in the order is where its name first appears, and an annotation
+/// counts as an appearance: `x : Int` stands before `y`'s binding, so the error about `x`
+/// (its annotation stands apart from its binding) comes before `y`'s, even though `x`'s
+/// binding is written after `y`'s. This is the rule `Module::functions` documents, and it
+/// is what tells it apart from ordering by first binding.
+#[test]
+fn an_annotation_is_a_functions_first_appearance_in_the_error_order() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (x, y)
+
+        x : Int
+
+        y = missing_y
+
+        x = missing_x
+    "#};
+
+    let errors = canonicalize_with_scalars(source).expect_err("`x`'s annotation stands apart");
+    let at_x = errors
+        .iter()
+        .position(|error| matches!(error, canonical::Error::AnnotationApart(name, ..) if name.to_string() == "x"))
+        .expect("`x`'s annotation stands apart from its binding");
+    let at_y = errors
+        .iter()
+        .position(|error| matches!(error, canonical::Error::VariableNotFound(name, ..) if name.to_string() == "Test.missing_y"))
+        .expect("`missing_y` is not in scope");
+    assert!(at_x < at_y, "the error about `x` first, got {:?}", errors);
+}

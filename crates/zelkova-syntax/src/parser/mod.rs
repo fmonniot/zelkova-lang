@@ -422,6 +422,10 @@ pub struct Module {
     pub classes: Vec<ClassDecl>,
     /// Every `instance` declaration, in source order.
     pub instances: Vec<InstanceDecl>,
+    /// Every function, in the order its name first appears in the module, whether that
+    /// first appearance is an annotation or a binding. Canonicalization reports a
+    /// function's errors in this order, so it is what makes independent errors come out
+    /// in the order they were written.
     pub functions: Vec<Function>,
     /// The declaration chunks that failed to parse, in source order.
     ///
@@ -453,6 +457,20 @@ struct FunctionParts {
     /// tolerates a missing half, which is what an annotation with no body (a
     /// `module foreign` facade) needs.
     span: NodeSpan,
+}
+
+/// The parts gathered so far for `name`, added after every name already read if this is
+/// its first appearance. `index` finds a name's place in `functions`.
+fn function_parts<'a>(
+    index: &mut HashMap<Name, usize>,
+    functions: &'a mut Vec<(Name, FunctionParts)>,
+    name: &Name,
+) -> &'a mut FunctionParts {
+    let at = *index.entry(name.clone()).or_insert_with(|| {
+        functions.push((name.clone(), FunctionParts::default()));
+        functions.len() - 1
+    });
+    &mut functions[at].1
 }
 
 /// Where the declarations that make one [`Function`] stood among the module's own.
@@ -556,7 +574,10 @@ impl Module {
         let mut infixes = vec![];
         let mut classes = vec![];
         let mut instances = vec![];
-        let mut functions = HashMap::<Name, FunctionParts>::new();
+        // A name's entry in `functions`, which is kept in the order the names first
+        // appear: a `HashMap`'s own iteration order differs from one map to the next.
+        let mut function_index = HashMap::<Name, usize>::new();
+        let mut functions = Vec::<(Name, FunctionParts)>::new();
 
         // The declarations that make one function were parsed independently, so
         // each is bucketed under its name as it is read: the annotation in one
@@ -564,7 +585,7 @@ impl Module {
         for (position, declaration) in declarations.into_iter().enumerate() {
             match declaration {
                 Declaration::Function(binding) => {
-                    let parts = functions.entry(binding.name.clone()).or_default();
+                    let parts = function_parts(&mut function_index, &mut functions, &binding.name);
                     parts.span = parts.span.merge(binding.span);
                     if parts.positions.bindings.is_empty() {
                         parts.positions.placement.first_binding = binding.span;
@@ -573,7 +594,8 @@ impl Module {
                     parts.bindings.push(binding.pattern);
                 }
                 Declaration::FunctionType(annotation) => {
-                    let parts = functions.entry(annotation.name.clone()).or_default();
+                    let parts =
+                        function_parts(&mut function_index, &mut functions, &annotation.name);
                     parts.span = parts.span.merge(annotation.span);
                     if parts.annotation.is_some() {
                         // Reported by canonicalization, which has an error to report it
