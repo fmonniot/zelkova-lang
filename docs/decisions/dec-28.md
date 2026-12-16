@@ -90,5 +90,5 @@ answer the chapter does not give, and the answer would differ by target.
 
 The cost is a pass over every string that crosses the JavaScript boundary. The literal side was
 already there: the tokenizer rejects `"\u{D800}"`, and [`LANG-80`](../tickets/lang-80.md) writes
-that rejection into the lexical chapter. [`LANG-91`](../tickets/lang-91.md) is the boundary
-check.
+that rejection into the lexical chapter. The boundary check is `isWellFormed` in the predicate
+the JavaScript backend emits for a `String` and for a `Char`.

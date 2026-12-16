@@ -5,7 +5,7 @@
 -- compared with the same literal through the same emission, and `<` holds for
 -- one-character strings and for BigInts alike. Only the escape is pinned. A test
 -- of the representation needs a `Char` facade to see it through, and `std/core` has
--- none yet (`Char.ignored`).
+-- none beyond the test facade `Js.BoundaryChecks` (`Char.ignored`).
 module CharTests exposing (letterMatchesItsPattern, doubleQuoteMatchesItsPattern, charsAreOrdered)
 
 import Basics exposing (..)

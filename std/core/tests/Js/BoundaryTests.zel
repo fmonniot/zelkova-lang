@@ -1,0 +1,69 @@
+-- What the wrapper around an effectful facade's call makes of a string a companion returns as
+-- a `String` or a `Char`: a lone surrogate is `Err (Malformed ..)`, and a character above
+-- U+FFFF, written as the pair of surrogates a JavaScript string holds it as, is `Ok`. The
+-- companions are in `BoundaryChecks.mjs`.
+module Js.BoundaryTests exposing
+  ( loneSurrogateStringIsMalformed
+  , loneSurrogateWithinStringIsMalformed
+  , loneSurrogateCharIsMalformed
+  , pairedSurrogatesStringIsOk
+  , pairedSurrogatesCharIsOk
+  )
+
+import Basics exposing (..)
+import Js.BoundaryChecks as Checks
+import Result exposing (Result(..))
+import Task exposing (Task, Failure(..))
+import Test exposing (Test)
+
+
+loneSurrogateStringIsMalformed : Test
+loneSurrogateStringIsMalformed =
+  Test.task (Task.map isMalformed Checks.loneSurrogateString)
+
+
+loneSurrogateWithinStringIsMalformed : Test
+loneSurrogateWithinStringIsMalformed =
+  Test.task (Task.map isMalformed Checks.loneSurrogateWithinString)
+
+
+loneSurrogateCharIsMalformed : Test
+loneSurrogateCharIsMalformed =
+  Test.task (Task.map isMalformed Checks.loneSurrogateChar)
+
+
+pairedSurrogatesStringIsOk : Test
+pairedSurrogatesStringIsOk =
+  Test.task (Task.map (isOkWith "\u{1F600}") Checks.pairedSurrogatesString)
+
+
+pairedSurrogatesCharIsOk : Test
+pairedSurrogatesCharIsOk =
+  Test.task (Task.map (isOkWith '\u{1F600}') Checks.pairedSurrogatesChar)
+
+
+-- A constructor pattern cannot hold another one yet, so this matches the `Result` and then
+-- the `Failure` it holds.
+isMalformed : Result Failure a -> Test
+isMalformed result =
+  case result of
+    Err failure ->
+      case failure of
+        Malformed _ ->
+          Test.check True
+
+        Threw _ ->
+          Test.check False
+
+    Ok _ ->
+      Test.check False
+
+
+isOkWith : Eq a => a -> Result Failure a -> Test
+isOkWith expected result =
+  case result of
+    Ok value ->
+      Test.equal value expected
+
+    Err _ ->
+      Test.check False

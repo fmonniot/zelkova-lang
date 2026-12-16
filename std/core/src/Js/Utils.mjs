@@ -32,11 +32,14 @@ function _Utils_describe(v) {
 
 function _Utils_isInt(v) { return typeof v === 'bigint'; }
 function _Utils_isFloat(v) { return typeof v === 'number'; }
-function _Utils_isString(v) { return typeof v === 'string'; }
 
-// A `Char` is one code point, which is one UTF-16 unit or, above U+FFFF, a pair.
+// A `String` is a sequence of Unicode scalar values: a surrogate outside a pair is none.
+function _Utils_isString(v) { return typeof v === 'string' && v.isWellFormed(); }
+
+// A `Char` is one scalar value, which is one UTF-16 unit that is no surrogate or, above
+// U+FFFF, a pair.
 function _Utils_isChar(v) {
-    return typeof v === 'string'
+    return _Utils_isString(v)
         && (v.length === 1 || (v.length === 2 && v.codePointAt(0) > 0xFFFF));
 }
 
@@ -74,7 +77,9 @@ export const equalString = _Utils_binary('equalString', 'String', _Utils_isStrin
 // (two units, each at least 0xD800) before U+E000 to U+FFFF. A `Char` is a code
 // point, and so is each element of a `String`, so the units are put back in code
 // point order: a surrogate sorts above every other unit, as the pair it belongs to
-// is above every unit it could be compared with.
+// is above every unit it could be compared with. Both checks above refuse a surrogate
+// that is half of no pair, so none reaches this function, and a surrogate it sees is
+// half of a pair.
 function _Utils_lessByCodePoint(x, y) {
     var shortest = Math.min(x.length, y.length);
     for (var i = 0; i < shortest; i++) {

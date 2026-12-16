@@ -10,6 +10,7 @@ module Js.UtilsTests exposing
   , ltFloatOrdersTwoFloatsAndNotNan
   , ltCharAndStringOrderByCodePoint
   , orderingRefusesAValueOfAnotherType
+  , aLoneSurrogateIsRefused
   , appendStringConcatenatesTwoStrings
   , appendStringRefusesWhatIsNotAString
   )
@@ -56,6 +57,11 @@ ltCharAndStringOrderByCodePoint =
 orderingRefusesAValueOfAnotherType : Test
 orderingRefusesAValueOfAnotherType =
   Test.succeeds Checks.orderingRefusesAValueOfAnotherType
+
+
+aLoneSurrogateIsRefused : Test
+aLoneSurrogateIsRefused =
+  Test.succeeds Checks.aLoneSurrogateIsRefused
 
 
 appendStringConcatenatesTwoStrings : Test
