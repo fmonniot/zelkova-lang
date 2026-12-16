@@ -2183,7 +2183,8 @@ fn blank_lines_and_comments_between_clauses_leave_them_together() {
 /// Mutation-checked: dropping the `stray_clauses` check from `canonicalize_let` lets both
 /// sources canonicalize, `g` read as one binding of two clauses, and the `expect_err`s go red;
 /// numbering an annotation after every binding in `canonicalize_let`, so that it takes no place
-/// between two, turns the second red alone.
+/// between two, turns the second red alone; running the stray check only for bindings with
+/// parameters turns the third red alone, `ParameterlessClauseRepeated` taking its place.
 #[test]
 fn a_let_clause_apart_from_its_siblings_is_an_error() {
     use zelkova_compiler::PhaseError;
@@ -2240,6 +2241,31 @@ fn a_let_clause_apart_from_its_siblings_is_an_error() {
         matches!(
             errors.as_slice(),
             [canonical::Error::ClauseStandsApart(name, ..)] if name.as_str() == "g"
+        ),
+        "{:?}",
+        errors
+    );
+
+    // A name of no parameters repeated with another binding between is a clause apart too,
+    // not a `ParameterlessClauseRepeated`: the stray check runs before the binding is read.
+    let parameterless = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : Int -> Int
+        f n =
+          let
+            x = 1
+            z = 2
+            x = 3
+          in
+          z
+    "#};
+    let errors = canonicalize_with_scalars(parameterless)
+        .expect_err("`z` stands between `x`'s two definitions");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::ClauseStandsApart(name, ..)] if name.as_str() == "x"
         ),
         "{:?}",
         errors
