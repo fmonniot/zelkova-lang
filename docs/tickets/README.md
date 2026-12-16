@@ -191,7 +191,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-35](err-35.md) | task | — | open | An operator after a pattern that is not `::` is reported with no expected tokens |
 | ERR-36 | task | — | closed 2026-12-16 | A facade signature that has a body is reported as an argument-count mismatch |
 | ERR-37 | task | — | closed 2026-12-16 | A facade declaration with a body hides the error in its own signature |
-| [ERR-38](err-38.md) | task | — | open | A facade signature written twice, with a body, hides the body's error |
+| ERR-38 | task | — | closed 2026-12-16 | A facade signature written twice, with a body, hides the body's error |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |
