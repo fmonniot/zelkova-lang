@@ -17303,3 +17303,53 @@ fn a_list_pattern_is_refutable_in_a_let() {
         );
     }
 }
+
+/// Independent errors in different functions come back in the order the functions are
+/// written. A module's functions used to be gathered in a `HashMap`, whose iteration
+/// order differs from one map to the next, so six unrelated `VariableNotFound`s came out
+/// shuffled and differently on each run (`BUG-54`). Each run builds a fresh map with a
+/// fresh seed, so the module is canonicalized twenty-five times: one run of six passes
+/// by chance one time in 720.
+///
+/// Mutation-checked by gathering the functions in `Module::from_declarations` in a
+/// `HashMap` again and consuming it, as it did: the order differs from the source's in
+/// at least one of the runs and this goes red.
+#[test]
+fn independent_errors_come_back_in_source_order() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (a, b, c, d, e, f)
+
+        a : Int
+        a = missing1
+
+        b : Int
+        b = missing2
+
+        c : Int
+        c = missing3
+
+        d : Int
+        d = missing4
+
+        e : Int
+        e = missing5
+
+        f : Int
+        f = missing6
+    "#};
+    let expected = (1..=6)
+        .map(|n| format!("Test.missing{}", n))
+        .collect::<Vec<_>>();
+
+    for run in 0..25 {
+        let errors = canonicalize_with_scalars(source).expect_err("no `missingN` exists");
+        let names = errors
+            .iter()
+            .map(|error| match error {
+                canonical::Error::VariableNotFound(name, ..) => name.to_string(),
+                other => panic!("expected VariableNotFound, got {:?}", other),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(names, expected, "run {}", run);
+    }
+}
