@@ -5351,7 +5351,12 @@ pub fn canonicalize_recovering(
                 );
                 return Err(match tpe {
                     Some(Ok(tpe)) => {
-                        Rejected::new(function, Some((tpe, Vec::new())), vec![binding])
+                        let mut errors: Vec<Error> = check_facade_signature(function, &tpe)
+                            .err()
+                            .into_iter()
+                            .collect();
+                        errors.push(binding);
+                        Rejected::new(function, Some((tpe, Vec::new())), errors)
                     }
                     Some(Err(error)) => Rejected::new(function, None, vec![error, binding]),
                     None => Rejected::new(
