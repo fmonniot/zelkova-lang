@@ -1417,6 +1417,53 @@ fn a_declaration_with_no_ir_is_refused() {
     );
 }
 
+/// A module whose class has a derivation binding the typer could not check is refused, though
+/// nothing derives the class and a class emits no code. `combine` names `helper`, which has no
+/// annotation, so nothing about `combine` is checked.
+///
+/// Mutation-checked by not extending `emit`'s errors from `ir.unchecked_derivations`: the
+/// module is then emitted and `refused` panics.
+#[test]
+fn a_derivation_binding_the_typer_could_not_check_is_refused() {
+    let source = indoc! {r#"
+        module Test exposing ()
+
+        helper = 1
+
+        class Eq a where
+          eq : a -> a -> Bool
+
+          derived eq
+            matched = True
+            differed _ _ = False
+            combine x y =
+              helper
+    "#};
+    let errors = refused(source);
+
+    match errors.as_slice() {
+        [
+            Error::UncheckedDerivation {
+                class,
+                member,
+                binding,
+                span,
+            },
+        ] => {
+            assert_eq!(class, &Name::new("Eq"));
+            assert_eq!(member, &Name::new("eq"));
+            assert_eq!(binding, &Name::new("combine"));
+            let start = position(source, "combine x y");
+            assert_eq!(span.to_range().map(|range| range.start), Some(start));
+        }
+        other => panic!("expected the derivation binding refused, got {:?}", other),
+    }
+    assert_eq!(
+        errors[0].message(),
+        "the derivation of `eq` in the class `Eq` cannot be compiled to JavaScript, because the type checker could not check its binding `combine`"
+    );
+}
+
 /// An `unsafe` facade emits a module that imports its companion under an alias and
 /// re-exports its names: a two-parameter export is a plain function whose body is a
 /// direct, saturated call to the companion, and a zero-parameter one (a facade

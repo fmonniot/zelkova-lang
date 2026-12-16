@@ -2063,7 +2063,9 @@ pub fn check_module(
 ///
 /// Its IR holds a typed declaration for every value the typer did not reject, and lists
 /// each rejected one, and each declaration canonicalization recorded in [`canonical::Module::broken`], in [`ir::Module::unchecked`] with
-/// [`reported`](ir::Unchecked::reported) set, which no backend emits. A name that did not
+/// [`reported`](ir::Unchecked::reported) set, which no backend emits. Each binding of a
+/// class's derivation that did not check is in [`ir::Module::unchecked_derivations`], and a
+/// backend refuses the module while one is. A name that did not
 /// resolve stands in a typed declaration as a [hole](ir::TypedTermKind::Hole), which no
 /// backend emits either.
 ///
@@ -2118,6 +2120,7 @@ pub fn check_module_recovering(
         solved,
         instances,
         rejected_derivations,
+        unchecked_derivations,
         errors: type_errors,
     } = typer::type_check_recovering(&canonical, interfaces);
     // The class carries that a derivation of it was rejected into the interface, so a
@@ -2162,7 +2165,7 @@ pub fn check_module_recovering(
     // this point needs either half separately. Built whether or not anything above
     // reported an error, since a module with errors still has a typed tree for every
     // declaration the typer did not reject.
-    let ir = ir::build(&canonical, solved, instances);
+    let ir = ir::build(&canonical, solved, instances, unchecked_derivations);
 
     dependencies::Outcome::Module(CheckedModule { canonical, ir }, errors)
 }

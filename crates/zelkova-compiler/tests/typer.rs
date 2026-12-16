@@ -5558,7 +5558,7 @@ fn a_derivation_that_needs_a_class_of_a_variable_it_is_not_given_is_missing_a_co
 /// inner `case`'s `y` shadowed only inside its own branch.
 ///
 /// Mutation-checked by making `Types::restore_binder` remove the name whatever it shadowed:
-/// the `y` is unbound, `DerivationCheck::binding` drops that answer, the class checks and
+/// the `y` is unbound, `combine` is recorded unchecked with no error, the class checks and
 /// `one_type_error` panics.
 #[test]
 fn a_derivation_that_shadows_a_binder_is_still_checked() {
@@ -5589,6 +5589,95 @@ fn a_derivation_that_shadows_a_binder_is_still_checked() {
         error.kind
     );
     assert_eq!(ranges(&error.labels())[0], range_of(source, "1"),);
+}
+
+/// A derivation binding that names an unannotated value of its own module is one the typer
+/// walks past, as it walks past a declaration naming one: `helper` has no type in the typer's
+/// environment, so `combine` answers `UnboundName`. That is no error, and the binding is
+/// accounted for as unchecked rather than dropped, so a class nothing derives does not pass
+/// for one whose derivation checked. Annotated `helper : Int`, the same `combine` is a type
+/// error, which is what the record stands in for.
+///
+/// Mutation-checked by answering `continue` for `Some(Ok(_)) | None` in `DerivationCheck::of`:
+/// nothing is recorded and the first `unchecked_derivations` assertion goes red; and by
+/// changing the `true` the `Some(Err(kind))` arm ends in to `continue`: the rejected binding is
+/// not recorded and the second goes red.
+#[test]
+fn a_derivation_binding_naming_an_unannotated_value_is_recorded_unchecked() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        helper = 1
+
+        class Eq a where
+          eq : a -> a -> Bool
+
+          derived eq
+            matched = True
+            differed _ _ = False
+            combine x y =
+              helper
+    "#};
+
+    let interfaces = HashMap::from([basics_interface(), char_interface()]);
+    let canonical = canonicalize_with_interfaces(source, &interfaces)
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+    let typer::TypeCheck {
+        errors,
+        rejected_derivations,
+        unchecked_derivations,
+        ..
+    } = typer::type_check_recovering(&canonical, &interfaces);
+
+    assert!(errors.is_empty(), "{:?}", errors);
+    assert!(
+        rejected_derivations.is_empty(),
+        "{:?}",
+        rejected_derivations
+    );
+    match unchecked_derivations.as_slice() {
+        [unchecked] => {
+            assert_eq!(unchecked.class.as_str(), "Eq");
+            assert_eq!(unchecked.member.as_str(), "eq");
+            assert_eq!(unchecked.binding.name.as_str(), "combine");
+            assert!(!unchecked.binding.reported);
+            assert_eq!(
+                unchecked
+                    .binding
+                    .span
+                    .span()
+                    .map(|span| span.to_range().start),
+                Some(range_of(source, "combine x y").start)
+            );
+        }
+        other => panic!("expected `combine` alone to be unchecked, got {:?}", other),
+    }
+
+    // Annotated `helper : Int`, `combine` is rejected, and a rejected binding is recorded
+    // too, with its error reported.
+    let annotated = source.replace("helper = 1", "helper : Int\nhelper = 1");
+    let canonical = canonicalize_with_interfaces(&annotated, &interfaces)
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+    let typer::TypeCheck {
+        errors,
+        unchecked_derivations,
+        ..
+    } = typer::type_check_recovering(&canonical, &interfaces);
+    match errors.as_slice() {
+        [error] => assert!(
+            matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+            "{:?}",
+            error.kind
+        ),
+        other => panic!("expected one type error, got {:?}", other),
+    }
+    match unchecked_derivations.as_slice() {
+        [unchecked] => {
+            assert_eq!(unchecked.binding.name.as_str(), "combine");
+            assert!(unchecked.binding.reported);
+        }
+        other => panic!("expected `combine` alone to be unchecked, got {:?}", other),
+    }
 }
 
 /// A variable the member's signature binds beyond the class's is in the answer type `R` too,
