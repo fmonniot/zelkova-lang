@@ -2582,7 +2582,9 @@ fn a_repeated_facade_signature_is_reported_beside_a_failed_chunk() {
 
 /// A facade declaration with a body is a [`canonical::Error::FacadeBindingDeclared`], not
 /// a mismatch between its arguments and its annotation: the primary label is the body and
-/// the secondary one the signature, in either order of writing.
+/// the secondary one the signature, in either order of writing. A declaration of several
+/// clauses is one error, and its primary label is the first clause. The message and the
+/// note are pinned too.
 ///
 /// Mutation-checked: raising `Error::BindingPatternsInvalidLen(function.span)` in the
 /// facade branch of `canonicalize_recovering` again, in place of the new variant, turns the
@@ -2615,6 +2617,15 @@ fn a_facade_declaration_with_a_body_is_not_an_argument_count_mismatch() {
     };
     assert!(body.primary && !signature.primary, "{:?}", labels);
     assert_eq!(body.span.to_range(), range_of(signature_first, "x = x"));
+    assert_eq!(
+        errors[0].message(),
+        "`f` has a body, and a facade declares signatures only"
+    );
+    let notes = errors[0].notes();
+    let [note] = notes.as_slice() else {
+        panic!("expected one note, got {:?}", notes);
+    };
+    assert!(note.contains("write the code the signature describes in the facade's companion file"));
     assert_eq!(
         signature.span.to_range(),
         range_of(signature_first, "unsafe f : Int -> Int")
@@ -2675,6 +2686,34 @@ fn a_facade_declaration_with_a_body_is_not_an_argument_count_mismatch() {
     };
     assert!(body.primary);
     assert_eq!(body.span.to_range(), range_of(unannotated, "x = x"));
+
+    // A declaration of several clauses is one error, not one per clause, and its primary
+    // label is the first clause.
+    let clauses = indoc::indoc! {r#"
+        module foreign Test exposing (f)
+
+        unsafe f : Int -> Int
+        f 0 = 1
+        f n = n
+    "#};
+    let errors = canonicalize_with_scalars(clauses).expect_err("a facade declares no body");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::FacadeBindingDeclared(name, ..)] if name.as_str() == "f"
+        ),
+        "{:?}",
+        errors
+    );
+    let labels = errors[0].labels();
+    let [body, signature] = labels.as_slice() else {
+        panic!(
+            "expected a body label and a signature label, got {:?}",
+            labels
+        );
+    };
+    assert!(body.primary && !signature.primary, "{:?}", labels);
+    assert_eq!(body.span.to_range(), range_of(clauses, "0 = 1"));
 }
 
 /// A source written with `\r\n` line ends is judged for where its annotations stand as the
