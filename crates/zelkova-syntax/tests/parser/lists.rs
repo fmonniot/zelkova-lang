@@ -81,9 +81,10 @@ fn an_element_is_a_whole_expression() {
     );
 }
 
-/// The layout pass tracks no bracket, so a literal written across lines with its commas
-/// leading parses as the one-line literal does. Nothing in the production makes this so,
-/// which is why there is no line of it to neutralise: the test pins the layout pass.
+/// A literal written across lines with its commas leading parses as the one-line literal
+/// does: a leading comma needs no layout rule of its own. Nothing in the production makes
+/// this so, which is why there is no line of it to neutralise: the test pins the layout
+/// pass.
 #[test]
 fn a_literal_may_lead_each_line_with_its_comma() {
     let source = indoc! {"
@@ -162,9 +163,9 @@ fn a_literal_spans_its_brackets() {
     assert_eq!((span.start.0 as usize, span.end.0 as usize), (start, end));
 }
 
-/// A `case` is an element of a list like any other expression. The `,` and the `]` end
-/// the branches opened inside the brackets, and a `,` in a tuple in a branch body does
-/// not.
+/// A `case` is an element of a list like any other expression. The `,` that separates the
+/// next element ends the branches opened inside the brackets, and a `,` in a tuple in a
+/// branch body does not.
 ///
 /// Mutation-checked by making `Layout::bracket_step` ignore `[`: the `,` after the first
 /// branch's body is then read against no bracket, and the source is rejected there.
@@ -188,4 +189,30 @@ fn a_case_is_an_element() {
     assert_eq!(elements.len(), 2);
     assert!(matches!(elements[0].kind, ExpressionKind::Case(..)));
     assert_eq!(elements[1], int(3));
+}
+
+/// A `case` that is the last element of a list ends on the `]`, on the line of its last
+/// branch: the `]` closes the branches, as a dedent would.
+///
+/// Mutation-checked by removing `Token::RBracket` from the `matches!` in
+/// `Layout::bracket_step`: the `]` is then read inside the open `case` block and the
+/// source is rejected there.
+#[test]
+fn a_case_may_end_on_the_closing_bracket() {
+    let source = indoc! {r#"
+        module Main exposing (..)
+
+        main =
+          [ 3
+          , case v of
+              On -> 1]
+    "#};
+    let elements = match body(source).kind {
+        ExpressionKind::List(elements) => elements,
+        other => panic!("expected a list, got {:?}", other),
+    };
+
+    assert_eq!(elements.len(), 2);
+    assert_eq!(elements[0], int(3));
+    assert!(matches!(elements[1].kind, ExpressionKind::Case(..)));
 }

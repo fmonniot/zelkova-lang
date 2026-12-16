@@ -412,7 +412,7 @@ h v =
   ]
 ```
 
-The branches of a `case` still start deeper than the `case` keyword, which in a bracket is
+The branches of a `case` start deeper than the `case` keyword, which in a bracket is
 further right than the line that opened it:
 
 ```zel expect=parse-error:LayoutError
