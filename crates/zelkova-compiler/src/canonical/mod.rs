@@ -2605,13 +2605,14 @@ pub enum Error {
     /// disagreement about which side groups first (`a << b >> c`).
     AmbiguousOperatorPrecedence(AmbiguousOperator, AmbiguousOperator, NodeSpan),
     BindingPatternsInvalidLen(NodeSpan),
-    /// A `module foreign` facade declaring a body: the declaration's name, where its first
-    /// clause was written, and where its signature was, which is [`NodeSpan::none`] when it
-    /// has none.
+    /// A `module foreign` facade declaring a body: the declaration's name, the span of its
+    /// first clause, and where its signature was, which is [`NodeSpan::none`] when it has
+    /// none. The first clause's span starts at its first parameter and leaves the name out
+    /// (`x = x` for `f x = x`, `= 1` for a constant).
     ///
     /// [Foreign interoperability](../../docs/spec/interop.md) lets a facade hold signatures
     /// only, the code behind each being its companion's. One error for a declaration,
-    /// whatever its clauses, since it is the declaration that has no place in a facade.
+    /// whatever its clauses, since it is the declaration that is not allowed in a facade.
     FacadeBindingDeclared(Name, NodeSpan, NodeSpan),
     /// A declaration of no parameters written as more than one clause: its name, and where
     /// the repeated clause and the first were written. One error per repeated clause, each
