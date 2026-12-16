@@ -154,6 +154,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-51 | bug | medium | closed 2026-12-10 | `do_exports` accepts an exposed operator that resolves only through an import |
 | [BUG-52](bug-52.md) | bug | low | open | A class derivation binding the typer answers `UnboundName` for is accepted unchecked, with nothing recorded |
 | BUG-53 | bug | low | closed 2026-12-13 | A repeated `type` declaration marks the module incomplete and hides an unrelated not-found error |
+| [BUG-54](bug-54.md) | bug | low | open | A module's functions are canonicalized in `HashMap` order, so independent diagnostics come out in a different order on each run |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |
@@ -188,6 +189,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-33 | task | — | closed 2026-12-14 | An applied constructor pattern that is ambiguous, or whose module prefix is not imported, is underlined with its arguments |
 | [ERR-34](err-34.md) | task | — | open | A list literal's type error names an application the user never wrote |
 | [ERR-35](err-35.md) | task | — | open | An operator after a pattern that is not `::` is reported with no expected tokens |
+| [ERR-36](err-36.md) | task | — | open | A facade signature that has a body is reported as an argument-count mismatch |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |
@@ -232,6 +234,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [SPEC-42](spec-42.md) | task | — | open | The spec's tagged blocks are used as a test suite, and no convention says when a chapter needs one |
 | [SPEC-43](spec-43.md) | task | — | open | Whether the constant-stack guarantee covers an instance binding that recurses through its class member |
 | [SPEC-44](spec-44.md) | task | — | open | Whether an alias spelled like an auto-imported module should shadow it, rather than collide with it |
+| [SPEC-45](spec-45.md) | task | — | open | Whether a `let` binding's annotation must stand directly above it, as a declaration's must |
 | LANG-1 | task | — | closed 2026-10-01 | Remove the `true`/`false` keywords; booleans are ordinary constructors |
 | LANG-2 | task | — | closed 2026-09-13 | `javascript` is reserved outright, unlike the other three soft keywords — subsumed by LANG-54 |
 | LANG-3 | task | — | closed 2026-12-12 | The tokenizer accepts a titlecase-initial identifier and a float with no digit after the point |
