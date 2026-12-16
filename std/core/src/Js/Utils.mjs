@@ -77,9 +77,9 @@ export const equalString = _Utils_binary('equalString', 'String', _Utils_isStrin
 // (two units, each at least 0xD800) before U+E000 to U+FFFF. A `Char` is a code
 // point, and so is each element of a `String`, so the units are put back in code
 // point order: a surrogate sorts above every other unit, as the pair it belongs to
-// is above every unit it could be compared with. Both checks above refuse a surrogate
-// that is half of no pair, so none reaches this function, and a surrogate it sees is
-// half of a pair.
+// is above every unit it could be compared with. `_Utils_isChar` and `_Utils_isString`,
+// which `_Utils_binary` applies to both arguments, refuse a surrogate that is half of no
+// pair, so none reaches this function, and a surrogate it sees is half of a pair.
 function _Utils_lessByCodePoint(x, y) {
     var shortest = Math.min(x.length, y.length);
     for (var i = 0; i < shortest; i++) {
