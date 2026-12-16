@@ -2245,6 +2245,389 @@ fn an_infix_or_a_type_between_clauses_stands_between_them() {
     }
 }
 
+/// A name annotated twice is a [`canonical::Error::AnnotationRepeated`] naming the name, with
+/// the repeated annotation as the primary label and the first as a secondary one: a caret
+/// under each. A third annotation is a second error, each naming the first.
+///
+/// Mutation-checked: replacing `parts.repeated_annotations.push(annotation.span)` in
+/// `Module::from_declarations` with nothing (so a repeat is dropped silently) lets the module
+/// canonicalize and the `expect_err` goes red; returning `Vec::new()` from
+/// `annotations_repeated` does the same.
+#[test]
+fn a_repeated_annotation_is_an_error() {
+    use zelkova_compiler::PhaseError;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, Other, f)
+        type Flag = On | Off
+        type Other = Other
+
+        f : Flag
+        f : Other
+        f : Flag
+        f = On
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("`f` is annotated three times");
+
+    let text = |range: std::ops::Range<usize>| source[range].trim().to_owned();
+    let mut found = Vec::new();
+    for error in &errors {
+        let canonical::Error::AnnotationRepeated(name, ..) = error else {
+            panic!("expected AnnotationRepeated, got {:?}", error);
+        };
+        assert_eq!(name.as_str(), "f");
+        assert!(error.message().contains("`f`"), "{}", error.message());
+
+        let labels = error.labels();
+        assert_eq!(labels.len(), 2, "{:?}", labels);
+        assert!(labels[0].primary && !labels[1].primary, "{:?}", labels);
+        found.push((
+            text(labels[0].span.to_range()),
+            text(labels[1].span.to_range()),
+        ));
+    }
+
+    assert_eq!(
+        found,
+        vec![
+            ("f : Other".to_owned(), "f : Flag".to_owned()),
+            ("f : Flag".to_owned(), "f : Flag".to_owned()),
+        ]
+    );
+    // The second error's primary label is the third annotation, not the first.
+    let canonical::Error::AnnotationRepeated(_, third, first) = &errors[1] else {
+        unreachable!("checked above");
+    };
+    assert!(third.to_range().unwrap().start > first.to_range().unwrap().start);
+}
+
+/// The ways an annotation can stand apart from the declaration it annotates, each a
+/// [`canonical::Error::AnnotationApart`] naming the declaration, with the annotation as the
+/// primary label and the declaration's first clause as the secondary one. The clause is the
+/// whole of it, name included: the caret that blames it has the declaration's name under it.
+///
+/// Mutation-checked: building the error from `function.bindings[0].span`, which starts after
+/// the name, in `annotation_misplaced` fails the text comparison below.
+fn assert_annotation_apart(source: &str) {
+    use zelkova_compiler::PhaseError;
+
+    let errors = canonicalize_with_scalars(source).expect_err("the annotation stands apart");
+    assert_eq!(errors.len(), 1, "{:?}", errors);
+    let canonical::Error::AnnotationApart(name, annotation, clause) = &errors[0] else {
+        panic!("expected AnnotationApart, got {:?}", errors);
+    };
+    assert_eq!(name.as_str(), "first");
+    assert_eq!(
+        source[annotation.to_range().unwrap()].trim(),
+        "first : Flag"
+    );
+    // The clause as written, name included: the caret is under the whole declaration.
+    assert_eq!(source[clause.to_range().unwrap()].trim(), "first =\n  On");
+
+    let labels = errors[0].labels();
+    assert_eq!(labels.len(), 2, "{:?}", labels);
+    assert!(labels[0].primary && !labels[1].primary, "{:?}", labels);
+}
+
+/// Another declaration between an annotation and the declaration it annotates.
+///
+/// Mutation-checked: making the condition in `annotation_misplaced` always accept lets this
+/// canonicalize, and the `expect_err` goes red.
+#[test]
+fn a_declaration_between_an_annotation_and_its_declaration_is_an_error() {
+    assert_annotation_apart(indoc::indoc! {r#"
+        module Test exposing (Flag, first)
+        type Flag = On | Off
+
+        first : Flag
+        second =
+          Off
+        first =
+          On
+    "#});
+}
+
+/// A blank line between an annotation and the declaration it annotates. Declaration order
+/// cannot see it: the two are consecutive among the module's declarations.
+///
+/// Mutation-checked: replacing the condition in `annotation_misplaced` with one on
+/// declaration order, `function.positions.bindings[0] == annotation + 1`, lets this
+/// canonicalize, and the `expect_err` goes red.
+#[test]
+fn a_blank_line_between_an_annotation_and_its_declaration_is_an_error() {
+    assert_annotation_apart(indoc::indoc! {r#"
+        module Test exposing (Flag, first)
+        type Flag = On | Off
+
+        first : Flag
+
+        first =
+          On
+    "#});
+}
+
+/// A comment between an annotation and the declaration it annotates, whether on a line of its
+/// own or after the annotation on its own last line, and whether a line comment or a block
+/// one.
+///
+/// Mutation-checked: a condition on declaration order in `annotation_misplaced` (the first
+/// binding's position being the annotation's plus one) lets every source here canonicalize,
+/// and the `expect_err` goes red. The single-line trailing ones also go red when
+/// `TokenizedText::directly_above` ignores whatever stands before the first newline of the
+/// gap (reading `split_once('\n')` in place of `strip_prefix('\n')`).
+#[test]
+fn a_comment_between_an_annotation_and_its_declaration_is_an_error() {
+    for comment_line in [
+        "-- the first flag\nfirst =",
+        "{- the first flag -}\nfirst =",
+        "{- the first\n   flag -}\nfirst =",
+    ] {
+        assert_annotation_apart(&format!(
+            "module Test exposing (Flag, first)\ntype Flag = On | Off\n\nfirst : Flag\n{}\n  On\n",
+            comment_line
+        ));
+    }
+    // A comment on the annotation's own line is still between the two.
+    for trailing in [
+        "-- the first flag",
+        "{- the first flag -}",
+        "{- the first\n   flag -}",
+    ] {
+        assert_annotation_apart(&format!(
+            "module Test exposing (Flag, first)\ntype Flag = On | Off\n\nfirst : Flag {}\nfirst =\n  On\n",
+            trailing
+        ));
+    }
+}
+
+/// An annotation written below the declaration it annotates is not above it, though the two
+/// are on consecutive lines.
+///
+/// Mutation-checked: weakening the condition in `annotation_misplaced` to
+/// `*starts_on <= ends_on + 1`, which only rejects a clause too far below, lets this
+/// canonicalize, and the `expect_err` goes red.
+#[test]
+fn an_annotation_below_its_declaration_is_an_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, first)
+        type Flag = On | Off
+
+        first = On
+        first : Flag
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("the annotation is below");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::AnnotationApart(name, ..)] if name.as_str() == "first"
+        ),
+        "{:?}",
+        errors
+    );
+}
+
+/// An annotation directly above its declaration canonicalize: one carried onto several
+/// lines, one above a declaration of several clauses, and one under a comment that sits
+/// above it.
+///
+/// Mutation-checked: making `TokenizedText::directly_above` demand `"\n\n"` in place of
+/// `"\n"` rejects every one of these, and the `expect` goes red.
+#[test]
+fn an_annotation_directly_above_its_declaration_is_accepted() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, combine, invert, first)
+        type Flag = On | Off
+
+        combine :
+          Flag
+          -> Flag
+          -> Flag
+        combine a b =
+          a
+
+        invert : Flag -> Flag
+        invert On =
+          Off
+        invert Off =
+          On
+
+        -- The first flag.
+        first : Flag
+        first = On
+    "#};
+
+    canonicalize_with_scalars(source).expect("each annotation is directly above");
+}
+
+/// An annotation written between two clauses of its declaration is one mistake, reported
+/// once, as the clause it separates: [`canonical::Error::ClauseStandsApart`], and no
+/// [`canonical::Error::AnnotationApart`] beside it.
+///
+/// Mutation-checked: passing `true` for `clauses_together` in `value_body` adds an
+/// `AnnotationApart`, and the `matches!` goes red.
+#[test]
+fn an_annotation_between_clauses_is_reported_once() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+
+        invert On =
+          Off
+        invert : Flag -> Flag
+        invert Off =
+          On
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("the annotation stands between");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::ClauseStandsApart(name, ..)] if name.as_str() == "invert"
+        ),
+        "{:?}",
+        errors
+    );
+}
+
+/// A `module foreign` facade is signatures with no declarations under them, which the
+/// placement rule leaves alone, blank lines and all; a repeated signature in one is still
+/// [`canonical::Error::AnnotationRepeated`].
+///
+/// Mutation-checked: removing the `annotations_repeated` check from the facade branch of
+/// `canonicalize_recovering` lets the second source canonicalize, and its `expect_err` goes
+/// red.
+#[test]
+fn a_facade_keeps_its_signatures_and_holds_them_to_one_each() {
+    let facade = indoc::indoc! {r#"
+        module foreign Test exposing (add, sub)
+
+        unsafe add : Int -> Int -> Int
+
+        unsafe sub : Int -> Int -> Int
+    "#};
+    canonicalize_with_scalars(facade).expect("a facade's signatures stand alone");
+
+    let repeated = indoc::indoc! {r#"
+        module foreign Test exposing (add)
+
+        unsafe add : Int -> Int -> Int
+        unsafe add : Int -> Int
+    "#};
+    let errors = canonicalize_with_scalars(repeated).expect_err("`add` is annotated twice");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::AnnotationRepeated(name, ..)] if name.as_str() == "add"
+        ),
+        "{:?}",
+        errors
+    );
+}
+
+/// A repeated signature in a facade does not hide what is wrong with the first one: the
+/// first is held to the facade rules (here, no type variable) and the repeat is reported
+/// beside it, in that order.
+///
+/// Mutation-checked: returning `repeated` alone from the facade branch of
+/// `canonicalize_recovering` (leaving out the `check_facade_signature` call before it) leaves
+/// the `AnnotationRepeated` alone, and the `matches!` goes red.
+#[test]
+fn a_repeated_facade_signature_does_not_hide_the_first_one_s_error() {
+    let source = indoc::indoc! {r#"
+        module foreign Test exposing (same)
+
+        unsafe same : a -> a
+        unsafe same : a -> a
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("`same` is annotated twice");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [
+                canonical::Error::FacadeTypeNotAdmitted(first, ..),
+                canonical::Error::AnnotationRepeated(second, ..),
+            ] if first.as_str() == "same" && second.as_str() == "same"
+        ),
+        "{:?}",
+        errors
+    );
+}
+
+/// A repeated signature of a name whose binding failed to parse is still reported: the
+/// failed chunk keeps the name from being judged for a missing body, not for a repeat.
+///
+/// Mutation-checked: dropping `repeated` from the `unparsed` branch of the facade path in
+/// `canonicalize_recovering` leaves no error, and the `matches!` goes red.
+#[test]
+fn a_repeated_facade_signature_is_reported_beside_a_failed_chunk() {
+    let source = indoc::indoc! {r#"
+        module foreign Test exposing (f)
+
+        unsafe f : Int -> Int
+        unsafe f : Int
+        f x = = x
+    "#};
+
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_partly_parsed(source, &scalar_interfaces());
+
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::AnnotationRepeated(name, ..)] if name.as_str() == "f"
+        ),
+        "{:?}",
+        errors
+    );
+}
+
+/// A source written with `\r\n` line ends is judged for where its annotations stand as the
+/// same source with `\n` is. The tokenizer reads each `\r\n` as one `\n`, so a byte offset is
+/// into that text, and a count of lines over the raw source drifts one byte per line above
+/// the declaration until the clause is taken to start on the annotation's own line.
+///
+/// Mutation-checked: building `TokenizedText` from the raw source, in place of
+/// `tokenizer::collapse_newlines(source)`, makes the first source an `AnnotationApart` and the
+/// `expect` goes red.
+#[test]
+fn a_crlf_source_is_judged_as_the_same_source_with_lf() {
+    let placed = indoc::indoc! {r#"
+        module Test exposing (Flag, first, second)
+        type Flag = On | Off
+
+        -- The first flag.
+        first : Flag
+        first = On
+
+        second : Flag
+        second = first
+    "#};
+    canonicalize_with_scalars(&placed.replace('\n', "\r\n"))
+        .expect("each annotation is directly above");
+
+    // The offsets of the error are into the collapsed text, so only its variant is read.
+    let apart = indoc::indoc! {r#"
+        module Test exposing (Flag, first)
+        type Flag = On | Off
+
+        first : Flag
+
+        first =
+          On
+    "#};
+    let trailing = "module Test exposing (Flag, first)\r\ntype Flag = On | Off\r\n\r\nfirst : Flag -- note\r\nfirst =\r\n  On\r\n";
+    for source in [apart.replace('\n', "\r\n"), trailing.to_owned()] {
+        let errors = canonicalize_with_scalars(&source).expect_err("the annotation stands apart");
+        assert!(
+            matches!(
+                errors.as_slice(),
+                [canonical::Error::AnnotationApart(name, ..)] if name.as_str() == "first"
+            ),
+            "{:?}",
+            errors
+        );
+    }
+}
+
 /// Every clause is read, so an error in each of several clauses is reported for each: a later
 /// clause is not skipped because an earlier one failed. The first is the one `clauses_body`
 /// returns and the rest go to the accumulator. The mistake is an operator no `infix`

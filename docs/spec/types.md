@@ -520,6 +520,19 @@ A comment belonging to the declaration goes *above* the annotation, where it
 reads as a comment on both.
 
 ```zel expect=ok
+module Example exposing (Size, first)
+
+type Size
+  = Small
+
+-- The first size there is.
+first : Size
+first = Small
+```
+
+Another declaration between an annotation and the declaration it annotates is an error:
+
+```zel expect=canonical-error:AnnotationApart
 module Example exposing (Size, first, second)
 
 type Size
@@ -533,7 +546,10 @@ second = Small
 first = Small
 ```
 
-```zel expect=ok
+A blank line between the two is an error too, as is a comment, whether on a line of its own or
+after the annotation:
+
+```zel expect=canonical-error:AnnotationApart
 module Example exposing (Size, spaced)
 
 type Size
@@ -544,7 +560,30 @@ spaced : Size
 spaced = Small
 ```
 
-```zel expect=type-error:UnificationFailed
+```zel expect=canonical-error:AnnotationApart
+module Example exposing (Size, remarked)
+
+type Size
+  = Small
+
+remarked : Size
+-- the only size there is
+remarked = Small
+```
+
+```zel expect=canonical-error:AnnotationApart
+module Example exposing (Size, noted)
+
+type Size
+  = Small
+
+noted : Size -- the only size there is
+noted = Small
+```
+
+A second annotation of the same name is an error, whatever the two say:
+
+```zel expect=canonical-error:AnnotationRepeated
 module Example exposing (Size, Other, ambiguous)
 
 type Size
@@ -557,15 +596,6 @@ ambiguous : Size
 ambiguous : Other
 ambiguous = Small
 ```
-
-**Known gap:** all three blocks should be rejected here, and not one of them is rejected for the
-rule it breaks. Declarations are grouped by name into a map with their order thrown away, so an
-annotation may sit anywhere among the top-level declarations — and, position being gone
-entirely, a blank line between an annotation and its declaration is not noticed either. The
-first two blocks are accepted outright. The third is rejected, but for the wrong reason: when a
-name carries two annotations the **last** silently wins, so `ambiguous` is checked against
-`Other`, the body `Small` disagrees with it, and what the reader sees is a type mismatch rather
-than a repeated annotation ([`docs/tickets/lang-11.md`](../tickets/lang-11.md)).
 
 A [foreign](interop.md) facade is the one place an annotation stands alone: a
 `module foreign` module is annotations with no bodies at all.

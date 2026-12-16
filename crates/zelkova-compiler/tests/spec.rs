@@ -453,6 +453,8 @@ fn variant_names(errors: &[canonical::Error]) -> Vec<&'static str> {
             NoBindings(..) => vec!["NoBindings"],
             ParameterlessClauseRepeated(..) => vec!["ParameterlessClauseRepeated"],
             ClauseStandsApart(..) => vec!["ClauseStandsApart"],
+            AnnotationRepeated(..) => vec!["AnnotationRepeated"],
+            AnnotationApart(..) => vec!["AnnotationApart"],
             VariableNotFound(..) => vec!["VariableNotFound"],
             AmbiguousVariables(..) => vec!["AmbiguousVariables"],
             VariantNotFound(..) => vec!["VariantNotFound"],

@@ -2624,6 +2624,23 @@ pub enum Error {
     /// two places is two errors, and the clauses that do follow it are not blamed.
     /// Whatever stands between, even the declaration's own annotation, makes them apart.
     ClauseStandsApart(Name, NodeSpan, Vec<NodeSpan>),
+    /// A name annotated more than once: the name, where the repeated annotation was
+    /// written, and where the first was. One error for each annotation after the first,
+    /// each naming the first, so a name annotated three times is two.
+    ///
+    /// [Where an annotation goes](../../docs/spec/types.md#where-an-annotation-goes) gives a
+    /// declaration at most one annotation, so what its type is has one answer.
+    AnnotationRepeated(Name, NodeSpan, NodeSpan),
+    /// An annotation that is not written on the line directly above the declaration it
+    /// annotates: the name, where the annotation was written, and where the declaration's
+    /// first clause was, its name included.
+    ///
+    /// [Where an annotation goes](../../docs/spec/types.md#where-an-annotation-goes) puts
+    /// the annotation directly above its declaration with nothing between them: not another
+    /// declaration, not a comment, not a blank line. A comment after the annotation on its
+    /// own line is a comment between them. An annotation written below its declaration is
+    /// this error too.
+    AnnotationApart(Name, NodeSpan, NodeSpan),
     /// A declaration with a type annotation and no body, and where the annotation
     /// was written — which is the only part of it there is to point at.
     NoBindings(NodeSpan),
@@ -3316,6 +3333,13 @@ impl PhaseError for Error {
                 "a clause of `{}` stands apart from the clause before it",
                 name
             ),
+            Error::AnnotationRepeated(name, _, _) => {
+                format!("`{}` has more than one type annotation", name)
+            }
+            Error::AnnotationApart(name, _, _) => format!(
+                "the type annotation of `{}` is not on the line directly above its declaration",
+                name
+            ),
             Error::NoBindings(_) => {
                 "this declaration has a type annotation but no body".to_owned()
             }
@@ -4000,6 +4024,26 @@ impl PhaseError for Error {
                 }));
                 labels
             }
+            Error::AnnotationRepeated(name, repeat, first) => {
+                let mut labels = primary(repeat, &format!("`{}` is annotated again here", name));
+                labels.extend(first.span().map(|s| SpanLabel {
+                    span: s,
+                    message: format!("`{}` is first annotated here", name),
+                    primary: false,
+                    file: None,
+                }));
+                labels
+            }
+            Error::AnnotationApart(name, annotation, declaration) => {
+                let mut labels = primary(annotation, &format!("the annotation of `{}`", name));
+                labels.extend(declaration.span().map(|s| SpanLabel {
+                    span: s,
+                    message: format!("the declaration of `{}` it annotates", name),
+                    primary: false,
+                    file: None,
+                }));
+                labels
+            }
             Error::InvalidClassHead(span) => primary(span, "not a class name and one variable"),
             Error::ClassNameTaken(name, taken_by, span, other) => {
                 let mut labels = primary(span, &format!("the class `{}` is declared here", name));
@@ -4455,6 +4499,13 @@ impl PhaseError for Error {
             ],
             Error::ClauseStandsApart(..) => vec![
                 "the clauses of a declaration are consecutive: only blank lines and comments may come between them, because the order they are written in is the order they are tried in"
+                    .to_owned(),
+            ],
+            Error::AnnotationRepeated(..) => vec![
+                "a declaration has at most one type annotation; remove all but one".to_owned(),
+            ],
+            Error::AnnotationApart(..) => vec![
+                "a type annotation is written on the line directly above the declaration it annotates, with nothing between them: no other declaration, no comment and no blank line"
                     .to_owned(),
             ],
             Error::UnsafeOutsideFacade(..) => vec![
@@ -5208,22 +5259,49 @@ pub fn canonicalize_recovering(
                 .as_ref()
                 .map(|tpe| Type::from_parser_type(&env, tpe));
 
+            // A signature written again is reported with the first one, which is held to
+            // the facade rules as it would be alone: a repeat does not hide what is wrong
+            // with the signature it repeats.
+            let repeated = annotations_repeated(function);
+
             // A declaration a failed chunk names is broken whatever parsed of it, and
             // only its annotation, when one parsed, is checked: a missing signature or
             // a binding beside it may be the chunk that failed.
             if let Some(chunk) = unparsed.get(&function.name) {
                 return Err(match tpe {
                     Some(Ok(tpe)) => {
-                        let errors = check_facade_signature(function, &tpe).err();
-                        Rejected::unparsed(
-                            function,
-                            Some((tpe, Vec::new())),
-                            errors.into_iter().collect(),
-                            *chunk,
-                        )
+                        let mut errors: Vec<Error> = check_facade_signature(function, &tpe)
+                            .err()
+                            .into_iter()
+                            .collect();
+                        errors.extend(repeated);
+                        Rejected::unparsed(function, Some((tpe, Vec::new())), errors, *chunk)
                     }
-                    Some(Err(error)) => Rejected::unparsed(function, None, vec![error], *chunk),
-                    None => Rejected::unparsed(function, None, vec![], *chunk),
+                    Some(Err(error)) => {
+                        let mut errors = vec![error];
+                        errors.extend(repeated);
+                        Rejected::unparsed(function, None, errors, *chunk)
+                    }
+                    None => Rejected::unparsed(function, None, repeated, *chunk),
+                });
+            }
+
+            if !repeated.is_empty() {
+                return Err(match tpe {
+                    Some(Ok(tpe)) => {
+                        let mut errors: Vec<Error> = check_facade_signature(function, &tpe)
+                            .err()
+                            .into_iter()
+                            .collect();
+                        errors.extend(repeated);
+                        Rejected::new(function, Some((tpe, Vec::new())), errors)
+                    }
+                    Some(Err(error)) => {
+                        let mut errors = vec![error];
+                        errors.extend(repeated);
+                        Rejected::new(function, None, errors)
+                    }
+                    None => Rejected::new(function, None, repeated),
                 });
             }
 
@@ -6338,16 +6416,19 @@ fn annotation(env: &RootEnvironment, function: &parser::Function) -> Annotation 
 ///
 /// A declaration of several clauses is read by [`clauses_body`], once its clauses are
 /// known to stand together ([`Error::ClauseStandsApart`], one error for each clause that
-/// does not, in place of reading any body).
+/// does not) and its annotation is known to be written where it belongs
+/// ([`annotation_misplaced`]). Either error is reported in place of reading any body.
 fn value_body(
     env: &RootEnvironment,
     function: &parser::Function,
     unresolved: &mut Vec<Error>,
 ) -> Result<(Vec<Pattern>, Expression), Error> {
-    let mut apart = clauses_apart(function);
-    if !apart.is_empty() {
-        let first = apart.remove(0);
-        unresolved.extend(apart);
+    let apart = clauses_apart(function);
+    let mut misplaced = annotation_misplaced(function, apart.is_empty());
+    misplaced.extend(apart);
+    if !misplaced.is_empty() {
+        let first = misplaced.remove(0);
+        unresolved.extend(misplaced);
 
         return Err(first);
     }
@@ -6391,6 +6472,59 @@ fn clauses_apart(function: &parser::Function) -> Vec<Error> {
                 .collect();
 
             Error::ClauseStandsApart(function.name.clone(), pair[1].1.span, others)
+        })
+        .collect()
+}
+
+/// One [`Error::AnnotationRepeated`] for each annotation of `function` after the first,
+/// or else, when `clauses_together` and `function` has an annotation and a clause, one
+/// [`Error::AnnotationApart`] if the annotation is not written on the line directly above
+/// the first clause.
+///
+/// Directly above is read off [`parser::Placement`], which looks at the source text between
+/// the end of the annotation and the start of the first clause: it must be one newline and
+/// the clause's indentation, and nothing else. Whatever else can stand there is a violation,
+/// whether it takes a line of its own (another declaration, a blank line, a comment) or
+/// not (a comment after the annotation, on its own last line); a clause written above its
+/// annotation leaves no such gap at all. The declarations' order
+/// ([`parser::Positions::annotation`]) would add nothing: a blank line and a comment leave
+/// it unchanged.
+///
+/// A repeated annotation is reported alone: which of the annotations the placement rule
+/// would be measured from is the question the repeat leaves open. A declaration whose
+/// clauses stand apart (`clauses_together` false) has that reported alone, since an
+/// annotation written between two clauses is the one mistake both errors would describe.
+/// A declaration with no clause is not judged for placement: that is a `module foreign`
+/// facade's signature, or [`Error::NoBindings`]. A place nobody recorded — a `Function`
+/// built by hand — is not judged either.
+fn annotation_misplaced(function: &parser::Function, clauses_together: bool) -> Vec<Error> {
+    if !function.repeated_annotations.is_empty() {
+        return annotations_repeated(function);
+    }
+    if !clauses_together {
+        return Vec::new();
+    }
+
+    let placement = &function.positions.placement;
+    if placement.annotation_directly_above == Some(false) {
+        vec![Error::AnnotationApart(
+            function.name.clone(),
+            function.annotation_span,
+            placement.first_binding,
+        )]
+    } else {
+        Vec::new()
+    }
+}
+
+/// One [`Error::AnnotationRepeated`] for each annotation of `function` after the first,
+/// in the order they were written.
+fn annotations_repeated(function: &parser::Function) -> Vec<Error> {
+    function
+        .repeated_annotations
+        .iter()
+        .map(|repeat| {
+            Error::AnnotationRepeated(function.name.clone(), *repeat, function.annotation_span)
         })
         .collect()
 }

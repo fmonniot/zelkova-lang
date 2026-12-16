@@ -67,14 +67,12 @@ pub fn parse(source_file: &SimpleFile<String, String>) -> Result<Module, Error> 
 
     match (header, failures.into_iter().next()) {
         (Err(failure), _) | (Ok(_), Some(failure)) => Err(failure.error),
-        (Ok((modifier, name, exposing, exposing_span)), None) => Ok(Module::from_declarations(
-            modifier,
-            name,
-            exposing,
-            exposing_span,
+        (Ok(header), None) => Ok(Module::from_declarations(
+            header,
             imports,
             declarations,
             vec![],
+            &TokenizedText::of(source_file.source()),
         )),
     }
 }
@@ -135,12 +133,9 @@ pub fn parse_recovering(source_file: &SimpleFile<String, String>) -> Parsed {
     let (header, imports, declarations, failures) = parse_chunks(source_file.source());
 
     match header {
-        Ok((modifier, name, exposing, exposing_span)) => Parsed {
+        Ok(header) => Parsed {
             module: Some(Module::from_declarations(
-                modifier,
-                name,
-                exposing,
-                exposing_span,
+                header,
                 imports,
                 declarations,
                 failures
@@ -150,6 +145,7 @@ pub fn parse_recovering(source_file: &SimpleFile<String, String>) -> Parsed {
                         declares: failure.declares.clone(),
                     })
                     .collect(),
+                &TokenizedText::of(source_file.source()),
             )),
             failures,
         },
@@ -160,8 +156,9 @@ pub fn parse_recovering(source_file: &SimpleFile<String, String>) -> Parsed {
     }
 }
 
-/// The parts of a module header the `Header` entry point parses: the arguments
-/// `Module::from_declarations` takes before the declarations.
+/// The parts of a module header the `Header` entry point parses: its modifier, its name,
+/// its `exposing` list and where that list was written. `Module::from_declarations` takes
+/// them as its first argument.
 type Header = (Option<tokenizer::Token>, Name, Exposing, NodeSpan);
 
 /// What [`parse_chunks`] makes of a source.
@@ -443,9 +440,12 @@ pub struct Module {
 /// case for a declaration that is neither.
 #[derive(Default)]
 struct FunctionParts {
-    /// The last annotation read for the name: a repeated one replaces the one
-    /// before it, and only the merged `span` below still covers the replaced one.
+    /// The first annotation read for the name. A repeated one is not kept: only where
+    /// it was written is, in `repeated_annotations`, and the merged `span` below covers
+    /// it too.
     annotation: Option<FunType>,
+    /// Where each annotation after the first was written, in source order.
+    repeated_annotations: Vec<NodeSpan>,
     bindings: Vec<Match>,
     /// Where in the module's declarations the annotation and each binding were read.
     positions: Positions,
@@ -470,26 +470,86 @@ struct FunctionParts {
 /// Gathering a function's declarations by name, as `from_declarations` does, loses where
 /// each stood; this keeps it, for the rules that are about where a declaration is
 /// written rather than what it says.
+///
+/// An index cannot see what the grammar does not keep, so whether anything lies between
+/// the annotation and the first clause is kept beside it, in [`Positions::placement`].
 #[derive(Debug, PartialEq, Default, Clone)]
 pub struct Positions {
     /// The position of the annotation, or `None` for a function with no annotation. When
-    /// the name was annotated more than once, the last one's, which is the one kept.
+    /// the name was annotated more than once, the first one's, which is the one kept.
     pub annotation: Option<usize>,
     /// The position of each binding, one for each element of [`Function::bindings`], in
     /// the same order. Increasing, since both are in source order.
     pub bindings: Vec<usize>,
+    /// Where the annotation was written in relation to the first binding.
+    pub placement: Placement,
+}
+
+/// Where the annotation of one [`Function`] stands in relation to its first binding, read
+/// off the source text, which the [`Positions`] index and the grammar's spans cannot say:
+/// the grammar keeps neither a comment nor a blank line.
+///
+/// `PartialEq` always returns `true`, for the reason [`NodeSpan`]'s does: this is where
+/// something was written, which a module literal built by hand in a parser test cannot
+/// know. A test that cares asserts on the field. `Placement::default()` records nothing,
+/// which is what a `Function` built by hand has.
+#[derive(Debug, Default, Clone)]
+pub struct Placement {
+    /// Whether the first binding starts on the line after the one the kept annotation ends
+    /// on, with nothing but that newline and the binding's indentation in the source text
+    /// between the two: no other declaration, no comment, not even one on the annotation's
+    /// own line, and no blank line. `None` when the function has no annotation, or no
+    /// binding, or either has no position.
+    ///
+    /// A binding written above its annotation is `Some(false)`.
+    pub annotation_directly_above: Option<bool>,
+    /// The first binding as written, name included, which the `Match` it holds does not
+    /// cover ([`Match::span`]). `NodeSpan::none()` when the function has no binding.
+    pub first_binding: NodeSpan,
+}
+
+impl PartialEq for Placement {
+    fn eq(&self, _other: &Placement) -> bool {
+        true
+    }
+}
+
+/// The text a module's byte offsets index, to say what lies between two of its spans.
+///
+/// The offsets a span carries are into the text the tokenizer read, in which each `\r\n` is
+/// one `\n` ([`tokenizer::collapse_newlines`]), and not into the raw source: indexing the raw
+/// source drifts one byte per `\r\n` above the span. A line ends at a `\n` and nowhere else,
+/// as it does for the tokenizer, so a lone `\r` is an ordinary character of its line.
+struct TokenizedText(String);
+
+impl TokenizedText {
+    fn of(source: &str) -> TokenizedText {
+        TokenizedText(tokenizer::collapse_newlines(source))
+    }
+
+    /// Whether the text from the end of `above` to the start of `below` is one newline and
+    /// the spaces that indent `below`, or `None` when either has no position. A `below` that
+    /// starts before `above` ends is not.
+    fn directly_above(&self, above: NodeSpan, below: NodeSpan) -> Option<bool> {
+        let (above, below) = (above.span()?, below.span()?);
+        let (from, to) = (above.end.0 as usize, below.start.0 as usize);
+
+        let gap = self.0.get(from..to).and_then(|gap| gap.strip_prefix('\n'));
+        Some(gap.is_some_and(|indent| indent.bytes().all(|b| b == b' ')))
+    }
 }
 
 impl Module {
+    /// The module `header` heads, its declarations gathered by kind and a function's by
+    /// name. `text` is what the spans' byte offsets index.
     fn from_declarations(
-        modifier: Option<tokenizer::Token>,
-        name: Name,
-        exposing: Exposing,
-        exposing_span: NodeSpan,
+        header: Header,
         imports: Vec<Import>,
         declarations: Vec<Declaration>,
         failed: Vec<Failed>,
+        text: &TokenizedText,
     ) -> Module {
+        let (modifier, name, exposing, exposing_span) = header;
         let binding_foreign = matches!(modifier, Some(tokenizer::Token::Foreign));
 
         let mut types = vec![];
@@ -506,15 +566,23 @@ impl Module {
                 Declaration::Function(binding) => {
                     let parts = functions.entry(binding.name.clone()).or_default();
                     parts.span = parts.span.merge(binding.span);
+                    if parts.positions.bindings.is_empty() {
+                        parts.positions.placement.first_binding = binding.span;
+                    }
                     parts.positions.bindings.push(position);
                     parts.bindings.push(binding.pattern);
                 }
                 Declaration::FunctionType(annotation) => {
                     let parts = functions.entry(annotation.name.clone()).or_default();
                     parts.span = parts.span.merge(annotation.span);
-                    parts.positions.annotation = Some(position);
-                    // TODO Error if more than function type is defined
-                    parts.annotation = Some(annotation);
+                    if parts.annotation.is_some() {
+                        // Reported by canonicalization, which has an error to report it
+                        // with; the first annotation is the one kept.
+                        parts.repeated_annotations.push(annotation.span);
+                    } else {
+                        parts.positions.annotation = Some(position);
+                        parts.annotation = Some(annotation);
+                    }
                 }
                 Declaration::Infix(i) => infixes.push(i),
                 Declaration::Union(t) => types.push(t),
@@ -528,10 +596,16 @@ impl Module {
             .map(|(name, parts)| {
                 let FunctionParts {
                     annotation,
+                    repeated_annotations,
                     bindings,
-                    positions,
+                    mut positions,
                     span,
                 } = parts;
+
+                if let Some(annotation) = &annotation {
+                    positions.placement.annotation_directly_above =
+                        text.directly_above(annotation.span, positions.placement.first_binding);
+                }
 
                 // `annotation_span` is the annotation on its own, kept beside the
                 // merged span because a type error points at the annotation to say
@@ -554,6 +628,7 @@ impl Module {
                         positions,
                         span,
                         annotation_span,
+                        repeated_annotations,
                     },
                     None => Function {
                         name,
@@ -564,6 +639,7 @@ impl Module {
                         positions,
                         span,
                         annotation_span: NodeSpan::none(),
+                        repeated_annotations,
                     },
                 }
             })
@@ -631,6 +707,11 @@ pub struct Function {
     /// draws its secondary label — *expected because of this type annotation* —
     /// here.
     pub annotation_span: NodeSpan,
+    /// Where each annotation of the name after the first was written, in source order:
+    /// empty unless the name was annotated more than once. `tpe`, `context`,
+    /// `marked_unsafe` and `annotation_span` are the first annotation's; nothing else of
+    /// a repeated one is kept.
+    pub repeated_annotations: Vec<NodeSpan>,
 }
 
 /// Exposing represent whether an import (or export) expose terms.

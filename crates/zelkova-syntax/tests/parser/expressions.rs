@@ -26,9 +26,11 @@ fn module(body: Expression) -> Module {
             positions: Positions {
                 annotation: None,
                 bindings: vec![0],
+                placement: Placement::default(),
             },
             span: no_span(),
             annotation_span: no_span(),
+            repeated_annotations: vec![],
         }],
         failed: vec![],
     }
