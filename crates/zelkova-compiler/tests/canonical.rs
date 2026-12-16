@@ -2716,6 +2716,37 @@ fn a_facade_declaration_with_a_body_is_not_an_argument_count_mismatch() {
     assert_eq!(body.span.to_range(), range_of(clauses, "0 = 1"));
 }
 
+/// A facade declaration with a body is reported with what is wrong with its signature, the
+/// signature's error first, so the author does not fix the body only to be told about the
+/// signature on the next compile.
+///
+/// Mutation-checked: removing the `check_facade_signature` call from the `Some(Ok(tpe))` arm
+/// of the body check in the facade branch of `canonicalize_recovering` leaves
+/// `[FacadeBindingDeclared]` and turns the `matches!` red.
+#[test]
+fn a_facade_declaration_with_a_body_reports_its_signature_error_first() {
+    let source = indoc::indoc! {r#"
+        module foreign Test exposing (j, k)
+
+        unsafe j : a -> Int
+        unsafe k : a -> Int
+        k x = 1
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("a facade declares no body");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [
+                canonical::Error::FacadeTypeNotAdmitted(j, ..),
+                canonical::Error::FacadeTypeNotAdmitted(k, ..),
+                canonical::Error::FacadeBindingDeclared(body, ..),
+            ] if j.as_str() == "j" && k.as_str() == "k" && body.as_str() == "k"
+        ),
+        "{:?}",
+        errors
+    );
+}
+
 /// A source written with `\r\n` line ends is judged for where its annotations stand as the
 /// same source with `\n` is. The tokenizer reads each `\r\n` as one `\n`, so a byte offset is
 /// into that text, and a count of lines over the raw source drifts one byte per line above
