@@ -17305,15 +17305,10 @@ fn a_list_pattern_is_refutable_in_a_let() {
 }
 
 /// Independent errors in different functions come back in the order the functions are
-/// written. A module's functions used to be gathered in a `HashMap`, whose iteration
-/// order differs from one map to the next, so six unrelated `VariableNotFound`s came out
-/// shuffled and differently on each run (`BUG-54`). Each run builds a fresh map with a
-/// fresh seed, so the module is canonicalized twenty-five times: one run of six passes
-/// by chance one time in 720.
-///
-/// Mutation-checked by gathering the functions in `Module::from_declarations` in a
-/// `HashMap` again and consuming it, as it did: the order differs from the source's in
-/// at least one of the runs and this goes red.
+/// written. Each run of `canonicalize_with_scalars` builds the module afresh, so the
+/// module is canonicalized twenty-five times: an order that depended on a hash map's
+/// per-map seed would come out differently on at least one of them, and one run of six
+/// would match the source's order by chance only one time in 720 (`BUG-54`).
 #[test]
 fn independent_errors_come_back_in_source_order() {
     let source = indoc::indoc! {r#"
@@ -17352,4 +17347,33 @@ fn independent_errors_come_back_in_source_order() {
             .collect::<Vec<_>>();
         assert_eq!(names, expected, "run {}", run);
     }
+}
+
+/// A function's place in the order is where its name first appears, and an annotation
+/// counts as an appearance: `x : Int` stands before `y`'s binding, so the error about `x`
+/// (its annotation stands apart from its binding) comes before `y`'s, even though `x`'s
+/// binding is written after `y`'s. This is the rule `Module::functions` documents, and it
+/// is what tells it apart from ordering by first binding.
+#[test]
+fn an_annotation_is_a_functions_first_appearance_in_the_error_order() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (x, y)
+
+        x : Int
+
+        y = missing_y
+
+        x = missing_x
+    "#};
+
+    let errors = canonicalize_with_scalars(source).expect_err("`x`'s annotation stands apart");
+    let at_x = errors
+        .iter()
+        .position(|error| matches!(error, canonical::Error::AnnotationApart(name, ..) if name.to_string() == "x"))
+        .expect("`x`'s annotation stands apart from its binding");
+    let at_y = errors
+        .iter()
+        .position(|error| matches!(error, canonical::Error::VariableNotFound(name, ..) if name.to_string() == "Test.missing_y"))
+        .expect("`missing_y` is not in scope");
+    assert!(at_x < at_y, "the error about `x` first, got {:?}", errors);
 }
