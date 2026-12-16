@@ -2611,6 +2611,36 @@ fn a_repeated_facade_signature_with_a_body_reports_all_three_errors() {
     );
 }
 
+/// A declaration that is repeated, has a body and has a signature that fails to canonicalize
+/// reports the signature's own error, the repeat, then the body.
+///
+/// Mutation-checked: removing the `errors.extend(binding)` of the `Some(Err(..))` arm of the
+/// `!repeated.is_empty()` block in `canonicalize_recovering` drops the last error, and the
+/// `matches!` goes red.
+#[test]
+fn a_repeated_facade_signature_that_fails_to_resolve_still_reports_the_body() {
+    let source = indoc::indoc! {r#"
+        module foreign Test exposing (k)
+
+        unsafe k : Missing -> Int
+        unsafe k : Missing -> Int
+        k x = 1
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("`k` has three faults");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [
+                canonical::Error::TypeNotFound(..),
+                canonical::Error::AnnotationRepeated(first, ..),
+                canonical::Error::FacadeBindingDeclared(second, ..),
+            ] if first.as_str() == "k" && second.as_str() == "k"
+        ),
+        "{:?}",
+        errors
+    );
+}
+
 /// A repeated signature of a name whose binding failed to parse is still reported: the
 /// failed chunk keeps the name from being judged for a missing body, not for a repeat.
 ///
