@@ -311,9 +311,11 @@ Accessible: Expression = {
 
     // A list literal, `[a, b, c]`: zero or more whole expressions, with no comma after
     // the last (`docs/spec/lists.md`, *List literals*). It is delimited on both sides,
-    // so it is atomic: `f [1] [2]` applies `f` to two lists. The layout pass tracks no
-    // bracket, so a literal written across lines with its commas leading needs nothing
-    // of it: every continuation line is indented past the declaration's own.
+    // so it is atomic: `f [1] [2]` applies `f` to two lists. The layout pass tracks a
+    // bracket only to end the `case` blocks opened inside it when a `,` or the closing
+    // bracket arrives (`Layout::bracket_step`), so a literal written across lines with
+    // its commas leading needs nothing else of it: every continuation line is indented
+    // past the declaration's own.
     <l:@L> "[" <elements: CommaZeroOrMore<Expr>> "]" <r:@R> =>
         Expression::new(NodeSpan::new(l, r), ExpressionKind::List(elements)),
 
@@ -657,6 +659,9 @@ CaseExpr: Expression = {
     // stops before its own close block, so folding their spans in gives the end of
     // the last branch's expression. `m` (the end of the "of" block opener) is only
     // the seed: `CaseBranch+` is non-empty, so a branch always widens it.
+    //
+    // The same holds when a `)`, `]`, `}` or `,` ends the block: the layout pass emits
+    // the closing tokens at that token's span, which no span here reads.
     <l:@L> "case" "open block" <exp: Expr> "close block" "of" "open block" <m:@R> <branches: CaseBranch+> "close block" => {
         let span = branches
             .iter()

@@ -161,3 +161,31 @@ fn a_literal_spans_its_brackets() {
         .expect("the parser gives a literal a span");
     assert_eq!((span.start.0 as usize, span.end.0 as usize), (start, end));
 }
+
+/// A `case` is an element of a list like any other expression. The `,` and the `]` end
+/// the branches opened inside the brackets, and a `,` in a tuple in a branch body does
+/// not.
+///
+/// Mutation-checked by making `Layout::bracket_step` ignore `[`: the `,` after the first
+/// branch's body is then read against no bracket, and the source is rejected there.
+#[test]
+fn a_case_is_an_element() {
+    let source = indoc! {r#"
+        module Main exposing (..)
+
+        main =
+          [ case v of
+              On ->
+                (1, 2)
+          , 3
+          ]
+    "#};
+    let elements = match body(source).kind {
+        ExpressionKind::List(elements) => elements,
+        other => panic!("expected a list, got {:?}", other),
+    };
+
+    assert_eq!(elements.len(), 2);
+    assert!(matches!(elements[0].kind, ExpressionKind::Case(..)));
+    assert_eq!(elements[1], int(3));
+}

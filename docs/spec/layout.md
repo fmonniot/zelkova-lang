@@ -380,6 +380,73 @@ both a b =
       0
 ```
 
+### A closing bracket ends the `case` inside it
+
+A `)`, `]`, `}` or `,` ends every `case` opened since the bracket it belongs to, wherever
+the token stands on its line. A `case` in parentheses, in a tuple, in a list or in a record
+field therefore needs no line break before the closing token:
+
+```zel expect=ok
+module Example exposing ()
+
+type Flag
+  = On
+  | Off
+
+f g v =
+  g (case v of
+      On ->
+        Off
+
+      Off ->
+        On)
+
+h v =
+  [ case v of
+      On ->
+        1
+
+      Off ->
+        2
+  , 3
+  ]
+```
+
+The branches of a `case` still start deeper than the `case` keyword, which in a bracket is
+further right than the line that opened it:
+
+```zel expect=parse-error:LayoutError
+module Example exposing (f)
+
+type Flag
+  = On
+  | Off
+
+f g v =
+  g (case v of
+    On ->
+      Off)
+```
+
+A `,` ends only the `case` blocks opened inside the innermost bracket, so a tuple, list or
+record in a branch body keeps its own commas:
+
+```zel expect=ok
+module Example exposing ()
+
+type Flag
+  = On
+  | Off
+
+f g v =
+  g (case v of
+      On ->
+        (1, 2)
+
+      Off ->
+        (3, 4))
+```
+
 ## `let … in`
 
 ### The bindings form a block

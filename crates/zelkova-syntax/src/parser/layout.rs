@@ -64,7 +64,8 @@ pub enum LayoutError {
     LeadingIndentation { token: Spanned<Position, Token> },
 }
 
-/// What [`Layout::members_step`] did with a token.
+/// What [`Layout::members_step`], [`Layout::let_step`] and [`Layout::bracket_step`] did
+/// with a token.
 enum MembersStep {
     /// The block token it emits for the token, which is set aside to be read again.
     Emit(Spanned<Position, Token>),
@@ -347,6 +348,16 @@ pub(crate) struct Layout<I> {
     /// is read. A name after it makes the member a derivation, and its bindings a
     /// [`Context::Members`] of their own; `:` makes it a signature of that name.
     after_derived: bool,
+    /// One entry for each bracket (`(`, `[`, `{`) read and not yet closed: how many
+    /// contexts were open when it was. `bracket_step` reads it, to close the `case`
+    /// blocks opened since a bracket when its closing token or a `,` arrives. A closing
+    /// token of any kind removes the innermost entry, so a stray one costs nothing.
+    brackets: Vec<usize>,
+    /// Set when an `of` has closed its `case`'s scrutinee and is waiting to be read
+    /// again, until step 3 opens the branches' block for it. The `of` is read twice,
+    /// and the second time the context on top may be the scrutinee of an enclosing
+    /// `case` — `case (case v of …) of` — which it must not close as well.
+    of_closed_scrutinee: bool,
     /// Where the input ends. The blocks still open when `tokens` runs out are
     /// closed here, so a declaration left unfinished is reported where its text
     /// stops rather than at the start of the file.
@@ -372,6 +383,8 @@ where
             awaiting_where: false,
             in_class: false,
             after_derived: false,
+            brackets: vec![],
+            of_closed_scrutinee: false,
             end,
         }
     }
@@ -764,9 +777,78 @@ where
 
     /// This is the entry point for our layout processor.
     ///
-    /// It is called by the iterator's next on each token.
-    ///
+    /// It is called by the iterator's next on each token. It hands back what
+    /// [`Layout::layout_token`] decided, and keeps `brackets` in step with the brackets
+    /// that leave here: an opening one is recorded when it is emitted, not when it is
+    /// first read, because a block token may be emitted before it is.
     fn handle_next_token(&mut self) -> Result<Spanned<Position, Token>, Error> {
+        let emitted = self.layout_token()?;
+
+        match emitted.value {
+            Token::LPar | Token::LBracket | Token::LBrace => {
+                self.brackets.push(self.contexts.stack.len());
+            }
+            Token::RPar | Token::RBracket | Token::RBrace => {
+                self.brackets.pop();
+            }
+            _ => (),
+        }
+
+        Ok(emitted)
+    }
+
+    /// Whether `token` ends the `case` blocks that were opened inside the innermost
+    /// bracket, and if it does, the `CloseBlock` that closes the innermost of them.
+    ///
+    /// A closing bracket or a `,` can only follow an expression of the bracket it is
+    /// in, so a `case` opened since that bracket was is over, however far right the
+    /// token sits: `g (case v of` and then `On -> Off)` ends the branch and the branch
+    /// list on the `)`, by the same `CloseBlock`s a line dedent would give. Whatever is
+    /// open below the bracket is not the token's to close, which is why a `,` inside a
+    /// tuple, list or record in a branch body leaves the branch alone. Only `case` blocks
+    /// are closed here: any other context left open when the token arrives is something
+    /// the grammar reports.
+    ///
+    /// Each call closes one block and puts the token back, as the other `CloseBlock`s of
+    /// this pass do, so the token is met again with one block fewer open. The
+    /// `CloseBlock` takes the token's span. The `case` production's span comes from its
+    /// branches (see `CaseExpr` in the grammar), so where the block closes does not show
+    /// in the tree.
+    fn bracket_step(&mut self, token: Spanned<Position, Token>) -> MembersStep {
+        if !matches!(
+            token.value,
+            Token::RPar | Token::RBracket | Token::RBrace | Token::Comma
+        ) {
+            return MembersStep::Pass(token);
+        }
+
+        let Some(&depth) = self.brackets.last() else {
+            return MembersStep::Pass(token);
+        };
+
+        let in_case = matches!(
+            self.contexts.last(),
+            Some(Offside {
+                context: Context::CaseBranch | Context::CaseBlock(_),
+                ..
+            })
+        );
+
+        if self.contexts.stack.len() > depth && in_case {
+            let Span { start, end } = token.span;
+
+            self.contexts.pop();
+            self.reprocess_tokens.push(token);
+
+            return MembersStep::Emit(spanned(start, end, Token::CloseBlock));
+        }
+
+        MembersStep::Pass(token)
+    }
+
+    /// Read one token and decide what is emitted for it: the token itself, or a block
+    /// token with the token set aside to be read again.
+    fn layout_token(&mut self) -> Result<Spanned<Position, Token>, Error> {
         let token = self.next_token()?;
 
         // Short circuit handling of EOF, and verify we don't have any
@@ -800,6 +882,13 @@ where
             };
         }
 
+        // A closing bracket or a `,` ends the `case` blocks opened inside its bracket,
+        // wherever it sits on its line.
+        let token = match self.bracket_step(token) {
+            MembersStep::Emit(emitted) => return Ok(emitted),
+            MembersStep::Pass(token) => token,
+        };
+
         // The members of a class or instance are handled before anything else, since
         // what they do with a token depends only on its column.
         let token = match self.members_step(token)? {
@@ -827,9 +916,10 @@ where
         // First, we check if we have a closing token with an associated context.
         // If we do, let's remove the context and return the token
         match (&token.value, &mut offside.context) {
-            (Token::Of, Context::CaseExpression(case_col)) => {
+            (Token::Of, Context::CaseExpression(case_col)) if !self.of_closed_scrutinee => {
                 let Span { start, end } = token.span;
 
+                self.of_closed_scrutinee = true;
                 self.case_of_column = Some(*case_col);
                 self.contexts.pop();
                 self.reprocess_tokens.push(token);
@@ -1063,6 +1153,8 @@ where
                     .push(spanned(*token.end(), *token.end(), Token::OpenBlock));
             }
             (Token::Of, _) => {
+                self.of_closed_scrutinee = false;
+
                 // `case_of_column`, set by the matching `Context::CaseExpression`
                 // pop above, is left set here on purpose: the BUG-10 check in the
                 // `(_, Context::CaseBlock(c @ None))` arm reads and clears it when

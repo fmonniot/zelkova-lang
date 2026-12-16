@@ -654,8 +654,7 @@ test_parse_ok!(
 );
 
 // A `case` is the last right operand of a run the same way, with its branches indented
-// past the `case`'s own line. It parses without parentheses, which a `case` cannot have
-// yet (`LANG-21`). Mutation-checked by deleting the tail alternative: `UnexpectedToken`
+// past the `case`'s own line. It parses without parentheses. Mutation-checked by deleting the tail alternative: `UnexpectedToken`
 // on `case` (red).
 test_parse_ok!(
     case_as_a_right_operand,
@@ -685,6 +684,258 @@ test_parse_ok!(
         )],
     ))
 );
+
+// A `case` in parentheses is an expression like any other (`docs/spec/expressions.md`,
+// *`case … of`*): the `)` ends the branches that are open inside the parentheses. Every
+// test below is mutation-checked by making `Layout::bracket_step` return `Pass` for every
+// token: each goes red with `UnexpectedToken` on the `)` or `,`.
+test_parse_ok!(
+    parenthesised_case_as_an_argument,
+    r#"
+    module Main exposing (..)
+
+    main =
+      g (case v of
+          On ->
+            Off
+
+          Off ->
+            On)
+    "#,
+    module(expr_app(
+        Box::new(expr_var(name("g"))),
+        Box::new(expr_case(
+            Box::new(expr_var(name("v"))),
+            vec![
+                case_branch(pattern_ctor(name("On")), expr_ctor(name("Off"))),
+                case_branch(pattern_ctor(name("Off")), expr_ctor(name("On"))),
+            ],
+        )),
+    ))
+);
+
+test_parse_ok!(
+    parenthesised_case_on_one_line_of_its_last_branch,
+    r#"
+    module Main exposing (..)
+
+    main =
+      g (case v of
+          On -> Off)
+    "#,
+    module(expr_app(
+        Box::new(expr_var(name("g"))),
+        Box::new(expr_case(
+            Box::new(expr_var(name("v"))),
+            vec![case_branch(
+                pattern_ctor(name("On")),
+                expr_ctor(name("Off")),
+            )],
+        )),
+    ))
+);
+
+test_parse_ok!(
+    parenthesised_case_as_a_whole_body,
+    r#"
+    module Main exposing (..)
+
+    main =
+      (case v of
+        On ->
+          Off)
+    "#,
+    module(expr_case(
+        Box::new(expr_var(name("v"))),
+        vec![case_branch(
+            pattern_ctor(name("On")),
+            expr_ctor(name("Off")),
+        )],
+    ))
+);
+
+test_parse_ok!(
+    case_as_a_tuple_element,
+    r#"
+    module Main exposing (..)
+
+    main =
+      (case v of
+        On ->
+          1
+
+        Off ->
+          2, 3)
+    "#,
+    module(expr_tuple(Tuple::two(
+        expr_case(
+            Box::new(expr_var(name("v"))),
+            vec![
+                case_branch(pattern_ctor(name("On")), expr_lit(Literal::Int(1))),
+                case_branch(pattern_ctor(name("Off")), expr_lit(Literal::Int(2))),
+            ],
+        ),
+        expr_lit(Literal::Int(3)),
+    )))
+);
+
+test_parse_ok!(
+    case_as_the_second_tuple_element,
+    r#"
+    module Main exposing (..)
+
+    main =
+      (3, case v of
+            On ->
+              1
+
+            Off ->
+              2)
+    "#,
+    module(expr_tuple(Tuple::two(
+        expr_lit(Literal::Int(3)),
+        expr_case(
+            Box::new(expr_var(name("v"))),
+            vec![
+                case_branch(pattern_ctor(name("On")), expr_lit(Literal::Int(1))),
+                case_branch(pattern_ctor(name("Off")), expr_lit(Literal::Int(2))),
+            ],
+        ),
+    )))
+);
+
+test_parse_ok!(
+    parenthesised_case_as_an_operand,
+    r#"
+    module Main exposing (..)
+
+    main =
+      (case v of
+        On ->
+          1) + (case w of
+                  Off ->
+                    2)
+    "#,
+    module(expr_infix_chain(
+        Box::new(expr_case(
+            Box::new(expr_var(name("v"))),
+            vec![case_branch(
+                pattern_ctor(name("On")),
+                expr_lit(Literal::Int(1)),
+            )],
+        )),
+        vec![(
+            name("+"),
+            expr_case(
+                Box::new(expr_var(name("w"))),
+                vec![case_branch(
+                    pattern_ctor(name("Off")),
+                    expr_lit(Literal::Int(2)),
+                )],
+            ),
+        )],
+    ))
+);
+
+test_parse_ok!(
+    parenthesised_case_as_a_scrutinee,
+    r#"
+    module Main exposing (..)
+
+    main =
+      case (case v of
+              On ->
+                w) of
+        Off ->
+          1
+    "#,
+    module(expr_case(
+        Box::new(expr_case(
+            Box::new(expr_var(name("v"))),
+            vec![case_branch(pattern_ctor(name("On")), expr_var(name("w")),)],
+        )),
+        vec![case_branch(
+            pattern_ctor(name("Off")),
+            expr_lit(Literal::Int(1)),
+        )],
+    ))
+);
+
+// A `)` ends the `case` blocks opened inside its own parentheses and no others: here it
+// ends the inner `case`, whose last branch is a parenthesised tuple, and the outer
+// `case`'s branches carry on. The `,` inside the tuple is read against the tuple's `(`,
+// so it leaves the branch open. Mutation-checked by popping the `case` contexts down to
+// zero instead of down to the innermost bracket's depth: red, with `UnexpectedToken`.
+test_parse_ok!(
+    a_close_paren_ends_only_the_cases_opened_inside_it,
+    r#"
+    module Main exposing (..)
+
+    main =
+      case a of
+        On ->
+          g (case b of
+              On ->
+                (1, 2))
+
+        Off ->
+          h
+    "#,
+    module(expr_case(
+        Box::new(expr_var(name("a"))),
+        vec![
+            case_branch(
+                pattern_ctor(name("On")),
+                expr_app(
+                    Box::new(expr_var(name("g"))),
+                    Box::new(expr_case(
+                        Box::new(expr_var(name("b"))),
+                        vec![case_branch(
+                            pattern_ctor(name("On")),
+                            expr_tuple(Tuple::two(
+                                expr_lit(Literal::Int(1)),
+                                expr_lit(Literal::Int(2)),
+                            )),
+                        )],
+                    )),
+                ),
+            ),
+            case_branch(pattern_ctor(name("Off")), expr_var(name("h"))),
+        ],
+    ))
+);
+
+/// A parenthesised `case` spans from the `case` keyword to the end of its last branch's
+/// body: the `)` is not part of it, and nor is the layout token the `)` closed the
+/// branches with (`CaseExpr` in the grammar says why that one would be wrong).
+///
+/// Mutation-checked by taking the span of the `case` production from an `@R` after the
+/// branches: the range then runs past the branch's body, and this goes red.
+#[test]
+fn a_parenthesised_case_spans_to_the_end_of_its_last_branch() {
+    use codespan_reporting::files::SimpleFile;
+
+    let source = indoc::indoc! {r#"
+        module Main exposing (..)
+
+        main =
+          g (case v of
+              On ->
+                Off)
+    "#};
+    let file = SimpleFile::new("Main.zel".to_string(), source.to_string());
+    let module = zelkova_syntax::parser::parse(&file).expect("should parse");
+    let ExpressionKind::Application(_, argument) = &module.functions[0].bindings[0].body.kind
+    else {
+        panic!("expected an application");
+    };
+    let span = argument.span.span().expect("the case has a span");
+
+    assert_eq!(
+        &source[span.start.0 as usize..span.end.0 as usize],
+        "case v of\n      On ->\n        Off"
+    );
+}
 
 /// The message of the diagnostic `source` is rejected with.
 fn rejection_message(source: &str) -> String {

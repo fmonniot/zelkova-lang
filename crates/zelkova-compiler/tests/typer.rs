@@ -6776,9 +6776,7 @@ fn a_case_the_typer_rejected_is_not_a_second_error() {
 
 /// What `exhaustiveness::check` says of `Test.f`, a `case` with no branch for `Off`, once
 /// `wrap` has put that `case` in the position under test. The wrapped tree is built by
-/// hand: a `case` is usable in a few positions today (a whole declaration body, a whole `if`
-/// arm, a whole branch body — `LANG-21`), and the checker reads every position an
-/// expression has.
+/// hand, so that each position the checker reads is named directly.
 fn check_with_case_wrapped(
     wrap: impl FnOnce(
         zelkova_compiler::canonical::Expression,
