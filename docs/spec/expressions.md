@@ -704,10 +704,44 @@ f n =
   x
 ```
 
-**Known gap:** the clauses of one `let` binding that stand apart should be rejected, and are
-accepted: `let g On = Off; z = 2; g Off = On in z`, written one binding to a line, reads `g`'s
-two bindings as the clauses of one binding although `z` stands between them.
-[`LANG-99`](../tickets/lang-99.md) is the ticket.
+Two clauses of one binding with another binding between them stand apart, and a clause that
+stands apart is an error:
+
+```zel expect=canonical-error:ClauseStandsApart
+module Example exposing ()
+
+type Flag
+  = On
+  | Off
+
+f : Int -> Int
+f n =
+  let
+    g On = Off
+    z = 2
+    g Off = On
+  in
+  z
+```
+
+An annotation between them, the binding's own included, makes them apart too:
+
+```zel expect=canonical-error:ClauseStandsApart
+module Example exposing ()
+
+type Flag
+  = On
+  | Off
+
+f : Int -> Int
+f n =
+  let
+    g On = Off
+    g : Flag -> Flag
+    g Off = On
+  in
+  n
+```
 
 A variable a destructuring pattern binds has no binding of its own for an annotation to
 describe, and annotating one is an error:
