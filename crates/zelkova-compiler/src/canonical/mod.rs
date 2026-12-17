@@ -5317,7 +5317,11 @@ pub fn canonicalize_recovering(
                 });
             }
 
+            // A signature written again is reported with a body beside it as well: the
+            // signature's own error, the repeat, then the body's, so a facade author is told
+            // of all of it at once.
             if !repeated.is_empty() {
+                let binding = facade_binding_declared(function);
                 return Err(match tpe {
                     Some(Ok(tpe)) => {
                         let mut errors: Vec<Error> = check_facade_signature(function, &tpe)
@@ -5325,30 +5329,28 @@ pub fn canonicalize_recovering(
                             .into_iter()
                             .collect();
                         errors.extend(repeated);
+                        errors.extend(binding);
                         Rejected::new(function, Some((tpe, Vec::new())), errors)
                     }
                     Some(Err(error)) => {
                         let mut errors = vec![error];
                         errors.extend(repeated);
+                        errors.extend(binding);
                         Rejected::new(function, None, errors)
                     }
-                    None => Rejected::new(function, None, repeated),
+                    None => {
+                        let mut errors = repeated;
+                        errors.extend(binding);
+                        Rejected::new(function, None, errors)
+                    }
                 });
             }
 
             // Make sure there is no binding
-            if !function.bindings.is_empty() {
+            if let Some(binding) = facade_binding_declared(function) {
                 // The signature's own error is reported too, as `do_values` does for a
                 // body beside a failed annotation: the annotation's first, then the
                 // binding's. A missing signature is that error as well.
-                let binding = Error::FacadeBindingDeclared(
-                    function.name.clone(),
-                    function
-                        .bindings
-                        .first()
-                        .map_or(function.span, |clause| clause.span),
-                    function.annotation_span,
-                );
                 return Err(match tpe {
                     Some(Ok(tpe)) => {
                         let mut errors: Vec<Error> = check_facade_signature(function, &tpe)
@@ -6516,6 +6518,15 @@ fn clauses_apart(function: &parser::Function) -> Vec<Error> {
             Error::ClauseStandsApart(function.name.clone(), pair[1].1.span, others)
         })
         .collect()
+}
+
+/// The [`Error::FacadeBindingDeclared`] for a facade declaration that has a body, or `None`
+/// when it has none. A facade declares signatures only, so a body is an error whatever else
+/// is wrong with the declaration.
+fn facade_binding_declared(function: &parser::Function) -> Option<Error> {
+    function.bindings.first().map(|clause| {
+        Error::FacadeBindingDeclared(function.name.clone(), clause.span, function.annotation_span)
+    })
 }
 
 /// One [`Error::AnnotationRepeated`] for each annotation of `function` after the first,
