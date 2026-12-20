@@ -40,9 +40,9 @@ use super::canonical::Module;
 use super::scalars;
 use crate::ir::{
     CaseForm, Constructor, Field, LetTerm, LiteralValue, Predicate, Reference, ReferenceKind,
-    Saturation, Solved, SolvedInstance, SubPattern, Term, TermKind, TermPattern, TermPatternKind,
-    TypeBinder, TypedLetTerm, TypedTerm, TypedTermKind, Unchecked, UncheckedDerivation,
-    destructured_value, pattern_parameter,
+    Saturation, Solved, SolvedDerivation, SolvedInstance, SubPattern, Term, TermKind, TermPattern,
+    TermPatternKind, TypeBinder, TypedLetTerm, TypedTerm, TypedTermKind, Unchecked,
+    UncheckedDerivation, destructured_value, pattern_parameter,
 };
 use crate::name::{Name, QualName};
 use crate::{Interface, ModuleName, PhaseError, SpanLabel};
@@ -1261,6 +1261,9 @@ pub struct TypeCheck {
     /// not hold ([`Solved::UnboundName`]), or a binding or an answer type it cannot
     /// translate.
     pub unchecked_derivations: Vec<UncheckedDerivation>,
+    /// Every binding of this module's classes' derivations that did check, classes in the
+    /// order of their names, each derivation's bindings in the order the chapter lists them.
+    pub derivations: Vec<SolvedDerivation>,
     /// Every error inference reported, one per rejected declaration, binding or instance.
     /// Empty means the module type checked.
     pub errors: Vec<Error>,
@@ -1341,6 +1344,7 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
             instances: Vec::new(),
             rejected_derivations: Vec::new(),
             unchecked_derivations: Vec::new(),
+            derivations: Vec::new(),
             errors: Vec::new(),
         };
     }
@@ -1548,6 +1552,7 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
     // runs before the instances so that an instance derived from a class whose derivation
     // is wrong does not report the same mistake again in the members it was given.
     let mut unchecked_derivations = Vec::new();
+    let mut derivations = Vec::new();
     let rejected_derivations = DerivationCheck {
         global: &global,
         table: &table,
@@ -1559,6 +1564,7 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
         &mut counter,
         &mut errors,
         &mut unchecked_derivations,
+        &mut derivations,
     );
     let rejected: HashSet<QualName> = rejected_derivations
         .iter()
@@ -1588,6 +1594,7 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
         instances,
         rejected_derivations,
         unchecked_derivations,
+        derivations,
         errors,
     }
 }
@@ -1861,7 +1868,8 @@ impl DerivationCheck<'_> {
     /// `atConstructor : Position -> R` and `combine : R -> R -> R`. Errors are pushed onto
     /// `errors`, classes in the order of their names. The classes with a binding that was
     /// rejected come back by name, in that order, and every binding that did not check,
-    /// rejected or walked past, is pushed onto `unchecked`.
+    /// rejected or walked past, is pushed onto `unchecked`, and every binding that did is
+    /// pushed onto `checked` with the term it was solved to.
     ///
     /// No context is given to a binding: none of them mentions the class variable, so each
     /// stands for every type that derives the class, and what one needs of a type is an
@@ -1874,6 +1882,7 @@ impl DerivationCheck<'_> {
         counter: &mut u32,
         errors: &mut Vec<Error>,
         unchecked: &mut Vec<UncheckedDerivation>,
+        checked: &mut Vec<SolvedDerivation>,
     ) -> Vec<Name> {
         let mut classes: Vec<_> = module.classes.iter().collect();
         classes.sort_by(|left, right| left.0.cmp(right.0));
@@ -1890,10 +1899,21 @@ impl DerivationCheck<'_> {
                     let canonical::Value::Value { name: binding, .. } = value else {
                         continue;
                     };
+                    let arity = value.arity();
                     // A binding the typer walked past is accounted for the way a declaration
                     // is: no error stands behind it unless its body holds a hole.
                     let reported = match self.binding(derivation, role, value, counter) {
-                        Some(Ok(Solved::Typed { .. })) => continue,
+                        Some(Ok(Solved::Typed { term, .. })) => {
+                            checked.push(SolvedDerivation {
+                                class: name.clone(),
+                                member: derivation.member.clone(),
+                                role,
+                                term,
+                                arity,
+                                span: derivation.span,
+                            });
+                            continue;
+                        }
                         Some(Ok(_)) | None => value.holds_hole(),
                         Some(Err(kind)) => {
                             errors.push(Error {

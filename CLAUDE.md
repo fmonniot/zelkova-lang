@@ -231,8 +231,8 @@ unit type `()` (checked and emitted, as `undefined` on JavaScript), JS interop v
 companion `.mjs` files, single-line string literals, `--` and `{- -}` comments, list literals and
 list patterns, `[]`, `[a, b]` and `first :: rest` (canonicalized into `std/core` `List`'s `Cons`
 chain and `Nil`, [`DEC-30`](docs/decisions/dec-30.md)), records (types, literals, update, field
-access, the accessor and record patterns; [`docs/spec/records.md`](docs/spec/records.md), with no
-derivation walking one yet, `LANG-85`), and `let … in` (checked, not emitted: the JavaScript backend
+access, the accessor and record patterns, and a derivation walking a record's fields;
+[`docs/spec/records.md`](docs/spec/records.md)), and `let … in` (checked, not emitted: the JavaScript backend
 refuses it, `GEN-27`).
 
 Not implemented: multi-line `"""` string literals, lambdas,

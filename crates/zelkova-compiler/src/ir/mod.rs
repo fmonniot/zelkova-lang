@@ -136,6 +136,7 @@ pub use decision::{Binding, Decision, Occurrence, Outcome, Step, build as decisi
 
 mod specialise;
 mod tail;
+mod walk;
 pub use specialise::{
     Error as SpecialiseError, Item, ModuleErrors, SPECIALISATION_LIMIT, initialisation_items,
     mentioned_by_copies, specialise,
@@ -183,10 +184,11 @@ pub struct Module {
     /// The bindings of this module's classes' derivations that did not check, classes in
     /// the order of their names.
     ///
-    /// A class has no code of its own, and a binding that checked is held nowhere: what an
-    /// instance derived from the class runs is its own members, built out of the bindings
-    /// and checked as its members. A binding that did not check is held here, so that a
-    /// class nothing derives does not pass for one whose derivation checked. A backend
+    /// A class has no code of its own: what an instance derived from the class runs is its
+    /// own members, built out of the bindings and checked as its members, and a binding that
+    /// checked is also held in [`derivations`](Self::derivations). A binding that did not
+    /// check is held here, so that a class nothing derives does not pass for one whose
+    /// derivation checked. A backend
     /// refuses a module while this holds one, as it refuses one with an entry in
     /// [`unchecked`](Self::unchecked).
     ///
@@ -194,6 +196,14 @@ pub struct Module {
     /// it is, the copies of the binding in the instances' members land in an instance's
     /// `unchecked` as well, so the module gets two refusals for the one cause.
     pub unchecked_derivations: Vec<UncheckedDerivation>,
+    /// The derivations of this module's classes whose every binding checked, classes in the
+    /// order of their names, each as the typer solved it.
+    ///
+    /// A derived instance carries its class's bindings placed in its own members, and this
+    /// is the one place they are held on their own. [`specialise`] reads it for a member at a
+    /// record type: a record is the head of no instance, so no instance carries a walk of it,
+    /// and the walk is made from these.
+    pub derivations: Vec<ClassDerivation>,
     /// The instances this module declares, in the order they were written, each with the
     /// body it was checked with. An instance of another module that this one can use is
     /// that module's, and is not repeated here.
@@ -359,7 +369,7 @@ pub struct Declaration {
 }
 
 /// A declaration's parameters and the expression they are in scope over.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Body {
     /// The declaration's parameters, outermost first, each with the type inference
     /// solved for it.
@@ -408,6 +418,70 @@ pub struct UncheckedDerivation {
     pub member: Name,
     /// The binding, `combine`, and where it was written.
     pub binding: Unchecked,
+}
+
+/// One binding of a derivation of one of the module's classes, as the typer solved it: the
+/// answer [`typer::type_check_recovering`](crate::typer::type_check_recovering) gives for each
+/// binding that checked, which [`build`] gathers into a [`ClassDerivation`].
+#[derive(Debug)]
+pub struct SolvedDerivation {
+    /// The class, as the module declares it.
+    pub class: Name,
+    /// The member the derivation is for.
+    pub member: Name,
+    /// Which binding of the derivation this is.
+    pub role: canonical::DerivationRole,
+    /// The binding's typed term, a function of as many parameters as it was written with.
+    pub term: Box<TypedTerm>,
+    /// How many parameters the binding was written with.
+    pub arity: usize,
+    /// Where `derived member` was written.
+    pub span: NodeSpan,
+}
+
+/// A class's derivation of one member, with every binding the way the typer checked it.
+///
+/// The bindings have the types [the
+/// chapter](../../docs/spec/type-classes.md#a-class-says-how-it-is-derived) gives them over
+/// [`result`](Self::result): `matched : R`, `differed : Position -> Position -> R`,
+/// `atConstructor : Position -> R` and `combine : R -> R -> R`. None of them mentions the
+/// class variable, so each stands for every type that derives the class, and [`specialise`]
+/// can place one in a walk of a type no instance is declared for.
+#[derive(Debug)]
+pub struct ClassDerivation {
+    /// The class, as the module declares it.
+    pub class: Name,
+    /// The member the derivation is for.
+    pub member: Name,
+    /// `R`, the type the member answers with, as the typer read it. A variable in it is one
+    /// the member's signature binds beyond the class's.
+    pub result: Type,
+    /// The bindings, in the order the chapter lists them: `matched`, `differed` and
+    /// `combine` for a member over two values, `atConstructor` and `combine` for one over
+    /// one.
+    pub bindings: Vec<DerivationBinding>,
+    /// Where `derived member` was written.
+    pub span: NodeSpan,
+}
+
+impl ClassDerivation {
+    /// The binding that has `role`, when the derivation has one.
+    pub fn binding(&self, role: canonical::DerivationRole) -> Option<&DerivationBinding> {
+        self.bindings.iter().find(|binding| binding.role == role)
+    }
+
+    /// Whether the member walks two values, which has a `matched`.
+    pub fn walks_two_values(&self) -> bool {
+        self.binding(canonical::DerivationRole::Matched).is_some()
+    }
+}
+
+/// One binding of a [`ClassDerivation`].
+#[derive(Debug)]
+pub struct DerivationBinding {
+    pub role: canonical::DerivationRole,
+    /// The parameters the binding was written with, and what they are in scope over.
+    pub body: Body,
 }
 
 // ── Specialisation ────────────────────────────────────────────────────────────
@@ -465,6 +539,10 @@ pub enum Subject {
         head: HeadName,
         member: Name,
     },
+    /// A member of a class that carries a derivation, at a record type: the walk of the record
+    /// made from the derivation's bindings. A record is the head of no instance, so there is
+    /// no declaration to copy. The record is the [key](Specialisation::key), in label order.
+    RecordMember { class: QualName, member: Name },
 }
 
 /// A member of an instance that has no context, which is an ordinary declaration of the
@@ -930,7 +1008,7 @@ pub struct LetTerm {
 
 /// One binding of a [`TypedTermKind::Let`]: its binder and its value, and where its
 /// annotation was written when it has one, which a mismatch between the two is blamed on.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct TypedLetTerm {
     pub binder: TypeBinder,
     pub annotation: Option<NodeSpan>,
@@ -958,14 +1036,14 @@ impl TypeBinder {
 /// a declaration it typed, and the types on it are the *solved* ones: `infer_annotated`
 /// applies `unify`'s final substitution to every node before returning. Between
 /// `annotate` and that point they are inference variables and mean nothing on their own.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct TypedTerm {
     pub span: NodeSpan,
     pub tpe: Type,
     pub kind: TypedTermKind,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum TypedTermKind {
     /// See [`TermKind::Int`] for the width.
     Int(i64),
@@ -1187,12 +1265,15 @@ pub struct SolvedInstance {
 /// [`members`](Instance::members) or in its [`unchecked`](Instance::unchecked).
 ///
 /// `unchecked_derivations` is what the typer answered for the derivations of the module's
-/// classes, and becomes [`Module::unchecked_derivations`] as it is.
+/// classes, and becomes [`Module::unchecked_derivations`] as it is. `derivations` is the
+/// bindings of them that checked, and becomes [`Module::derivations`] for each derivation all
+/// of whose bindings did.
 pub fn build(
     module: &canonical::Module,
     solved: HashMap<Name, Solved>,
     instances: Vec<SolvedInstance>,
     unchecked_derivations: Vec<UncheckedDerivation>,
+    derivations: Vec<SolvedDerivation>,
 ) -> Module {
     let mut unions: Vec<Union> = module
         .types
@@ -1256,6 +1337,7 @@ pub fn build(
         .collect();
 
     let initialisation_order = canonical::initialisation_order(module);
+    let derivations = class_derivations(module, derivations);
 
     Module {
         name: module.name.clone(),
@@ -1264,10 +1346,72 @@ pub fn build(
         declarations,
         unchecked,
         unchecked_derivations,
+        derivations,
         instances,
         initialisation_order,
         specialisations: Vec::new(),
     }
+}
+
+/// The derivations of `module`'s classes whose every binding checked, from the bindings
+/// that did.
+///
+/// A derivation with a binding missing from `solved` is left out whole: a walk made of the
+/// rest would be a walk the class did not write.
+fn class_derivations(
+    module: &canonical::Module,
+    solved: Vec<SolvedDerivation>,
+) -> Vec<ClassDerivation> {
+    let mut groups: Vec<((Name, Name), Vec<SolvedDerivation>)> = Vec::new();
+    for binding in solved {
+        let key = (binding.class.clone(), binding.member.clone());
+        match groups.iter_mut().find(|(known, _)| known == &key) {
+            Some((_, bindings)) => bindings.push(binding),
+            None => groups.push((key, vec![binding])),
+        }
+    }
+
+    groups
+        .into_iter()
+        .filter_map(|((class, member), bindings)| {
+            let derivation = module.classes.get(&class)?.signature.derivation(&member)?;
+            let wanted = derivation.bindings.roles();
+            if wanted.len() != bindings.len() {
+                return None;
+            }
+
+            let span = derivation.span;
+            let mut result = None;
+            let mut checked = Vec::new();
+            for binding in bindings {
+                let SolvedDerivation {
+                    role, term, arity, ..
+                } = binding;
+                // `R -> R -> R`: the answer type is what `combine` takes first.
+                if role == canonical::DerivationRole::Combine
+                    && let Type::Fun { param_tpe, .. } = &term.tpe
+                {
+                    result = Some(param_tpe.as_ref().clone());
+                }
+                let (parameters, expression) = peel(*term, arity);
+                checked.push(DerivationBinding {
+                    role,
+                    body: Body {
+                        parameters,
+                        expression,
+                    },
+                });
+            }
+
+            Some(ClassDerivation {
+                class,
+                member,
+                result: result?,
+                bindings: checked,
+                span,
+            })
+        })
+        .collect()
 }
 
 /// One value of `module`, as the declaration a backend emits or the entry saying why it

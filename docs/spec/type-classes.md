@@ -21,10 +21,6 @@ class Comparable a where
   compare : a -> a -> Order
 ```
 
-**Not implemented:** a constraint required of a record type is accepted without being checked,
-and the build then refuses a use of it, because no instance or derivation answers for a record
-([`LANG-85`](../tickets/lang-85.md)).
-
 ## Declaring a class
 
 A class declaration is the keyword `class`, the class's name, one type variable, `where`, and an

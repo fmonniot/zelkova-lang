@@ -2121,6 +2121,7 @@ pub fn check_module_recovering(
         instances,
         rejected_derivations,
         unchecked_derivations,
+        derivations,
         errors: type_errors,
     } = typer::type_check_recovering(&canonical, interfaces);
     // The class carries that a derivation of it was rejected into the interface, so a
@@ -2165,7 +2166,13 @@ pub fn check_module_recovering(
     // this point needs either half separately. Built whether or not anything above
     // reported an error, since a module with errors still has a typed tree for every
     // declaration the typer did not reject.
-    let ir = ir::build(&canonical, solved, instances, unchecked_derivations);
+    let ir = ir::build(
+        &canonical,
+        solved,
+        instances,
+        unchecked_derivations,
+        derivations,
+    );
 
     dependencies::Outcome::Module(CheckedModule { canonical, ir }, errors)
 }

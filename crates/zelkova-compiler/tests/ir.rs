@@ -1799,6 +1799,8 @@ fn shown(term: &TypedTerm) -> String {
             "({})",
             tuple.iter().map(shown).collect::<Vec<_>>().join(", ")
         ),
+        TypedTermKind::Access { record, label, .. } => format!("{}.{}", shown(record), label),
+        TypedTermKind::Fun { param, body } => format!("fun {} -> {}", param.name, shown(body)),
         other => format!("{:?}", other),
     }
 }
@@ -2445,6 +2447,9 @@ fn spec_text(specialisation: &ir::Specialisation) -> String {
             },
             member
         ),
+        ir::Subject::RecordMember { class, member } => {
+            format!("{}@record.{}", class.unqualified_name(), member)
+        }
     };
     let key: Vec<String> = specialisation.key.iter().map(|t| t.to_string()).collect();
     format!("{} [{}]", of, key.join(", "))
@@ -3403,14 +3408,15 @@ fn the_result_for_one_build_is_the_same_on_every_run() {
     }
 }
 
-/// A class at a record type is accepted by the type checker, which walks the fields of one, and
-/// has no instance to be resolved to: the pass says so, naming the class and the
-/// record, and points at the ticket that implements it.
+/// A class at a record type whose derivation's bindings did not check has no walk to make: the
+/// type checker accepted the use because the class says how it is derived, and the pass says the
+/// derivation is the one thing missing, naming the class, the member and the record.
 ///
-/// Mutation-checked by treating a record as resolved with no instance in `Reader::resolve_member`:
-/// the pass returns `Ok` and the first assertion goes red.
+/// Mutation-checked by treating a record as resolved with no derivation in
+/// `Reader::resolve_record_member` (an `Ok` for the missing entry of `World::derivations`): the
+/// pass returns `Ok` and the first assertion goes red.
 #[test]
-fn a_class_at_a_record_type_has_no_instance_to_resolve_to() {
+fn a_record_whose_class_has_no_checked_derivation_has_no_walk() {
     let source = indoc! {r#"
         module Rec exposing (..)
 
@@ -3437,6 +3443,9 @@ fn a_class_at_a_record_type_has_no_instance_to_resolve_to() {
           eq r r
     "#};
     let mut modules = check_package_modules(&[source]);
+    // What the typer would have had no binding of: the derivation is one it walked past.
+    modules[0].ir.derivations.clear();
+
     let Err(failures) = specialise_all(&mut modules) else {
         panic!("expected an error for a class at a record");
     };
@@ -3458,9 +3467,322 @@ fn a_class_at_a_record_type_has_no_instance_to_resolve_to() {
 
     let notes = zelkova_compiler::PhaseError::notes(&failures[0].errors[0]);
     assert!(
-        notes.iter().any(|note| note.contains("LANG-85")),
+        notes
+            .iter()
+            .any(|note| note.contains("walked by the derivation of its class")),
         "{:?}",
         notes
+    );
+}
+
+/// A derivation that has lost a binding its walk is folded with is [`NoDerivation`], naming the
+/// class, the member and the record: a half of a derivation is not walked.
+///
+/// Mutation-checked by returning `Some` from `walk::arity` whatever the derivation holds: the pass
+/// then finds no `combine` to place, `walk::build` answers `None` and the declaration is quietly
+/// absent, so the assertion on the error goes red.
+///
+/// [`NoDerivation`]: ir::SpecialiseError::NoDerivation
+#[test]
+fn a_derivation_without_its_combine_is_not_walked() {
+    let source = indoc! {r#"
+        module Rec exposing (..)
+
+        class Eq a where
+          eq : a -> a -> Bool
+
+          derived eq
+            matched = True
+            differed _ _ = False
+            combine x y =
+              case x of
+                True ->
+                  y
+
+                False ->
+                  False
+
+        instance Eq Int where
+          eq a b =
+            True
+
+        same : { x : Int } -> Bool
+        same r =
+          eq r r
+    "#};
+    let mut modules = check_package_modules(&[source]);
+    modules[0].ir.derivations[0]
+        .bindings
+        .retain(|binding| binding.role != zelkova_compiler::canonical::DerivationRole::Combine);
+
+    let Err(failures) = specialise_all(&mut modules) else {
+        panic!("expected an error for a derivation with no `combine`");
+    };
+    let [
+        ir::SpecialiseError::NoDerivation {
+            class,
+            member,
+            tpe,
+            within,
+            ..
+        },
+    ] = failures[0].errors.as_slice()
+    else {
+        panic!(
+            "expected one missing derivation, got {:?}",
+            failures[0].errors
+        );
+    };
+    assert_eq!(class, &Name::new("Eq"));
+    assert_eq!(member, &Name::new("eq"));
+    assert!(matches!(tpe, Type::Record(_)), "{:?}", tpe);
+    assert_eq!(within, &Name::new("same"));
+}
+
+/// Two spellings of one record type are one walk, and the walk compares the first label in label
+/// order first: `{ b : Int, a : Int }` and `{ a : Int, b : Int }` are one specialisation of
+/// `Comparable`, held once by the module that uses it, and it asks the member of `a` before the
+/// member of `b`, whichever the type was written in.
+///
+/// Mutation-checked by walking `fields.iter().rev()` in `walk::build`: the comparisons come back
+/// `b` first and the order assertion goes red; and by skipping the table lookup that finds a
+/// specialisation already made in `specialise_source`: the two uses each get a walk and the
+/// first assertion goes red.
+#[test]
+fn two_spellings_of_one_record_type_are_one_walk_and_it_compares_the_first_label_first() {
+    let source = comparable_with(indoc! {r#"
+        backwards : { b : Int, a : Int } -> { b : Int, a : Int } -> Order
+        backwards x y =
+          compare x y
+
+        forwards : { a : Int, b : Int } -> { a : Int, b : Int } -> Order
+        forwards x y =
+          compare x y
+    "#});
+    let modules = specialised_package(&[&source]);
+    let module = module_named(&modules, "Test");
+
+    assert_eq!(
+        specs(&modules, "Test"),
+        vec!["Comparable@record.compare [{ a : Int, b : Int }]".to_string()]
+    );
+    for name in ["backwards", "forwards"] {
+        assert_eq!(
+            resolutions(body(declaration(&module.ir, name), name)),
+            vec!["spec 0".to_string()],
+            "{} is a use of the one walk",
+            name
+        );
+    }
+
+    let walk = &module.ir.specialisations[0].declaration;
+    assert_eq!(walk.arity, 2);
+    assert!(walk.context.is_empty());
+    assert_eq!(
+        compare_calls(body(walk, "compare")),
+        vec![
+            ("$left.a".to_string(), "$right.a".to_string()),
+            ("$left.b".to_string(), "$right.b".to_string()),
+        ]
+    );
+}
+
+/// The walk of a record answers for each field once, and puts the rest of the walk where
+/// `combine`'s body reaches it: `Comparable`'s `combine x y = case x of EQ -> y; _ -> x`
+/// mentions `x` twice, and the walk of `{ a : Int, b : Int }` binds the answer for `a` once, ends
+/// in `matched`, and compares `b` only in the `EQ` branch.
+///
+/// Mutation-checked by placing `combine`'s first parameter without binding it in
+/// `Walker::place_combine`: `x` is then a name no branch binds and the text goes red; and by
+/// binding its second parameter ahead of the body (a `case` of the rest in `place_combine`'s
+/// third arm, as `Generated` does for a pattern that takes the rest apart): the comparison of
+/// `b` is then ahead of the `case` on `a`'s answer and the text goes red.
+#[test]
+fn the_walk_of_a_record_places_combine_as_a_derived_member_does() {
+    let source = comparable_with(indoc! {r#"
+        order : { a : Int, b : Int } -> { a : Int, b : Int } -> Order
+        order x y =
+          compare x y
+    "#});
+    let modules = specialised_package(&[&source]);
+    let module = module_named(&modules, "Test");
+
+    let walk = &module.ir.specialisations[0].declaration;
+    assert_eq!(
+        plain(body(walk, "compare")),
+        "case compare $left.a $right.a of { x -> case x of { EQ -> \
+         case compare $left.b $right.b of { x -> case x of { EQ -> EQ; _ -> x } }; _ -> x } }"
+    );
+    let parameters: Vec<&str> = walk
+        .body
+        .as_ref()
+        .map(|body| body.parameters.iter().map(|p| p.name.as_str()).collect())
+        .unwrap_or_default();
+    assert_eq!(parameters, vec!["$left", "$right"]);
+    assert_eq!(
+        walk.tpe.to_string(),
+        "{ a : Int, b : Int } -> { a : Int, b : Int } -> Order"
+    );
+}
+
+/// A record in a record is walked in turn: the outer walk asks for the member at the inner
+/// record, which is a walk of its own, and a field that has an instance is that instance's
+/// member. Each is held once by the using module, in the order found.
+///
+/// Mutation-checked by dropping the record branch of `resolve_member`: a member at a record is
+/// then a missing instance, and `specialised_package` panics.
+#[test]
+fn a_record_in_a_record_is_walked_by_its_own_walk() {
+    let source = comparable_with(indoc! {r#"
+        order : { inner : { a : Int }, b : Int } -> { inner : { a : Int }, b : Int } -> Order
+        order x y =
+          compare x y
+    "#});
+    let modules = specialised_package(&[&source]);
+
+    assert_eq!(
+        specs(&modules, "Test"),
+        vec![
+            "Comparable@record.compare [{ b : Int, inner : { a : Int } }]".to_string(),
+            "Comparable@record.compare [{ a : Int }]".to_string(),
+        ]
+    );
+
+    let module = module_named(&modules, "Test");
+    let outer = &module.ir.specialisations[0].declaration;
+    // `b` before `inner`, by label; the inner record's walk is `spec 1`, and the `Int` is an
+    // instance's member.
+    assert_eq!(
+        resolutions(body(outer, "compare"))[..2],
+        [
+            "Comparable@Int.compare of Test".to_string(),
+            "spec 1".to_string()
+        ]
+    );
+}
+
+/// A constrained function used at a record is a specialisation whose body asks for the member at
+/// the same record, which is the walk the function's use asks for: one walk, however many
+/// functions and uses reach it.
+///
+/// Mutation-checked by skipping the table lookup in `specialise_source`: the walk is found once for
+/// `before`'s body and once for the direct use, and the list goes red.
+#[test]
+fn a_constrained_function_at_a_record_reaches_the_one_walk() {
+    let source = comparable_with(indoc! {r#"
+        before : Comparable a => a -> a -> Bool
+        before x y =
+          case compare x y of
+            LT ->
+              True
+
+            _ ->
+              False
+
+        usedTwice : { a : Int } -> { a : Int } -> ( Bool, Order )
+        usedTwice x y =
+          ( before x y, compare x y )
+    "#});
+    let modules = specialised_package(&[&source]);
+
+    let found = specs(&modules, "Test");
+    assert_eq!(
+        found,
+        vec![
+            "before [{ a : Int }]".to_string(),
+            "Comparable@record.compare [{ a : Int }]".to_string(),
+        ]
+    );
+}
+
+/// A one-value derivation walks a record from the first field's answer: there is no `matched`
+/// and no `atConstructor`, so `{ b : Int, a : Int }`'s walk is `combine (size $value.a)
+/// (size $value.b)` and nothing else.
+///
+/// Mutation-checked by placing `atConstructor` ahead of the fields in `walk::build` (a part for
+/// it in the single-value arm): the walk then calls `combine` three times and the text goes red.
+#[test]
+fn a_record_is_walked_from_the_first_fields_answer_by_a_derivation_over_one_value() {
+    let source = indoc! {r#"
+        module Test exposing (..)
+
+        class Size a where
+          size : a -> Int
+
+          derived size
+            atConstructor _ =
+              100
+
+            combine x y =
+              case x of
+                0 ->
+                  y
+
+                _ ->
+                  x
+
+        instance Size Int where
+          size n =
+            n
+
+        measure : { b : Int, a : Int } -> Int
+        measure r =
+          size r
+    "#};
+    let modules = specialised_package(&[source]);
+    let module = module_named(&modules, "Test");
+
+    assert_eq!(
+        specs(&modules, "Test"),
+        vec!["Size@record.size [{ a : Int, b : Int }]".to_string()]
+    );
+    let walk = &module.ir.specialisations[0].declaration;
+    assert_eq!(walk.arity, 1);
+    assert_eq!(
+        plain(body(walk, "size")),
+        "case size $value.a of { x -> case x of { Int(0) -> size $value.b; _ -> x } }"
+    );
+}
+
+/// A member whose answer is a function takes a parameter for each arrow after the value it walks,
+/// as a derived member does, and the walk's last answer is handed it: the walk of
+/// `{ a : Int, b : Int }` for `hashWith : a -> Int -> Int` is a function of `$value` and `$p1`.
+///
+/// Mutation-checked by handing the walk no extra parameter in `walk::build` (an empty `extras`):
+/// the arity assertion goes red, and the body is `hashWith $value.a` where it should be applied
+/// to `$p1`.
+#[test]
+fn the_walk_of_a_record_takes_the_parameters_of_the_answers_arrows() {
+    let source = indoc! {r#"
+        module Test exposing (..)
+
+        class HashWith a where
+          hashWith : a -> Int -> Int
+
+          derived hashWith
+            atConstructor p n =
+              n
+
+            combine x y n =
+              x (y n)
+
+        instance HashWith Int where
+          hashWith a n =
+            n
+
+        run : { a : Int, b : Int } -> Int
+        run r =
+          hashWith r 1
+    "#};
+    let modules = specialised_package(&[source]);
+    let module = module_named(&modules, "Test");
+
+    let walk = &module.ir.specialisations[0].declaration;
+    assert_eq!(walk.arity, 2);
+    assert_eq!(walk.tpe.to_string(), "{ a : Int, b : Int } -> Int -> Int");
+    assert_eq!(
+        plain(body(walk, "hashWith")),
+        "case hashWith $value.a of { x -> case $p1 of { n -> x (hashWith $value.b n) } }"
     );
 }
 
