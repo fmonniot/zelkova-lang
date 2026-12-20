@@ -4,7 +4,7 @@
 //! and then asserts on the exact structure of the resulting `canonical::Module` —
 //! the pattern bindings, expression bodies, and types — not just that the value
 //! key is present.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use zelkova_compiler::canonical;
 use zelkova_compiler::name::QualName;
@@ -7176,6 +7176,7 @@ fn widgets_task_interface() -> (zelkova_compiler::name::Name, Interface) {
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
+        derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -9141,6 +9142,7 @@ fn lib_interface(incomplete: bool) -> HashMap<zelkova_compiler::name::Name, Inte
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
+        derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -17364,6 +17366,7 @@ fn a_list_literal_is_not_reported_when_the_list_module_is_what_failed() {
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
+        derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -17777,6 +17780,7 @@ fn a_list_pattern_is_not_reported_when_the_list_module_is_what_failed() {
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
+        derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -18198,6 +18202,7 @@ fn prefix_negation_is_not_reported_when_basics_is_what_failed() {
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
+        derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,

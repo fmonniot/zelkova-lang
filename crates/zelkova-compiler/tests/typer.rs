@@ -5486,6 +5486,96 @@ fn a_class_with_no_derivation_has_no_instance_at_a_record() {
     );
 }
 
+/// A class a module does not expose carries its derivation across the module boundary: an
+/// exposed constrained function that names it is used at a record from another module, and
+/// the record is walked.
+///
+/// Mutation-checked by making `ClassTable::of` read only `Interface::classes` for what is
+/// derivable (leaving out the `derivable_classes` loop): `Hid.h { a = 1 } { a = 1 }` is then a
+/// `NoRecordInstance` and the first assertion goes red. A class with no derivation, also
+/// unexposed, stays an error with the note that says so (second half).
+#[test]
+fn an_unexposed_class_with_a_derivation_discharges_a_record() {
+    let hid = indoc::indoc! {r#"
+        module Hid exposing (h)
+
+        class Hidden a where
+          hid : a -> a -> Bool
+
+          derived hid
+            matched = True
+            differed _ _ = False
+            combine x y =
+              case x of
+                True ->
+                  y
+
+                False ->
+                  False
+
+        instance Hidden Int where
+          hid a b = True
+
+        h : Hidden a => a -> a -> Bool
+        h x y =
+          hid x y
+    "#};
+
+    let main = indoc::indoc! {r#"
+        module Main exposing (..)
+
+        import Hid
+
+        int : Bool
+        int =
+          Hid.h 1 1
+
+        record : Bool
+        record =
+          Hid.h { a = 1 } { a = 1 }
+    "#};
+
+    let declaring = check_package_module(&[hid, main], "Hid");
+    assert!(declaring.is_ok(), "{:?}", declaring.err());
+    let checked = check_package_module(&[hid, main], "Main");
+    assert!(checked.is_ok(), "{:?}", checked.err());
+
+    let bare = indoc::indoc! {r#"
+        module Hid exposing (h)
+
+        class Hidden a where
+          hid : a -> a -> Bool
+
+        instance Hidden Int where
+          hid a b = True
+
+        h : Hidden a => a -> a -> Bool
+        h x y =
+          hid x y
+    "#};
+
+    let errors = check_package_module(&[bare, main], "Main").expect_err("no derivation");
+    match errors.as_slice() {
+        [CompilationError::Type(type_errors, _)] => {
+            let [error] = type_errors.as_slice() else {
+                panic!("expected one type error, got {:?}", type_errors);
+            };
+            match &error.kind {
+                typer::ErrorKind::NoRecordInstance { class, record, .. } => {
+                    assert_eq!(class.unqualified_name().as_str(), "Hidden");
+                    assert_eq!(format!("{}", record), "{ a : Int }");
+                }
+                other => panic!("expected `NoRecordInstance`, got {:?}", other),
+            }
+            assert_eq!(
+                ranges(&error.labels()),
+                vec![range_within(main, "Hid.h { a = 1 } { a = 1 }", "Hid.h")]
+            );
+        }
+        other => panic!("expected one type error, got {:?}", other),
+    }
+}
+
 /// A use through an operator whose `infix` declaration names a member raises the
 /// obligation the member does, at the operator.
 ///

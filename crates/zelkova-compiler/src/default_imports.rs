@@ -271,6 +271,7 @@ mod tests {
     use crate::canonical::{Type, TypeConstructor, UnionType};
     use crate::name::QualName;
     use crate::{ModuleName, PackageName};
+    use std::collections::HashSet;
 
     /// An interface named `module`, declaring a union of the same name when
     /// `with_union` — which is what a `Maybe(..)`-shaped entry needs to find.
@@ -306,6 +307,7 @@ mod tests {
                 opaque_unions: Default::default(),
                 infixes: HashMap::new(),
                 infix_functions: HashMap::new(),
+                derivable_classes: HashSet::new(),
                 classes: HashMap::new(),
                 instances: Vec::new(),
                 file: None,

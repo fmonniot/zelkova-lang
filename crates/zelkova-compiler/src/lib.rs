@@ -340,6 +340,19 @@ pub struct Interface {
     /// members out of. A member is not in [`values`](Self::values): an importer reaches it
     /// through its class.
     pub classes: HashMap<Name, canonical::ClassSignature>,
+    /// Every class the module declares whose instances can be derived, exposed or not
+    /// ([`ClassSignature::derivable`](canonical::ClassSignature::derivable)).
+    ///
+    /// The one part of an interface's classes the module's `exposing` header does not
+    /// filter, and for the reason [`instances`](Self::instances) is not filtered: an
+    /// exposed constrained function can name a class its module does not expose, and an
+    /// importer that uses the function at a record has to know whether the class walks a
+    /// record's fields ([*Records and
+    /// derivation*](../../docs/spec/records.md#records-and-derivation)). Name resolution
+    /// never reads it, so it makes no class nameable. Only the type checker reads it. A
+    /// hand-built interface that leaves it empty withholds nothing from
+    /// [`classes`](Self::classes), whose derivable entries count as well.
+    pub derivable_classes: HashSet<Name>,
     /// Every instance in scope in the module: the ones it declares, and every one an
     /// import brought into it.
     ///
@@ -400,6 +413,7 @@ impl Interface {
             infixes: HashMap::new(),
             infix_functions: HashMap::new(),
             classes: HashMap::new(),
+            derivable_classes: HashSet::new(),
             instances: Vec::new(),
             file: Some(file),
             incomplete: true,

@@ -28,8 +28,8 @@
 //!   is one obligation of the same class for each field's type, in label order, and each is
 //!   answered as any other is. A field whose type has no instance is [`ErrorKind::NoInstance`]
 //!   naming the field. A class that carries none has no way to answer for a record, and
-//!   that is [`ErrorKind::NoRecordInstance`]; so is a class this module cannot see the
-//!   declaration of, which it cannot know to be derivable.
+//!   that is [`ErrorKind::NoRecordInstance`]. Whether a class carries one is known of every
+//!   class a module in reach declares, exposed or not.
 //! - **A variable.** It is answered if a *given* provides it, and otherwise it is left for
 //!   the declaration to account for: see below.
 //!
@@ -81,7 +81,7 @@ use crate::canonical::{
 use crate::ir::Predicate;
 use crate::name::{Name, QualName};
 use crate::{Interface, scalars};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use zelkova_syntax::position::NodeSpan;
 use zelkova_syntax::tuple::Tuple;
 
@@ -115,29 +115,46 @@ impl Obligation {
 pub(super) struct ClassTable<'a> {
     classes: HashMap<QualName, &'a ClassSignature>,
     instances: HashMap<(QualName, HeadName), &'a InstanceSignature>,
+    /// Every class in reach that carries a derivation, whether or not a module exposes
+    /// it: a constrained function can name one its module does not.
+    derivable: HashSet<QualName>,
 }
 
 impl<'a> ClassTable<'a> {
     /// The classes of `module` and of each interface it was checked against, and every
     /// instance in scope in `module`: its own and the ones its imports brought.
     ///
-    /// An interface carries only the classes its module exposes, so a class that no
-    /// import exposes is not here, and neither is the superclass of one that is, when its
-    /// declaring module is not imported. That leaves a superclass of a superclass out of
-    /// the givens in the one case where the class in the middle is exposed by nothing the
-    /// module imports.
+    /// An interface carries the signatures of only the classes its module exposes, so a
+    /// class that no import exposes has no signature here, and neither has the superclass
+    /// of one that is, when its declaring module is not imported. That leaves a superclass
+    /// of a superclass out of the givens in the one case where the class in the middle is
+    /// exposed by nothing the module imports. Whether a class is derivable is known for
+    /// every class, because an interface lists those it declares
+    /// ([`Interface::derivable_classes`]).
     pub(super) fn of(
         module: &'a CanonicalModule,
         interfaces: &'a HashMap<Name, Interface>,
     ) -> ClassTable<'a> {
         let mut classes = HashMap::new();
+        let mut derivable = HashSet::new();
         for interface in interfaces.values() {
             for (name, signature) in &interface.classes {
-                classes.insert(interface.module_name.qualify_name(name), signature);
+                let qualified = interface.module_name.qualify_name(name);
+                if signature.derivable() {
+                    derivable.insert(qualified.clone());
+                }
+                classes.insert(qualified, signature);
+            }
+            for name in &interface.derivable_classes {
+                derivable.insert(interface.module_name.qualify_name(name));
             }
         }
         for (name, class) in &module.classes {
-            classes.insert(module.name.qualify_name(name), &class.signature);
+            let qualified = module.name.qualify_name(name);
+            if class.signature.derivable() {
+                derivable.insert(qualified.clone());
+            }
+            classes.insert(qualified, &class.signature);
         }
 
         // The module's own instances go in last, so that were one reachable by both
@@ -152,7 +169,11 @@ impl<'a> ClassTable<'a> {
             instances.insert((signature.class.clone(), signature.head.name()), signature);
         }
 
-        ClassTable { classes, instances }
+        ClassTable {
+            classes,
+            instances,
+            derivable,
+        }
     }
 
     /// A table that knows no class and no instance, for a caller with nothing to discharge
@@ -161,12 +182,18 @@ impl<'a> ClassTable<'a> {
         ClassTable {
             classes: HashMap::new(),
             instances: HashMap::new(),
+            derivable: HashSet::new(),
         }
     }
 
     /// The signature of `class`, when a module in reach exposes it.
     pub(super) fn class(&self, class: &QualName) -> Option<&'a ClassSignature> {
         self.classes.get(class).copied()
+    }
+
+    /// Whether `class` carries a derivation, which is what lets it answer for a record.
+    fn derivable(&self, class: &QualName) -> bool {
+        self.derivable.contains(class)
     }
 
     /// `class` required of `tpe`, and every superclass that implies, added to `into`.
@@ -356,10 +383,7 @@ fn entail(
         // how it is derived walks the record's fields, in label order, and asks the same
         // class of each.
         Type::Record(fields) => {
-            if !table
-                .class(&predicate.class)
-                .is_some_and(|class| class.derivable())
-            {
+            if !table.derivable(&predicate.class) {
                 return Err(ErrorKind::NoRecordInstance {
                     class: predicate.class.clone(),
                     record: Box::new(predicate.tpe.clone()),

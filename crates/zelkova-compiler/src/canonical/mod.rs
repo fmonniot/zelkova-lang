@@ -360,6 +360,13 @@ impl Module {
             .map(|(name, class)| (name.clone(), class.signature.clone()))
             .collect();
 
+        let derivable_classes = self
+            .classes
+            .iter()
+            .filter(|(_, class)| class.signature.derivable())
+            .map(|(name, _)| name.clone())
+            .collect();
+
         let instances = self
             .instances
             .iter()
@@ -385,6 +392,7 @@ impl Module {
             infixes,
             infix_functions,
             classes,
+            derivable_classes,
             instances,
             file,
             incomplete: self.incomplete,
