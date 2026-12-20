@@ -1932,6 +1932,7 @@ impl DerivationCheck<'_> {
                         binding: Unchecked {
                             name: binding.clone(),
                             span: value.span(),
+                            failed_chunks: Vec::new(),
                             reported,
                         },
                     });

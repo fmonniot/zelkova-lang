@@ -7717,6 +7717,61 @@ fn a_caller_of_a_broken_declaration_is_checked_against_its_annotation() {
     assert_eq!(unchecked, vec![(&Name::from("f"), true)]);
 }
 
+/// An unchecked declaration a failed chunk names carries the chunk's span beside the
+/// span of what parsed, the two as `canonical::Broken` has them: `f`'s `span` is its
+/// annotation alone and `failed_chunks` holds its failed binding, with `g` between them
+/// inside neither.
+///
+/// Mutation-checked by leaving `failed_chunks` out of what `ir::build` copies from each
+/// `Broken` (an empty `Vec`): the list is empty and the assertion on it goes red.
+#[test]
+fn an_unchecked_declaration_a_failed_chunk_names_carries_the_chunk_apart() {
+    use codespan_reporting::files::SimpleFile;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (f, g)
+
+        f : Int -> Int
+
+        g : Int
+        g = 1
+
+        f x = = x
+    "#};
+    let file = SimpleFile::new("Test.zel".to_string(), source.to_string());
+    let parsed = zelkova_syntax::parser::parse_recovering(&file);
+    let parsed = parsed.module.expect("the header parses");
+    let interfaces = HashMap::from([basics_interface()]);
+
+    let module = match check_module_recovering(&test_package(), &interfaces, &parsed) {
+        dependencies::Outcome::Module(module, _) => module,
+        dependencies::Outcome::Failed(error) => {
+            panic!("expected a module beside its errors, got {:?}", error)
+        }
+    };
+
+    let [f] = module.ir.unchecked.as_slice() else {
+        panic!(
+            "expected `f` alone unchecked, got {:?}",
+            module.ir.unchecked
+        );
+    };
+    assert_eq!(f.name, Name::from("f"));
+    let annotation = source.find("f : Int -> Int").expect("source annotates `f`");
+    assert_eq!(
+        f.span.to_range(),
+        Some(annotation..annotation + "f : Int -> Int".len())
+    );
+    let binding = source.find("f x = = x").expect("source binds `f`");
+    assert_eq!(
+        f.failed_chunks
+            .iter()
+            .map(|chunk| chunk.to_range().map(|range| range.start))
+            .collect::<Vec<_>>(),
+        vec![Some(binding)]
+    );
+}
+
 /// A module with an import that does not resolve still has a canonical form and
 /// publishes its interface, so a module importing it reports nothing about it: the one
 /// error of the build is `A`'s own unresolved import.

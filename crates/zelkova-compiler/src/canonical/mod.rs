@@ -123,8 +123,20 @@ pub struct Module {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Broken {
     pub name: Name,
-    /// Where the declaration was written, annotation and body together.
+    /// Where what parsed of the declaration was written: its annotation and its bindings,
+    /// which stand together, so no other declaration lies inside this span.
+    /// `NodeSpan::none()` when nothing of it parsed, because only
+    /// [`failed_chunks`](Self::failed_chunks) declare it.
+    ///
+    /// A chunk that failed to parse is not covered, because a failed chunk can stand
+    /// apart from the annotation, or from another chunk, with other declarations
+    /// between; a span over both would enclose them, and a position-to-node lookup would
+    /// answer with this declaration for a position inside one of them.
     pub span: NodeSpan,
+    /// Where each chunk that failed to parse and would have declared this name was
+    /// written, in source order, each on its own. Empty when none did: the declaration
+    /// is broken for an error of its own.
+    pub failed_chunks: Vec<NodeSpan>,
     /// The type of the declaration's annotation, when it has one and both that type and
     /// its context canonicalized; `None` when either failed.
     pub tpe: Option<Type>,
@@ -148,6 +160,7 @@ impl Broken {
         Broken {
             name: function.name.clone(),
             span: function.span,
+            failed_chunks: Vec::new(),
             tpe,
             context,
             annotation_span,
@@ -5362,7 +5375,7 @@ pub fn canonicalize_recovering(
             // A declaration a failed chunk names is broken whatever parsed of it, and
             // only its annotation, when one parsed, is checked: a missing signature or
             // a binding beside it may be the chunk that failed.
-            if let Some(chunk) = unparsed.get(&function.name) {
+            if let Some(chunks) = unparsed.get(&function.name) {
                 return Err(match tpe {
                     Some(Ok(tpe)) => {
                         let mut errors: Vec<Error> = check_facade_signature(function, &tpe)
@@ -5370,14 +5383,14 @@ pub fn canonicalize_recovering(
                             .into_iter()
                             .collect();
                         errors.extend(repeated);
-                        Rejected::unparsed(function, Some((tpe, Vec::new())), errors, *chunk)
+                        Rejected::unparsed(function, Some((tpe, Vec::new())), errors, chunks)
                     }
                     Some(Err(error)) => {
                         let mut errors = vec![error];
                         errors.extend(repeated);
-                        Rejected::unparsed(function, None, errors, *chunk)
+                        Rejected::unparsed(function, None, errors, chunks)
                     }
-                    None => Rejected::unparsed(function, None, repeated, *chunk),
+                    None => Rejected::unparsed(function, None, repeated, chunks),
                 });
             }
 
@@ -5657,9 +5670,10 @@ pub fn canonicalize_recovering(
         unparsed
             .iter()
             .filter(|(name, _)| !source.functions.iter().any(|f| &f.name == *name))
-            .map(|(name, chunk)| Broken {
+            .map(|(name, chunks)| Broken {
                 name: name.clone(),
-                span: *chunk,
+                span: NodeSpan::none(),
+                failed_chunks: chunks.clone(),
                 tpe: None,
                 context: Vec::new(),
                 annotation_span: NodeSpan::none(),
@@ -5740,15 +5754,17 @@ pub fn canonicalize_recovering(
 }
 
 /// Every value a declaration chunk of `source` that failed to parse names
-/// ([`parser::Failed::declares`]), with where it was written: the chunk's text, or the
-/// text of every chunk naming it merged.
-fn unparsed_values(source: &parser::Module) -> HashMap<Name, NodeSpan> {
-    let mut unparsed: HashMap<Name, NodeSpan> = HashMap::new();
+/// ([`parser::Failed::declares`]), with where it was written: the span of each chunk
+/// naming it, one apart from the next and in source order. They are not merged, since
+/// the smallest span covering two chunks covers whatever is declared between them.
+fn unparsed_values(source: &parser::Module) -> HashMap<Name, Vec<NodeSpan>> {
+    let mut unparsed: HashMap<Name, Vec<NodeSpan>> = HashMap::new();
     for failed in &source.failed {
         if let Some(name) = &failed.declares {
-            let chunk = NodeSpan::new(failed.span.start, failed.span.end);
-            let span = unparsed.entry(name.clone()).or_insert(chunk);
-            *span = span.merge(chunk);
+            unparsed
+                .entry(name.clone())
+                .or_default()
+                .push(NodeSpan::new(failed.span.start, failed.span.end));
         }
     }
     unparsed
@@ -6359,7 +6375,7 @@ struct Values {
 fn do_values(
     env: &mut RootEnvironment,
     functions: &[parser::Function],
-    unparsed: &HashMap<Name, NodeSpan>,
+    unparsed: &HashMap<Name, Vec<NodeSpan>>,
 ) -> Values {
     // Before resolving expressions, we store the top-level values in the environment.
     // We do so first because their expression below could refer to them.
@@ -6398,7 +6414,7 @@ fn do_values(
 fn value_declaration(
     env: &RootEnvironment,
     function: &parser::Function,
-    unparsed: &HashMap<Name, NodeSpan>,
+    unparsed: &HashMap<Name, Vec<NodeSpan>>,
     unresolved: &mut Vec<Error>,
 ) -> Result<Value, Box<Rejected>> {
     let annotation = annotation(env, function);
@@ -6406,13 +6422,13 @@ fn value_declaration(
     // A declaration a failed chunk names is broken whatever parsed of it. Its body
     // is not read: a binding that parsed may be one of several, and a missing one
     // may be the chunk that failed, so nothing said about it would be news.
-    if let Some(chunk) = unparsed.get(&function.name) {
+    if let Some(chunks) = unparsed.get(&function.name) {
         return Err(match annotation {
-            Annotation::Absent => Rejected::unparsed(function, None, vec![], *chunk),
+            Annotation::Absent => Rejected::unparsed(function, None, vec![], chunks),
             Annotation::Canonical(tpe, context) => {
-                Rejected::unparsed(function, Some((tpe, context)), vec![], *chunk)
+                Rejected::unparsed(function, Some((tpe, context)), vec![], chunks)
             }
-            Annotation::Failed(errors) => Rejected::unparsed(function, None, errors, *chunk),
+            Annotation::Failed(errors) => Rejected::unparsed(function, None, errors, chunks),
         });
     }
 
@@ -6500,16 +6516,17 @@ impl Rejected {
 
     /// `function`, which a declaration chunk that failed to parse also declares, recorded
     /// as broken with `annotation` as its annotation's type and context, because of
-    /// `errors` and of the syntax error already reported. Its span covers the failed
-    /// chunk, `chunk`, as well as what parsed.
+    /// `errors` and of the syntax error already reported. Its span covers what parsed,
+    /// and `chunks`, the failed chunks naming it, are kept beside it and not merged
+    /// into it ([`Broken::span`]).
     fn unparsed(
         function: &parser::Function,
         annotation: Option<(Type, Vec<Constraint>)>,
         errors: Vec<Error>,
-        chunk: NodeSpan,
+        chunks: &[NodeSpan],
     ) -> Box<Rejected> {
         let mut rejected = Rejected::new(function, annotation, errors);
-        rejected.broken.span = rejected.broken.span.merge(chunk);
+        rejected.broken.failed_chunks = chunks.to_vec();
         rejected
     }
 
@@ -6918,7 +6935,7 @@ fn binding_value(
 fn member_clashes(
     members: &[(&Name, &Name, NodeSpan)],
     functions: &[parser::Function],
-    unparsed: &HashMap<Name, NodeSpan>,
+    unparsed: &HashMap<Name, Vec<NodeSpan>>,
 ) -> Vec<Error> {
     let mut errors = Vec::new();
 
@@ -6927,7 +6944,11 @@ fn member_clashes(
             .iter()
             .find(|f| &f.name == *member)
             .map(|f| f.span)
-            .or_else(|| unparsed.get(*member).copied());
+            .or_else(|| {
+                unparsed
+                    .get(*member)
+                    .and_then(|chunks| chunks.first().copied())
+            });
 
         if let Some(other) = value {
             errors.push(Error::MemberNameTaken(
@@ -7122,7 +7143,7 @@ fn do_infixes(
     env: &mut RootEnvironment,
     functions: &[parser::Function],
     members: &[(&Name, &Name, NodeSpan)],
-    unparsed: &HashMap<Name, NodeSpan>,
+    unparsed: &HashMap<Name, Vec<NodeSpan>>,
 ) -> (HashMap<Name, Infix>, Vec<Error>) {
     // Each operator's first declaration, so a second one can say where the first was.
     let mut declared: HashMap<Name, NodeSpan> = HashMap::new();
