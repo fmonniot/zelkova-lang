@@ -155,6 +155,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-52 | bug | low | closed 2026-12-16 | A class derivation binding the typer answers `UnboundName` for is accepted unchecked, with nothing recorded |
 | BUG-53 | bug | low | closed 2026-12-13 | A repeated `type` declaration marks the module incomplete and hides an unrelated not-found error |
 | BUG-54 | bug | low | closed 2026-12-16 | A module's functions are canonicalized in `HashMap` order, so independent diagnostics come out in a different order on each run |
+| [BUG-55](bug-55.md) | bug | medium | open | A declaration that refers to an unannotated declaration of its own module is never type checked |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |
@@ -237,6 +238,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [SPEC-43](spec-43.md) | task | — | open | Whether the constant-stack guarantee covers an instance binding that recurses through its class member |
 | [SPEC-44](spec-44.md) | task | — | open | Whether an alias spelled like an auto-imported module should shadow it, rather than collide with it |
 | [SPEC-45](spec-45.md) | task | — | open | Whether a `let` binding's annotation must stand directly above it, as a declaration's must |
+| [SPEC-46](spec-46.md) | task | — | open | The spec does not say which `negate` a prefix negation applies |
 | LANG-1 | task | — | closed 2026-10-01 | Remove the `true`/`false` keywords; booleans are ordinary constructors |
 | LANG-2 | task | — | closed 2026-09-13 | `javascript` is reserved outright, unlike the other three soft keywords — subsumed by LANG-54 |
 | LANG-3 | task | — | closed 2026-12-12 | The tokenizer accepts a titlecase-initial identifier and a float with no digit after the point |

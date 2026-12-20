@@ -3,13 +3,13 @@
 **Settled:** 2026-12-20, in `LANG-4`.
 **Status:** live.
 **Where the rule lives:** [Expressions](../spec/expressions.md#prefix-negation) and [Lexical
-structure](../spec/lexical-structure.md#prefix-negation), for what `-e` means; the code, for
-how the compiler reads it: `negation` in
+structure](../spec/lexical-structure.md#prefix-negation) say where a `-` negates and that `-e`
+is the negation of `e`; neither says which `negate` that is, which [SPEC-46](../tickets/spec-46.md)
+adds. The code carries it until then: `negation` in
 [`canonical/mod.rs`](../../crates/zelkova-compiler/src/canonical/mod.rs) and `scalars::NEGATE`
 ([`scalars.rs`](../../crates/zelkova-compiler/src/scalars.rs)).
 
-`SPEC-2` settled that a `-` with no left operand is negation, typed like its operand, and that
-the rule has no exceptions. The grammar had read it as `0 - e`, subtraction from an `Int`
+`SPEC-2` settled that a `-` with no left operand is negation, typed like its operand. The grammar had read it as `0 - e`, subtraction from an `Int`
 literal, which made `-3.14` a type error and blamed a literal the source does not hold. Reading
 it as negation needs a function to apply, and `Basics`' `Number` class already has one,
 `negate : a -> a`, with an instance for `Int` and one for `Float`. What was left open was how
@@ -24,13 +24,16 @@ declaration's name and is never used to resolve a name a program wrote
 (`Environment::declared_value`). It is the route [DEC-30](dec-30.md) decision 1 gave a list
 literal's `Nil` and `Cons`: the compiler holds the name, and what canonicalization asks of the
 scope is only that the declaration be in reach, through an import of `Basics`, written or
-default, or by being `Basics` itself. A module where it is not — in practice a module of
-`zelkova-core` that imports no `Basics` — gets `NegateUnavailable` at the `-`.
+default, or by being `Basics` itself. A module where `Basics` is not in reach — in practice a
+module of `zelkova-core` that imports no `Basics` — gets `NegateUnavailable` at the `-`. One
+where it is in reach and declares no `negate`, as a `zelkova-core` fork's can, gets
+`NegateMissing` there; the first error says the module is not imported, which would be false
+of the second.
 
-So nothing in scope changes what `-e` means. A module may declare its own `negate`, a parameter
-or a `let` may bind one, and an `import Basics as B` or `import Basics exposing (Int)` leaves no
-spelling of `negate` in scope; in each, `-e` is still `Basics.negate e`. That is what "no
-exceptions" asks of a rule that reads off the text alone.
+So nothing in scope changes what `-e` means. A module may declare its own `negate`, and a
+parameter or a `let` may bind one. `import Basics as B` leaves no `Basics.negate` in scope and
+`import Basics exposing (Int)` leaves no bare `negate`; in each, `-e` is still `Basics.negate
+e`. The tests in `crates/zelkova-compiler/tests/canonical.rs` pin each of these.
 
 ## What it was chosen over
 
