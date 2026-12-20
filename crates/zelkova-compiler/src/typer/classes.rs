@@ -22,11 +22,14 @@
 //!   turn, so `Eq (Maybe Colour)` asks for `Eq Colour`. Each is on a strictly smaller
 //!   type, so the asking stops.
 //! - **A function type.** No instance can be declared for one, so the same error.
-//! - **A record type.** Accepted, with no further obligation. A record is no instance's
-//!   head, so there is no lookup to make; a class that carries a derivation walks a record
-//!   field by field ([`records.md`](../../../docs/spec/records.md#records-and-derivation)),
-//!   which [`LANG-85`](../../../docs/tickets/lang-85.md) implements. Until it does an
-//!   obligation at a record is neither answered nor refused.
+//! - **A record type.** A record is no instance's head, so there is no lookup to make. A
+//!   class that carries a derivation walks a record field by field
+//!   ([`records.md`](../../../docs/spec/records.md#records-and-derivation)): the obligation
+//!   is one obligation of the same class for each field's type, in label order, and each is
+//!   answered as any other is. A field whose type has no instance is [`ErrorKind::NoInstance`]
+//!   naming the field. A class that carries none has no way to answer for a record, and
+//!   that is [`ErrorKind::NoRecordInstance`]; so is a class this module cannot see the
+//!   declaration of, which it cannot know to be derivable.
 //! - **A variable.** It is answered if a *given* provides it, and otherwise it is left for
 //!   the declaration to account for: see below.
 //!
@@ -69,8 +72,8 @@
 //! first. A missing instance ends the reading at once unless a variable was met before it.
 
 use super::{
-    ErrorKind, Origin, Reason, Substitution, Type, TypeLiteral, TypeVariable, VariableNames,
-    Written, free_variables_in_order,
+    ErrorKind, Origin, Reason, RecordField, Substitution, Type, TypeLiteral, TypeVariable,
+    VariableNames, Written, free_variables_in_order,
 };
 use crate::canonical::{
     ClassSignature, HeadName, InstanceHead, InstanceSignature, Module as CanonicalModule,
@@ -247,6 +250,7 @@ pub(super) fn discharge(
             predicate,
             &obligation.origin,
             None,
+            None,
             &mut residuals,
         ) {
             if residuals.is_empty() {
@@ -325,19 +329,22 @@ pub(super) fn discharge(
 /// on a variable onto `residuals`.
 ///
 /// `needed_by` is the obligation of the use itself when `predicate` is one of its
-/// instance's constraints, so that an error says what asked for it.
+/// instance's constraints, so that an error says what asked for it. `field` is the field
+/// of a record `predicate` was asked of, when it is a part of walking one.
 fn entail(
     table: &ClassTable,
     given: &[(QualName, Type)],
     predicate: Predicate,
     origin: &Origin,
     needed_by: Option<&Predicate>,
+    field: Option<&RecordField>,
     residuals: &mut Vec<Residual>,
 ) -> Result<(), ErrorKind> {
     let no_instance = |predicate: &Predicate| ErrorKind::NoInstance {
         class: predicate.class.clone(),
         tpe: Box::new(predicate.tpe.clone()),
         needed_by: needed_by.map(|required| Box::new(required.clone())),
+        field: field.map(|field| Box::new(field.clone())),
         origin: Box::new(origin.clone()),
     };
 
@@ -345,10 +352,45 @@ fn entail(
         Type::Variable(variable) => variable,
         // No instance can be declared for a function type, by the head rule.
         Type::Fun { .. } => return Err(no_instance(&predicate)),
-        // A record is no instance's head, so there is nothing to look up. A class with a
-        // derivation walks a record's fields (`docs/spec/records.md`, LANG-85), and nothing
-        // does yet: the obligation is accepted, asks nothing further and raises no error.
-        Type::Record(_) => return Ok(()),
+        // A record is no instance's head, so there is nothing to look up: a class that says
+        // how it is derived walks the record's fields, in label order, and asks the same
+        // class of each.
+        Type::Record(fields) => {
+            if !table
+                .class(&predicate.class)
+                .is_some_and(|class| class.derivable())
+            {
+                return Err(ErrorKind::NoRecordInstance {
+                    class: predicate.class.clone(),
+                    record: Box::new(predicate.tpe.clone()),
+                    origin: Box::new(origin.clone()),
+                });
+            }
+
+            let through = Origin::new(Reason::RecordField, origin.span);
+            for (label, tpe) in fields {
+                let required = Predicate {
+                    class: predicate.class.clone(),
+                    tpe: tpe.clone(),
+                };
+                let of = RecordField {
+                    label: label.clone(),
+                    tpe: tpe.clone(),
+                    record: predicate.tpe.clone(),
+                };
+                entail(
+                    table,
+                    given,
+                    required,
+                    &through,
+                    needed_by,
+                    Some(&of),
+                    residuals,
+                )?;
+            }
+
+            return Ok(());
+        }
         _ => {
             let Some((head, arguments)) = head_of(&predicate.tpe) else {
                 return Err(no_instance(&predicate));
@@ -382,7 +424,15 @@ fn entail(
                     class: constraint.class.clone(),
                     tpe: argument.clone(),
                 };
-                entail(table, given, required, &derived, Some(top), residuals)?;
+                entail(
+                    table,
+                    given,
+                    required,
+                    &derived,
+                    Some(top),
+                    field,
+                    residuals,
+                )?;
             }
 
             return Ok(());

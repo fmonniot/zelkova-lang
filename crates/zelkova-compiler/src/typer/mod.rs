@@ -138,6 +138,10 @@ pub enum Reason {
     /// requires an instance in turn, at the type the instance was used at. Carried by an
     /// `Obligation` at the span of the use that started the chain.
     InstanceContext,
+    /// A record's obligation is answered by one obligation for each of its fields, at the
+    /// field's type. Carried by an `Obligation` at the span of the use that started the
+    /// chain.
+    RecordField,
     /// A class with a superclass requires an instance of the superclass at every type it
     /// has an instance for. Carried by an `Obligation` at the span of the instance
     /// declaration.
@@ -192,6 +196,7 @@ impl Reason {
             | Reason::RecordPatternEntryWithBindings => "this field's pattern",
             Reason::InstanceRequired => "this use requires an instance",
             Reason::InstanceContext => "this use requires an instance, through another's context",
+            Reason::RecordField => "this use requires an instance, through a record's field",
             Reason::SuperclassInstance => "this instance requires an instance of its superclass",
             Reason::InstanceMember => "this instance",
             Reason::DerivationBinding => "this derivation",
@@ -232,6 +237,7 @@ impl Reason {
             | Reason::RecordPatternEntryWithBindings => "expected because of this field's pattern",
             Reason::InstanceRequired => "an instance is required because of this use",
             Reason::InstanceContext => "an instance is required through another's context here",
+            Reason::RecordField => "an instance is required through a record's field here",
             Reason::SuperclassInstance => "an instance is required because of this superclass",
             Reason::InstanceMember => "expected because this instance gives the member this type",
             Reason::DerivationBinding => {
@@ -281,7 +287,10 @@ impl Reason {
             ),
             // The error that carries one of these says what is required and why, so a rule
             // note beside it would say it twice.
-            Reason::InstanceRequired | Reason::InstanceContext | Reason::SuperclassInstance => None,
+            Reason::InstanceRequired
+            | Reason::InstanceContext
+            | Reason::RecordField
+            | Reason::SuperclassInstance => None,
             _ => None,
         }
     }
@@ -528,6 +537,19 @@ pub enum ErrorKind {
         /// Boxed for the reason `UnificationFailed`'s types are.
         tpe: Box<Type>,
         needed_by: Option<Box<Predicate>>,
+        /// The field of a record the type was found in, when the obligation came from
+        /// walking a record: [a record is walked field by
+        /// field](../../docs/spec/records.md#records-and-derivation), so a field whose type
+        /// has no instance is what the error names.
+        field: Option<Box<RecordField>>,
+        origin: Box<Origin>,
+    },
+    /// A class is required of a record type, and the class carries no derivation to walk
+    /// its fields with: a record is the head of no instance, so nothing else could answer.
+    NoRecordInstance {
+        class: QualName,
+        /// The record type, boxed for the reason `UnificationFailed`'s types are.
+        record: Box<Type>,
         origin: Box<Origin>,
     },
     /// A class is required of a type variable the declaration's type holds, and the
@@ -563,6 +585,17 @@ pub enum ErrorKind {
     },
 }
 
+/// A field of a record, as an error about the walk of the record names it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordField {
+    /// The field's label.
+    pub label: Name,
+    /// The type the field has in its record.
+    pub tpe: Type,
+    /// The record the field is in.
+    pub record: Type,
+}
+
 /// What a constraint would have to be written in, for [`ErrorKind::MissingConstraint`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Written {
@@ -588,6 +621,7 @@ impl ErrorKind {
             | ErrorKind::RigidVariable { origin, .. }
             | ErrorKind::CircularType { origin, .. }
             | ErrorKind::NoInstance { origin, .. }
+            | ErrorKind::NoRecordInstance { origin, .. }
             | ErrorKind::MissingConstraint { origin, .. }
             | ErrorKind::ConstraintNeedsAnnotation { origin, .. }
             | ErrorKind::UndeterminedConstraint { origin, .. } => Some(origin.as_ref()),
@@ -700,10 +734,38 @@ impl ErrorKind {
                 Spelled(tpe, spellings),
                 label.as_str()
             ),
+            ErrorKind::NoInstance {
+                class,
+                tpe,
+                field: Some(field),
+                ..
+            } => {
+                if tpe.as_ref() == &field.tpe {
+                    format!(
+                        "the field `{}` has type `{}`, which has no instance of `{}`",
+                        field.label.as_str(),
+                        Spelled(tpe, spellings),
+                        class.unqualified_name()
+                    )
+                } else {
+                    format!(
+                        "the field `{}` has type `{}`, and there is no instance of `{}` for `{}`",
+                        field.label.as_str(),
+                        Spelled(&field.tpe, spellings),
+                        class.unqualified_name(),
+                        Spelled(tpe, spellings)
+                    )
+                }
+            }
             ErrorKind::NoInstance { class, tpe, .. } => format!(
                 "there is no instance of `{}` for `{}`",
                 class.unqualified_name(),
                 Spelled(tpe, spellings)
+            ),
+            ErrorKind::NoRecordInstance { class, record, .. } => format!(
+                "there is no instance of `{}` for the record type `{}`",
+                class.unqualified_name(),
+                Spelled(record, spellings)
             ),
             ErrorKind::MissingConstraint {
                 class,
@@ -933,13 +995,33 @@ impl PhaseError for Error {
                 "a record pattern names some of the fields of the record it matches, and each label it names must be one of them"
                     .to_string(),
             ),
+            ErrorKind::NoRecordInstance { class, .. } => {
+                notes.push(
+                    "a record type is the head of no instance, so a class reaches one only by saying how it is derived, and a derivation walks a record's fields"
+                        .to_string(),
+                );
+                notes.push(format!(
+                    "`{}` carries no derivation",
+                    class.unqualified_name()
+                ));
+            }
             ErrorKind::NoInstance {
                 class,
                 tpe,
                 needed_by,
+                field,
                 ..
             } => {
                 let class = class.unqualified_name();
+
+                if let Some(field) = field {
+                    notes.push(format!(
+                        "`{}` is required of a record's fields, one at a time, in the order of their labels: this is the field `{}` of `{}`",
+                        class,
+                        field.label.as_str(),
+                        Spelled(&field.record, &self.spellings)
+                    ));
+                }
 
                 notes.push(match tpe.as_ref() {
                     Type::Fun { .. } => {

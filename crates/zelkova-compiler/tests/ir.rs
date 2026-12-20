@@ -3403,8 +3403,8 @@ fn the_result_for_one_build_is_the_same_on_every_run() {
     }
 }
 
-/// A class at a record type is accepted by the type checker, which looks no instance up for
-/// one, and has no instance to be resolved to: the pass says so, naming the class and the
+/// A class at a record type is accepted by the type checker, which walks the fields of one, and
+/// has no instance to be resolved to: the pass says so, naming the class and the
 /// record, and points at the ticket that implements it.
 ///
 /// Mutation-checked by treating a record as resolved with no instance in `Reader::resolve_member`:
@@ -3416,6 +3416,21 @@ fn a_class_at_a_record_type_has_no_instance_to_resolve_to() {
 
         class Eq a where
           eq : a -> a -> Bool
+
+          derived eq
+            matched = True
+            differed _ _ = False
+            combine x y =
+              case x of
+                True ->
+                  y
+
+                False ->
+                  False
+
+        instance Eq Int where
+          eq a b =
+            True
 
         same : { x : Int } -> Bool
         same r =
