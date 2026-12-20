@@ -562,7 +562,9 @@ fn specialise_build(
 /// itself.
 struct ModuleToEmit {
     module: CheckedModule,
-    /// The file it was read from, which an emission error's labels point into.
+    /// The file it was read from, which an emission error's labels point into — unless the
+    /// error was found in a copy of another module's code ([`zelkova_js::Error::InCopy`]),
+    /// whose labels point into the file of the module that wrote it.
     file: Option<SourceFileId>,
     /// For a facade, its JavaScript companion when one sits beside its `.zel` source —
     /// a file of the same base name in the same directory
