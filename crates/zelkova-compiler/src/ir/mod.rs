@@ -526,6 +526,13 @@ pub struct Specialisation {
     /// code does depend on one reads its type off the nodes of
     /// [`declaration`](Self::declaration), where it is left a variable.
     pub key: Vec<Type>,
+    /// The module the copied code was written in: the one that declares the function, the
+    /// instance, or the class whose derivation the copy walks a record with.
+    ///
+    /// It is the module of the spans in [`declaration`](Self::declaration) — a copy keeps
+    /// the spans it was written with — which is not the module the copy is placed in unless
+    /// the two are one. An error found in the copy is about text of this module's file.
+    pub origin: ModuleName,
     /// The copy: the declaring declaration's name and parameters, its type and every type in
     /// its body with the key applied, an empty [`context`](Declaration::context), and
     /// [`Declaration::arity`] and [`Declaration::span`] as it was written.

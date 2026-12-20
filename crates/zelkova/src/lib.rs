@@ -424,8 +424,17 @@ fn compile(
             .collect();
         test_tree_modules.extend(root_tests_checked);
 
+        // The file each module of both trees was read from, which an error found in a copy
+        // placed in one module of code written in another is drawn on.
+        let files_of: HashMap<ModuleName, Option<SourceFileId>> = checked
+            .iter()
+            .chain(test_tree_modules.iter())
+            .map(|to_emit| (to_emit.module.canonical.name.clone(), to_emit.file))
+            .collect();
+
         debug!("phase: specialise");
-        let specialised = specialise_build(&mut checked, &mut test_tree_modules, &mut errors);
+        let specialised =
+            specialise_build(&mut checked, &mut test_tree_modules, &files_of, &mut errors);
 
         debug!("phase: codegen");
         // Every union of the build, read by a facade's boundary checks: a facade may name
@@ -440,7 +449,7 @@ fn compile(
         // A build whose specialisations could not be found has references that still ask
         // for an instance, and emitting it would only add an error for each.
         let files = if specialised {
-            emit_build(checked, &unions, &mut errors)
+            emit_build(checked, &unions, &files_of, &mut errors)
         } else {
             Vec::new()
         };
@@ -460,7 +469,12 @@ fn compile(
             debug!("phase: codegen (tests)");
             let mut test_files = files.clone();
             if specialised {
-                test_files.extend(emit_modules(test_tree_modules, &unions, &mut errors));
+                test_files.extend(emit_modules(
+                    test_tree_modules,
+                    &unions,
+                    &files_of,
+                    &mut errors,
+                ));
             }
             test_files
         });
@@ -519,14 +533,9 @@ fn compile(
 fn specialise_build(
     checked: &mut [ModuleToEmit],
     test_tree_modules: &mut [ModuleToEmit],
+    files: &HashMap<ModuleName, Option<SourceFileId>>,
     errors: &mut Vec<BuildError>,
 ) -> bool {
-    let files: HashMap<ModuleName, Option<SourceFileId>> = checked
-        .iter()
-        .chain(test_tree_modules.iter())
-        .map(|to_emit| (to_emit.module.canonical.name.clone(), to_emit.file))
-        .collect();
-
     let mut modules: Vec<&mut CheckedModule> = checked
         .iter_mut()
         .chain(test_tree_modules.iter_mut())
@@ -594,17 +603,19 @@ fn to_module_to_emit(checked: CheckedSource) -> ModuleToEmit {
 ///
 /// A module that cannot be emitted pushes its errors onto `errors`, tagged with the
 /// file it came from, and every other module is still emitted so that one refusal
-/// cannot hide the next. The caller writes the files only when `errors` stays empty.
+/// cannot hide the next. An error found in a copy of code another module wrote is drawn on
+/// that module's file, which `files_of` holds for each module of the build. The caller writes the files only when `errors` stays empty.
 fn emit_build(
     checked: Vec<ModuleToEmit>,
     unions: &zelkova_js::Unions,
+    files_of: &HashMap<ModuleName, Option<SourceFileId>>,
     errors: &mut Vec<BuildError>,
 ) -> Vec<output::File> {
     let mut files = vec![output::File {
         path: zelkova_js::RUNTIME_FILE.into(),
         contents: output::Contents::Text(zelkova_js::RUNTIME.to_string()),
     }];
-    files.extend(emit_modules(checked, unions, errors));
+    files.extend(emit_modules(checked, unions, files_of, errors));
     files
 }
 
@@ -618,6 +629,7 @@ fn emit_build(
 fn emit_modules(
     checked: Vec<ModuleToEmit>,
     unions: &zelkova_js::Unions,
+    files_of: &HashMap<ModuleName, Option<SourceFileId>>,
     errors: &mut Vec<BuildError>,
 ) -> Vec<output::File> {
     let mut files = Vec::new();
@@ -655,6 +667,14 @@ fn emit_modules(
                 }
             }
             Err(emit_errors) => {
+                // An error found in a copy of code written in another module is drawn on
+                // that module's file, and the module being emitted holds none of it.
+                let emit_errors = emit_errors
+                    .into_iter()
+                    .map(|error| {
+                        error.in_origin_file(|origin| files_of.get(origin).copied().flatten())
+                    })
+                    .collect();
                 let error = BuildError::Emit(emit_errors, name.name().clone());
                 errors.push(match file {
                     Some(id) => BuildError::InFile(Box::new(error), id),

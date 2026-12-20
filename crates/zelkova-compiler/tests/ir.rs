@@ -2519,6 +2519,8 @@ fn a_let_in_a_derivation_is_placed_with_the_body() {
 ///
 /// Mutation-checked twice: dropping the `table` lookup in `Reader::specialise` makes the
 /// second use of `Int` a third specialisation; making the key empty makes the two types one.
+/// `origin` is mutation-checked by setting it to the using module's name in `read_module`: the
+/// assertion that it is `Classes` goes red.
 #[test]
 fn a_constrained_function_at_two_types_is_two_specialisations_and_at_one_type_is_one() {
     let main = format!(
@@ -2551,6 +2553,9 @@ fn a_constrained_function_at_two_types_is_two_specialisations_and_at_one_type_is
         ir::Subject::Declaration(test_qual("Classes.same")),
         "a copy says which declaration it is of"
     );
+    // The copy is in `Main` and its spans are `Classes`'s, which `origin` says.
+    assert_eq!(spec.origin, module_named(&modules, "Classes").ir.name);
+    assert_ne!(spec.origin, main.ir.name);
 }
 
 /// A use inside a constrained function, at that function's own variable, is resolved once the

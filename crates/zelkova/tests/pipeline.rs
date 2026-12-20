@@ -8857,3 +8857,183 @@ fn a_declaration_clashing_with_an_import_is_labelled_in_both_modules() {
         ]
     );
 }
+
+// ── ERR-39: an emitter error inside a copy is drawn where its code was written ─────
+
+/// A package of the given modules, each `(name, text)`, depending on `std/core`, written to a
+/// fresh directory named for `test`. Its `Lib` and `Main` are what the two tests below build.
+fn package_of_modules(test: &str, modules: &[(&str, &str)]) -> std::path::PathBuf {
+    let package = fresh_build_dir(test);
+    std::fs::create_dir_all(package.join("src")).unwrap();
+    std::fs::write(
+        package.join("zelkova.toml"),
+        format!(
+            "name = \"{}\"\nversion = \"0.1.0\"\nprivate-modules = []\n\n[dependencies.zelkova-core]\npath = \"{}\"\n\n[test-dependencies]\n",
+            test.replace('_', "-"),
+            std_package_root().display()
+        ),
+    )
+    .unwrap();
+    for (name, text) in modules {
+        std::fs::write(package.join("src").join(format!("{}.zel", name)), text).unwrap();
+    }
+    package
+}
+
+/// Build `package` and give back its one emit error's diagnostic beside the id the check's
+/// file database gives `file` — the name a diagnostic renders it as, `package:src/Lib.zel`.
+fn emit_diagnostic_in(
+    package: &Path,
+    files: &[&str],
+) -> (
+    codespan_reporting::diagnostic::Diagnostic<zelkova_compiler::source::files::SourceFileId>,
+    Vec<zelkova_compiler::source::files::SourceFileId>,
+) {
+    let error = zelkova::compile_package_into(package, &package.join("build"))
+        .expect_err("a `let` cannot be emitted yet");
+    let BuildError::Many(errors) = &error else {
+        panic!("expected Many, got {:?}", error);
+    };
+    let [only] = errors.as_slice() else {
+        panic!("expected one error, got {:?}", errors);
+    };
+    assert!(
+        matches!(only, BuildError::InFile(inner, _) if matches!(&**inner, BuildError::Emit(..))),
+        "got {:?}",
+        only
+    );
+
+    let check = check_package(package, &Overlay::new()).expect("the package resolves");
+    let package_name = package
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .replace('_', "-");
+    let ids = files
+        .iter()
+        .map(|file| {
+            file_id_named(
+                &check.sources,
+                &format!("{}:src/{}.zel", package_name, file),
+            )
+        })
+        .collect();
+    (only.as_diagnostic(), ids)
+}
+
+/// `Lib`'s `differs`, constrained by `Same` and written with a `let` (`GEN-27`), and a `Main`
+/// that uses it at `Int`.
+const LIB_WITH_A_LET: &str = indoc::indoc! {r#"
+    module Lib exposing (Same, differs)
+
+    class Same a where
+      same : a -> a -> Bool
+
+    instance Same Int where
+      same a b =
+        True
+
+    differs : Same a => a -> a -> Bool
+    differs x y =
+      let
+        verdict = same x y
+      in
+      verdict
+"#};
+
+/// `ERR-39`: `ir::specialise` places a copy of `Lib.differs` in `Main`, the module that uses it,
+/// with the spans of `Lib`. The `let` the backend refuses is therefore a place in `Lib.zel`,
+/// and the diagnostic draws it there — not on `Main.zel`, whose file the module being emitted
+/// was read from, at a range of unrelated text.
+///
+/// Mutation-checked by taking the label's file from the module being emitted again — the
+/// `InCopy` arm of `Error::labels` answering `error.labels()` unchanged, so the
+/// `InFile` fallback applies: the label is then in `Main.zel`'s file and the assertion on
+/// `label.file_id` goes red. Separately, wrapping nothing in `emit` (`specialisation.origin
+/// != ir.name` made `false`) puts the same label on `Main.zel`, and it goes red too.
+#[test]
+fn an_emit_error_in_a_copy_is_drawn_on_the_file_that_wrote_it() {
+    let main = indoc::indoc! {r#"
+        module Main exposing (t)
+
+        import Lib exposing (Same, differs)
+
+        t : Bool
+        t =
+          differs 1 2
+    "#};
+    let package = package_of_modules(
+        "an_emit_error_in_a_copy_is_drawn_on_the_file_that_wrote_it",
+        &[("Lib", LIB_WITH_A_LET), ("Main", main)],
+    );
+
+    let (diagnostic, ids) = emit_diagnostic_in(&package, &["Lib", "Main"]);
+    let (lib, main_file) = (ids[0], ids[1]);
+
+    assert_eq!(
+        diagnostic.message,
+        "[Main] `differs` cannot be compiled to JavaScript yet: it uses a `let` expression"
+    );
+
+    let start = LIB_WITH_A_LET.find("let\n").expect("the fixture has a let");
+    // The `let`, from its keyword to the last of its body.
+    let end = LIB_WITH_A_LET.rfind("verdict").unwrap() + "verdict".len();
+
+    let [label] = diagnostic.labels.as_slice() else {
+        panic!("expected one label, got {:?}", diagnostic.labels);
+    };
+    assert_eq!(label.file_id, lib, "the `let` is written in Lib.zel");
+    assert_ne!(label.file_id, main_file);
+    assert_eq!(label.range, start..end);
+    assert_eq!(label.style, LabelStyle::Primary);
+    assert_eq!(label.message, "not supported by the JavaScript backend");
+
+    assert_eq!(
+        diagnostic.notes,
+        vec!["this is a copy, made for the module that uses it, of code written in the module `Lib` of the package `an-emit-error-in-a-copy-is-drawn-on-the-file-that-wrote-it`".to_string()]
+    );
+}
+
+/// `ERR-39`: a copy placed in the module that wrote it is no copy of another module's code, so
+/// its error is drawn on that module's own file as any is, with no note about a copy.
+///
+/// Mutation-checked by wrapping every specialisation's errors in `emit`, whatever its origin:
+/// the note appears and the final assertion goes red.
+#[test]
+fn an_emit_error_in_a_copy_in_its_own_module_is_drawn_there() {
+    let main = indoc::indoc! {r#"
+        module Main exposing (t)
+
+        class Same a where
+          same : a -> a -> Bool
+
+        instance Same Int where
+          same a b =
+            True
+
+        differs : Same a => a -> a -> Bool
+        differs x y =
+          let
+            verdict = same x y
+          in
+          verdict
+
+        t : Bool
+        t =
+          differs 1 2
+    "#};
+    let package = package_of_modules(
+        "an_emit_error_in_a_copy_in_its_own_module_is_drawn_there",
+        &[("Main", main)],
+    );
+
+    let (diagnostic, ids) = emit_diagnostic_in(&package, &["Main"]);
+
+    let start = main.find("let\n").expect("the fixture has a let");
+    let [label] = diagnostic.labels.as_slice() else {
+        panic!("expected one label, got {:?}", diagnostic.labels);
+    };
+    assert_eq!(label.file_id, ids[0]);
+    assert_eq!(label.range.start, start);
+    assert!(diagnostic.notes.is_empty(), "got {:?}", diagnostic.notes);
+}
