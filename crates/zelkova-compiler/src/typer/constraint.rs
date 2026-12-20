@@ -21,7 +21,8 @@
 //!
 //! A field access, an update's fields, an accessor and a record pattern's entries say
 //! something about a record type that is not an equation, and are collected into a list of
-//! their own, read after the equations are solved — see [`FieldConstraint`]. That list is
+//! their own, read after the equations are solved — a record pattern's entries, when their
+//! record type is known by then, among them — see [`FieldConstraint`]. That list is
 //! in the order the labels were written, a nested record pattern's included, which is not
 //! the first rule's order: an access's record comes before its own label.
 
@@ -224,7 +225,7 @@ fn walk(term: &TypedTerm, out: &mut Constraints) {
             for (pattern, body) in branches {
                 // Each pattern constrains the scrutinee type. The pattern is what the
                 // caret should sit under, so the pattern's type is `left`.
-                pattern_constraints(pattern, &scrutinee.tpe, pattern_reason, out);
+                pattern_constraints(pattern, &scrutinee.tpe, pattern_reason, None, out);
                 // Every branch must return the case expression's type. Pushed after the
                 // pattern's constraint, which is what links the names the pattern binds
                 // to the scrutinee: a tuple pattern's elements are fresh variables until
@@ -297,6 +298,7 @@ fn walk(term: &TypedTerm, out: &mut Constraints) {
                     field: field.value.tpe.clone(),
                     form: RecordUse::Update,
                     reason: Reason::UpdateField,
+                    read_at: None,
                     form_span: span,
                     label_span: field.label_span,
                     field_span: field.value.span,
@@ -320,6 +322,7 @@ fn walk(term: &TypedTerm, out: &mut Constraints) {
                 field: tpe.clone(),
                 form: RecordUse::Access,
                 reason: Reason::Access,
+                read_at: None,
                 form_span: span,
                 label_span: *label_span,
                 field_span: span,
@@ -339,6 +342,7 @@ fn walk(term: &TypedTerm, out: &mut Constraints) {
                     field: *return_tpe.clone(),
                     form: RecordUse::Accessor,
                     reason: Reason::Accessor,
+                    read_at: None,
                     form_span: span,
                     label_span: span,
                     field_span: span,
@@ -386,15 +390,20 @@ pub(super) struct Constraints {
 ///
 /// A record pattern's own constraint is not an equation: it names a subset of the
 /// record's fields, so it cannot build the record type `against` has to equal. Each entry
-/// is a [`FieldConstraint`] on `against` instead, read once the equations are solved, and
-/// pushed onto the field list just before its own sub-pattern's constraints and after the
-/// previous entry's: the field list is in the order the labels were written at any depth.
+/// is a [`FieldConstraint`] on `against` instead, read as `FieldConstraint`'s *A record
+/// pattern* says, and pushed onto the field list just before its own sub-pattern's
+/// constraints and after the previous entry's: the field list is in the order the labels
+/// were written at any depth. `entry` is the index of the entry whose sub-pattern this is,
+/// and the place its `read_at` is set to is the one just after this pattern's own
+/// equation.
 fn pattern_constraints(
     pattern: &TermPattern,
     against: &Type,
     reason: Reason,
+    entry: Option<usize>,
     out: &mut Constraints,
 ) {
+    let start = out.equations.len();
     let (own, subs): (Option<Type>, Vec<&SubPattern>) = match &pattern.kind {
         TermPatternKind::Literal { tpe, .. } => (Some(tpe.clone()), vec![]),
         TermPatternKind::Unit => (Some(Type::Unit), vec![]),
@@ -432,22 +441,39 @@ fn pattern_constraints(
                     field: field.value.tpe.clone(),
                     form: RecordUse::Pattern,
                     reason: entry_reason(&field.value),
+                    read_at: None,
                     form_span: pattern.span,
                     label_span: field.label_span,
                     field_span: field.value.pattern.span,
                 });
-                pattern_constraints(&field.value.pattern, &field.value.tpe, reason, out);
+                let entry = out.fields.len() - 1;
+                pattern_constraints(
+                    &field.value.pattern,
+                    &field.value.tpe,
+                    reason,
+                    Some(entry),
+                    out,
+                );
             }
             (None, vec![])
         }
     };
 
+    // The entry this pattern is the sub-pattern of is read as soon as the pattern's own
+    // equation has fixed the type of the position, and before anything the pattern's own
+    // sub-patterns, or the branch body, say of it. That is the place the entry's
+    // sub-pattern has already been held to the field's type at, so a mismatch between
+    // them is still blamed on the sub-pattern; and what the entry's name or names are
+    // bound at is the field's by the time the body is solved.
+    if let Some(entry) = entry {
+        out.fields[entry].read_at = Some(start + usize::from(own.is_some()));
+    }
     if let Some(own) = own {
         out.equations
             .push(Constraint::new(own, against.clone(), reason, pattern.span));
     }
     for sub in subs {
-        pattern_constraints(&sub.pattern, &sub.tpe, reason, out);
+        pattern_constraints(&sub.pattern, &sub.tpe, reason, None, out);
     }
 }
 

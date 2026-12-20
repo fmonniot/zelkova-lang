@@ -119,7 +119,9 @@ pub enum Reason {
     /// name, the binding in `{ taken }` or `{ taken = t }`. That name's type is constrained
     /// by nothing but the body's uses of it, so when the equation fails the pattern is
     /// not what disagrees with the field: a use is, and the note says so. The caret is
-    /// still under the binding ([`ERR-20`](../../docs/tickets/err-20.md)).
+    /// under the binding. Only an entry read after the body's equations carries a failure
+    /// of this kind: one whose record type is a variable where the entry sits is read
+    /// then, and one read where it sits has the body's use blamed on the body.
     RecordPatternBinding,
     /// [`RecordPatternEntry`](Self::RecordPatternEntry) for an entry whose pattern is
     /// neither a name nor binding-free, `Box x` in `{ taken = Box x }`: either the pattern
@@ -2787,7 +2789,7 @@ fn translate_pattern(
         // constructor's argument is (see `translate_sub_pattern`). Nothing is built here
         // for the record itself: the pattern names a subset of its fields, so its record
         // type is whatever the matched value turns out to be, and each entry is read
-        // against it once the declaration's equations are solved (`FieldConstraint`).
+        // against it as `FieldConstraint` says.
         canonical::PatternKind::Record(entries) => {
             let fields = entries
                 .iter()
@@ -3660,7 +3662,9 @@ pub enum Supplier {
 /// # When it is read
 ///
 /// After [`unifier::unify`] has solved every ordinary constraint of the declaration, by
-/// `unifier::read_fields`. What supplies the record type may be written after the form
+/// `unifier::read_fields` — except a record pattern's entry, which `unifier::solve` reads
+/// at its place among the equations when its record type is known there (*A record
+/// pattern*, below). What supplies the record type may be written after the form
 /// as well as before it, so a field constraint cannot be decided at the point
 /// `constraint::collect` meets it; with the whole declaration solved, it can. Then, with
 /// the substitution applied to `record`:
@@ -3737,12 +3741,21 @@ pub enum Supplier {
 /// not resolve count as holes, since that constructor's real type is what would have
 /// supplied a record pattern written as one of its arguments.
 ///
-/// The read comes after every equation, the branch body's included, so a name a record
-/// pattern binds is solved by the body's use of it before the entry is read. A body that
-/// uses `name` at another type than its field's is therefore reported at the entry, as a
-/// mismatch of the field's type with the use's, and not at the body, as it would be under
-/// a tuple pattern, whose equation comes first ([`ERR-20`](../../docs/tickets/err-20.md)).
-/// Only the note, [`Reason::RecordPatternBinding`]'s, says that a use is what failed.
+/// An entry is read where it sits in the equation sequence — see `read_at` — and not
+/// after every equation: after the equation that holds its own pattern to the type of its
+/// position, when it has one, and before the equations of its sub-patterns and of the
+/// branch body. A record type that is a record by then, as it is from an annotation, gives
+/// the field's type to the names the entry binds before the body is solved, so a body
+/// that uses one at another type is reported at the body (`Reason::DeclarationBody`), as
+/// under a tuple pattern, whose equation also comes first; and an entry's own pattern
+/// that does not match the field's type is reported at that pattern, whose equation has
+/// already fixed the entry's type. `unifier::unify_reading` reads the entries so placed.
+///
+/// An entry whose record type is still a variable where it sits waits for the late read
+/// with every other constraint, as in `case same person of { name } -> …`, whose scrutinee
+/// gets its type from an equation written after the branches'. A failure of that read is
+/// blamed on the entry, with [`Reason::RecordPatternBinding`] or
+/// [`Reason::RecordPatternEntryWithBindings`] saying a use may be what failed.
 ///
 /// # What else is read late
 ///
@@ -3767,6 +3780,11 @@ struct FieldConstraint {
     /// first three forms, and for a record pattern's entry one of the three record
     /// pattern reasons, chosen by what the entry's own pattern binds.
     reason: Reason,
+    /// Where in the equation sequence this constraint is read, when it is read before the
+    /// equations are all solved: the number of equations the declaration's own list holds
+    /// before it. `Some` for a record pattern's entry and `None` for the other three
+    /// forms, which are read only after every equation. See *A record pattern*.
+    read_at: Option<usize>,
     /// The whole form — the caret of [`ErrorKind::RecordTypeUnknown`].
     form_span: NodeSpan,
     /// The label for an access, an update and a record pattern's entry, and the whole
@@ -3853,7 +3871,7 @@ struct Solution {
     cause: Cause,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 struct Substitution {
     solutions: HashMap<TypeVariable, Solution>,
 }
@@ -4526,7 +4544,8 @@ pub fn infer(term: Term, global: HashMap<String, Type>) -> Result<Type, ErrorKin
 ///
 /// # The order of the steps
 ///
-/// Equations first, then field constraints, then obligations. A field constraint can
+/// Equations first, then field constraints, then obligations — a record pattern's entry
+/// is read among the equations, where `FieldConstraint` says. A field constraint can
 /// solve the variable an instance is looked up by, so an obligation is read only once
 /// both have run. Whether reading an instance's context can in turn decide a field
 /// constraint does not arise: an obligation only reads the solution and adds nothing to
@@ -4572,18 +4591,27 @@ fn infer_annotated(
         holes,
         obligations,
     } = constraint::collect(&typed_term);
+    // A field constraint is placed among the declaration's own equations, and the
+    // annotation's, pushed ahead of them, moves each one along by one.
+    let placed = constraints.len();
+    let fields = fields
+        .into_iter()
+        .map(|field| FieldConstraint {
+            read_at: field.read_at.map(|at| at + placed),
+            ..field
+        })
+        .collect();
     constraints.extend(equations);
     debug!("Constraints: {:#?}", constraints);
 
-    let substitution = unifier::unify(constraints)?;
-    // Read only now, with every equation of the declaration solved: see
-    // `FieldConstraint`.
+    // Field constraints are read as `FieldConstraint` says: a record pattern's entry
+    // among the equations, the rest once every equation is solved.
     let declaration = unifier::Declaration {
         holes: &holes,
         declared: &typed_term.tpe,
         annotated,
     };
-    let substitution = unifier::read_fields(substitution, fields, &declaration)?;
+    let substitution = unifier::solve(constraints, fields, &declaration)?;
 
     // Read last, against the final substitution: see the `classes` module.
     classes::discharge(

@@ -3923,28 +3923,149 @@ fn a_record_pattern_an_unresolved_name_explains_is_not_reported_again() {
 }
 
 /// A body using a name a record pattern binds at another type than its field's is
-/// reported at the entry, since the entry is read after every equation, the body's
-/// included: the caret is under the binding in the pattern and the annotation is what
-/// explains the field's type. A tuple pattern is reported at the body instead, its own
-/// equation coming before the body's. This pins the place the record pattern's error is
-/// reported at today; `ERR-20` is where the body would be the place.
+/// reported at the body, as a tuple pattern's is: the annotation has given the record
+/// type by the time the pattern is reached, so the entry is read there and the name is
+/// bound at the field's type before the body is solved. The caret is under the use, and
+/// the annotation is the secondary label.
 ///
-/// The note does not say the entry fails to match its field, which a name cannot do: it
-/// says the body uses the name at another type, which is what failed.
-///
-/// Mutation-checked by giving the record pattern's `FieldConstraint` `field_span:
-/// pattern.span`: the primary range goes red. By having `entry_reason` in
-/// `constraint.rs` answer `Reason::RecordPatternEntry` for a `Bind`: the reason assertion
-/// goes red. And by deleting `Reason::RecordPatternBinding`'s arm of `Reason::note`: the
-/// notes assertion goes red.
+/// Mutation-checked by giving `FieldConstraint::read_at` of a record pattern's entry
+/// `None` in `constraint::pattern_constraints`, which defers every entry to the late read:
+/// the reason assertion goes red, `RecordPatternBinding` at the pattern's name.
 #[test]
-fn a_body_using_a_bound_field_at_another_type_is_reported_at_the_entry() {
+fn a_body_using_a_bound_field_at_another_type_is_reported_at_the_body() {
     let source = indoc::indoc! {r#"
         module Test exposing ()
 
         nameOf : { name : Char, age : Int } -> Int
         nameOf { name } =
           name
+    "#};
+
+    let error = one_type_error(source);
+    match &error.kind {
+        typer::ErrorKind::UnificationFailed {
+            left,
+            right,
+            origin,
+        } => {
+            assert_eq!(format!("{}", left), "Char");
+            assert_eq!(format!("{}", right), "Int");
+            assert_eq!(origin.reason, typer::Reason::DeclarationBody);
+        }
+        other => panic!("expected a unification failure, got {:?}", other),
+    }
+    assert_eq!(
+        ranges(&error.labels()),
+        vec![
+            range_within(source, "=\n  name", "name"),
+            range_of(source, "nameOf : { name : Char, age : Int } -> Int"),
+        ]
+    );
+    assert_eq!(
+        error.notes(),
+        vec![
+            "in the declaration of `nameOf`".to_string(),
+            "a declaration's body must have the type its annotation declares".to_string(),
+        ]
+    );
+}
+
+/// An entry whose pattern binds a name without being one, `Box x`, is read once its own
+/// pattern has been held to the entry's type, and before the body: `x` is bound at the
+/// field's `Char`, and the body returning it as an `Int` is the body's error.
+///
+/// Mutation-checked as the test above is: with every entry read late, the reason is
+/// `RecordPatternEntryWithBindings` at `Box x`.
+#[test]
+fn an_entry_binding_a_name_inside_another_pattern_is_blamed_on_the_body() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        type Box a
+          = Box a
+
+        unbox : { content : Box Char } -> Int
+        unbox { content = Box x } =
+          x
+    "#};
+
+    let error = one_type_error(source);
+    match &error.kind {
+        typer::ErrorKind::UnificationFailed {
+            left,
+            right,
+            origin,
+        } => {
+            assert_eq!(format!("{}", left), "Char");
+            assert_eq!(format!("{}", right), "Int");
+            assert_eq!(origin.reason, typer::Reason::DeclarationBody);
+        }
+        other => panic!("expected a unification failure, got {:?}", other),
+    }
+    assert_eq!(primary_range(&error), range_within(source, "=\n  x", "x"));
+    assert_eq!(
+        error.notes(),
+        vec![
+            "in the declaration of `unbox`".to_string(),
+            "a declaration's body must have the type its annotation declares".to_string(),
+        ]
+    );
+}
+
+/// A name bound by an entry of a record pattern nested in another's has the field's type
+/// as well: `{ centre = { x } }` reads `centre`, which gives the inner pattern its record
+/// type, and then `x`, before the body is solved.
+///
+/// Mutation-checked by reading every entry one place later, `Some(start + 1)` in
+/// `constraint::pattern_constraints`: the body's equation is solved first and the reason
+/// assertion goes red.
+#[test]
+fn a_name_bound_in_a_nested_record_pattern_is_blamed_on_the_body() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        centreX : { centre : { x : Char } } -> Int
+        centreX { centre = { x } } =
+          x
+    "#};
+
+    let error = one_type_error(source);
+    match &error.kind {
+        typer::ErrorKind::UnificationFailed { origin, .. } => {
+            assert_eq!(origin.reason, typer::Reason::DeclarationBody);
+        }
+        other => panic!("expected a unification failure, got {:?}", other),
+    }
+    assert_eq!(primary_range(&error), range_within(source, "=\n  x", "x"));
+}
+
+/// An entry is read at its place only when its record type is known there. The scrutinee
+/// of this `case` is the result of an application, whose equation comes after the
+/// branches', so the record type is a variable at the entry's place and the entry waits
+/// for the late read: the body is solved first and the mismatch is reported at the entry,
+/// with the note that a use is what failed, as it always was.
+///
+/// Mutation-checked by having `unifier::unify_reading` answer a record type still a
+/// variable at the entry's place with `RecordTypeUnknown`: this test goes red with it. By
+/// giving the record pattern's `FieldConstraint` `field_span: pattern.span`: the primary
+/// range goes red. By having `entry_reason` in `constraint.rs` answer
+/// `Reason::RecordPatternEntry` for a `Bind`: the reason assertion goes red. And by
+/// deleting `Reason::RecordPatternBinding`'s arm of `Reason::note`: the notes assertion
+/// goes red.
+#[test]
+fn an_entry_whose_record_type_is_not_known_yet_is_read_late() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        same : a -> a
+        same value =
+          value
+
+        nameOf : { name : Char, age : Int } -> Int
+        nameOf person =
+          case same person of
+            { name } ->
+              name
     "#};
 
     let error = one_type_error(source);
@@ -3974,27 +4095,30 @@ fn a_body_using_a_bound_field_at_another_type_is_reported_at_the_entry() {
     );
 }
 
-/// An entry whose pattern binds a name without being one, `Box x`, can fail either
-/// because the pattern does not match the field or because the body uses `x` at another
-/// type — here the second: `x` is a `Char` and is returned as an `Int` — and the note
-/// names both rather than blaming the pattern.
+/// The same for an entry that binds a name inside another pattern: read late, it is
+/// blamed on the entry's pattern, and the note names both causes.
 ///
 /// Mutation-checked by having `entry_reason` in `constraint.rs` answer
 /// `Reason::RecordPatternEntry` for every entry that is not a `Bind`: the reason assertion
 /// goes red. And by deleting `Reason::RecordPatternEntryWithBindings`' arm of
-/// `Reason::note`: the notes assertion goes red. The bare `Box x` is rejected by the
-/// grammar from before the pattern tiers were split, so the test was seen red there too.
+/// `Reason::note`: the notes assertion goes red.
 #[test]
-fn an_entry_binding_a_name_inside_another_pattern_names_both_causes() {
+fn a_late_entry_binding_a_name_inside_another_pattern_names_both_causes() {
     let source = indoc::indoc! {r#"
         module Test exposing ()
 
         type Box a
           = Box a
 
+        same : a -> a
+        same value =
+          value
+
         unbox : { content : Box Char } -> Int
-        unbox { content = Box x } =
-          x
+        unbox boxed =
+          case same boxed of
+            { content = Box x } ->
+              x
     "#};
 
     let error = one_type_error(source);
