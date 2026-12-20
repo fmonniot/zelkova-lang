@@ -13769,6 +13769,147 @@ fn an_argument_that_is_an_application_needs_what_its_instance_asks_of_the_argume
     );
 }
 
+/// A variant holding a record needs what each of the record's fields needs: a field that is a
+/// variable of the head is a constraint on the instance, one that is an application asks what
+/// its instance asks, and a record in a record is read in turn.
+///
+/// Mutation-checked by accepting a record without reading its fields in `reduce` (back to
+/// `Type::Record(_) => return Ok(())`): the context is empty and the first assertion goes red.
+#[test]
+fn a_variant_holding_a_record_needs_what_the_fields_need() {
+    let declarations = format!(
+        "{}{}{}",
+        EQ_DERIVED,
+        EQ_INT,
+        indoc::indoc! {r#"
+            type Maybe2 a
+              = Nothing2
+              | Just2 a
+
+            instance Eq a => Eq (Maybe2 a) where
+              derived
+
+            type Pair a b
+              = Pair { first : a, second : Maybe2 b, count : Int }
+
+            instance Eq (Pair a b) where
+              derived
+
+            type Deep a
+              = Deep { outer : { inner : a } }
+
+            instance Eq (Deep a) where
+              derived
+        "#}
+    );
+    let module = derived_module(&with_derivation(&declarations));
+
+    assert_eq!(
+        context_of(instance_for(&module, "Pair")),
+        pairs(&[("Eq", "a"), ("Eq", "b")])
+    );
+    assert_eq!(
+        context_of(instance_for(&module, "Deep")),
+        pairs(&[("Eq", "a")])
+    );
+}
+
+/// A field with no instance is the same error as an argument with none: it names the variant,
+/// the record the argument is, and the type that has no instance.
+///
+/// Mutation-checked by accepting a field of a function type in the `Type::Record` arm of
+/// `reduce` (skipping the field): the module canonicalizes and `class_errors` panics.
+#[test]
+fn a_variant_holding_a_record_with_a_field_with_no_instance_is_an_error() {
+    let source = with_derivation(&format!(
+        "{}{}{}",
+        EQ_DERIVED,
+        EQ_INT,
+        indoc::indoc! {r#"
+            type Key
+              = Key
+
+            type Entry
+              = Entry { id : Int, key : Key }
+
+            instance Eq Entry where
+              derived
+
+            type Handler
+              = Handler { run : Int -> Int }
+
+            instance Eq Handler where
+              derived
+        "#}
+    ));
+    let errors = class_errors(&source);
+    let [
+        canonical::Error::DerivedInstanceRequires(entry, _),
+        canonical::Error::DerivedInstanceRequires(handler, _),
+    ] = errors.as_slice()
+    else {
+        panic!("expected two DerivedInstanceRequires, got {:?}", errors);
+    };
+
+    assert_eq!(entry.part, canonical::DerivedPart::Variant("Entry".into()));
+    assert_eq!(entry.argument, "{ id : Int, key : Key }");
+    assert_eq!(entry.missing, "Key");
+    assert!(!entry.function);
+
+    assert_eq!(handler.argument, "{ run : Int -> Int }");
+    assert_eq!(handler.missing, "Int -> Int");
+    assert!(handler.function);
+}
+
+/// A derived instance whose type holds a record asks the *class being derived* of its fields, and
+/// a class that is not derivable has no way to answer for a record: an instance of such a class
+/// is asked for the record's own type.
+///
+/// Mutation-checked by dropping the `derivable` test on the record arm of `reduce`: the context
+/// of `Boxed` asks nothing, the module canonicalizes and `class_errors` panics.
+#[test]
+fn a_record_is_answered_only_by_a_class_that_says_how_it_is_derived() {
+    let source = with_derivation(&format!(
+        "{}{}",
+        EQ_DERIVED,
+        indoc::indoc! {r#"
+            class Show a where
+              show : a -> Int
+
+            instance Show Int where
+              show a =
+                1
+
+            instance Show a => Show (Box2 a) where
+              show _ =
+                2
+
+            type Box2 a
+              = Box2 a
+
+            instance Eq Int where
+              eq a b =
+                True
+
+            instance Show a => Eq (Box2 a) where
+              eq _ _ =
+                True
+
+            type Boxed
+              = Boxed (Box2 { x : Int })
+
+            instance Eq Boxed where
+              derived
+        "#}
+    ));
+    let errors = class_errors(&source);
+    let [canonical::Error::DerivedInstanceRequires(requirement, _)] = errors.as_slice() else {
+        panic!("expected one DerivedInstanceRequires, got {:?}", errors);
+    };
+    assert_eq!(requirement.argument, "Box2 { x : Int }");
+    assert_eq!(requirement.missing, "{ x : Int }");
+}
+
 /// A recursive type asks for its own instance, which counts as in scope: `List a` holding an
 /// `a` and a `List a` infers `Eq a` and nothing more.
 ///

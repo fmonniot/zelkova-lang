@@ -20,7 +20,8 @@
 //! argument's type. An argument that is a variable of the head is a constraint on the
 //! instance: that is the context, inferred. An argument of a concrete type needs an
 //! instance in scope, and one that is an application needs the instance of its head and
-//! whatever that instance's context asks of the arguments, down to the variables.
+//! whatever that instance's context asks of the arguments, down to the variables. One that
+//! is a record needs what each of its fields needs, a record having no instance of its own.
 //!
 //! An instance that writes a context has that context and no other. What its arguments
 //! need is still read, and each constraint of it has to be one the written context
@@ -661,7 +662,13 @@ pub(super) fn derive_all<'a>(
             let mut needed = Vec::new();
             for requirement in &plan.requirements {
                 // A failure is the final pass's to report; here it asks nothing more.
-                let _ = reduce(&table, plan.candidate.class, &requirement.tpe, &mut needed);
+                let _ = reduce(
+                    env,
+                    &table,
+                    plan.candidate.class,
+                    &requirement.tpe,
+                    &mut needed,
+                );
             }
 
             let key = (plan.candidate.class.clone(), plan.candidate.head.name());
@@ -692,7 +699,7 @@ pub(super) fn derive_all<'a>(
             let mut errors = Vec::new();
             for requirement in &plan.requirements {
                 let read = context.len();
-                let reduced = reduce(&table, candidate.class, &requirement.tpe, &mut context);
+                let reduced = reduce(env, &table, candidate.class, &requirement.tpe, &mut context);
 
                 // `context` holds each constraint once, so what this argument added is what
                 // no earlier argument asked, and a gap is reported at the first that needs it.
@@ -927,10 +934,14 @@ fn rename(tpe: &Type, renamed: &HashMap<&Name, &Name>) -> Type {
 ///
 /// A variable is a constraint. A declared type, a tuple and `()` need the instance of
 /// their head, and what that instance's context asks of its variables is asked of the type's
-/// arguments in turn, which are smaller than the type. A function type has no instance, and
-/// a record is [accepted without being checked](../../../docs/tickets/lang-85.md), as the
-/// solver accepts an obligation at one.
+/// arguments in turn, which are smaller than the type. A function type has no instance.
+/// A record has no instance either, and
+/// [a class that says how it is derived](../../../docs/spec/records.md#records-and-derivation)
+/// asks the same of each of its fields: the record needs what its fields need. A class that
+/// is not derivable, or whose declaration `env` does not hold, has no way to answer for one,
+/// and the record is the type with no instance.
 fn reduce(
+    env: &RootEnvironment,
     table: &Table,
     class: &QualName,
     tpe: &Type,
@@ -945,7 +956,18 @@ fn reduce(
             return Ok(());
         }
         Type::Arrow(..) => return Err(tpe.clone()),
-        Type::Record(_) => return Ok(()),
+        Type::Record(fields) => {
+            if !env
+                .class_signature(class)
+                .is_some_and(|signature| signature.derivable())
+            {
+                return Err(tpe.clone());
+            }
+            for field in fields.values() {
+                reduce(env, table, class, field, needed)?;
+            }
+            return Ok(());
+        }
         Type::Type(name, arguments) => (HeadName::Type(name.clone()), arguments.iter().collect()),
         Type::Tuple(Tuple::Two(first, second)) => (HeadName::TwoTuple, vec![first, second]),
         Type::Tuple(Tuple::Three(first, second, third)) => {
@@ -965,7 +987,7 @@ fn reduce(
         let Some(position) = known.variables.iter().position(|bound| bound == variable) else {
             continue;
         };
-        reduce(table, class, arguments[position], needed)?;
+        reduce(env, table, class, arguments[position], needed)?;
     }
 
     Ok(())
