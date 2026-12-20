@@ -693,4 +693,32 @@ mod tests {
             other => panic!("expected a unification failure, got {:?}", other),
         }
     }
+
+    /// [`unify_reading`] with no field constraint to read is [`unify`]: the same solution,
+    /// provenance included, for equations that rewrite one another through a chain of
+    /// variables. The two are separate folds, and this is what holds them in step.
+    ///
+    /// Mutation-checked by merging the other way round in `unify_reading`,
+    /// `solution = solved.merge(solution)`, and by dropping the application of `solved` to
+    /// the later equations: each turns this red.
+    #[test]
+    fn unify_reading_without_fields_solves_as_unify_does() {
+        let variable = |n| Type::Variable(TypeVariable::flexible(n));
+        let equation = |left, right, reason| Constraint::new(left, right, reason, NodeSpan::none());
+        let equations = vec![
+            equation(variable(1), variable(2), Reason::Annotation),
+            equation(variable(2), variable(3), Reason::Literal),
+            equation(
+                variable(3),
+                Type::Literal(TypeLiteral::Int),
+                Reason::IfBranch,
+            ),
+            equation(variable(1), variable(4), Reason::Application),
+        ];
+
+        let (read, late) = unify_reading(equations.clone(), vec![]).unwrap();
+
+        assert!(late.is_empty());
+        assert_eq!(read, unify(equations).unwrap());
+    }
 }
