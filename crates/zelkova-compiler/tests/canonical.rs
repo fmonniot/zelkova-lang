@@ -17933,6 +17933,74 @@ fn prefix_negation_with_no_basics_in_reach_is_reported_at_the_minus() {
     assert!(is_negation_of(with, value_body(&module, "opposite"), "x"));
 }
 
+/// A `Basics` that is in reach and declares no `negate` is `NegateMissing` at the `-`, and
+/// the negation is a hole: `NegateUnavailable` would say the module is not imported, with
+/// the `import` written above the caret. Three ways to be in reach: imported exposing
+/// something, imported under an alias, and being `Basics` itself.
+///
+/// Mutation-checked by pushing `NegateUnavailable` whatever `module_in_reach` answers in
+/// `negation` (`canonical/mod.rs`): every source reports the other variant (red). Making
+/// `module_in_reach` answer `false` for the module's own name turns the third source red
+/// alone.
+#[test]
+fn prefix_negation_against_a_basics_without_negate_is_reported_at_the_minus() {
+    let fork = "module Basics exposing (Int)\n\ntype Int = Int\n";
+    let interfaces = HashMap::from([forked_list_interface(fork)]);
+
+    for source in [
+        indoc::indoc! {r#"
+            module Test exposing ()
+
+            import Basics exposing (Int)
+
+            opposite x =
+              -x
+        "#},
+        indoc::indoc! {r#"
+            module Test exposing ()
+
+            import Basics as B
+
+            opposite x =
+              -x
+        "#},
+    ] {
+        let canonical::Canonicalized { module, errors } =
+            canonicalize_recovering_with_interfaces(source, &interfaces);
+
+        let [error @ canonical::Error::NegateMissing(_)] = errors.as_slice() else {
+            panic!("expected one NegateMissing, got {:?}", errors);
+        };
+        assert_eq!(
+            zelkova_compiler::PhaseError::message(error),
+            "a `-` before an expression negates it with `Basics.negate`, and the `Basics` in reach declares no `negate`"
+        );
+        assert_eq!(sole_label(error), nth_range(source, "-", 0));
+        assert!(matches!(
+            value_body(&module, "opposite").kind,
+            canonical::ExpressionKind::Hole
+        ));
+    }
+
+    let itself = indoc::indoc! {r#"
+        module Basics exposing (Int)
+
+        type Int = Int
+
+        opposite x =
+          -x
+    "#};
+    let canonical::Canonicalized { errors, .. } = canonical::canonicalize_recovering(
+        &PackageName::core(),
+        &HashMap::new(),
+        &parse_source(itself),
+    );
+    let [error @ canonical::Error::NegateMissing(_)] = errors.as_slice() else {
+        panic!("expected one NegateMissing, got {:?}", errors);
+    };
+    assert_eq!(sole_label(error), nth_range(itself, "-", 0));
+}
+
 /// In `Basics` itself, `-x` is the module's own `negate`, the member of the `Number` it
 /// declares.
 ///
@@ -17964,11 +18032,13 @@ fn prefix_negation_in_basics_is_its_own_negate() {
 }
 
 /// A negation in a module that imports a `Basics` which itself failed is not reported:
-/// that interface is incomplete and may lack `negate`, so a `NegateUnavailable` would
-/// only restate the failure already reported for `Basics`.
+/// that interface is incomplete and may lack `negate`, so a `NegateMissing` would only
+/// restate the failure already reported for `Basics`. The same holds where `Basics` is
+/// not imported at all but another import failed, which is `NegateUnavailable`'s case.
 ///
-/// Mutation-checked by deleting `Error::NegateUnavailable(..)` from `without_restated`
-/// (red).
+/// Mutation-checked by deleting `Error::NegateMissing(..)` from `without_restated`, which
+/// turns the first half red, and `Error::NegateUnavailable(..)`, which turns the second
+/// half red.
 #[test]
 fn prefix_negation_is_not_reported_when_basics_is_what_failed() {
     let source = indoc::indoc! {r#"
@@ -18003,4 +18073,27 @@ fn prefix_negation_is_not_reported_when_basics_is_what_failed() {
         value_body(&module, "opposite").kind,
         canonical::ExpressionKind::Hole
     ));
+
+    let unimported = indoc::indoc! {r#"
+        module Helper exposing ()
+
+        import Gone
+
+        opposite x =
+          -x
+    "#};
+    let canonical::Canonicalized { module, errors } = canonical::canonicalize_recovering(
+        &PackageName::core(),
+        &HashMap::new(),
+        &parse_source(unimported),
+    );
+
+    assert!(
+        errors
+            .iter()
+            .all(|error| !matches!(error, canonical::Error::NegateUnavailable(_))),
+        "expected no NegateUnavailable, got {:?}",
+        errors
+    );
+    assert!(module.incomplete);
 }

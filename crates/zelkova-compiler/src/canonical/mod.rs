@@ -2744,11 +2744,16 @@ pub enum Error {
     /// `List` of a `zelkova-core` fork that declares other variants is the one source of
     /// it.
     ListConstructorMissing(NodeSpan, &'static str, usize, ListForm),
-    /// A prefix negation, `-e`, in a module where `Basics.negate` — the function a
-    /// negation applies ([`scalars::NEGATE`]) — is not in reach: no import of `std/core`'s
-    /// `Basics`, written or default, brought it in, and the module is not `Basics`
-    /// itself. The span is the `-` alone.
+    /// A prefix negation, `-e`, in a module where `Basics` — the module that declares the
+    /// function a negation applies ([`scalars::NEGATE`]) — is not in reach: no import of
+    /// `std/core`'s `Basics`, written or default, brought it in, and the module is not
+    /// `Basics` itself. The span is the `-` alone.
     NegateUnavailable(NodeSpan),
+    /// A prefix negation, `-e`, in a module where `Basics` is in reach — imported under any
+    /// alias and exposing anything, or the module itself — but declares no `negate`. The
+    /// `Basics` of a `zelkova-core` fork that leaves it out is the one source of it. The
+    /// span is the `-` alone.
+    NegateMissing(NodeSpan),
     /// A constructor exposed unqualified by more than one imported module, and where it
     /// was written, in an expression or a pattern. Each candidate is paired as in
     /// [`Error::AmbiguousVariables`]; the declaration a constructor is located by is the
@@ -3415,6 +3420,9 @@ impl PhaseError for Error {
             Error::NegateUnavailable(_) => "a `-` before an expression negates it with \
                  `Basics.negate`, and the `Basics` module is not imported here"
                 .to_string(),
+            Error::NegateMissing(_) => "a `-` before an expression negates it with \
+                 `Basics.negate`, and the `Basics` in reach declares no `negate`"
+                .to_string(),
             Error::ListConstructorMissing(_, constructor, arguments, form) => format!(
                 "{} {} a `List` {} `{}`, and the `List` in reach declares no such constructor taking {}",
                 form.subject(),
@@ -4016,6 +4024,9 @@ impl PhaseError for Error {
                 primary(span, &format!("this {} needs `List`", form.noun()))
             }
             Error::NegateUnavailable(span) => primary(span, "this negation needs `Basics`"),
+            Error::NegateMissing(span) => {
+                primary(span, "this negation needs `Basics` to declare `negate`")
+            }
             Error::ListConstructorMissing(span, constructor, _, form) => primary(
                 span,
                 &format!(
@@ -4550,6 +4561,10 @@ impl PhaseError for Error {
             }
             Error::NegateUnavailable(_) => vec![
                 "`-e` is read as `negate e`, with the `negate` of the standard library's `Basics` module whatever else is in scope; `Basics` reaches a module through an import of it: the default one, or `import Basics`"
+                    .to_string(),
+            ],
+            Error::NegateMissing(_) => vec![
+                "`-e` is read as `negate e`, with the `negate` that the standard library's `Basics` module declares as a member of its `Number` class; a `zelkova-core` whose `Basics` declares no `negate` cannot read `-e`"
                     .to_string(),
             ],
             Error::ListConstructorMissing(_, _, _, form) => {
@@ -5809,8 +5824,9 @@ fn list_literal(
 /// meaning the same thing. The reference takes the span of the `-`, the source it stands
 /// for, so a type error blamed on it underlines what the user wrote. A module where
 /// `Basics` is not in reach — no import of it, written or default, and not `Basics`
-/// itself — is [`Error::NegateUnavailable`] pushed onto `unresolved`, and the negation is
-/// a hole, its operand dropped once canonicalized ([`DEC-31`](../../docs/decisions/dec-31.md)).
+/// itself — is [`Error::NegateUnavailable`] pushed onto `unresolved`; one where it is and
+/// declares no `negate` is [`Error::NegateMissing`]. Either way the negation is a hole, its
+/// operand dropped once canonicalized ([`DEC-31`](../../docs/decisions/dec-31.md)).
 fn negation(
     span: NodeSpan,
     minus: NodeSpan,
@@ -5826,7 +5842,12 @@ fn negation(
             ExpressionKind::VarForeign(negate, package, tpe.clone())
         }
         None => {
-            unresolved.push(Error::NegateUnavailable(minus));
+            let basics = ModuleName::new(negate.package().clone(), negate.module_name());
+            unresolved.push(if env.module_in_reach(&basics) {
+                Error::NegateMissing(minus)
+            } else {
+                Error::NegateUnavailable(minus)
+            });
             return Expression::new(span, ExpressionKind::Hole);
         }
     };
@@ -5951,7 +5972,8 @@ fn cons_pattern(
 ///
 /// An incomplete scope is one where a name could be missing for a reason that has been
 /// reported ([`Module::incomplete`]), so a name that is not found in it says nothing new:
-/// `VariableNotFound`, `VariantNotFound`, `ListUnavailable`, `ModuleNotImported`,
+/// `VariableNotFound`, `VariantNotFound`, `ListUnavailable`, `NegateUnavailable`,
+/// `NegateMissing`, `ModuleNotImported`,
 /// `TypeNotFound`, `ClassNotFound`, `ExportNotFound`, `InfixReferenceInvalidValue` and
 /// `MissingSuperclassInstance` are
 /// dropped, and every other error is kept. An
@@ -5997,6 +6019,7 @@ fn without_restated(errors: Vec<Error>, incomplete: bool) -> Vec<Error> {
                 | Error::VariantNotFound(..)
                 | Error::ListUnavailable(..)
                 | Error::NegateUnavailable(..)
+                | Error::NegateMissing(..)
                 | Error::ModuleNotImported(..)
                 | Error::TypeNotFound(..)
                 | Error::ClassNotFound(..)

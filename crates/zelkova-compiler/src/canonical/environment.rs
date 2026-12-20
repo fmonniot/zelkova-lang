@@ -8,7 +8,7 @@ use crate::scalars;
 use crate::utils::{collect_accumulate, suggest};
 use crate::{PhaseError, SourceSpan, SpanLabel};
 use log::trace;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use zelkova_syntax::position::NodeSpan;
 
 #[derive(Debug)]
@@ -392,6 +392,13 @@ pub(crate) trait Environment<'parent>: std::fmt::Debug {
     /// a program wrote ([`DEC-31`](../../../docs/decisions/dec-31.md)).
     fn declared_value(&self, name: &QualName) -> Option<DeclaredValue<'_>>;
 
+    /// Whether `module` is in reach: the module under check itself, or one an `import`
+    /// brought in, written or [default](ImportOrigin::Default), under any alias and
+    /// whatever it exposes. It tells a name that
+    /// [`declared_value`](Environment::declared_value) cannot find because its module is
+    /// not imported from one its imported module does not declare.
+    fn module_in_reach(&self, module: &ModuleName) -> bool;
+
     /// The alias an import gave `module`, when one did and the module's own name is no
     /// qualifier of this scope. With several aliases for one module, the first in name
     /// order. Read to tell a qualifier written by the module's real name from one that
@@ -572,6 +579,7 @@ pub(crate) fn new_environment(
         unions: HashMap::new(),
         declared_unions: HashMap::new(),
         declared_values: HashMap::new(),
+        imported_modules: HashSet::new(),
         instances: Vec::new(),
         import_prefixes: HashMap::new(),
         incomplete: false,
@@ -887,6 +895,8 @@ fn process_import(
             );
         }
     }
+
+    env.imported_modules.insert(interface.module_name.clone());
 
     // First we insert all values/types from the module, prefixed with the module name or its alias
     let prefix = alias.as_ref().unwrap_or(imported_module_name);
@@ -1644,6 +1654,9 @@ pub(crate) struct RootEnvironment {
     /// name, with the type the interface gives it. Only [`Environment::declared_value`]
     /// reads it; nothing a program writes resolves through it.
     declared_values: HashMap<QualName, Type>,
+    /// Every module an import brought in, written or default, under whatever alias.
+    /// Only [`Environment::module_in_reach`] reads it.
+    imported_modules: HashSet<ModuleName>,
     /// Every instance an import brought into scope, each once however many routes
     /// reached it.
     instances: Vec<PublishedInstance>,
@@ -1842,6 +1855,10 @@ impl<'p> Environment<'p> for RootEnvironment {
         self.declared_values.get(name).map(DeclaredValue::Foreign)
     }
 
+    fn module_in_reach(&self, module: &ModuleName) -> bool {
+        self.module_name == *module || self.imported_modules.contains(module)
+    }
+
     fn import_prefixes(&self) -> Vec<Name> {
         self.import_prefixes.keys().cloned().collect()
     }
@@ -1936,6 +1953,10 @@ impl<'root, 'parent> Environment<'parent> for ScopedEnvironment<'root, 'parent> 
     /// The root's answer: a scope binds only locals, and no local is a declaration.
     fn declared_value(&self, name: &QualName) -> Option<DeclaredValue<'_>> {
         self.parent.declared_value(name)
+    }
+
+    fn module_in_reach(&self, module: &ModuleName) -> bool {
+        self.parent.module_in_reach(module)
     }
 
     fn import_prefixes(&self) -> Vec<Name> {
