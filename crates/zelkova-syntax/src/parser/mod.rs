@@ -1217,6 +1217,13 @@ pub enum ExpressionKind {
     /// and what comes out is an ordinary reference to the function its `infix`
     /// declaration names.
     Operator(Name),
+    /// A prefix negation, `-e`: where the `-` alone was written, and the operand it
+    /// negates. The expression's own span covers both.
+    ///
+    /// It is not an operator application. Canonicalization reads it as `Basics.negate`
+    /// applied to the operand, naming `negate` by its declaration rather than through
+    /// scope (`docs/spec/expressions.md`, *Prefix negation*).
+    Negate(NodeSpan, Box<Expression>),
     /// A record, `{ label = expr, … }`. The grammar never builds one with no field.
     ///
     /// The fields stay in the order they were written, here and in the canonical

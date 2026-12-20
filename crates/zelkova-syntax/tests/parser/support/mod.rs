@@ -128,6 +128,11 @@ pub fn expr_var(name: Name) -> Expression {
     Expression::bare(ExpressionKind::Variable(name))
 }
 
+/// A prefix negation, `-operand` — see `ExpressionKind::Negate`.
+pub fn expr_negate(operand: Expression) -> Expression {
+    Expression::bare(ExpressionKind::Negate(NodeSpan::none(), Box::new(operand)))
+}
+
 pub fn expr_app(f: Box<Expression>, arg: Box<Expression>) -> Expression {
     Expression::bare(ExpressionKind::Application(f, arg))
 }

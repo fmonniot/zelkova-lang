@@ -6019,19 +6019,21 @@ fn a_constructor_entry_for_a_transparently_exposed_type_still_resolves() {
 /// *function* the operator's `infix` declaration points at (`sub` for `-`), not
 /// the symbol, since that is what an operator resolves to as a value. `Var` is
 /// a `VarLocal` leaf — every operand in these tests is a bare function
-/// parameter — and `Lit` is an integer leaf, which only the `0` prefix negation
-/// desugars to ever produces.
+/// parameter — and `Neg` is a prefix negation, the one-argument application of
+/// `Basics.negate` that canonicalization reads `-e` as.
 #[derive(Debug, PartialEq)]
 enum Shape {
     Var(String),
-    Lit(i64),
+    Neg(Box<Shape>),
     Op(String, Box<Shape>, Box<Shape>),
 }
 
 fn infix_shape(e: &canonical::Expression) -> Shape {
     match &e.kind {
         canonical::ExpressionKind::VarLocal(n) => Shape::Var(n.to_string()),
-        canonical::ExpressionKind::Int(i) => Shape::Lit(*i),
+        canonical::ExpressionKind::Apply(f, operand) if matches!(&f.kind, canonical::ExpressionKind::VarForeign(q, _, _) if q == &core_qual("Basics.negate")) => {
+            Shape::Neg(Box::new(infix_shape(operand)))
+        }
         canonical::ExpressionKind::Apply(f, rhs) => match &f.kind {
             canonical::ExpressionKind::Apply(op, lhs) => {
                 let op_name = match &op.kind {
@@ -6068,10 +6070,9 @@ fn var(name: &str) -> Shape {
     Shape::Var(name.to_string())
 }
 
-/// `-x`, as the grammar desugars it: subtraction from a literal `0`. Named for
-/// `ADD_SUB_MUL`'s backing function, which is what the `-` position resolves to.
+/// `-x`: `Basics.negate` applied to `x`, whatever `-` is bound to as an operator.
 fn neg(operand: Shape) -> Shape {
-    op("sub", Shape::Lit(0), operand)
+    Shape::Neg(Box::new(operand))
 }
 
 /// Canonicalizes `chain a b c = <chain_body>` against the `infix` declarations
@@ -6099,9 +6100,11 @@ fn infix_chain_shape_one_line(preamble: &str, chain_body: &str) -> Shape {
     chain_shape(&source)
 }
 
-/// The re-associated shape of `chain`'s body in an already-assembled module.
+/// The re-associated shape of `chain`'s body in an already-assembled module, compiled
+/// against `std/core`'s `Basics`, which is what a negation names.
 fn chain_shape(source: &str) -> Shape {
-    let module = canonicalize_standalone(source).expect("should canonicalize");
+    let module = canonicalize_with_interfaces(source, &core_basics_interfaces())
+        .unwrap_or_else(|errors| panic!("should canonicalize, got {:?}", errors));
     let body = match module.values.get(&"chain".into()).unwrap() {
         canonical::Value::Value { body, .. } => body,
         other => panic!("expected an untyped Value, got {:?}", other),
@@ -6302,13 +6305,12 @@ fn two_different_infix_non_operators_are_rejected_and_say_why() {
 #[test]
 fn prefix_negation_does_not_swallow_the_rest_of_the_chain() {
     // `-a + b` is `(-a) + b`, not `-(a + b)`. The two are different values —
-    // `0 - (a + b)` is `-a - b` — so this is a miscompile and not a matter of
+    // `-(a + b)` is `-a - b` — so this is a miscompile and not a matter of
     // taste.
     //
-    // Prefix negation desugars to `0 - e` in the grammar, which used to be built
-    // over a whole `Expr`: the negation therefore took the entire run to its
-    // right as its operand and never became part of the `InfixChain`, so
-    // re-association never saw it. It is now an operand of the chain
+    // Prefix negation used to be built over a whole `Expr` in the grammar: the
+    // negation therefore took the entire run to its right as its operand and never
+    // became part of the `InfixChain`, so re-association never saw it. It is now an operand of the chain
     // (`OperandExpr`), which is what makes it bind tighter than `+`.
     //
     // Mutation-checked: moving the `"-" <e>` production back onto `Expr` (taking
@@ -6336,10 +6338,9 @@ fn prefix_negation_binds_tighter_than_any_operator() {
 
 #[test]
 fn repeated_prefix_negation_nests() {
-    // `- -a` is the negation of the negation, `0 - (0 - a)`, and not the chain
-    // `0 - 0 - a` that splicing a leading `-` into the run would produce — that
-    // would group as `(0 - 0) - a`, i.e. `-a`, dropping one of the two
-    // negations. Nothing above would catch it: both `-a + b` tests have a single
+    // `- -a` is the negation of the negation, `negate (negate a)`, and not one
+    // negation of `a` that folding the two `-` together would produce, dropping one
+    // of the two negations. Nothing above would catch it: both `-a + b` tests have a single
     // `-`.
     assert_eq!(
         infix_chain_shape_one_line(ADD_SUB_MUL, "- -a + b"),
@@ -6348,7 +6349,7 @@ fn repeated_prefix_negation_nests() {
 }
 
 // `LANG-22`: a negation is an operand wherever an operand may stand, so it is
-// re-associated like one: `0 - e` binds as tightly to the operator after it as any
+// re-associated like one: `-e` binds as tightly to the operator after it as any
 // other operand does.
 //
 // The three tests below are mutation-checked by turning both of `InfixExpr`'s
@@ -6358,8 +6359,8 @@ fn repeated_prefix_negation_nests() {
 
 #[test]
 fn negation_after_an_operator_is_that_operators_right_operand() {
-    // `a - -b` is `a - (0 - b)`: subtraction of a negation, and not `(a - 0) - b`,
-    // which is what splicing the second `-` into the run would produce.
+    // `a - -b` is `a - (negate b)`: subtraction of a negation, and not a run of two
+    // subtractions with an operand missing.
     assert_eq!(
         infix_chain_shape(ADD_SUB_MUL, "a - -b"),
         op("sub", var("a"), neg(var("b"))),
@@ -16805,8 +16806,8 @@ fn an_imported_operator_in_parentheses_is_the_exporters_function() {
     assert_eq!(name.to_name().as_str(), "Widget.join");
 }
 
-/// `(-)` is the subtraction function and `(-x)` a negation, which is `0 - x`: the first
-/// is a reference to the function `-` is bound to, the second an application of it.
+/// `(-)` is the subtraction function and `(-x)` a negation: the first is a reference to
+/// the function `-` is bound to, the second an application of `Basics.negate`.
 ///
 /// Mutation-checked by removing the grammar's `"(" <Op> ")"` alternative: `(-)` fails to
 /// parse and `parse_source` panics, red; and by resolving `(-)` to a hole, which fails the
@@ -16826,22 +16827,15 @@ fn parenthesised_minus_is_subtraction_and_not_negation() {
 
         negated x = (-x)
     "#};
-    let module = canonicalize_with_interfaces(source, &scalar_interfaces())
+    let module = canonicalize_with_interfaces(source, &core_basics_interfaces())
         .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
 
     assert!(
         matches!(&value_body(&module, "minus").kind, canonical::ExpressionKind::VarTopLevel(q) if q == &test_qual("Test.sub"))
     );
 
-    // `(-x)` is `sub 0 x`.
-    assert_eq!(
-        infix_shape(value_body(&module, "negated")),
-        Shape::Op(
-            "sub".to_string(),
-            Box::new(Shape::Lit(0)),
-            Box::new(Shape::Var("x".to_string())),
-        )
-    );
+    // `(-x)` is `negate x`, and not `sub` of anything.
+    assert_eq!(infix_shape(value_body(&module, "negated")), neg(var("x")));
 }
 
 /// An operator in parentheses that no `infix` declaration in scope names is a
@@ -17760,4 +17754,346 @@ fn an_annotation_is_a_functions_first_appearance_in_the_error_order() {
         .position(|error| matches!(error, canonical::Error::VariableNotFound(name, ..) if name.to_string() == "Test.missing_y"))
         .expect("`missing_y` is not in scope");
     assert!(at_x < at_y, "the error about `x` first, got {:?}", errors);
+}
+
+// ── LANG-4: prefix negation is `Basics.negate`, named by its declaration ─────
+//
+// `-e` is read as `Basics.negate` applied to `e`, and `negate` is named by its
+// declaration and never looked up in scope, so nothing a module declares, binds or
+// writes on its `import` lines changes what `-e` means. Where `Basics` is not in reach
+// at all, the negation is `NegateUnavailable` at the `-`.
+
+/// Whether `e` is `Basics.negate` of `std/core` applied to the local `operand`, with the
+/// reference to `negate` underlined at the `-` and nothing else.
+fn is_negation_of(source: &str, e: &canonical::Expression, operand: &str) -> bool {
+    let canonical::ExpressionKind::Apply(function, argument) = &e.kind else {
+        return false;
+    };
+    let minus = nth_range(source, "-", 0);
+    matches!(
+        &function.kind,
+        canonical::ExpressionKind::VarForeign(q, package, _)
+            if q == &core_qual("Basics.negate") && package == &PackageName::core()
+    ) && function
+        .span
+        .span()
+        .map(|s| s.start.0 as usize..s.end.0 as usize)
+        == Some(minus)
+        && matches!(&argument.kind, canonical::ExpressionKind::VarLocal(n) if n.as_str() == operand)
+}
+
+/// A module declaring a `negate` of its own, a parameter named `negate`, and a `let`
+/// binding named `negate`: in each, `-x` is still `Basics.negate x`.
+///
+/// Mutation-checked by resolving the negation through scope first — `env.find_value` on
+/// the bare name `negate` in `negation` (`canonical/mod.rs`) — which turns the first body
+/// into a `VarTopLevel` of `Test.negate` (red).
+#[test]
+fn a_negate_in_scope_does_not_capture_prefix_negation() {
+    let declared = indoc::indoc! {r#"
+        module Test exposing ()
+
+        negate x =
+          x
+
+        opposite x =
+          -x
+    "#};
+    let parameter = indoc::indoc! {r#"
+        module Test exposing ()
+
+        opposite negate x =
+          -x
+    "#};
+    let bound = indoc::indoc! {r#"
+        module Test exposing ()
+
+        opposite x =
+          let
+            negate y =
+              y
+          in
+          -x
+    "#};
+
+    for source in [declared, parameter] {
+        let module = canonicalize_with_interfaces(source, &core_basics_interfaces())
+            .unwrap_or_else(|errors| {
+                panic!("expected the module to canonicalize, got {:?}", errors)
+            });
+        let body = value_body(&module, "opposite");
+        assert!(
+            is_negation_of(source, body, "x"),
+            "`-x` should be `Basics.negate x`, got {:?}",
+            body
+        );
+    }
+
+    let module = canonicalize_with_interfaces(bound, &core_basics_interfaces())
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+    let canonical::ExpressionKind::Let(_, body) = &value_body(&module, "opposite").kind else {
+        panic!(
+            "expected a `let`, got {:?}",
+            value_body(&module, "opposite")
+        );
+    };
+    assert!(
+        is_negation_of(bound, body, "x"),
+        "`-x` should be `Basics.negate x`, got {:?}",
+        body
+    );
+}
+
+/// A written import of `Basics` that leaves `negate` unexposed, or reachable only under an
+/// alias, leaves `-x` meaning `Basics.negate x`.
+///
+/// Mutation-checked by resolving the negation through scope under the qualified spelling
+/// `Basics.negate`: the aliased import has no such spelling and the exposing one no bare
+/// `negate`, and the first source reports `VariableNotFound` (red).
+#[test]
+fn prefix_negation_needs_no_spelling_of_negate_in_scope() {
+    for source in [
+        indoc::indoc! {r#"
+            module Test exposing ()
+
+            import Basics as B
+
+            opposite x =
+              -x
+        "#},
+        indoc::indoc! {r#"
+            module Test exposing ()
+
+            import Basics exposing (Int)
+
+            opposite x =
+              -x
+        "#},
+    ] {
+        let module = canonicalize_with_interfaces(source, &core_basics_interfaces())
+            .unwrap_or_else(|errors| {
+                panic!("expected the module to canonicalize, got {:?}", errors)
+            });
+        let body = value_body(&module, "opposite");
+        assert!(
+            is_negation_of(source, body, "x"),
+            "`-x` should be `Basics.negate x`, got {:?}",
+            body
+        );
+    }
+}
+
+/// A module of `zelkova-core` receives no default import, so `-x` there reads `Basics`
+/// only through an `import` of it. With none, it is `NegateUnavailable` under the `-`,
+/// and the negation is a hole; with one, it is `Basics.negate x`.
+///
+/// Mutation-checked by building the reference whether or not `declared_value` answers
+/// (a `VarForeign` of `Basics.negate` with no type): no error is reported (red).
+#[test]
+fn prefix_negation_with_no_basics_in_reach_is_reported_at_the_minus() {
+    let without = indoc::indoc! {r#"
+        module Helper exposing ()
+
+        opposite x =
+          -x
+    "#};
+    let canonical::Canonicalized { module, errors } = canonical::canonicalize_recovering(
+        &PackageName::core(),
+        &core_basics_interfaces(),
+        &parse_source(without),
+    );
+
+    let [error @ canonical::Error::NegateUnavailable(_)] = errors.as_slice() else {
+        panic!("expected one NegateUnavailable, got {:?}", errors);
+    };
+    assert_eq!(
+        zelkova_compiler::PhaseError::message(error),
+        "a `-` before an expression negates it with `Basics.negate`, and the `Basics` module is not imported here"
+    );
+    assert_eq!(sole_label(error), nth_range(without, "-", 0));
+    assert!(matches!(
+        value_body(&module, "opposite").kind,
+        canonical::ExpressionKind::Hole
+    ));
+
+    let with = indoc::indoc! {r#"
+        module Helper exposing ()
+
+        import Basics
+
+        opposite x =
+          -x
+    "#};
+    let module = canonical::canonicalize(
+        &PackageName::core(),
+        &core_basics_interfaces(),
+        &parse_source(with),
+    )
+    .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+    assert!(is_negation_of(with, value_body(&module, "opposite"), "x"));
+}
+
+/// A `Basics` that is in reach and declares no `negate` is `NegateMissing` at the `-`, and
+/// the negation is a hole: `NegateUnavailable` would say the module is not imported, with
+/// the `import` written above the caret. Three ways to be in reach: imported exposing
+/// something, imported under an alias, and being `Basics` itself.
+///
+/// Mutation-checked by pushing `NegateUnavailable` whatever `module_in_reach` answers in
+/// `negation` (`canonical/mod.rs`): every source reports the other variant (red). Making
+/// `module_in_reach` answer `false` for the module's own name turns the third source red
+/// alone.
+#[test]
+fn prefix_negation_against_a_basics_without_negate_is_reported_at_the_minus() {
+    let fork = "module Basics exposing (Int)\n\ntype Int = Int\n";
+    let interfaces = HashMap::from([forked_list_interface(fork)]);
+
+    for source in [
+        indoc::indoc! {r#"
+            module Test exposing ()
+
+            import Basics exposing (Int)
+
+            opposite x =
+              -x
+        "#},
+        indoc::indoc! {r#"
+            module Test exposing ()
+
+            import Basics as B
+
+            opposite x =
+              -x
+        "#},
+    ] {
+        let canonical::Canonicalized { module, errors } =
+            canonicalize_recovering_with_interfaces(source, &interfaces);
+
+        let [error @ canonical::Error::NegateMissing(_)] = errors.as_slice() else {
+            panic!("expected one NegateMissing, got {:?}", errors);
+        };
+        assert_eq!(
+            zelkova_compiler::PhaseError::message(error),
+            "a `-` before an expression negates it with `Basics.negate`, and the `Basics` in reach declares no `negate`"
+        );
+        assert_eq!(sole_label(error), nth_range(source, "-", 0));
+        assert!(matches!(
+            value_body(&module, "opposite").kind,
+            canonical::ExpressionKind::Hole
+        ));
+    }
+
+    let itself = indoc::indoc! {r#"
+        module Basics exposing (Int)
+
+        type Int = Int
+
+        opposite x =
+          -x
+    "#};
+    let canonical::Canonicalized { errors, .. } = canonical::canonicalize_recovering(
+        &PackageName::core(),
+        &HashMap::new(),
+        &parse_source(itself),
+    );
+    let [error @ canonical::Error::NegateMissing(_)] = errors.as_slice() else {
+        panic!("expected one NegateMissing, got {:?}", errors);
+    };
+    assert_eq!(sole_label(error), nth_range(itself, "-", 0));
+}
+
+/// In `Basics` itself, `-x` is the module's own `negate`, the member of the `Number` it
+/// declares.
+///
+/// Mutation-checked by making the root's `declared_value` answer `None` for this module's
+/// own name: the negation is a hole beside a `NegateUnavailable` (red).
+#[test]
+fn prefix_negation_in_basics_is_its_own_negate() {
+    let source = indoc::indoc! {r#"
+        module Basics exposing (Number)
+
+        class Number a where
+          negate : a -> a
+
+        opposite x =
+          -x
+    "#};
+    let module = canonicalize_exempt_package(source)
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+
+    let body = value_body(&module, "opposite");
+    let canonical::ExpressionKind::Apply(function, _) = &body.kind else {
+        panic!("expected an application, got {:?}", body);
+    };
+    assert!(
+        matches!(&function.kind, canonical::ExpressionKind::VarTopLevel(q) if q == &core_qual("Basics.negate")),
+        "expected this module's `negate`, got {:?}",
+        function
+    );
+}
+
+/// A negation in a module that imports a `Basics` which itself failed is not reported:
+/// that interface is incomplete and may lack `negate`, so a `NegateMissing` would only
+/// restate the failure already reported for `Basics`. The same holds where `Basics` is
+/// not imported at all but another import failed, which is `NegateUnavailable`'s case.
+///
+/// Mutation-checked by deleting `Error::NegateMissing(..)` from `without_restated`, which
+/// turns the first half red, and `Error::NegateUnavailable(..)`, which turns the second
+/// half red.
+#[test]
+fn prefix_negation_is_not_reported_when_basics_is_what_failed() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        import Basics exposing ()
+
+        opposite x =
+          -x
+    "#};
+    let basics = Interface {
+        module_name: zelkova_compiler::ModuleName::new(PackageName::core(), "Basics".into()),
+        values: HashMap::new(),
+        unions: HashMap::new(),
+        opaque_declarations: Default::default(),
+        opaque_unions: Default::default(),
+        infixes: HashMap::new(),
+        infix_functions: HashMap::new(),
+        classes: HashMap::new(),
+        instances: Vec::new(),
+        file: None,
+        incomplete: true,
+    };
+    let interfaces = HashMap::from([("Basics".into(), basics)]);
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &interfaces);
+
+    assert!(errors.is_empty(), "expected no error, got {:?}", errors);
+    assert!(module.incomplete);
+    assert!(matches!(
+        value_body(&module, "opposite").kind,
+        canonical::ExpressionKind::Hole
+    ));
+
+    let unimported = indoc::indoc! {r#"
+        module Helper exposing ()
+
+        import Gone
+
+        opposite x =
+          -x
+    "#};
+    let canonical::Canonicalized { module, errors } = canonical::canonicalize_recovering(
+        &PackageName::core(),
+        &HashMap::new(),
+        &parse_source(unimported),
+    );
+
+    assert!(
+        errors
+            .iter()
+            .all(|error| !matches!(error, canonical::Error::NegateUnavailable(_))),
+        "expected no NegateUnavailable, got {:?}",
+        errors
+    );
+    assert!(module.incomplete);
 }

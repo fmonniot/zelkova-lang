@@ -8,7 +8,7 @@ use crate::scalars;
 use crate::utils::{collect_accumulate, suggest};
 use crate::{PhaseError, SourceSpan, SpanLabel};
 use log::trace;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use zelkova_syntax::position::NodeSpan;
 
 #[derive(Debug)]
@@ -24,6 +24,15 @@ pub(crate) enum ValueType {
     /// A value exposed unqualified by more than one import — `AmbiguousVariables`
     /// once looked up — each candidate paired the same way as `Foreign`.
     Foreigns(Vec<(ModuleName, Option<SourceSpan>, ImportOrigin)>),
+}
+
+/// A value [`Environment::declared_value`] found by its declaration's name: one of this
+/// module's own top-level values, or one an imported interface publishes, with the type
+/// that interface declares for it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum DeclaredValue<'a> {
+    TopLevel,
+    Foreign(&'a Type),
 }
 
 /// Whether a contributor to a module's scope was named by an `import` line the
@@ -371,6 +380,25 @@ pub(crate) trait Environment<'parent>: std::fmt::Debug {
     /// withheld ([`DEC-30`](../../../docs/decisions/dec-30.md)).
     fn declared_union(&self, name: &QualName) -> Option<&UnionType>;
 
+    /// The value `name` declares, when it is in reach by its declaration's name: a
+    /// top-level value of this module, or a value or class member an import's interface
+    /// publishes, under whatever spelling or none.
+    ///
+    /// No local binding answers, and neither does a value of another module that merely
+    /// shares the spelling: that is the point of it. It is for a form the compiler reads
+    /// as a reference to one declaration, whatever the module has in scope — prefix
+    /// negation's `negate` ([`scalars::NEGATE`]) — and, like
+    /// [`declared_union`](Environment::declared_union), must not be used to resolve a name
+    /// a program wrote ([`DEC-31`](../../../docs/decisions/dec-31.md)).
+    fn declared_value(&self, name: &QualName) -> Option<DeclaredValue<'_>>;
+
+    /// Whether `module` is in reach: the module under check itself, or one an `import`
+    /// brought in, written or [default](ImportOrigin::Default), under any alias and
+    /// whatever it exposes. It tells a name that
+    /// [`declared_value`](Environment::declared_value) cannot find because its module is
+    /// not imported from one its imported module does not declare.
+    fn module_in_reach(&self, module: &ModuleName) -> bool;
+
     /// The alias an import gave `module`, when one did and the module's own name is no
     /// qualifier of this scope. With several aliases for one module, the first in name
     /// order. Read to tell a qualifier written by the module's real name from one that
@@ -550,6 +578,8 @@ pub(crate) fn new_environment(
         class_signatures: HashMap::new(),
         unions: HashMap::new(),
         declared_unions: HashMap::new(),
+        declared_values: HashMap::new(),
+        imported_modules: HashSet::new(),
         instances: Vec::new(),
         import_prefixes: HashMap::new(),
         incomplete: false,
@@ -849,6 +879,24 @@ fn process_import(
             union.clone(),
         );
     }
+    // Every value is known by its declaration too, members included, for the one form
+    // the compiler reads as a reference to a declaration: prefix negation.
+    for (value_name, signature) in &interface.values {
+        env.declared_values.insert(
+            interface.module_name.qualify_name(value_name),
+            signature.tpe.clone(),
+        );
+    }
+    for signature in interface.classes.values() {
+        for member in &signature.members {
+            env.declared_values.insert(
+                interface.module_name.qualify_name(&member.name),
+                member.tpe.clone(),
+            );
+        }
+    }
+
+    env.imported_modules.insert(interface.module_name.clone());
 
     // First we insert all values/types from the module, prefixed with the module name or its alias
     let prefix = alias.as_ref().unwrap_or(imported_module_name);
@@ -1602,6 +1650,13 @@ pub(crate) struct RootEnvironment {
     /// for a constructor the compiler names by its declaration; nothing a program writes
     /// resolves through it ([`DEC-30`](../../../docs/decisions/dec-30.md)).
     declared_unions: HashMap<QualName, UnionType>,
+    /// Every value and class member an import's interface publishes, by its declaration's
+    /// name, with the type the interface gives it. Only [`Environment::declared_value`]
+    /// reads it; nothing a program writes resolves through it.
+    declared_values: HashMap<QualName, Type>,
+    /// Every module an import brought in, written or default, under whatever alias.
+    /// Only [`Environment::module_in_reach`] reads it.
+    imported_modules: HashSet<ModuleName>,
     /// Every instance an import brought into scope, each once however many routes
     /// reached it.
     instances: Vec<PublishedInstance>,
@@ -1786,6 +1841,24 @@ impl<'p> Environment<'p> for RootEnvironment {
         self.declared_unions.get(name)
     }
 
+    /// This module's own declaration is read off `variables`, which at the root holds
+    /// nothing local: a name of this module is [`ValueType::TopLevel`] there exactly
+    /// when the module declares it.
+    fn declared_value(&self, name: &QualName) -> Option<DeclaredValue<'_>> {
+        let own = name.unqualified_name();
+        if self.module_name.qualify_name(&own) == *name {
+            return match self.variables.get(&own) {
+                Some(ValueType::TopLevel) => Some(DeclaredValue::TopLevel),
+                _ => None,
+            };
+        }
+        self.declared_values.get(name).map(DeclaredValue::Foreign)
+    }
+
+    fn module_in_reach(&self, module: &ModuleName) -> bool {
+        self.module_name == *module || self.imported_modules.contains(module)
+    }
+
     fn import_prefixes(&self) -> Vec<Name> {
         self.import_prefixes.keys().cloned().collect()
     }
@@ -1875,6 +1948,15 @@ impl<'root, 'parent> Environment<'parent> for ScopedEnvironment<'root, 'parent> 
 
     fn declared_union(&self, name: &QualName) -> Option<&UnionType> {
         self.parent.declared_union(name)
+    }
+
+    /// The root's answer: a scope binds only locals, and no local is a declaration.
+    fn declared_value(&self, name: &QualName) -> Option<DeclaredValue<'_>> {
+        self.parent.declared_value(name)
+    }
+
+    fn module_in_reach(&self, module: &ModuleName) -> bool {
+        self.parent.module_in_reach(module)
     }
 
     fn import_prefixes(&self) -> Vec<Name> {

@@ -539,19 +539,10 @@ a `-` has a left operand and where it does not is
 ```zel expect=ok
 module Example exposing ()
 
-infix left 6 (-) = sub
-
-sub a b =
-  a
-
+opposite : Float -> Float
 opposite n =
   -n
 ```
-
-**Known gap:** prefix negation is currently desugared to `0 - e`, with `0` always an *integer*
-literal, so `-3.14` is a subtraction that mixes an `Int` with a `Float`. The block above passes
-either way — it pins the syntax, which is unchanged — and
-[`docs/tickets/lang-4.md`](../tickets/lang-4.md) tracks the meaning.
 
 ## Punctuation
 

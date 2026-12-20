@@ -42,6 +42,35 @@ fn solved(source: &str) -> HashMap<Name, Solved> {
         .unwrap_or_else(|errors| panic!("expected the module to type check, got {:?}", errors))
 }
 
+/// `std/core`'s own `Basics`, with the modules under it, and the `Char` double: the
+/// interfaces a test needs when what it checks reads a class of the real `Basics` —
+/// a prefix negation, which applies `Basics.negate`, the `Number` member.
+fn core_interfaces() -> HashMap<Name, zelkova_compiler::Interface> {
+    let mut interfaces = core_basics_interfaces();
+    let (name, interface) = char_interface();
+    interfaces.insert(name, interface);
+    interfaces
+}
+
+/// [`run`], against [`core_interfaces`].
+fn run_with_core(
+    source: &str,
+) -> Result<zelkova_compiler::CheckedModule, zelkova_compiler::CompilationError> {
+    check_module(&test_package(), &core_interfaces(), &parse_source(source))
+}
+
+/// [`one_type_error`], against [`core_interfaces`].
+fn one_core_type_error(source: &str) -> typer::Error {
+    match run_with_core(source) {
+        Err(CompilationError::Type(mut errors, _)) => {
+            assert_eq!(errors.len(), 1, "expected one type error, got {:?}", errors);
+            errors.remove(0)
+        }
+        Ok(_) => panic!("expected a type error, but the module checked"),
+        Err(other) => panic!("expected a type error, got {:?}", other),
+    }
+}
+
 /// The one declaration named `name`, which the typer typed.
 fn typed_declaration<'a>(solved: &'a HashMap<Name, Solved>, name: &str) -> &'a TypedTerm {
     solved
@@ -7512,9 +7541,10 @@ fn an_operator_in_parentheses_has_its_functions_type() {
 }
 
 /// `LANG-22`: an operator's right operand may be a negation or an `if`, and each is
-/// checked as the expression it is. `a - -b` is `sub a (sub 0 b)`, so `b` has to be an
+/// checked as the expression it is. `a - -b` is `sub a (negate b)`, so `b` has to be an
 /// `Int`; `1 + if d then c else 3` has the `if`'s type as its right operand's, so its
-/// condition has to be a `Bool`.
+/// condition has to be a `Bool`. A negation applies `Basics.negate`, so these sources
+/// are checked against `std/core`'s own `Basics`.
 ///
 /// Mutation-checked twice: turning both of `InfixExpr`'s right-operand repetitions back
 /// into `AppExpr` (one alone is a LALRPOP error, a build failure) makes the negation
@@ -7549,14 +7579,23 @@ fn a_negation_and_an_if_as_right_operands_are_checked_as_such() {
 
     for body in ["a - -b", "a + -b"] {
         let source = declarations("Int -> Int -> Int", body);
-        assert!(run(&source).is_ok(), "{}: {:?}", body, run(&source).err());
+        assert!(
+            run_with_core(&source).is_ok(),
+            "{}: {:?}",
+            body,
+            run_with_core(&source).err()
+        );
     }
 
     let source = declarations("Int -> Bool -> Int", "1 + if b then a else 3");
-    assert!(run(&source).is_ok(), "{:?}", run(&source).err());
+    assert!(
+        run_with_core(&source).is_ok(),
+        "{:?}",
+        run_with_core(&source).err()
+    );
 
-    let source = declarations("Int -> Bool -> Int", "a - -b");
-    let error = one_type_error(&source);
+    let source = declarations("Int -> Float -> Int", "a - -b");
+    let error = one_core_type_error(&source);
     assert!(
         matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
         "{:?}",
@@ -7564,7 +7603,7 @@ fn a_negation_and_an_if_as_right_operands_are_checked_as_such() {
     );
 
     let source = declarations("Int -> Int -> Int", "1 + if b then a else 3");
-    let error = one_type_error(&source);
+    let error = one_core_type_error(&source);
     assert!(
         matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
         "{:?}",
@@ -7960,4 +7999,138 @@ fn a_missing_list_is_written_as_a_pattern() {
         list_coverage(source),
         vec![("f".to_owned(), vec!["(_ :: _) :: _".to_owned()])]
     );
+}
+
+// ── Prefix negation (LANG-4) ─────────────────────────────────────────────────
+//
+// `-e` is `Basics.negate e`, the `Number` member, named by its declaration: it is not
+// a subtraction from an implied `0`, so a negated `Float` meets no `Int`, and a type
+// error in a negation is blamed on the `-` the user wrote rather than on a literal they
+// did not. Every test below checks against `std/core`'s own `Basics`.
+//
+// Unless a test says otherwise, each is mutation-checked by building the old desugaring
+// back in `negation` (`canonical/mod.rs`) — `Basics.sub` applied to an `Int` literal `0`,
+// spanned at the `-`, and then to the operand — which turns it red.
+
+/// A negated `Float` is a `Float`: `-3.14` and `neg x = -x` under `Float -> Float` both
+/// check, and an unannotated `-3.14` is inferred `Float`, which it could not be if the
+/// negation met an `Int` anywhere.
+#[test]
+fn negating_a_float_involves_no_int() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (neg, ratio)
+
+        neg : Float -> Float
+        neg x =
+          -x
+
+        ratio : Float
+        ratio = -3.14
+
+        inferred = -3.14
+    "#};
+    let interfaces = core_interfaces();
+    let canonical = canonicalize_with_interfaces(source, &interfaces)
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+    let solved = typer::type_check(&canonical, &interfaces)
+        .unwrap_or_else(|errors| panic!("expected the module to type check, got {:?}", errors));
+
+    assert_eq!(
+        format!("{}", typed_declaration(&solved, "neg").tpe),
+        "Float -> Float"
+    );
+    assert_eq!(
+        format!("{}", typed_declaration(&solved, "ratio").tpe),
+        "Float"
+    );
+    assert_eq!(
+        format!("{}", typed_declaration(&solved, "inferred").tpe),
+        "Float"
+    );
+}
+
+/// A negation whose type disagrees with what is wanted is blamed on the `-`, the
+/// reference to `negate` the user wrote, with the annotation behind it.
+///
+/// Mutation-checked by giving the reference to `negate` the span of the whole negation
+/// in `negation` (`canonical/mod.rs`): the caret moves to `-x` (red).
+#[test]
+fn a_mistyped_negation_is_blamed_on_the_minus() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (bad)
+
+        bad : Float -> Int
+        bad x =
+          -x
+    "#};
+    let error = one_core_type_error(source);
+
+    assert_eq!(error.message(), "cannot match `Float` with `Int`");
+    let minus = range_of(source, "-x");
+    assert_eq!(
+        ranges(&error.labels()),
+        vec![
+            minus.start..minus.start + 1,
+            range_of(source, "bad : Float -> Int")
+        ],
+        "expected a caret under the `-` and the annotation behind it"
+    );
+}
+
+/// A type error beside a negated `Float` is blamed on the literal the user wrote, and
+/// on no literal at the `-`: `-x + 1` adds an `Int` to the `Float` that `-x` is, and the
+/// `1` is what has to change.
+///
+/// Mutation-checked by building the old desugaring back in `negation`, as the section
+/// comment says: the caret lands on the `-`, labelled "this literal" (red).
+#[test]
+fn a_type_error_beside_a_negation_blames_no_invented_literal() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (bad)
+
+        bad : Float -> Float
+        bad x =
+          -x + 1
+    "#};
+    let error = one_core_type_error(source);
+
+    assert_eq!(error.message(), "cannot match `Float` with `Int`");
+    let labels = error.labels();
+    assert_eq!(
+        ranges(&labels),
+        vec![
+            range_of(source, "1"),
+            range_of(source, "bad : Float -> Float")
+        ],
+        "expected a caret under the `1` and the annotation behind it"
+    );
+    let minus = range_of(source, "-x").start;
+    assert!(
+        labels
+            .iter()
+            .all(|label| label.span.start.0 as usize != minus),
+        "no label may sit on the `-`, got {:?}",
+        labels
+    );
+}
+
+/// A negation asks for `Number` of its operand's type, the class `negate` is a member
+/// of, and says so at the `-`.
+#[test]
+fn negating_a_type_with_no_number_instance_is_an_instance_error_at_the_minus() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (bad)
+
+        bad : Bool -> Bool
+        bad x =
+          -x
+    "#};
+    let error = one_core_type_error(source);
+
+    assert_eq!(
+        error.message(),
+        "there is no instance of `Number` for `Bool`"
+    );
+    let minus = range_of(source, "-x");
+    assert_eq!(ranges(&error.labels()), vec![minus.start..minus.start + 1]);
 }

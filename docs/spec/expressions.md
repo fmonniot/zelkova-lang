@@ -341,11 +341,7 @@ At the start of an expression there is no left operand, so `-` negates:
 ```zel expect=ok
 module Example exposing ()
 
-infix left 6 (-) = sub
-
-sub a b =
-  a
-
+opposite : Int -> Int
 opposite n =
   -n
 ```
