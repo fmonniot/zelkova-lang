@@ -265,7 +265,9 @@ impl Token {
             "op" => "an operator".to_owned(),
             "open block" => Token::OpenBlock.to_string(),
             "close block" => Token::CloseBlock.to_string(),
-            "accessor dot" => "the `.` of an accessor".to_owned(),
+            // Both are a `.` the user writes; what follows it is what tells them apart.
+            "." => "`.` followed by a name".to_owned(),
+            "accessor dot" => "a `.name` accessor".to_owned(),
             // No production accepts it, so no list holds it; it is described all the same
             // so that the grammar's every terminal is.
             "spaced dot" => "a `.` with a space beside it".to_owned(),
@@ -1965,6 +1967,19 @@ mod tests {
                 "{terminal} is not what {token:?} is written as"
             );
         }
+    }
+
+    /// `ERR-32`: the wording of a terminal no source reaches, because no production accepts
+    /// it, is pinned here; the others are pinned by the full-text assertions in
+    /// `tests/parser/diagnostics.rs`.
+    ///
+    /// Mutation-checked by changing the `"spaced dot"` arm of `Token::describe_terminal`.
+    #[test]
+    fn a_terminal_no_list_holds_is_still_worded() {
+        assert_eq!(
+            Token::describe_terminal("spaced dot"),
+            "a `.` with a space beside it"
+        );
     }
 
     fn tokenize(source: &str) -> Vec<Token> {

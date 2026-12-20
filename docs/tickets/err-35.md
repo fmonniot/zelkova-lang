@@ -46,8 +46,9 @@ true, but it does not say that only `::` is meant. `"["` there is new and true.
    cons state. It does not help the third row.
 
 **Acceptance:** for `1 + 2 ->` the unexpected-token note lists `->` and `::`, and for
-`Foo ++ y ->` it lists the list of what begins an expression with `::` and no "an operator"; `only_a_double_colon_is_a_cons`
-in `crates/zelkova-syntax/tests/parser/patterns.rs`, which pins the empty list as a known gap
-today, asserts those lists instead, and is mutation-checked. `cargo test --workspace`,
+`Foo ++ y ->` it lists what begins an expression with `::` and no `"op"` (the terminal, which
+the note words "an operator"); `only_a_double_colon_is_a_cons` in
+`crates/zelkova-syntax/tests/parser/patterns.rs`, which pins the empty list as a known gap
+today, asserts those lists instead on the raw `expected`, and is mutation-checked. `cargo test --workspace`,
 `cargo clippy --workspace --all-features --all-targets -- -D warnings`,
 `cargo run -- compile std/core` and `cargo run -- test std/core` stay green.

@@ -94,7 +94,7 @@ fn the_start_of_an_expression_is_listed_in_the_users_words() {
         vec![
             "we were expecting one of the following tokens: a lowercase name, an uppercase \
              name, an integer, a decimal number, a character literal, a string literal, `(`, \
-             `{`, `[`, the `.` of an accessor, `-`, `case`, `if`, `let`, `left`, `right`, \
+             `{`, `[`, a `.name` accessor, `-`, `case`, `if`, `let`, `left`, `right`, \
              `non`, `foreign`, `unsafe`, `where`, `derived`"
                 .to_owned()
         ]
@@ -112,8 +112,57 @@ fn an_expected_layout_token_is_described_not_named() {
     );
 }
 
+/// `ERR-32`: an operator the parser would take, and the closing `)` of the parenthesis a
+/// `(` opens, are worded in the user's terms, as is the start of an expression.
+/// Mutation-checked by changing the `"op"` arm of `Token::describe_terminal`.
+#[test]
+fn an_expected_operator_is_described_not_named() {
+    assert_eq!(
+        rejection_notes("f = (\n"),
+        vec![
+            "we were expecting one of the following tokens: a lowercase name, an uppercase \
+             name, an integer, a decimal number, a character literal, a string literal, an \
+             operator, `(`, `)`, `{`, `[`, a `.name` accessor, `-`, `case`, `if`, `let`, \
+             `left`, `right`, `non`, `foreign`, `unsafe`, `where`, `derived`"
+                .to_owned()
+        ]
+    );
+}
+
+/// `ERR-32`: a `let` with nothing under it is told it wanted an indented block, not
+/// `open block`.
+/// Mutation-checked by changing the `"open block"` arm of `Token::describe_terminal`.
+#[test]
+fn an_expected_block_start_is_described_not_named() {
+    assert_eq!(
+        rejection_notes("f = let\n"),
+        vec![
+            "we were expecting one of the following tokens: the start of an indented block"
+                .to_owned()
+        ]
+    );
+}
+
+/// `ERR-32`: the `.` that opens a field access or a qualified name and the `.` that opens an
+/// accessor are two entries a user can tell apart by what follows each. An operand's `in` is
+/// where both are accepted.
+/// Mutation-checked by changing the `"."` or the `"accessor dot"` arm of
+/// `Token::describe_terminal`.
+#[test]
+fn the_two_dots_an_expression_accepts_are_worded_apart() {
+    let notes = rejection_notes("f = 1 in\n");
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("`(`, `{`, `[`, `.` followed by a name, a `.name` accessor, `-`"),
+        "{}",
+        notes[0]
+    );
+}
+
 /// `ERR-32`: no diagnostic names a terminal of the grammar's `extern` block, whichever of
-/// the several errors a source gets, the end of the file included where the layout pass leaves one.
+/// the several errors a source gets. No source here reaches `Error::UnexpectedEOF`: an
+/// unfinished `if` or `(` comes back from `parse` as an unexpected `close block`. That
+/// variant's wording is covered only by the unit test in `error.rs`.
 #[test]
 fn no_diagnostic_names_a_grammar_terminal() {
     for body in [
@@ -125,6 +174,8 @@ fn no_diagnostic_names_a_grammar_terminal() {
         "f = (1 2\n",
         "f = if x then",
         "f = (",
+        "f = let\n",
+        "f = 1 in\n",
     ] {
         let file = SimpleFile::new(
             "test".to_owned(),
