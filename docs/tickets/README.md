@@ -174,7 +174,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-17](err-17.md) | task | — | open | A mistyped bare identifier or constructor body gets no caret of its own |
 | ERR-18 | task | — | closed 2026-12-13 | An unexpected-token error names the token by its Rust variant, not as the user wrote it |
 | ERR-19 | task | — | closed 2026-12-14 | A module name used as a constructor is reported as a missing constructor of the current module |
-| [ERR-20](err-20.md) | task | — | open | A body using a name a record pattern binds at the wrong type is reported at the pattern |
+| ERR-20 | task | — | closed 2026-12-20 | A body using a name a record pattern binds at the wrong type is reported at the pattern |
 | [ERR-21](err-21.md) | task | — | open | A four-element tuple type at the front of an annotation is reported as a missing `=>` |
 | ERR-22 | task | — | closed 2026-12-13 | A type error between a scalar and a same-named union spells both types alike |
 | ERR-23 | task | — | closed 2026-12-13 | An unknown constructor in a pattern is underlined with its arguments |
@@ -338,6 +338,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [LANG-97](lang-97.md) | task | — | open | Whether a `let … in` may be an operator's right operand is unsettled |
 | [LANG-98](lang-98.md) | task | — | open | A type error in a multi-clause declaration speaks of a `case` and a tuple the source never wrote |
 | LANG-99 | task | — | closed 2026-12-16 | The clauses of a `let` binding may stand apart, where the chapter makes them an error |
+| [LANG-100](lang-100.md) | task | — | open | A record pattern in a multi-clause head is read after the body, so a body's misuse of its binding is blamed on the pattern |
 | SITE-1 | task | — | closed 2026-09-11 | Publish a landing page and the rendered spec alongside the rustdoc on GitHub Pages |
 | SITE-2 | task | — | closed 2026-12-14 | An image reference in a chapter is not rewritten, and has nowhere to land |
 | [SITE-3](site-3.md) | task | — | open | A doc comment's link into `docs/` resolves nowhere, and nothing checks it |

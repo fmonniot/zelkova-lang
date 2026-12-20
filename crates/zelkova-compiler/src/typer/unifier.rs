@@ -8,6 +8,8 @@
 //! [`read_fields`] is the second step, run once [`unify`] has solved every equation of a
 //! declaration: it reads the field constraints an access, an update and an accessor
 //! wrote, and raises the three errors about a record's use — see `FieldConstraint`.
+//! [`solve`] runs both, and reads a record pattern's entries between the equations
+//! ([`unify_reading`]) where their record type is already known.
 //!
 //! The one place unification's symmetry is broken is [`unify_variable`], which is
 //! told which *side* of the constraint the type it is solving to was read from. That
@@ -155,6 +157,80 @@ fn unify_one_constraint(constraint: &Constraint) -> Result<Substitution, ErrorKi
             origin: Box::new(constraint.origin.clone()),
         }),
     }
+}
+
+/// Solve a declaration's equations and read its field constraints, and hand back the
+/// solution of both.
+///
+/// A field constraint whose `read_at` is set is read at that place in the equation
+/// sequence: after the equations before it are solved and before the ones after it are,
+/// when its record type is a record by then. The rest, and one whose record type is
+/// still a variable at its place, are read by [`read_fields`] once every equation is
+/// solved. A declaration with no constraint of the first kind is solved by [`unify`]
+/// alone.
+pub(super) fn solve(
+    equations: Vec<Constraint>,
+    fields: Vec<FieldConstraint>,
+    declaration: &Declaration,
+) -> Result<Substitution, ErrorKind> {
+    if fields.iter().all(|field| field.read_at.is_none()) {
+        let substitution = unify(equations)?;
+        return read_fields(substitution, fields, declaration);
+    }
+
+    let (substitution, late) = unify_reading(equations, fields)?;
+    read_fields(substitution, late, declaration)
+}
+
+/// [`unify`] with the field constraints that ask for it read in between.
+///
+/// Each equation is solved and applied to the ones after it exactly as `unify` does. A
+/// field constraint placed before equation `n` is read against what the first `n`
+/// equations, and the field constraints read before it, solved. One whose record type is
+/// a record becomes an equation, solved at once and applied to the equations still to
+/// come, so a name a record pattern binds has the field's type before the branch body's
+/// equations are solved. One whose record type is still a variable is left, with every
+/// constraint that was not placed, for [`read_fields`], in the order given.
+fn unify_reading(
+    equations: Vec<Constraint>,
+    fields: Vec<FieldConstraint>,
+) -> Result<(Substitution, Vec<FieldConstraint>), ErrorKind> {
+    debug!("unify_reading: {:?}", equations);
+    let mut equations = equations;
+    let mut solution = Substitution::empty();
+    let mut read = vec![false; fields.len()];
+
+    for position in 0..=equations.len() {
+        for (index, field) in fields.iter().enumerate() {
+            if field.read_at != Some(position) {
+                continue;
+            }
+            if let Some(equation) = field.read(&solution)? {
+                let solved = unify(vec![equation])?;
+                for later in &mut equations[position..] {
+                    *later = solved.apply(later);
+                }
+                solution = solution.merge(solved);
+                read[index] = true;
+            }
+        }
+
+        if let Some(equation) = equations.get(position) {
+            let solved = unify_one_constraint(equation)?;
+            for later in &mut equations[position + 1..] {
+                *later = solved.apply(later);
+            }
+            solution = solution.merge(solved);
+        }
+    }
+
+    let late = fields
+        .into_iter()
+        .zip(read)
+        .filter(|(_, read)| !read)
+        .map(|(field, _)| field)
+        .collect();
+    Ok((solution, late))
 }
 
 /// Read every [`FieldConstraint`] of a declaration against `substitution`, the solution
@@ -616,5 +692,33 @@ mod tests {
             }
             other => panic!("expected a unification failure, got {:?}", other),
         }
+    }
+
+    /// [`unify_reading`] with no field constraint to read is [`unify`]: the same solution,
+    /// provenance included, for equations that rewrite one another through a chain of
+    /// variables. The two are separate folds, and this is what holds them in step.
+    ///
+    /// Mutation-checked by merging the other way round in `unify_reading`,
+    /// `solution = solved.merge(solution)`, and by dropping the application of `solved` to
+    /// the later equations: each turns this red.
+    #[test]
+    fn unify_reading_without_fields_solves_as_unify_does() {
+        let variable = |n| Type::Variable(TypeVariable::flexible(n));
+        let equation = |left, right, reason| Constraint::new(left, right, reason, NodeSpan::none());
+        let equations = vec![
+            equation(variable(1), variable(2), Reason::Annotation),
+            equation(variable(2), variable(3), Reason::Literal),
+            equation(
+                variable(3),
+                Type::Literal(TypeLiteral::Int),
+                Reason::IfBranch,
+            ),
+            equation(variable(1), variable(4), Reason::Application),
+        ];
+
+        let (read, late) = unify_reading(equations.clone(), vec![]).unwrap();
+
+        assert!(late.is_empty());
+        assert_eq!(read, unify(equations).unwrap());
     }
 }
