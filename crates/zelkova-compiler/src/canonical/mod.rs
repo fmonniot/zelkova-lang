@@ -50,8 +50,8 @@ pub use environment::ImportOrigin;
 pub use environment::InfixDeclaration;
 pub use environment::PrefixMiss;
 use environment::{
-    EnvError, Environment, InfixEntry, InfixFunction, Provided, RootEnvironment, ValueType,
-    new_environment, suggest_name, unimported_prefix,
+    DeclaredValue, EnvError, Environment, InfixEntry, InfixFunction, Provided, RootEnvironment,
+    ValueType, new_environment, suggest_name, unimported_prefix,
 };
 
 // Some elements which are common to both AST
@@ -1792,6 +1792,10 @@ impl Expression {
                     Err(error) => return Err(error),
                 }
             }
+            parser::ExpressionKind::Negate(minus, operand) => {
+                let operand = Expression::from_parser(operand, env, unresolved)?;
+                return Ok(negation(e.span, *minus, operand, env, unresolved));
+            }
             parser::ExpressionKind::Tuple(tuple) => ExpressionKind::Tuple(
                 tuple.try_map(|e| Expression::from_parser(e, env, unresolved))?,
             ),
@@ -2740,6 +2744,11 @@ pub enum Error {
     /// `List` of a `zelkova-core` fork that declares other variants is the one source of
     /// it.
     ListConstructorMissing(NodeSpan, &'static str, usize, ListForm),
+    /// A prefix negation, `-e`, in a module where `Basics.negate` — the function a
+    /// negation applies ([`scalars::NEGATE`]) — is not in reach: no import of `std/core`'s
+    /// `Basics`, written or default, brought it in, and the module is not `Basics`
+    /// itself. The span is the `-` alone.
+    NegateUnavailable(NodeSpan),
     /// A constructor exposed unqualified by more than one imported module, and where it
     /// was written, in an expression or a pattern. Each candidate is paired as in
     /// [`Error::AmbiguousVariables`]; the declaration a constructor is located by is the
@@ -3403,6 +3412,9 @@ impl PhaseError for Error {
                 form.subject(),
                 form.verb(),
             ),
+            Error::NegateUnavailable(_) => "a `-` before an expression negates it with \
+                 `Basics.negate`, and the `Basics` module is not imported here"
+                .to_string(),
             Error::ListConstructorMissing(_, constructor, arguments, form) => format!(
                 "{} {} a `List` {} `{}`, and the `List` in reach declares no such constructor taking {}",
                 form.subject(),
@@ -4003,6 +4015,7 @@ impl PhaseError for Error {
             Error::ListUnavailable(span, form) => {
                 primary(span, &format!("this {} needs `List`", form.noun()))
             }
+            Error::NegateUnavailable(span) => primary(span, "this negation needs `Basics`"),
             Error::ListConstructorMissing(span, constructor, _, form) => primary(
                 span,
                 &format!(
@@ -4535,6 +4548,10 @@ impl PhaseError for Error {
                     punctuation, verb
                 )]
             }
+            Error::NegateUnavailable(_) => vec![
+                "`-e` is read as `negate e`, with the `negate` of the standard library's `Basics` module whatever else is in scope; `Basics` reaches a module through an import of it: the default one, or `import Basics`"
+                    .to_string(),
+            ],
             Error::ListConstructorMissing(_, _, _, form) => {
                 let (punctuation, verb) = form.punctuation();
                 vec![format!(
@@ -5783,6 +5800,42 @@ fn list_literal(
     })
 }
 
+/// The prefix negation written at `span`, its `-` at `minus`, of `operand`: `Basics.negate`
+/// applied to it ([Expressions](../../docs/spec/expressions.md#prefix-negation)).
+///
+/// `negate` is named by its declaration, [`scalars::NEGATE`], through
+/// [`Environment::declared_value`], and never through scope: a `negate` the module declares
+/// or binds itself, or a `Basics` imported under an alias or exposing no `negate`, leaves `-e`
+/// meaning the same thing. The reference takes the span of the `-`, the source it stands
+/// for, so a type error blamed on it underlines what the user wrote. A module where
+/// `Basics` is not in reach — no import of it, written or default, and not `Basics`
+/// itself — is [`Error::NegateUnavailable`] pushed onto `unresolved`, and the negation is
+/// a hole, its operand dropped once canonicalized ([`DEC-31`](../../docs/decisions/dec-31.md)).
+fn negation(
+    span: NodeSpan,
+    minus: NodeSpan,
+    operand: Expression,
+    env: &dyn Environment,
+    unresolved: &mut Vec<Error>,
+) -> Expression {
+    let negate = scalars::NEGATE.qual_name();
+    let kind = match env.declared_value(&negate) {
+        Some(DeclaredValue::TopLevel) => ExpressionKind::VarTopLevel(negate),
+        Some(DeclaredValue::Foreign(tpe)) => {
+            let package = negate.package().clone();
+            ExpressionKind::VarForeign(negate, package, tpe.clone())
+        }
+        None => {
+            unresolved.push(Error::NegateUnavailable(minus));
+            return Expression::new(span, ExpressionKind::Hole);
+        }
+    };
+    Expression::new(
+        span,
+        ExpressionKind::Apply(Box::new(Expression::new(minus, kind)), Box::new(operand)),
+    )
+}
+
 /// `Nil` and `Cons`, as `List` declares them, for the list literal or list pattern `form`
 /// written at `span`; or, when the module cannot read one, the error saying why pushed
 /// onto `unresolved` and `None`.
@@ -5943,6 +5996,7 @@ fn without_restated(errors: Vec<Error>, incomplete: bool) -> Vec<Error> {
             Error::VariableNotFound(..)
                 | Error::VariantNotFound(..)
                 | Error::ListUnavailable(..)
+                | Error::NegateUnavailable(..)
                 | Error::ModuleNotImported(..)
                 | Error::TypeNotFound(..)
                 | Error::ClassNotFound(..)

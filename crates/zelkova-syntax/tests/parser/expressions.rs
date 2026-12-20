@@ -162,8 +162,8 @@ test_parse_ok!(
     module(expr_operator(name("-")))
 );
 
-// A grouped negation is a grouping around the negation `0 - x`, which the grammar
-// writes as a one-operator `InfixChain`, and not an operator node.
+// A grouped negation is a grouping around the negation of `x`, a `Negate` node, and not
+// an operator node.
 test_parse_ok!(
     parenthesised_negation_is_a_grouping,
     r#"
@@ -171,10 +171,7 @@ test_parse_ok!(
 
     main = (-x)
     "#,
-    module(expr_infix_chain(
-        Box::new(expr_lit(Literal::Int(0))),
-        vec![(name("-"), expr_var(name("x")))],
-    ))
+    module(expr_negate(expr_var(name("x"))))
 );
 
 // A negation with space after the `-` is the same negation, and a parenthesised operand
@@ -186,10 +183,7 @@ test_parse_ok!(
 
     main = (- x)
     "#,
-    module(expr_infix_chain(
-        Box::new(expr_lit(Literal::Int(0))),
-        vec![(name("-"), expr_var(name("x")))],
-    ))
+    module(expr_negate(expr_var(name("x"))))
 );
 
 test_parse_ok!(
@@ -217,10 +211,7 @@ test_parse_ok!(
             Box::new(expr_operator(name("-"))),
             Box::new(expr_lit(Literal::Int(1))),
         )),
-        Box::new(expr_infix_chain(
-            Box::new(expr_lit(Literal::Int(0))),
-            vec![(name("-"), expr_lit(Literal::Int(2)))],
-        )),
+        Box::new(expr_negate(expr_lit(Literal::Int(2)))),
     ))
 );
 
@@ -466,12 +457,9 @@ test_parse_ok!(
 // alone is a LALRPOP error, a build failure with no test to go red), and "tail" is the
 // alternative ending in `TailExpr`, in `grammar.lalrpop`.
 
-/// Prefix negation as the parser writes it: `0 - operand`, a one-operator chain.
+/// Prefix negation as the parser writes it: a `Negate` node around its operand.
 fn negation(operand: Expression) -> Expression {
-    expr_infix_chain(
-        Box::new(expr_lit(Literal::Int(0))),
-        vec![(name("-"), operand)],
-    )
+    expr_negate(operand)
 }
 
 // `a - -b` is `a` minus the negation of `b`: the second `-` has no left operand, so it

@@ -1,4 +1,5 @@
-//! The five type names the compiler knows as scalars, and the two it knows beside them.
+//! The five type names the compiler knows as scalars, the two types it knows beside them,
+//! and the one value it names by its declaration, [`NEGATE`].
 //!
 //! `Int`, `Float`, `Bool`, `Char` and `String` are **scalar**: each is declared in
 //! Zelkova like any other type, and the compiler additionally knows the
@@ -135,6 +136,19 @@ pub const NIL: &str = "Nil";
 /// The constructor of [`LIST`] that prepends an element to a list: a literal of `n`
 /// elements is `n` of them around a [`NIL`].
 pub const CONS: &str = "Cons";
+
+/// `Basics.negate`: the function a prefix negation, `-e`, applies to its operand
+/// ([Expressions](../../docs/spec/expressions.md#prefix-negation)).
+///
+/// Known by name for the reason [`LIST`] is — `-e` is read as `negate e` whether or not
+/// the module can name `negate` — and **not a type**: it is the member of `Basics`'
+/// `Number` class, kept in this table only for its qualified name. A negation names it by
+/// this declaration and never through scope, so a `negate` a module declares or binds
+/// itself is not what `-e` means ([`DEC-31`](../../docs/decisions/dec-31.md)).
+pub const NEGATE: Scalar = Scalar {
+    module: "Basics",
+    name: "negate",
+};
 
 /// The five scalar types, in the order [*Scalar
 /// types*](../../docs/spec/types.md#scalar-types) lists them.

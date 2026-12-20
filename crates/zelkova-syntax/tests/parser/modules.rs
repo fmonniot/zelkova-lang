@@ -568,6 +568,46 @@ fn expression_spans_cover_each_sub_expression() {
     assert_eq!(argument.span.span(), at("42"));
 }
 
+/// A prefix negation's spans: the node covers `-value`, the `-` it keeps covers the `-`
+/// alone, and its operand covers `value`. The `-` is what canonicalization gives the
+/// reference to `Basics.negate`, so it is where a type error blamed on the negation is
+/// underlined.
+///
+/// Mutation-checked by giving the `Negate` node `NodeSpan::new(l, l)` for the `-` in
+/// `grammar.lalrpop` (red on the second assertion), and `NodeSpan::new(l, m)` for the
+/// whole (red on the first).
+#[test]
+fn negation_spans_cover_the_minus_and_the_operand() {
+    use codespan_reporting::files::SimpleFile;
+    use zelkova_syntax::position::{BytePos, Span};
+
+    let source = indoc::indoc! {r#"
+        module Main exposing (..)
+
+        main = -value
+    "#};
+
+    let file = SimpleFile::new("Main.zel".to_string(), source.to_string());
+    let module = parser::parse(&file).expect("should parse");
+
+    let at = |needle: &str| {
+        let start = source.find(needle).expect("source contains the fragment");
+        Some(Span {
+            start: BytePos(start as u32),
+            end: BytePos((start + needle.len()) as u32),
+        })
+    };
+
+    let body = &module.functions[0].bindings[0].body;
+    let ExpressionKind::Negate(minus, operand) = &body.kind else {
+        panic!("expected a negation, got {:?}", body.kind);
+    };
+
+    assert_eq!(body.span.span(), at("-value"));
+    assert_eq!(minus.span(), at("-"));
+    assert_eq!(operand.span.span(), at("value"));
+}
+
 /// `ERR-3`: the `case … of` expression's own span, asserted directly.
 ///
 /// A `case` is the one expression whose production ends by consuming a layout token,
