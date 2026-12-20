@@ -123,15 +123,19 @@ pub struct Module {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Broken {
     pub name: Name,
-    /// Where what parsed of the declaration was written: its annotation and its bindings,
-    /// which stand together, so no other declaration lies inside this span.
-    /// `NodeSpan::none()` when nothing of it parsed, because only
+    /// Where what parsed of the declaration was written: [`parser::Function::span`], the
+    /// annotation and every binding that parsed merged into one span, which is the smallest
+    /// span covering them all. `NodeSpan::none()` when nothing of it parsed, because only
     /// [`failed_chunks`](Self::failed_chunks) declare it.
     ///
-    /// A chunk that failed to parse is not covered, because a failed chunk can stand
-    /// apart from the annotation, or from another chunk, with other declarations
-    /// between; a span over both would enclose them, and a position-to-node lookup would
-    /// answer with this declaration for a position inside one of them.
+    /// A chunk that failed to parse is not merged in: it can stand apart from the
+    /// annotation, or from another chunk, with other declarations between, and a span
+    /// over both would enclose them. That is the only piece kept apart. The annotation
+    /// and the bindings that parsed are still merged, and they can stand apart too (the
+    /// parser records it, and `clauses_apart` reports it for a healthy function), so this
+    /// span can enclose a declaration standing between them: a position-to-node lookup
+    /// must prefer the smallest span containing an offset, not take the first
+    /// (`TOOL-15`).
     pub span: NodeSpan,
     /// Where each chunk that failed to parse and would have declared this name was
     /// written, in source order, each on its own. Empty when none did: the declaration

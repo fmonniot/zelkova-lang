@@ -396,7 +396,8 @@ pub struct Unchecked {
     pub name: Name,
     /// Where what parsed of the declaration was written; `NodeSpan::none()` when
     /// nothing of it did. A copy of [`canonical::Broken::span`], which says what it
-    /// covers, for a declaration canonicalization recorded as broken.
+    /// covers and what it can still enclose, for a declaration canonicalization recorded
+    /// as broken.
     pub span: NodeSpan,
     /// Where each chunk that failed to parse and would have declared this name was
     /// written, each on its own and in source order; empty for every entry but a

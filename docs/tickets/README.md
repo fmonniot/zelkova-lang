@@ -421,3 +421,4 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | TOOL-12 | task | — | closed 2026-10-02 | One unresolved name costs a declaration its whole typed tree |
 | TOOL-13 | task | — | closed 2026-12-14 | A facade that declares a type is still reported for the type it declared |
 | TOOL-14 | task | — | closed 2026-12-20 | A declaration a failed chunk shares a name with is spanned over everything between them |
+| [TOOL-15](tool-15.md) | task | — | open | A declaration's span is its annotation and bindings merged, and covers whatever stands between them |

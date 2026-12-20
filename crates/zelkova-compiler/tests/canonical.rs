@@ -12537,6 +12537,50 @@ fn a_member_and_a_value_of_one_name_are_an_error() {
     );
 }
 
+/// A member and a value only a failed chunk declares are one name too: the error is the
+/// same, and its second label is where the first chunk naming the value was written, since
+/// nothing of the value parsed to span.
+///
+/// Mutation-checked by replacing the `unparsed` arm of `member_clashes` with `None` (no
+/// error is reported and the assertion on the errors goes red), and by taking `last()` of
+/// the chunks instead of `first()` (the label starts at the second chunk).
+#[test]
+fn a_member_and_a_value_only_a_failed_chunk_declares_are_an_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        class Same a where
+          same : a -> a -> Bool
+
+        same = = 1
+
+        other : Int
+        other = 1
+
+        same = = 2
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_partly_parsed(source, &HashMap::from([basics_interface()]));
+
+    let [error @ canonical::Error::MemberNameTaken(member, class, None, _, _)] = errors.as_slice()
+    else {
+        panic!("expected one MemberNameTaken, got {:?}", errors);
+    };
+    assert_eq!(member.as_str(), "same");
+    assert_eq!(class.as_str(), "Same");
+    let labels = label_ranges(error);
+    assert_eq!(labels.len(), 2, "got {:?}", labels);
+    assert_eq!(labels[0], (true, range_of(source, "same : a -> a -> Bool")));
+    assert!(!labels[1].0);
+    assert_eq!(
+        labels[1].1.start,
+        source
+            .find("same = = 1")
+            .expect("source holds the first chunk"),
+        "the clash points at the first chunk naming the value"
+    );
+}
+
 // ── LANG-70: an annotation's constraints, resolved and kept ──
 
 /// The module the annotation tests below write one declaration into: `Eq` and
