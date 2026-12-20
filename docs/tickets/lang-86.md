@@ -28,7 +28,7 @@ error: unexpected token: `alias`
 6 │ type alias Pair = (Size, Size)
   │      ^^^^^ unexpected token
   │
-  = we were expecting one of the following tokens: ["up_ident"]
+  = we were expecting one of the following tokens: an uppercase name
 ```
 
 The chapter's own **Not implemented:** paragraph says so and cites no ticket. `Array.ignored`

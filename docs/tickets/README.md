@@ -186,7 +186,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-29](err-29.md) | task | — | open | A field access on a number is rejected by the typer for `1.name` and by the tokenizer for `1.5.name` |
 | ERR-30 | task | — | closed 2026-12-13 | An exposed name that two imports both brought in is reported with no "imported from" note |
 | ERR-31 | task | — | closed 2026-12-13 | A declaration-versus-import note advises a qualified spelling the module's own name cannot give when the import is aliased |
-| [ERR-32](err-32.md) | task | — | open | An unexpected-token error's "expected" note lists the grammar's terminal names, `Debug`-quoted |
+| ERR-32 | task | — | closed 2026-12-20 | An unexpected-token error's "expected" note lists the grammar's terminal names, `Debug`-quoted |
 | ERR-33 | task | — | closed 2026-12-14 | An applied constructor pattern that is ambiguous, or whose module prefix is not imported, is underlined with its arguments |
 | [ERR-34](err-34.md) | task | — | open | A list literal's type error names an application the user never wrote |
 | [ERR-35](err-35.md) | task | — | open | An operator after a pattern that is not `::` is reported with no expected tokens |

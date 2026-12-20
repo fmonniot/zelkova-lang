@@ -14,7 +14,7 @@ f : (Int, Int, Int, Int)
 f = 1
 ```
 
-reports `unexpected token: the end of the block` with the caret under the `f` of the next line, and the note that it was expecting `["=>"]`;
+reports `unexpected token: the end of the block` with the caret under the `f` of the next line, and the note that it was expecting `=>`;
 
 ```zel
 f : (Int, Int, Int, Int) -> Int

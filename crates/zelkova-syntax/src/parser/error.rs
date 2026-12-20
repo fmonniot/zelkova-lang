@@ -101,8 +101,8 @@ impl Error {
                     diagnostic
                 } else {
                     diagnostic.with_notes(vec![format!(
-                        "we were expecting one of the following tokens: {:?}",
-                        expected
+                        "we were expecting one of the following tokens: {}",
+                        describe_expected(expected)
                     )])
                 }
             }
@@ -320,7 +320,7 @@ impl Error {
                 ])
                 .with_notes(vec![format!(
                     "we were expecting one of the following tokens here: {}",
-                    expected.join(", ")
+                    describe_expected(expected)
                 )]),
 
             Error::ExtraToken { token } => Diagnostic::error()
@@ -393,6 +393,17 @@ fn describe_token(token: &Token) -> String {
     } else {
         token.to_string()
     }
+}
+
+/// The tokens a parser state would have accepted, as a note lists them: each terminal as
+/// [`Token::describe_terminal`] words it, joined by commas, in the order LALRPOP reports
+/// them. The list is not shortened, however long: it is what the grammar accepts there.
+fn describe_expected(expected: &[String]) -> String {
+    expected
+        .iter()
+        .map(|terminal| Token::describe_terminal(terminal))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// lalrpop expected tokens in error are wrapped in double quote, which we don't really want
@@ -621,7 +632,7 @@ mod tests {
     /// with none carries no note rather than an empty list.
     ///
     /// Mutation-checked by always attaching the note: the second assertion goes red with a
-    /// note that reads `[]`. And by never attaching it: the first goes red.
+    /// note that reads empty. And by never attaching it: the first goes red.
     #[test]
     fn an_unexpected_token_names_the_tokens_it_expected_only_when_it_has_some() {
         let unexpected = |expected: Vec<String>| Error::UnexpectedToken {
@@ -632,7 +643,7 @@ mod tests {
         let named = unexpected(vec!["->".to_owned()]).diagnostic(());
         assert_eq!(
             named.notes,
-            vec![r#"we were expecting one of the following tokens: ["->"]"#.to_owned()]
+            vec!["we were expecting one of the following tokens: `->`".to_owned()]
         );
 
         let unnamed = unexpected(Vec::new()).diagnostic(());
@@ -645,12 +656,14 @@ mod tests {
     /// `BytePos::to_range` is zero-width. Verified to fail by restoring the
     /// `e => todo!()` catch-all (panic), and again — once handled — by having
     /// the arm use `position.to_range()`, which turns the label into an
-    /// invisible caret and reddens `assert_points_at_source`.
+    /// invisible caret and reddens `assert_points_at_source`. `ERR-32`'s half, that the list
+    /// is worded and not the raw terminals, is verified by joining `expected` as it is: the
+    /// note assertion goes red.
     #[test]
     fn unexpected_eof_points_at_the_end_of_the_file() {
         let error = Error::UnexpectedEOF {
             position: BytePos(12),
-            expected: vec!["of".to_string(), "->".to_string()],
+            expected: vec!["of".to_string(), "->".to_string(), "lo_ident".to_string()],
         };
 
         let diagnostic = error.diagnostic(());
@@ -660,7 +673,10 @@ mod tests {
         assert_eq!(diagnostic.labels[0].range, 12..13);
         assert_eq!(
             diagnostic.notes,
-            vec!["we were expecting one of the following tokens here: of, ->".to_string()]
+            vec![
+                "we were expecting one of the following tokens here: `of`, `->`, a lowercase name"
+                    .to_string()
+            ]
         );
     }
 

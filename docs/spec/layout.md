@@ -9,10 +9,10 @@ whitespace and says so. Or the whitespace may be well-formed and the *column* wr
 the construct the line belongs to, in which case the error names the block that was
 broken: "the branches of a `case … of`", "the expression of a `case … of`".
 
-An error message may also name `open block` or `close block`. Those are not tokens you can
-write. They are Zelkova's block structure made explicit so that a diagnostic has something
-to point at, and seeing one in a message means a layout rule was violated rather than a
-token missed.
+An error message may also name "the start of an indented block" or "the end of the block".
+Those are not tokens you can write. They are Zelkova's block structure made explicit so that
+a diagnostic has something to point at, and seeing one in a message means a layout rule was
+violated rather than a token missed.
 
 ## Indentation is measured in two-space levels
 
