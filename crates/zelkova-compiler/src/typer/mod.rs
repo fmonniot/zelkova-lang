@@ -3871,7 +3871,7 @@ struct Solution {
     cause: Cause,
 }
 
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq)]
 struct Substitution {
     solutions: HashMap<TypeVariable, Solution>,
 }
