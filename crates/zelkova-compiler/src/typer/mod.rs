@@ -121,7 +121,8 @@ pub enum Reason {
     /// not what disagrees with the field: a use is, and the note says so. The caret is
     /// under the binding. Only an entry read after the body's equations carries a failure
     /// of this kind: one whose record type is a variable where the entry sits is read
-    /// then, and one read where it sits has the body's use blamed on the body.
+    /// then — as in a `case` over an application, or in a head of several clauses — and
+    /// one read where it sits has the body's use blamed on the body.
     RecordPatternBinding,
     /// [`RecordPatternEntry`](Self::RecordPatternEntry) for an entry whose pattern is
     /// neither a name nor binding-free, `Box x` in `{ taken = Box x }`: either the pattern
@@ -3744,18 +3745,23 @@ pub enum Supplier {
 /// An entry is read where it sits in the equation sequence — see `read_at` — and not
 /// after every equation: after the equation that holds its own pattern to the type of its
 /// position, when it has one, and before the equations of its sub-patterns and of the
-/// branch body. A record type that is a record by then, as it is from an annotation, gives
-/// the field's type to the names the entry binds before the body is solved, so a body
-/// that uses one at another type is reported at the body (`Reason::DeclarationBody`), as
-/// under a tuple pattern, whose equation also comes first; and an entry's own pattern
-/// that does not match the field's type is reported at that pattern, whose equation has
-/// already fixed the entry's type. `unifier::unify_reading` reads the entries so placed.
+/// branch body. A record type that is a record by then gives the field's type to the
+/// names the entry binds before the body is solved, so a body that uses one at another
+/// type is reported at the body (`Reason::DeclarationBody`), as under a tuple pattern,
+/// whose equation also comes first. It is a record by then, for one, where the pattern is
+/// the parameter of a one-clause declaration with an annotation, whose equation is the
+/// first of the declaration's. And an entry's own pattern that does not match the field's
+/// type is reported at that pattern, whose equation has already fixed the entry's type.
+/// `unifier::unify_reading` reads the entries so placed.
 ///
 /// An entry whose record type is still a variable where it sits waits for the late read
 /// with every other constraint, as in `case same person of { name } -> …`, whose scrutinee
-/// gets its type from an equation written after the branches'. A failure of that read is
-/// blamed on the entry, with [`Reason::RecordPatternBinding`] or
-/// [`Reason::RecordPatternEntryWithBindings`] saying a use may be what failed.
+/// gets its type from an equation written after the branches', and as in the head of a
+/// declaration of several clauses, which is one `case` over a tuple of the parameters
+/// whose equation also comes after the branches' patterns, annotated or not
+/// (`LANG-100`). A failure of that read is blamed on the entry, with
+/// [`Reason::RecordPatternBinding`] or [`Reason::RecordPatternEntryWithBindings`] saying a
+/// use may be what failed.
 ///
 /// # What else is read late
 ///

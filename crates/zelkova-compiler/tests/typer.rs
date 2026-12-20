@@ -4039,6 +4039,103 @@ fn a_name_bound_in_a_nested_record_pattern_is_blamed_on_the_body() {
     assert_eq!(primary_range(&error), range_within(source, "=\n  x", "x"));
 }
 
+/// A declaration with an absent label in its record pattern and a body of the wrong type
+/// reports the label: the entry is read at its place, before the body's equations are
+/// solved, so its `MissingField` comes first. Before entries were read at their place the
+/// body's literal was the error. A tuple pattern of the wrong shape, whose equation also
+/// comes before the body's, has always been reported first.
+///
+/// Mutation-checked by giving `FieldConstraint::read_at` of a record pattern's entry
+/// `None` in `constraint::pattern_constraints`: the error is then the literal's
+/// `UnificationFailed`, and the variant assertion goes red.
+#[test]
+fn an_absent_label_is_reported_before_a_body_of_the_wrong_type() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        f : { name : Char } -> Int
+        f { nam } =
+          'a'
+    "#};
+
+    let error = one_type_error(source);
+    match &error.kind {
+        typer::ErrorKind::MissingField { label, form, .. } => {
+            assert_eq!(label.as_str(), "nam");
+            assert_eq!(*form, typer::RecordUse::Pattern);
+        }
+        other => panic!("expected a missing field, got {:?}", other),
+    }
+    assert_eq!(
+        ranges(&error.labels()),
+        vec![
+            range_within(source, "{ nam }", "nam"),
+            range_of(source, "f : { name : Char } -> Int"),
+        ]
+    );
+}
+
+/// The same for a record pattern against a type that is not a record: `NotARecord` under
+/// the entry, and not the body's literal.
+///
+/// Mutation-checked as the test above is: with `read_at` `None` the error is the
+/// literal's `UnificationFailed`.
+#[test]
+fn a_pattern_against_a_non_record_is_reported_before_a_body_of_the_wrong_type() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        f : Int -> Int
+        f { x } =
+          'a'
+    "#};
+
+    let error = one_type_error(source);
+    assert!(
+        matches!(&error.kind, typer::ErrorKind::NotARecord { tpe, form: typer::RecordUse::Pattern, .. } if format!("{}", tpe) == "Int"),
+        "got {:?}",
+        error.kind
+    );
+    assert_eq!(
+        ranges(&error.labels()),
+        vec![
+            range_within(source, "{ x }", "x"),
+            range_of(source, "f : Int -> Int"),
+        ]
+    );
+}
+
+/// A record pattern in the head of a declaration of several clauses is still read late.
+/// The clauses are one `case` over a tuple of the parameters, and the tuple's equation
+/// comes after the branches' patterns, so the record type is a variable where the entry
+/// sits even though the declaration is annotated. The body's use of `a` is then blamed on
+/// the pattern, with `RecordPatternBinding`, and not on the body as the one-clause form's
+/// is. `LANG-100` is the ticket for reading these entries early.
+///
+/// Mutation-checked by making `unifier::unify_reading` read an entry whose record type is
+/// a variable as an error, `RecordTypeUnknown`: this test goes red.
+#[test]
+fn a_record_pattern_in_a_multi_clause_head_is_still_read_late() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        f : { a : Char } -> Int -> Int
+        f { a } 0 =
+          0
+        f { a } n =
+          a
+    "#};
+
+    let error = one_type_error(source);
+    match &error.kind {
+        typer::ErrorKind::UnificationFailed { origin, .. } => {
+            assert_eq!(origin.reason, typer::Reason::RecordPatternBinding);
+        }
+        other => panic!("expected a unification failure, got {:?}", other),
+    }
+    assert_eq!(primary_range(&error), range_within(source, "{ a } n", "a"));
+}
+
 /// An entry is read at its place only when its record type is known there. The scrutinee
 /// of this `case` is the result of an application, whose equation comes after the
 /// branches', so the record type is a variable at the entry's place and the entry waits
