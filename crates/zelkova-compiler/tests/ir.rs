@@ -3744,6 +3744,50 @@ fn a_record_is_walked_from_the_first_fields_answer_by_a_derivation_over_one_valu
     );
 }
 
+/// A binder in `combine` that is spelled as its second parameter is a new local, and is not
+/// replaced by the rest of the walk: `y -> y` in the second branch answers what that branch
+/// bound, and only the first branch's `y` is `size $value.b`.
+///
+/// Mutation-checked by leaving `replaced` alone in `Scope::rename`: the second branch becomes
+/// `size $value.b` and the text goes red.
+#[test]
+fn a_binder_that_shadows_combines_second_parameter_is_not_replaced() {
+    let source = indoc! {r#"
+        module Test exposing (..)
+
+        class Size a where
+          size : a -> Int
+
+          derived size
+            atConstructor _ =
+              100
+
+            combine x y =
+              case x of
+                0 ->
+                  y
+
+                y ->
+                  y
+
+        instance Size Int where
+          size n =
+            n
+
+        measure : { a : Int, b : Int } -> Int
+        measure r =
+          size r
+    "#};
+    let modules = specialised_package(&[source]);
+    let module = module_named(&modules, "Test");
+
+    let walk = &module.ir.specialisations[0].declaration;
+    assert_eq!(
+        plain(body(walk, "size")),
+        "case size $value.a of { x -> case x of { Int(0) -> size $value.b; y -> y } }"
+    );
+}
+
 /// A member whose answer is a function takes a parameter for each arrow after the value it walks,
 /// as a derived member does, and the walk's last answer is handed it: the walk of
 /// `{ a : Int, b : Int }` for `hashWith : a -> Int -> Int` is a function of `$value` and `$p1`.
@@ -3831,6 +3875,50 @@ fn what_a_copy_names_is_what_the_declaring_module_has_to_hand_over() {
     assert_eq!(
         zelkova_compiler::ir::mentioned_by_copies(lib),
         vec![Name::new("helper"), Name::new("private")]
+    );
+}
+
+/// A class's derivation is placed in the module that walks a record at it, so what its bindings
+/// name of the declaring module's private values is what the module has to hand over too: a
+/// `combine` that calls a helper the header does not expose, and a declaration it does not name,
+/// which is left out.
+///
+/// Mutation-checked by leaving the `Module::derivations` bindings out of the bodies
+/// `mentioned_by_copies` scans: `helper` is no longer listed, and the assertion goes red. At
+/// run time the same line is what keeps a record walk from another module loading (the
+/// derivation's copy names `helper`, which the declaring module would not export).
+#[test]
+fn what_a_derivation_names_is_what_the_declaring_module_has_to_hand_over() {
+    let source = indoc! {r#"
+        module Lib exposing (Rank)
+
+        class Rank a where
+          rank : a -> a -> Bool
+
+          derived rank
+            matched = True
+            differed _ _ = False
+            combine x y =
+              helper x y
+
+        instance Rank Int where
+          rank a b =
+            True
+
+        helper : Bool -> Bool -> Bool
+        helper x y =
+          x
+
+        unrelated : Int
+        unrelated =
+          1
+    "#};
+    let modules = check_package_modules(&[source]);
+    let lib = &module_named(&modules, "Lib").ir;
+
+    assert_eq!(
+        zelkova_compiler::ir::mentioned_by_copies(lib),
+        vec![Name::new("helper")]
     );
 }
 
