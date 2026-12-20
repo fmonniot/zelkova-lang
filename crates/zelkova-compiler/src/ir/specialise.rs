@@ -59,6 +59,23 @@
 //! such a value reachable even where its `exposing` list does not, which is
 //! [`mentioned_by_copies`].
 //!
+//! # A member at a record
+//!
+//! A record is the head of no instance, so a class member at one has no instance's member to
+//! resolve to. It resolves to a specialisation all the same, [`Subject::RecordMember`]: the
+//! walk of the record, made by [`walk::build`] from the class's
+//! [derivation](Module::derivations) and placed in the module that uses it, as a copy of a
+//! constrained function is. Its key is the one record type, whose fields are in label order
+//! whichever way the type was written, so two spellings of a record are one walk. The walk's
+//! own references to the member are at the fields' types, and are resolved as any are,
+//! including to the walk of a field that is itself a record.
+//!
+//! The derivation is looked up by the class and the member in the module that declares the
+//! class. A class with none that checked, or whose derivation has no `combine`, or none of
+//! `matched` where the member walks two values, is [`Error::NoDerivation`]. The type checker
+//! has already refused an obligation at a record of a class that says nothing of how it is
+//! derived, so reaching it means a derivation that did not check.
+//!
 //! # What a key is
 //!
 //! A specialisation is one declaration at one assignment of ground types to its **constrained**
@@ -121,9 +138,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::{
-    Body, Declaration, Field, InstanceMember, Module, Predicate, Reference, ReferenceKind,
-    Saturation, SubPattern, Subject, TermPattern, TermPatternKind, TypeBinder, TypedLetTerm,
-    TypedTerm, TypedTermKind,
+    Body, ClassDerivation, Declaration, Field, InstanceMember, Module, Predicate, Reference,
+    ReferenceKind, Saturation, SubPattern, Subject, TermPattern, TermPatternKind, TypeBinder,
+    TypedLetTerm, TypedTerm, TypedTermKind, walk,
 };
 use crate::canonical::HeadName;
 use crate::name::{Name, QualName};
@@ -210,6 +227,17 @@ pub enum Error {
         used_in: Name,
         span: NodeSpan,
     },
+    /// A use of a class member at a record type, where the class's derivation of the member
+    /// has no checked bindings to walk the record with: the type checker accepted the use
+    /// because the class says how it is derived, so the derivation is one it could not check.
+    NoDerivation {
+        class: Name,
+        member: Name,
+        tpe: Type,
+        within: Name,
+        used_in: Name,
+        span: NodeSpan,
+    },
 }
 
 impl PhaseError for Error {
@@ -248,6 +276,19 @@ impl PhaseError for Error {
                 name.as_str(),
                 within.as_str()
             ),
+            Error::NoDerivation {
+                class,
+                member,
+                tpe,
+                within,
+                ..
+            } => format!(
+                "the derivation of `{}` in `{}` has no checked bindings to walk `{}` with, which the use in `{}` needs",
+                member.as_str(),
+                class.as_str(),
+                tpe.written_with_letters(),
+                within.as_str()
+            ),
         }
     }
 
@@ -272,12 +313,15 @@ impl PhaseError for Error {
                 let mut notes = vec![format!("while compiling `{}`", used_in.as_str())];
                 if matches!(tpe, Type::Record(_)) {
                     notes.push(
-                        "a class at a record type is not compiled yet (`LANG-85`)".to_string(),
+                        "a record is walked by the derivation of its class, and this class has none to walk it with"
+                            .to_string(),
                     );
                 }
                 notes
             }
-            Error::NotGround { used_in, .. } | Error::NoDeclaration { used_in, .. } => {
+            Error::NotGround { used_in, .. }
+            | Error::NoDeclaration { used_in, .. }
+            | Error::NoDerivation { used_in, .. } => {
                 vec![format!("while compiling `{}`", used_in.as_str())]
             }
             Error::Unmatched { used_in, .. } => vec![
@@ -293,7 +337,8 @@ impl PhaseError for Error {
             Error::NoInstance { span, .. }
             | Error::NotGround { span, .. }
             | Error::Unmatched { span, .. }
-            | Error::NoDeclaration { span, .. } => (span, "this use"),
+            | Error::NoDeclaration { span, .. }
+            | Error::NoDerivation { span, .. } => (span, "this use"),
         };
 
         match span.span() {
@@ -397,6 +442,9 @@ struct World<'a> {
     /// Every instance of the build, by class and the name at the front of its head: the
     /// module, and the place in that module's `ir.instances`.
     instances: HashMap<(QualName, HeadName), (usize, usize)>,
+    /// Every checked derivation of the build, by class and member: the module, and the place
+    /// in that module's `ir.derivations`.
+    derivations: HashMap<(QualName, Name), (usize, usize)>,
 }
 
 /// What reading the build found: for each module, what to put back, and the errors.
@@ -427,6 +475,26 @@ struct Location {
     place: Place,
 }
 
+/// Where what a specialisation is a copy of comes from.
+#[derive(Debug, Clone, Copy)]
+enum Source {
+    /// A declaration, or the member of an instance, to be copied.
+    Declaration(Location),
+    /// A class's derivation of a member, to make the walk of a record from: the module that
+    /// declares the class, and the place in its `ir.derivations`.
+    Walk { module: usize, derivation: usize },
+}
+
+impl Source {
+    /// The module the code was written in, whose file an error about it points into.
+    fn module(&self) -> usize {
+        match self {
+            Source::Declaration(location) => location.module,
+            Source::Walk { module, .. } => *module,
+        }
+    }
+}
+
 /// A map from a type variable to the ground type it is at.
 type Assignment = HashMap<TypeVariable, Type>;
 
@@ -436,6 +504,7 @@ impl<'a> World<'a> {
         let mut declarations = Vec::new();
         let mut members = HashMap::new();
         let mut instances = HashMap::new();
+        let mut derivations = HashMap::new();
 
         for (position, module) in modules.iter().enumerate() {
             index.insert(module.ir.name.clone(), position);
@@ -463,6 +532,16 @@ impl<'a> World<'a> {
                     (position, at),
                 );
             }
+
+            for (at, derivation) in module.ir.derivations.iter().enumerate() {
+                derivations.insert(
+                    (
+                        module.ir.name.qualify_name(&derivation.class),
+                        derivation.member.clone(),
+                    ),
+                    (position, at),
+                );
+            }
         }
 
         World {
@@ -471,6 +550,7 @@ impl<'a> World<'a> {
             declarations,
             members,
             instances,
+            derivations,
         }
     }
 
@@ -549,26 +629,51 @@ impl<'a> World<'a> {
         // One chain at a time: the last found is read first, so a chain that never ends
         // reaches the limit along its own length and not after every sibling of every step.
         while let Some(index) = used.pending.pop() {
-            let (location, assignment) = {
+            let (source, assignment, key) = {
                 let spec = &used.specs[index];
-                (spec.location, spec.assignment.clone())
+                (spec.source, spec.assignment.clone(), spec.key.clone())
             };
-            let Some(source) = self.declaration(location) else {
-                continue;
+            let mut declaration = match source {
+                Source::Declaration(location) => {
+                    let Some(source) = self.declaration(location) else {
+                        continue;
+                    };
+                    self.read_copy(
+                        using,
+                        location.module,
+                        source,
+                        &assignment,
+                        Some(index),
+                        &mut used,
+                        errors,
+                    )
+                }
+                // The walk is written as if in the module that declares the class, and read as
+                // a copy of it is.
+                Source::Walk { module, derivation } => {
+                    let derivation = &self.modules[module].ir.derivations[derivation];
+                    let class = self.modules[module].ir.name.qualify_name(&derivation.class);
+                    let built = key
+                        .first()
+                        .and_then(|record| walk::build(&class, derivation, record));
+                    match built {
+                        Some(built) => self.read_copy(
+                            using,
+                            module,
+                            &built,
+                            &assignment,
+                            Some(index),
+                            &mut used,
+                            errors,
+                        ),
+                        None => continue,
+                    }
+                }
             };
-            let mut declaration = self.read_copy(
-                using,
-                location,
-                source,
-                &assignment,
-                Some(index),
-                &mut used,
-                errors,
-            );
             // A copy's self tail calls are its calls to itself, which is this place in the
             // module's specialisations; what the declaration it copies marked named the
             // declaration. An instance member's copy is not walked, as no member is: see the
-            // `tail` module.
+            // `tail` module. Nor is a record's walk, which names no declaration of its own.
             if let (Some(copy), Subject::Declaration(_)) =
                 (declaration.as_mut(), &used.specs[index].subject)
             {
@@ -624,7 +729,7 @@ impl<'a> World<'a> {
     fn read_copy(
         &self,
         using: usize,
-        location: Location,
+        module: usize,
         source: &Declaration,
         assignment: &Assignment,
         parent: Option<usize>,
@@ -635,7 +740,7 @@ impl<'a> World<'a> {
         let mut reader = Reader {
             world: self,
             using,
-            source: location.module,
+            source: module,
             assignment,
             within: &source.name,
             parent,
@@ -671,8 +776,8 @@ struct Used {
 /// A specialisation, from the moment it is found until its body has been read.
 struct Spec {
     subject: Subject,
-    /// Where the declaration it is a copy of is.
-    location: Location,
+    /// Where what it is a copy of is.
+    source: Source,
     key: Vec<Type>,
     assignment: Assignment,
     /// The specialisation whose body mentioned this one first, which is how the limit
@@ -682,6 +787,13 @@ struct Spec {
     /// before the copy has been read.
     arity: usize,
     declaration: Option<Declaration>,
+}
+
+/// What an error about a specialisation names of what it is a copy of.
+struct Written<'a> {
+    name: &'a Name,
+    span: NodeSpan,
+    arity: usize,
 }
 
 // ── Reading a body ────────────────────────────────────────────────────────────
@@ -932,7 +1044,11 @@ impl Reader<'_, '_> {
             ReferenceKind::InstanceMember(member) => Some(member.arity),
             ReferenceKind::Specialised(index) => {
                 let spec = self.used.specs.get(*index)?;
-                matches!(spec.subject, Subject::InstanceMember { .. }).then_some(spec.arity)
+                matches!(
+                    spec.subject,
+                    Subject::InstanceMember { .. } | Subject::RecordMember { .. }
+                )
+                .then_some(spec.arity)
             }
             _ => None,
         }
@@ -1124,6 +1240,12 @@ impl Reader<'_, '_> {
             .find(|predicate| &predicate.class == class)
             .or_else(|| ground.first())?;
 
+        // A record is the head of no instance: a class that says how it is derived is walked
+        // over its fields.
+        if matches!(predicate.tpe, Type::Record(_)) {
+            return self.resolve_record_member(member, class, &predicate.tpe, span);
+        }
+
         // An instance is found by the name at the front of the type and nothing else, so the
         // rest of the type may still hold variables. A bare variable has no name to look up.
         let Some((head, _)) = head_of(&predicate.tpe) else {
@@ -1193,6 +1315,62 @@ impl Reader<'_, '_> {
             .map(ReferenceKind::Specialised)
     }
 
+    /// A class member at a record type: the walk of the record, a specialisation made from
+    /// the class's derivation of the member and keyed by the record type.
+    ///
+    /// The record type is a map in label order, so two spellings of one record are one key.
+    fn resolve_record_member(
+        &mut self,
+        member: &QualName,
+        class: &QualName,
+        record: &Type,
+        span: NodeSpan,
+    ) -> Option<ReferenceKind> {
+        let member_name = member.unqualified_name();
+        let Some(&(module, index)) = self
+            .world
+            .derivations
+            .get(&(class.clone(), member_name.clone()))
+        else {
+            self.no_instance(class, record, span);
+            return None;
+        };
+
+        let derivation: &ClassDerivation = &self.world.modules[module].ir.derivations[index];
+        let Some(arity) = walk::arity(derivation, record) else {
+            let error = Error::NoDerivation {
+                class: class.unqualified_name(),
+                member: member_name,
+                tpe: record.clone(),
+                within: self.within.clone(),
+                used_in: self.used_in(),
+                span,
+            };
+            self.error(error);
+            return None;
+        };
+
+        let subject = Subject::RecordMember {
+            class: class.clone(),
+            member: member_name.clone(),
+        };
+        self.specialise_source(
+            subject,
+            Source::Walk {
+                module,
+                derivation: index,
+            },
+            Written {
+                name: &member_name,
+                span: derivation.span,
+                arity,
+            },
+            vec![record.clone()],
+            Assignment::new(),
+        )
+        .map(ReferenceKind::Specialised)
+    }
+
     /// A constrained function at the types its context was given: a specialisation of it.
     fn resolve_declaration(
         &mut self,
@@ -1247,7 +1425,29 @@ impl Reader<'_, '_> {
         bound: Vec<(TypeVariable, Type)>,
     ) -> Option<usize> {
         let key: Vec<Type> = bound.iter().map(|(_, tpe)| tpe.clone()).collect();
+        self.specialise_source(
+            subject,
+            Source::Declaration(location),
+            Written {
+                name: &declaration.name,
+                span: declaration.span,
+                arity: declaration.arity,
+            },
+            key,
+            bound.into_iter().collect(),
+        )
+    }
 
+    /// The specialisation of `subject` at `key`, found if it is new, or `None` when the chain
+    /// it ends has reached the limit. `written` is what an error about it names.
+    fn specialise_source(
+        &mut self,
+        subject: Subject,
+        source: Source,
+        written: Written,
+        key: Vec<Type>,
+        assignment: Assignment,
+    ) -> Option<usize> {
         if let Some(&index) = self.used.table.get(&(subject.clone(), key.clone())) {
             return Some(index);
         }
@@ -1270,16 +1470,16 @@ impl Reader<'_, '_> {
 
             // The declaration is in its own module's file, and its span is that file's. One
             // declaration is one error, however many modules use it.
-            let reported = self.errors[location.module].iter().any(|error| {
+            let reported = self.errors[source.module()].iter().any(|error| {
                 matches!(error, Error::Unbounded { declaration: reported, span, .. }
-                    if reported == &declaration.name && span.to_range() == declaration.span.to_range())
+                    if reported == written.name && span.to_range() == written.span.to_range())
             });
             if !reported {
                 let used_in = self.used_in();
-                self.errors[location.module].push(Error::Unbounded {
-                    declaration: declaration.name.clone(),
+                self.errors[source.module()].push(Error::Unbounded {
+                    declaration: written.name.clone(),
                     types: key,
-                    span: declaration.span,
+                    span: written.span,
                     used_in,
                 });
             }
@@ -1295,11 +1495,11 @@ impl Reader<'_, '_> {
             .insert((subject.clone(), key.clone()), index);
         self.used.specs.push(Spec {
             subject,
-            location,
+            source,
             key,
-            assignment: bound.into_iter().collect(),
+            assignment,
             parent: self.parent,
-            arity: declaration.arity,
+            arity: written.arity,
             declaration: None,
         });
         self.used.pending.push(index);
@@ -1579,11 +1779,22 @@ pub fn mentioned_by_copies(module: &Module) -> Vec<Name> {
         .iter()
         .flat_map(|instance| instance.members.iter());
 
+    let mut bodies: Vec<&Body> = constrained
+        .chain(bindings)
+        .filter_map(|declaration| declaration.body.as_ref())
+        .collect();
+    // The walk of a record places the bindings of a class's derivation in the module that
+    // uses it.
+    bodies.extend(
+        module
+            .derivations
+            .iter()
+            .flat_map(|derivation| &derivation.bindings)
+            .map(|binding| &binding.body),
+    );
+
     let mut found = BTreeSet::new();
-    for declaration in constrained.chain(bindings) {
-        let Some(body) = &declaration.body else {
-            continue;
-        };
+    for body in bodies {
         let mut mentioned = Vec::new();
         references(&body.expression, &mut mentioned);
 

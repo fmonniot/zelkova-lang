@@ -22,11 +22,14 @@
 //!   turn, so `Eq (Maybe Colour)` asks for `Eq Colour`. Each is on a strictly smaller
 //!   type, so the asking stops.
 //! - **A function type.** No instance can be declared for one, so the same error.
-//! - **A record type.** Accepted, with no further obligation. A record is no instance's
-//!   head, so there is no lookup to make; a class that carries a derivation walks a record
-//!   field by field ([`records.md`](../../../docs/spec/records.md#records-and-derivation)),
-//!   which [`LANG-85`](../../../docs/tickets/lang-85.md) implements. Until it does an
-//!   obligation at a record is neither answered nor refused.
+//! - **A record type.** A record is no instance's head, so there is no lookup to make. A
+//!   class that carries a derivation walks a record field by field
+//!   ([`records.md`](../../../docs/spec/records.md#records-and-derivation)): the obligation
+//!   is one obligation of the same class for each field's type, in label order, and each is
+//!   answered as any other is. A field whose type has no instance is [`ErrorKind::NoInstance`]
+//!   naming the field. A class that carries none has no way to answer for a record, and
+//!   that is [`ErrorKind::NoRecordInstance`]. Whether a class carries one is known of every
+//!   class a module in reach declares, exposed or not.
 //! - **A variable.** It is answered if a *given* provides it, and otherwise it is left for
 //!   the declaration to account for: see below.
 //!
@@ -69,8 +72,8 @@
 //! first. A missing instance ends the reading at once unless a variable was met before it.
 
 use super::{
-    ErrorKind, Origin, Reason, Substitution, Type, TypeLiteral, TypeVariable, VariableNames,
-    Written, free_variables_in_order,
+    ErrorKind, Origin, Reason, RecordField, Substitution, Type, TypeLiteral, TypeVariable,
+    VariableNames, Written, free_variables_in_order,
 };
 use crate::canonical::{
     ClassSignature, HeadName, InstanceHead, InstanceSignature, Module as CanonicalModule,
@@ -78,7 +81,7 @@ use crate::canonical::{
 use crate::ir::Predicate;
 use crate::name::{Name, QualName};
 use crate::{Interface, scalars};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use zelkova_syntax::position::NodeSpan;
 use zelkova_syntax::tuple::Tuple;
 
@@ -112,29 +115,46 @@ impl Obligation {
 pub(super) struct ClassTable<'a> {
     classes: HashMap<QualName, &'a ClassSignature>,
     instances: HashMap<(QualName, HeadName), &'a InstanceSignature>,
+    /// Every class in reach that carries a derivation, whether or not a module exposes
+    /// it: a constrained function can name one its module does not.
+    derivable: HashSet<QualName>,
 }
 
 impl<'a> ClassTable<'a> {
     /// The classes of `module` and of each interface it was checked against, and every
     /// instance in scope in `module`: its own and the ones its imports brought.
     ///
-    /// An interface carries only the classes its module exposes, so a class that no
-    /// import exposes is not here, and neither is the superclass of one that is, when its
-    /// declaring module is not imported. That leaves a superclass of a superclass out of
-    /// the givens in the one case where the class in the middle is exposed by nothing the
-    /// module imports.
+    /// An interface carries the signatures of only the classes its module exposes, so a
+    /// class that no import exposes has no signature here, and neither has the superclass
+    /// of one that is, when its declaring module is not imported. That leaves a superclass
+    /// of a superclass out of the givens in the one case where the class in the middle is
+    /// exposed by nothing the module imports. Whether a class is derivable is known for
+    /// every class, because an interface lists those it declares
+    /// ([`Interface::derivable_classes`]).
     pub(super) fn of(
         module: &'a CanonicalModule,
         interfaces: &'a HashMap<Name, Interface>,
     ) -> ClassTable<'a> {
         let mut classes = HashMap::new();
+        let mut derivable = HashSet::new();
         for interface in interfaces.values() {
             for (name, signature) in &interface.classes {
-                classes.insert(interface.module_name.qualify_name(name), signature);
+                let qualified = interface.module_name.qualify_name(name);
+                if signature.derivable() {
+                    derivable.insert(qualified.clone());
+                }
+                classes.insert(qualified, signature);
+            }
+            for name in &interface.derivable_classes {
+                derivable.insert(interface.module_name.qualify_name(name));
             }
         }
         for (name, class) in &module.classes {
-            classes.insert(module.name.qualify_name(name), &class.signature);
+            let qualified = module.name.qualify_name(name);
+            if class.signature.derivable() {
+                derivable.insert(qualified.clone());
+            }
+            classes.insert(qualified, &class.signature);
         }
 
         // The module's own instances go in last, so that were one reachable by both
@@ -149,7 +169,11 @@ impl<'a> ClassTable<'a> {
             instances.insert((signature.class.clone(), signature.head.name()), signature);
         }
 
-        ClassTable { classes, instances }
+        ClassTable {
+            classes,
+            instances,
+            derivable,
+        }
     }
 
     /// A table that knows no class and no instance, for a caller with nothing to discharge
@@ -158,12 +182,18 @@ impl<'a> ClassTable<'a> {
         ClassTable {
             classes: HashMap::new(),
             instances: HashMap::new(),
+            derivable: HashSet::new(),
         }
     }
 
     /// The signature of `class`, when a module in reach exposes it.
     pub(super) fn class(&self, class: &QualName) -> Option<&'a ClassSignature> {
         self.classes.get(class).copied()
+    }
+
+    /// Whether `class` carries a derivation, which is what lets it answer for a record.
+    fn derivable(&self, class: &QualName) -> bool {
+        self.derivable.contains(class)
     }
 
     /// `class` required of `tpe`, and every superclass that implies, added to `into`.
@@ -247,6 +277,7 @@ pub(super) fn discharge(
             predicate,
             &obligation.origin,
             None,
+            None,
             &mut residuals,
         ) {
             if residuals.is_empty() {
@@ -325,19 +356,22 @@ pub(super) fn discharge(
 /// on a variable onto `residuals`.
 ///
 /// `needed_by` is the obligation of the use itself when `predicate` is one of its
-/// instance's constraints, so that an error says what asked for it.
+/// instance's constraints, so that an error says what asked for it. `field` is the field
+/// of a record `predicate` was asked of, when it is a part of walking one.
 fn entail(
     table: &ClassTable,
     given: &[(QualName, Type)],
     predicate: Predicate,
     origin: &Origin,
     needed_by: Option<&Predicate>,
+    field: Option<&RecordField>,
     residuals: &mut Vec<Residual>,
 ) -> Result<(), ErrorKind> {
     let no_instance = |predicate: &Predicate| ErrorKind::NoInstance {
         class: predicate.class.clone(),
         tpe: Box::new(predicate.tpe.clone()),
         needed_by: needed_by.map(|required| Box::new(required.clone())),
+        field: field.map(|field| Box::new(field.clone())),
         origin: Box::new(origin.clone()),
     };
 
@@ -345,10 +379,42 @@ fn entail(
         Type::Variable(variable) => variable,
         // No instance can be declared for a function type, by the head rule.
         Type::Fun { .. } => return Err(no_instance(&predicate)),
-        // A record is no instance's head, so there is nothing to look up. A class with a
-        // derivation walks a record's fields (`docs/spec/records.md`, LANG-85), and nothing
-        // does yet: the obligation is accepted, asks nothing further and raises no error.
-        Type::Record(_) => return Ok(()),
+        // A record is no instance's head, so there is nothing to look up: a class that says
+        // how it is derived walks the record's fields, in label order, and asks the same
+        // class of each.
+        Type::Record(fields) => {
+            if !table.derivable(&predicate.class) {
+                return Err(ErrorKind::NoRecordInstance {
+                    class: predicate.class.clone(),
+                    record: Box::new(predicate.tpe.clone()),
+                    origin: Box::new(origin.clone()),
+                });
+            }
+
+            let through = Origin::new(Reason::RecordField, origin.span);
+            for (label, tpe) in fields {
+                let required = Predicate {
+                    class: predicate.class.clone(),
+                    tpe: tpe.clone(),
+                };
+                let of = RecordField {
+                    label: label.clone(),
+                    tpe: tpe.clone(),
+                    record: predicate.tpe.clone(),
+                };
+                entail(
+                    table,
+                    given,
+                    required,
+                    &through,
+                    needed_by,
+                    Some(&of),
+                    residuals,
+                )?;
+            }
+
+            return Ok(());
+        }
         _ => {
             let Some((head, arguments)) = head_of(&predicate.tpe) else {
                 return Err(no_instance(&predicate));
@@ -382,7 +448,15 @@ fn entail(
                     class: constraint.class.clone(),
                     tpe: argument.clone(),
                 };
-                entail(table, given, required, &derived, Some(top), residuals)?;
+                entail(
+                    table,
+                    given,
+                    required,
+                    &derived,
+                    Some(top),
+                    field,
+                    residuals,
+                )?;
             }
 
             return Ok(());

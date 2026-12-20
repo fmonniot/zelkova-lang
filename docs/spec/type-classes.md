@@ -21,10 +21,6 @@ class Comparable a where
   compare : a -> a -> Order
 ```
 
-**Not implemented:** a constraint required of a record type is accepted without being checked,
-and the build then refuses a use of it, because no instance or derivation answers for a record
-([`LANG-85`](../tickets/lang-85.md)).
-
 ## Declaring a class
 
 A class declaration is the keyword `class`, the class's name, one type variable, `where`, and an
@@ -336,7 +332,9 @@ class HashWith a where
 
 **Not implemented:** the JavaScript backend refuses every instance derived from a class whose
 derivation writes such a parameter, with an error that names a `let` expression the program does
-not contain. [`GEN-27`](../tickets/gen-27.md) is the ticket.
+not contain. [`GEN-27`](../tickets/gen-27.md) is the ticket. A record that such a class walks is
+refused too, with an error that names an anonymous function, which `GEN-27` does not fix:
+[`GEN-30`](../tickets/gen-30.md) is the ticket.
 
 A binding written with more parameters than the walk supplies plus one for each arrow of `R` is an
 error naming the binding.

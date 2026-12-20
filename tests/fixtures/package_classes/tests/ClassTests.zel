@@ -315,3 +315,41 @@ phantomParameterIsSameWhenEqual =
 phantomParameterIsNotSameWhenDifferent : Test
 phantomParameterIsNotSameWhenDifferent =
   Test.check (not (sameTagged (Tagged 1) (Tagged 2)))
+
+
+-- A DERIVED INSTANCE AT A RECORD
+
+derivedSameOnARecord : Test
+derivedSameOnARecord =
+  Test.check (same { b = 1, a = 2 } { a = 2, b = 1 })
+
+
+derivedSameOnARecordThatDiffersInOneField : Test
+derivedSameOnARecordThatDiffersInOneField =
+  Test.check (not (same { a = 2, b = 1 } { a = 2, b = 9 }))
+
+
+derivedSameOnARecordHoldingARecord : Test
+derivedSameOnARecordHoldingARecord =
+  Test.check (not (same { inner = { a = 1, b = 2 } } { inner = { a = 1, b = 3 } }))
+
+
+derivedRankOnARecordIsDecidedByTheFirstLabel : Test
+derivedRankOnARecordIsDecidedByTheFirstLabel =
+  Test.equal (rank (ranked 0 1) (ranked 9 0)) GT
+
+
+derivedRankOnARecordFallsToTheNextLabel : Test
+derivedRankOnARecordFallsToTheNextLabel =
+  Test.equal (rank (ranked 1 1) (ranked 2 1)) LT
+
+
+derivedRankOnEqualRecords : Test
+derivedRankOnEqualRecords =
+  Test.equal (rank (ranked 4 4) (ranked 4 4)) EQ
+
+
+-- Written with `b` first, so the label order is not the order of the type's text.
+ranked : Int -> Int -> { b : Int, a : Int }
+ranked b a =
+  { b = b, a = a }

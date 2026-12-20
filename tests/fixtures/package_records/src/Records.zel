@@ -8,6 +8,10 @@ type Shape
   | Dot { x : Int, y : Int }
 
 
+instance Eq Shape where
+  derived
+
+
 -- BUILDING AND READING
 
 point : Int -> Int -> { x : Int, y : Int }

@@ -6,3 +6,7 @@ constructor's argument rather than through a signature naming the record itself.
 -}
 type Wrapper
   = Wrapper { n : Int }
+
+
+instance Eq Wrapper where
+  derived

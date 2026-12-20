@@ -5235,22 +5235,274 @@ fn a_variable_met_before_a_missing_instance_is_reported_first() {
     );
 }
 
-/// An obligation at a record type is accepted and raises no error: a record is no instance's
-/// head, a class with a derivation walks its fields once `LANG-85` lands, and until then
-/// nothing answers or refuses the obligation.
+/// A class that says how it is derived, the unions `EQ` has and an `Eq Int`, which every source of
+/// the record tests below starts from. The class carries the derivation a record is walked with,
+/// and `Plain` has no instance.
+const DERIVED_EQ: &str = indoc::indoc! {r#"
+    module Test exposing ()
+
+    type Plain
+      = Plain
+
+    type Box a
+      = Box a
+
+    class Eq a where
+      eq : a -> a -> Bool
+
+      derived eq
+        matched = True
+        differed _ _ = False
+        combine x y =
+          case x of
+            True ->
+              y
+
+            False ->
+              False
+
+    instance Eq Int where
+      eq a b =
+        True
+
+    instance Eq a => Eq (Box a) where
+      derived
+"#};
+
+/// What a [`typer::ErrorKind::NoInstance`] found in a record names: the class, the type with no
+/// instance, and the field the walk was at, with the type that field has.
+fn no_instance_in_field(error: &typer::Error) -> (String, String, String, String) {
+    match &error.kind {
+        typer::ErrorKind::NoInstance {
+            class,
+            tpe,
+            field: Some(field),
+            ..
+        } => (
+            class.unqualified_name().to_string(),
+            format!("{}", tpe),
+            field.label.to_string(),
+            format!("{}", field.tpe),
+        ),
+        other => panic!("expected `NoInstance` in a field, got {:?}", other),
+    }
+}
+
+/// An obligation at a record is answered by the fields: `eq` at a record whose fields have
+/// instances checks, one that is a record in a record included, and so does a constrained
+/// function called at one.
 ///
-/// Mutation-checked by restoring the error arm, `Type::Record(_) => return
-/// Err(no_instance(&predicate))`, in `entail`: `eq r s` is then a `NoInstance` and
-/// `run(..).is_ok()` goes red.
+/// Mutation-checked by making the `Type::Record` arm of `entail` return `NoRecordInstance` for
+/// every record: `run(..).is_ok()` goes red. The tests after it are what pin that the fields are
+/// read at all.
 #[test]
-fn an_obligation_at_a_record_is_accepted_until_lang_85() {
-    let source = indoc::indoc! {r#"
-        module Test exposing (..)
+fn an_obligation_at_a_record_is_answered_by_its_fields() {
+    let source = format!(
+        "{}\n{}",
+        DERIVED_EQ,
+        indoc::indoc! {r#"
+        same : { x : Int, y : Box Int } -> { x : Int, y : Box Int } -> Bool
+        same r s =
+          eq r s
 
-        class Eq a where
-          eq : a -> a -> Bool
+        nested : { inner : { x : Int } } -> { inner : { x : Int } } -> Bool
+        nested r s =
+          eq r s
 
-          derived eq
+        both : Eq a => a -> a -> Bool
+        both x y =
+          eq x y
+
+        through : { x : Int } -> { x : Int } -> Bool
+        through r s =
+          both r s
+    "#}
+    );
+
+    assert!(run(&source).is_ok(), "{:?}", run(&source).err());
+}
+
+/// A field whose type has no instance is the error, and it names the field's label and type.
+///
+/// Mutation-checked by dropping the `field` the recursive `entail` is handed in the `Type::Record`
+/// arm (`None` for `Some(&of)`): the error is still a `NoInstance` and the destructuring panics.
+#[test]
+fn a_record_field_without_an_instance_is_named() {
+    let source = format!(
+        "{}\n{}",
+        DERIVED_EQ,
+        indoc::indoc! {r#"
+        same : { count : Int, flag : Plain } -> { count : Int, flag : Plain } -> Bool
+        same r s =
+          eq r s
+    "#}
+    );
+
+    let error = one_type_error(&source);
+    assert_eq!(
+        no_instance_in_field(&error),
+        (
+            "Eq".to_string(),
+            "Plain".to_string(),
+            "flag".to_string(),
+            "Plain".to_string()
+        )
+    );
+    assert_eq!(
+        error.message(),
+        "the field `flag` has type `Plain`, which has no instance of `Eq`"
+    );
+    assert_eq!(
+        ranges(&error.labels()),
+        vec![range_within(&source, "eq r s", "eq")]
+    );
+}
+
+/// A field of a function type is that error, and the note says no instance can fix it.
+///
+/// Mutation-checked by making the `Type::Fun` arm of `entail` accept: the declaration checks and
+/// `one_type_error` goes red.
+#[test]
+fn a_function_typed_record_field_has_no_instance() {
+    let source = format!(
+        "{}\n{}",
+        DERIVED_EQ,
+        indoc::indoc! {r#"
+        same : { run : Int -> Int } -> { run : Int -> Int } -> Bool
+        same r s =
+          eq r s
+    "#}
+    );
+
+    let error = one_type_error(&source);
+    assert_eq!(
+        no_instance_in_field(&error),
+        (
+            "Eq".to_string(),
+            "Int -> Int".to_string(),
+            "run".to_string(),
+            "Int -> Int".to_string()
+        )
+    );
+    assert!(
+        error
+            .notes()
+            .iter()
+            .any(|note| note.contains("a function type has no instances")),
+        "{:?}",
+        error.notes()
+    );
+}
+
+/// What a field's instance asks in turn is the field's too: `Box Plain` asks `Eq Plain`, and the
+/// error names the field and the type it has, beside the type with no instance.
+///
+/// Mutation-checked by passing `None` for `field` where the instance's own constraints are
+/// asked in `entail`: the error then names no field and the destructuring panics.
+#[test]
+fn what_a_fields_instance_asks_is_blamed_on_the_field() {
+    let source = format!(
+        "{}\n{}",
+        DERIVED_EQ,
+        indoc::indoc! {r#"
+        same : { held : Box Plain } -> { held : Box Plain } -> Bool
+        same r s =
+          eq r s
+    "#}
+    );
+
+    let error = one_type_error(&source);
+    assert_eq!(
+        no_instance_in_field(&error),
+        (
+            "Eq".to_string(),
+            "Plain".to_string(),
+            "held".to_string(),
+            "Box Plain".to_string()
+        )
+    );
+    assert_eq!(
+        error.message(),
+        "the field `held` has type `Box Plain`, and there is no instance of `Eq` for `Plain`"
+    );
+}
+
+/// A record in a record is walked in turn, and the field that fails is the inner one.
+///
+/// Mutation-checked by walking only the outermost record's fields (accepting the obligation at a
+/// field whose type is a record): the declaration checks and `one_type_error` goes red.
+#[test]
+fn a_record_in_a_record_names_the_inner_field() {
+    let source = format!(
+        "{}\n{}",
+        DERIVED_EQ,
+        indoc::indoc! {r#"
+        same : { outer : { inner : Plain } } -> { outer : { inner : Plain } } -> Bool
+        same r s =
+          eq r s
+    "#}
+    );
+
+    let error = one_type_error(&source);
+    assert_eq!(
+        no_instance_in_field(&error),
+        (
+            "Eq".to_string(),
+            "Plain".to_string(),
+            "inner".to_string(),
+            "Plain".to_string()
+        )
+    );
+}
+
+/// A class that carries no derivation has nothing to walk a record with, whatever the fields
+/// are: the error names the class and the record.
+///
+/// Mutation-checked by treating every class as derivable in the `Type::Record` arm of `entail`:
+/// `eq r s` checks and `one_type_error` goes red.
+#[test]
+fn a_class_with_no_derivation_has_no_instance_at_a_record() {
+    let source = with_eq(indoc::indoc! {r#"
+        same : { x : Int } -> { x : Int } -> Bool
+        same r s =
+          eq r s
+    "#});
+
+    let error = one_type_error(&source);
+    match &error.kind {
+        typer::ErrorKind::NoRecordInstance { class, record, .. } => {
+            assert_eq!(class.unqualified_name().as_str(), "Eq");
+            assert_eq!(format!("{}", record), "{ x : Int }");
+        }
+        other => panic!("expected `NoRecordInstance`, got {:?}", other),
+    }
+    assert_eq!(
+        error.message(),
+        "there is no instance of `Eq` for the record type `{ x : Int }`"
+    );
+    assert_eq!(
+        ranges(&error.labels()),
+        vec![range_within(&source, "eq r s", "eq")]
+    );
+}
+
+/// A class a module does not expose carries its derivation across the module boundary: an
+/// exposed constrained function that names it is used at a record from another module, and
+/// the record is walked.
+///
+/// Mutation-checked by making `ClassTable::of` read only `Interface::classes` for what is
+/// derivable (leaving out the `derivable_classes` loop): `Hid.h { a = 1 } { a = 1 }` is then a
+/// `NoRecordInstance` and the first assertion goes red. A class with no derivation, also
+/// unexposed, stays an error with the note that says so (second half).
+#[test]
+fn an_unexposed_class_with_a_derivation_discharges_a_record() {
+    let hid = indoc::indoc! {r#"
+        module Hid exposing (h)
+
+        class Hidden a where
+          hid : a -> a -> Bool
+
+          derived hid
             matched = True
             differed _ _ = False
             combine x y =
@@ -5261,16 +5513,67 @@ fn an_obligation_at_a_record_is_accepted_until_lang_85() {
                 False ->
                   False
 
-        instance Eq Int where
-          eq a b =
-            True
+        instance Hidden Int where
+          hid a b = True
 
-        same : { x : Int } -> { x : Int } -> Bool
-        same r s =
-          eq r s
+        h : Hidden a => a -> a -> Bool
+        h x y =
+          hid x y
     "#};
 
-    assert!(run(source).is_ok(), "{:?}", run(source).err());
+    let main = indoc::indoc! {r#"
+        module Main exposing (..)
+
+        import Hid
+
+        int : Bool
+        int =
+          Hid.h 1 1
+
+        record : Bool
+        record =
+          Hid.h { a = 1 } { a = 1 }
+    "#};
+
+    let declaring = check_package_module(&[hid, main], "Hid");
+    assert!(declaring.is_ok(), "{:?}", declaring.err());
+    let checked = check_package_module(&[hid, main], "Main");
+    assert!(checked.is_ok(), "{:?}", checked.err());
+
+    let bare = indoc::indoc! {r#"
+        module Hid exposing (h)
+
+        class Hidden a where
+          hid : a -> a -> Bool
+
+        instance Hidden Int where
+          hid a b = True
+
+        h : Hidden a => a -> a -> Bool
+        h x y =
+          hid x y
+    "#};
+
+    let errors = check_package_module(&[bare, main], "Main").expect_err("no derivation");
+    match errors.as_slice() {
+        [CompilationError::Type(type_errors, _)] => {
+            let [error] = type_errors.as_slice() else {
+                panic!("expected one type error, got {:?}", type_errors);
+            };
+            match &error.kind {
+                typer::ErrorKind::NoRecordInstance { class, record, .. } => {
+                    assert_eq!(class.unqualified_name().as_str(), "Hidden");
+                    assert_eq!(format!("{}", record), "{ a : Int }");
+                }
+                other => panic!("expected `NoRecordInstance`, got {:?}", other),
+            }
+            assert_eq!(
+                ranges(&error.labels()),
+                vec![range_within(main, "Hid.h { a = 1 } { a = 1 }", "Hid.h")]
+            );
+        }
+        other => panic!("expected one type error, got {:?}", other),
+    }
 }
 
 /// A use through an operator whose `infix` declaration names a member raises the

@@ -9,7 +9,7 @@
 #![allow(dead_code)]
 
 use codespan_reporting::files::SimpleFile;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use zelkova_compiler::canonical;
 use zelkova_compiler::dependencies::{ModuleWalker, Outcome};
 use zelkova_compiler::name::{Name, QualName};
@@ -193,6 +193,7 @@ pub fn maybe_interface() -> (Name, Interface) {
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
+        derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -253,6 +254,7 @@ pub fn basics_interface() -> (Name, Interface) {
         ]),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
+        derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -285,6 +287,7 @@ pub fn char_interface() -> (Name, Interface) {
         opaque_unions: std::collections::HashSet::from(["Char".into()]),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
+        derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -316,6 +319,7 @@ pub fn string_interface() -> (Name, Interface) {
         opaque_unions: std::collections::HashSet::from(["String".into()]),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
+        derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -361,6 +365,7 @@ pub fn result_interface() -> (Name, Interface) {
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
+        derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -425,6 +430,7 @@ pub fn task_interface() -> (Name, Interface) {
         opaque_unions: std::collections::HashSet::from(["Task".into()]),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
+        derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,

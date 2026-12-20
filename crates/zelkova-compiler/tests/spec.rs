@@ -326,6 +326,7 @@ fn error_kind_names(errors: &[typer::Error]) -> Vec<&'static str> {
             typer::ErrorKind::MissingField { .. } => "MissingField",
             typer::ErrorKind::NotARecord { .. } => "NotARecord",
             typer::ErrorKind::NoInstance { .. } => "NoInstance",
+            typer::ErrorKind::NoRecordInstance { .. } => "NoRecordInstance",
             typer::ErrorKind::MissingConstraint { .. } => "MissingConstraint",
             typer::ErrorKind::ConstraintNeedsAnnotation { .. } => "ConstraintNeedsAnnotation",
             typer::ErrorKind::UndeterminedConstraint { .. } => "UndeterminedConstraint",

@@ -8,7 +8,7 @@
 //! The last section goes one level up and drives `compile_package`, the
 //! whole-package entry point, over the fixture packages in `tests/fixtures/`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use codespan_reporting::diagnostic::{LabelStyle, Severity};
@@ -2409,6 +2409,7 @@ fn helper_interface() -> (Name, Interface) {
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
+        derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -3812,6 +3813,7 @@ fn basics_interface_with_plus() -> (Name, Interface) {
         opaque_unions: Default::default(),
         infixes,
         infix_functions: HashMap::new(),
+        derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,

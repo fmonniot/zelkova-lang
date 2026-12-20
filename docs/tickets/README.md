@@ -193,6 +193,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-36 | task | — | closed 2026-12-16 | A facade signature that has a body is reported as an argument-count mismatch |
 | ERR-37 | task | — | closed 2026-12-16 | A facade declaration with a body hides the error in its own signature |
 | ERR-38 | task | — | closed 2026-12-16 | A facade signature written twice, with a body, hides the body's error |
+| [ERR-39](err-39.md) | task | — | open | An emitter error inside a copy from another module is drawn on the using module's file |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |
@@ -323,7 +324,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-82 | task | — | closed 2026-12-13 | A character literal recognises no escape sequence |
 | LANG-83 | task | — | closed 2026-10-04 | A derivation is not checked, and a `derived` instance has no members |
 | LANG-84 | task | — | closed 2026-10-02 | A record pattern is not type checked |
-| [LANG-85](lang-85.md) | task | — | open | An obligation at a record type is never discharged, so no derivation walks a record |
+| LANG-85 | task | — | closed 2026-12-20 | An obligation at a record type is never discharged, so no derivation walks a record |
 | [LANG-86](lang-86.md) | task | — | open | There is no `type alias` production, so a type cannot be given a second name |
 | LANG-87 | task | — | closed 2026-12-15 | A derivation binding written with more parameters than the walk supplies is rejected |
 | [LANG-88](lang-88.md) | task | — | open | A derived member's size is exponential in a constructor's arity when `combine` names its second parameter more than once |
@@ -371,6 +372,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [GEN-27](gen-27.md) | task | — | open | A `let` expression is not emitted |
 | [GEN-28](gen-28.md) | task | — | open | A companion module that throws as it loads does not abort naming its export |
 | [GEN-29](gen-29.md) | task | — | open | A list crosses the JavaScript facade boundary as a `Cons` chain, not as an array |
+| [GEN-30](gen-30.md) | task | — | open | A record walked by a function-answering derivation is an anonymous function the backend refuses |
 | AST-1 | task | — | closed 2026-08-25 | Remove `Box<Vec<_>>` from the parser AST |
 | AST-2 | task | — | closed 2026-08-26 | Unify the tuple representation across the parser and canonical ASTs |
 | AST-3 | task | — | closed 2026-08-26 | Unify the typer's tuple representation with `Tuple<T>` |
