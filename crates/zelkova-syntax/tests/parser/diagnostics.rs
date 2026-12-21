@@ -201,7 +201,7 @@ fn no_diagnostic_names_a_grammar_terminal() {
 
 /// `ERR-40`: a soft keyword is an ordinary lowercase name wherever a name may begin, so a
 /// list that holds "a lowercase name" does not repeat the seven words bare beside it, at
-/// the start of a type, a pattern, a declaration or a class body alike.
+/// the start of a type or a pattern.
 /// Mutation-checked by making `describe_expected` keep every terminal: each of these lists
 /// then ends in the seven words.
 #[test]
@@ -215,14 +215,26 @@ fn soft_keywords_are_not_listed_beside_a_lowercase_name() {
         rejection_notes("f : Int ->\n"),
         vec![format!("{after_a_name}an uppercase name, `(`, `{{`")]
     );
+}
+
+/// `ERR-41`, a known limitation and not a goal: the fold of `ERR-40` also hides the keyword
+/// role of a soft keyword that has one in a state listing "a lowercase name". A class or
+/// instance body does not list `derived`, and a declaration's start does not list `unsafe`.
+/// Where `ERR-41` is fixed these lists change, and this test is to change with them.
+/// Mutation-checked with `ERR-40`'s test above: making `describe_expected` keep every
+/// terminal puts the words back, and each assertion here goes red.
+#[test]
+fn the_fold_hides_the_keyword_role_of_derived_and_unsafe() {
     assert_eq!(
         rejection_notes("1\n"),
-        vec![format!(
-            "{after_a_name}`type`, `infix`, `class`, `instance`"
-        )]
+        vec!["we were expecting one of the following tokens: a lowercase name, `type`, `infix`, `class`, `instance`".to_owned()]
     );
     assert_eq!(
         rejection_notes("class Eq a where\n  1\n"),
+        vec!["we were expecting one of the following tokens: a lowercase name".to_owned()]
+    );
+    assert_eq!(
+        rejection_notes("instance Eq (Box a) where\n  1\n"),
         vec!["we were expecting one of the following tokens: a lowercase name".to_owned()]
     );
 }

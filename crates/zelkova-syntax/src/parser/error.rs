@@ -400,11 +400,15 @@ fn describe_token(token: &Token) -> String {
 /// them.
 ///
 /// The list is not shortened, with one exception. Where the state accepts `lo_ident`, the
-/// soft keywords ([`Token::is_soft_keyword_terminal`]) are left out: the grammar accepts
-/// each of them there as an ordinary lowercase name, so "a lowercase name" already says so,
-/// and listing them bare reads as if each began something of its own. A state that does not
-/// accept `lo_ident` is one where such a word is a keyword (an `infix` declaration's
-/// associativity, say), and it is listed.
+/// soft keywords ([`Token::is_soft_keyword_terminal`]) are left out, so a list reads "a
+/// lowercase name" and not that followed by seven bare words, each looking as if it began
+/// something of its own. For `left`, `right`, `non`, `foreign` and `where` that loses
+/// nothing: the grammar accepts each as an ordinary name wherever the state accepts
+/// `lo_ident`. It does lose something for two. In a class or instance body `derived` is
+/// also a keyword, and a declaration's start also accepts the `unsafe` facade modifier, and
+/// the fold hides both from the list (`ERR-41`). A state that does not accept `lo_ident`
+/// is one where such a word is only a keyword (an `infix` declaration's associativity,
+/// say), and it is listed.
 fn describe_expected(expected: &[String]) -> String {
     let names_a_value = expected.iter().any(|terminal| terminal == "lo_ident");
 
