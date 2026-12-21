@@ -76,6 +76,12 @@ pub enum Reason {
     /// [`Application`](Self::Application), by the two applications of `Cons` a literal is
     /// canonicalized into ([`canonical::ApplyForm::ListElement`]), so that a mismatch is blamed in
     /// the vocabulary of brackets and not of an application the source never wrote.
+    ///
+    /// It has no rule note, on purpose. The constraint that fails when a
+    /// *whole* literal disagrees with its context (`bad : Int` / `bad = [1]`, `f [1]`) is
+    /// the inner `Cons`-to-first-element application, so a note here would be given for
+    /// errors that are not about elements disagreeing, and would displace the note of the
+    /// constraint that is: the annotation's, for `bad`.
     ListElement,
     /// The condition of an `if` has to be a `Bool`.
     IfCondition,
@@ -262,7 +268,6 @@ impl Reason {
             }
             Reason::IfCondition => Some("the condition of an `if` must be a `Bool`"),
             Reason::IfBranch => Some("every branch of an `if` must have the same type"),
-            Reason::ListElement => Some("every element of a list must have the same type"),
             Reason::CaseBranch => Some("every branch of a `case` must have the same type"),
             Reason::CasePattern => Some(
                 "every pattern of a `case` must match the type of the expression it matches on",

@@ -8319,13 +8319,6 @@ fn a_list_of_two_types_is_a_type_error_at_the_element() {
             label
         );
     }
-    assert!(
-        error
-            .notes()
-            .contains(&"every element of a list must have the same type".to_owned()),
-        "the rule that was broken is named: {:?}",
-        error.notes()
-    );
 }
 
 /// An element that is not itself a literal is blamed as the literal's own element, not
@@ -8420,6 +8413,49 @@ fn an_application_with_a_list_argument_keeps_the_applications_wording() {
     assert!(!why.primary);
     assert_eq!(why.span.to_range(), range_within(source, "f [1]", "f"));
     assert_eq!(why.message, "expected because of this application");
+}
+
+/// A list literal that disagrees with its *context* as a whole keeps the note of the
+/// constraint that says so, and is given no rule note of its own: the failing constraint is
+/// the `Cons`-to-first-element application, whose reason is `Reason::ListElement`, and a
+/// note on that reason displaced the annotation's (`ERR-34`). `bad : Int` / `bad = [1]`
+/// says a declaration's body must have the type its annotation declares; `f [1]` and
+/// `[1, 2] 3` say nothing of the elements of a list.
+///
+/// Mutation-checked by giving `Reason::ListElement` the note "every element of a list must
+/// have the same type" in `Reason::note`: the annotation case reads that note in place of
+/// the annotation's, and the other two gain it, so every assertion here goes red.
+#[test]
+fn a_literal_that_disagrees_with_its_context_gets_no_list_element_note() {
+    let element_note = "every element of a list must have the same type";
+    let annotation_note = "a declaration's body must have the type its annotation declares";
+    let cases = [
+        ("bad : Int\nbad = [1]\n", vec![annotation_note.to_owned()]),
+        ("f : Int -> Int\nf n = n\n\nbad = f [1]\n", Vec::new()),
+        ("f : Int -> Int\nf n = n\n\nbad = f [1, 2]\n", Vec::new()),
+        ("bad = [1, 2] 3\n", Vec::new()),
+    ];
+    for (body, expected_notes) in cases {
+        let source = format!("module Test exposing ()\n\n{}", body);
+        let errors = check_with_list(&source).expect_err("expected a type error");
+        let [error] = errors.as_slice() else {
+            panic!("expected one type error for {:?}, got {:?}", body, errors);
+        };
+        // The note that names the declaration is the same on every one; the rule is the
+        // other.
+        let notes: Vec<String> = error
+            .notes()
+            .into_iter()
+            .filter(|note| !note.starts_with("in the declaration of"))
+            .collect();
+        assert!(
+            !notes.contains(&element_note.to_owned()),
+            "{:?}: a list's elements are not what disagrees: {:?}",
+            body,
+            notes
+        );
+        assert_eq!(notes, expected_notes, "{:?}", body);
+    }
 }
 
 /// A type error in an ordinary application is worded as before: the caret under the

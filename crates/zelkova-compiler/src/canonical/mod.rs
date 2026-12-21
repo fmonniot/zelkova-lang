@@ -1292,8 +1292,8 @@ pub enum ExpressionKind {
 /// this is not a list node, it says "this application is one element's". The one reader
 /// is the typer, which blames a type error in the literal in the vocabulary of brackets
 /// (`Reason::ListElement`) rather than of an application the user did not write. It
-/// travels through the typer's term and the IR as typer provenance only, the way
-/// [`CaseForm`](crate::ir::CaseForm) does, and no backend reads it.
+/// is carried on the node through the typer's term and the IR, as
+/// [`CaseForm`](crate::ir::CaseForm) is; only the typer reads it, and no backend does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ApplyForm {
     /// An application the source wrote, or one it wrote as an operator or a prefix `-`.
