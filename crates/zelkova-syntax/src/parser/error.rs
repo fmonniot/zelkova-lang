@@ -397,10 +397,20 @@ fn describe_token(token: &Token) -> String {
 
 /// The tokens a parser state would have accepted, as a note lists them: each terminal as
 /// [`Token::describe_terminal`] words it, joined by commas, in the order LALRPOP reports
-/// them. The list is not shortened, however long: it is what the grammar accepts there.
+/// them.
+///
+/// The list is not shortened, with one exception. Where the state accepts `lo_ident`, the
+/// soft keywords ([`Token::is_soft_keyword_terminal`]) are left out: the grammar accepts
+/// each of them there as an ordinary lowercase name, so "a lowercase name" already says so,
+/// and listing them bare reads as if each began something of its own. A state that does not
+/// accept `lo_ident` is one where such a word is a keyword (an `infix` declaration's
+/// associativity, say), and it is listed.
 fn describe_expected(expected: &[String]) -> String {
+    let names_a_value = expected.iter().any(|terminal| terminal == "lo_ident");
+
     expected
         .iter()
+        .filter(|terminal| !(names_a_value && Token::is_soft_keyword_terminal(terminal)))
         .map(|terminal| Token::describe_terminal(terminal))
         .collect::<Vec<_>>()
         .join(", ")

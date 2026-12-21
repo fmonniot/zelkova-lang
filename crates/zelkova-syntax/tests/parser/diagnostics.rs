@@ -85,7 +85,8 @@ fn an_expected_class_of_token_is_described() {
 
 /// `ERR-32`: the start of an expression lists every class and the keywords that can begin
 /// one, each in the user's words, with no Rust quoting around the list. The list is not
-/// shortened.
+/// shortened, but for the soft keywords, which "a lowercase name" already covers
+/// (`ERR-40`).
 /// Mutation-checked by changing the `"lo_ident"`, `"integer"` or `"accessor dot"` arm.
 #[test]
 fn the_start_of_an_expression_is_listed_in_the_users_words() {
@@ -94,8 +95,7 @@ fn the_start_of_an_expression_is_listed_in_the_users_words() {
         vec![
             "we were expecting one of the following tokens: a lowercase name, an uppercase \
              name, an integer, a decimal number, a character literal, a string literal, `(`, \
-             `{`, `[`, a `.name` accessor, `-`, `case`, `if`, `let`, `left`, `right`, \
-             `non`, `foreign`, `unsafe`, `where`, `derived`"
+             `{`, `[`, a `.name` accessor, `-`, `case`, `if`, `let`"
                 .to_owned()
         ]
     );
@@ -122,8 +122,7 @@ fn an_expected_operator_is_described_not_named() {
         vec![
             "we were expecting one of the following tokens: a lowercase name, an uppercase \
              name, an integer, a decimal number, a character literal, a string literal, an \
-             operator, `(`, `)`, `{`, `[`, a `.name` accessor, `-`, `case`, `if`, `let`, \
-             `left`, `right`, `non`, `foreign`, `unsafe`, `where`, `derived`"
+             operator, `(`, `)`, `{`, `[`, a `.name` accessor, `-`, `case`, `if`, `let`"
                 .to_owned()
         ]
     );
@@ -198,4 +197,63 @@ fn no_diagnostic_names_a_grammar_terminal() {
         }
         assert!(!text.contains('"'), "{body:?} is Debug-quoted: {text}");
     }
+}
+
+/// `ERR-40`: a soft keyword is an ordinary lowercase name wherever a name may begin, so a
+/// list that holds "a lowercase name" does not repeat the seven words bare beside it, at
+/// the start of a type, a pattern, a declaration or a class body alike.
+/// Mutation-checked by making `describe_expected` keep every terminal: each of these lists
+/// then ends in the seven words.
+#[test]
+fn soft_keywords_are_not_listed_beside_a_lowercase_name() {
+    let after_a_name = "we were expecting one of the following tokens: a lowercase name, ";
+    assert_eq!(
+        rejection_notes("type T =\n"),
+        vec![format!("{after_a_name}an uppercase name, `(`, `{{`")]
+    );
+    assert_eq!(
+        rejection_notes("f : Int ->\n"),
+        vec![format!("{after_a_name}an uppercase name, `(`, `{{`")]
+    );
+    assert_eq!(
+        rejection_notes("1\n"),
+        vec![format!(
+            "{after_a_name}`type`, `infix`, `class`, `instance`"
+        )]
+    );
+    assert_eq!(
+        rejection_notes("class Eq a where\n  1\n"),
+        vec!["we were expecting one of the following tokens: a lowercase name".to_owned()]
+    );
+}
+
+/// `ERR-40`: where the grammar reads a soft keyword only as a keyword, the list has no
+/// "a lowercase name" for it to hide behind and it stays listed: an `infix` declaration's
+/// associativity, the `foreign` of a module header, and the `where` that ends a class's
+/// head.
+/// Mutation-checked by making `describe_expected` drop the soft keywords whether or not
+/// `lo_ident` is listed: all three lists then lose their words.
+#[test]
+fn a_soft_keyword_the_grammar_reads_only_as_a_keyword_stays_listed() {
+    assert_eq!(
+        rejection_notes("infix 5\n"),
+        vec!["we were expecting one of the following tokens: `left`, `right`, `non`".to_owned()]
+    );
+    assert_eq!(
+        rejection_notes("class Eq a\n"),
+        vec!["we were expecting one of the following tokens: `where`".to_owned()]
+    );
+
+    let file = SimpleFile::new("test".to_owned(), "module \n".to_owned());
+    let notes = match parser::parse(&file) {
+        Err(error @ Error::UnexpectedToken { .. }) => error.diagnostic(()).notes,
+        other => panic!("expected an unexpected token, got {other:?}"),
+    };
+    assert_eq!(
+        notes,
+        vec![
+            "we were expecting one of the following tokens: an uppercase name, `foreign`"
+                .to_owned()
+        ]
+    );
 }

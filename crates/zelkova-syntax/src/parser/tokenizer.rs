@@ -244,6 +244,28 @@ impl Token {
         )
     }
 
+    /// Whether `terminal`, a name from `grammar.lalrpop`'s `extern` block, is one of the
+    /// soft keywords [`names_a_value`](Token::names_a_value) accepts: a word the grammar
+    /// reads as a keyword in one position and as a lowercase name in every other.
+    ///
+    /// It is read off the tokenizer and `names_a_value`, so the set of words is written
+    /// once, there. `lo_ident` is not one (it is the class of tokens, not a word), nor is
+    /// any other terminal: those that are not a single token the tokenizer reads from the
+    /// terminal's own name are not spellings at all, and the rest are not names.
+    ///
+    /// An unexpected-token note uses it to leave these words out of a list that also holds
+    /// `lo_ident`, where "a lowercase name" already covers them; a list without `lo_ident`
+    /// is a position where the word is a keyword, and keeps it.
+    pub(crate) fn is_soft_keyword_terminal(terminal: &str) -> bool {
+        let mut tokens = make_tokenizer(terminal);
+        match (tokens.next(), tokens.next()) {
+            (Some(Ok(first)), None) => {
+                !matches!(first.value, Token::LowerIdentifier(_)) && first.value.names_a_value()
+            }
+            _ => false,
+        }
+    }
+
     /// What a user would write for a terminal the grammar names `terminal` (the quoted
     /// names of `grammar.lalrpop`'s `extern` block, unquoted, which is what LALRPOP's
     /// expected-token lists hold), for the note under an unexpected-token error.
@@ -1967,6 +1989,26 @@ mod tests {
                 "{terminal} is not what {token:?} is written as"
             );
         }
+    }
+
+    /// `ERR-40`: the soft-keyword terminals are exactly the seven words `names_a_value`
+    /// accepts besides a plain lowercase name, and no other terminal of the grammar is one.
+    ///
+    /// Mutation-checked by dropping `Token::Derived` from `names_a_value`: `derived` then
+    /// stops being one and the test goes red.
+    #[test]
+    fn the_soft_keyword_terminals_are_those_names_a_value_accepts() {
+        let soft: Vec<String> = grammar_terminals()
+            .into_iter()
+            .filter(|terminal| Token::is_soft_keyword_terminal(terminal))
+            .collect();
+
+        assert_eq!(
+            soft,
+            [
+                "left", "right", "non", "foreign", "unsafe", "where", "derived"
+            ]
+        );
     }
 
     /// `ERR-32`: the wording of a terminal no source reaches, because no production accepts
