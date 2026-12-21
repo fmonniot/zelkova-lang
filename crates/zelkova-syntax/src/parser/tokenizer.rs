@@ -244,6 +244,37 @@ impl Token {
         )
     }
 
+    /// What a user would write for a terminal the grammar names `terminal` (the quoted
+    /// names of `grammar.lalrpop`'s `extern` block, unquoted, which is what LALRPOP's
+    /// expected-token lists hold), for the note under an unexpected-token error.
+    ///
+    /// A terminal that stands for a class of tokens is described (`lo_ident` is "a
+    /// lowercase name"), the two layout terminals read as [`Token`]'s `Display` words them,
+    /// and every other terminal is the spelling the grammar gives it, which is the source
+    /// text of a symbol or keyword, in backticks. A name this does not know reads the same
+    /// way rather than failing, and `every_terminal_of_the_grammar_is_described` in this
+    /// module's tests is what keeps a terminal added to the grammar from reaching that arm.
+    pub fn describe_terminal(terminal: &str) -> String {
+        match terminal {
+            "lo_ident" => "a lowercase name".to_owned(),
+            "up_ident" => "an uppercase name".to_owned(),
+            "integer" => "an integer".to_owned(),
+            "float" => "a decimal number".to_owned(),
+            "char" => "a character literal".to_owned(),
+            "string" => "a string literal".to_owned(),
+            "op" => "an operator".to_owned(),
+            "open block" => Token::OpenBlock.to_string(),
+            "close block" => Token::CloseBlock.to_string(),
+            // Both are a `.` the user writes; what follows it is what tells them apart.
+            "." => "`.` followed by a name".to_owned(),
+            "accessor dot" => "a `.name` accessor".to_owned(),
+            // No production accepts it, so no list holds it; it is described all the same
+            // so that the grammar's every terminal is.
+            "spaced dot" => "a `.` with a space beside it".to_owned(),
+            spelled => format!("`{spelled}`"),
+        }
+    }
+
     /// Whether the user wrote this token, so that its [`Display`](fmt::Display) is source
     /// text and can be quoted as such. False for the three tokens that print a description
     /// instead: the end of the file and the two the layout pass injects.
@@ -1867,6 +1898,88 @@ mod tests {
     #[allow(dead_code)]
     fn enable_logs() {
         env_logger::builder().is_test(true).init();
+    }
+
+    /// The terminals `grammar.lalrpop`'s `extern` block declares, by name.
+    fn grammar_terminals() -> Vec<String> {
+        let grammar = include_str!("grammar.lalrpop");
+        let block = grammar
+            .split("extern {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("the grammar has an extern block");
+
+        block
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with('"'))
+            .map(|line| {
+                let name = line.split('"').nth(1).expect("a quoted terminal name");
+                name.to_owned()
+            })
+            .collect()
+    }
+
+    /// `ERR-32`: every terminal the grammar names has a wording of its own or is a symbol
+    /// or keyword the tokenizer reads from exactly the characters of its name, so that
+    /// the note's backticked spelling is what the user types. A terminal added to the
+    /// grammar that is neither (a new class of token, say) fails here until
+    /// `Token::describe_terminal` describes it.
+    ///
+    /// Mutation-checked by deleting the `"lo_ident"` arm: that terminal then reads as a
+    /// spelling the tokenizer takes for a name, and the test goes red.
+    #[test]
+    fn every_terminal_of_the_grammar_is_described() {
+        let terminals = grammar_terminals();
+        assert!(
+            terminals.len() > 40 && terminals.iter().any(|t| t == "lo_ident"),
+            "the grammar's terminals were not read: {terminals:?}"
+        );
+
+        for terminal in terminals {
+            let description = Token::describe_terminal(&terminal);
+            if description != format!("`{terminal}`") {
+                continue;
+            }
+
+            let tokens = tokenize(&terminal);
+            assert_eq!(
+                tokens.len(),
+                1,
+                "{terminal} is not a single token, so it is not a spelling: {tokens:?}"
+            );
+            let token = &tokens[0];
+            assert!(
+                !matches!(
+                    token,
+                    Token::LowerIdentifier(_)
+                        | Token::UpperIdentifier(_)
+                        | Token::Integer { .. }
+                        | Token::Float { .. }
+                        | Token::Char { .. }
+                        | Token::String { .. }
+                        | Token::Operator(_)
+                ),
+                "{terminal} reads as {token:?}, a class of token that needs a description"
+            );
+            assert!(
+                token.is_written() && token.to_string() == terminal,
+                "{terminal} is not what {token:?} is written as"
+            );
+        }
+    }
+
+    /// `ERR-32`: the wording of a terminal no source reaches, because no production accepts
+    /// it, is pinned here; the others are pinned by the full-text assertions in
+    /// `tests/parser/diagnostics.rs`.
+    ///
+    /// Mutation-checked by changing the `"spaced dot"` arm of `Token::describe_terminal`.
+    #[test]
+    fn a_terminal_no_list_holds_is_still_worded() {
+        assert_eq!(
+            Token::describe_terminal("spaced dot"),
+            "a `.` with a space beside it"
+        );
     }
 
     fn tokenize(source: &str) -> Vec<Token> {

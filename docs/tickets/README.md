@@ -186,7 +186,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-29](err-29.md) | task | — | open | A field access on a number is rejected by the typer for `1.name` and by the tokenizer for `1.5.name` |
 | ERR-30 | task | — | closed 2026-12-13 | An exposed name that two imports both brought in is reported with no "imported from" note |
 | ERR-31 | task | — | closed 2026-12-13 | A declaration-versus-import note advises a qualified spelling the module's own name cannot give when the import is aliased |
-| [ERR-32](err-32.md) | task | — | open | An unexpected-token error's "expected" note lists the grammar's terminal names, `Debug`-quoted |
+| ERR-32 | task | — | closed 2026-12-20 | An unexpected-token error's "expected" note lists the grammar's terminal names, `Debug`-quoted |
 | ERR-33 | task | — | closed 2026-12-14 | An applied constructor pattern that is ambiguous, or whose module prefix is not imported, is underlined with its arguments |
 | [ERR-34](err-34.md) | task | — | open | A list literal's type error names an application the user never wrote |
 | [ERR-35](err-35.md) | task | — | open | An operator after a pattern that is not `::` is reported with no expected tokens |
@@ -194,6 +194,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-37 | task | — | closed 2026-12-16 | A facade declaration with a body hides the error in its own signature |
 | ERR-38 | task | — | closed 2026-12-16 | A facade signature written twice, with a body, hides the body's error |
 | [ERR-39](err-39.md) | task | — | open | An emitter error inside a copy from another module is drawn on the using module's file |
+| [ERR-40](err-40.md) | task | — | open | An unexpected-token note lists seven soft keywords bare beside "a lowercase name" |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |

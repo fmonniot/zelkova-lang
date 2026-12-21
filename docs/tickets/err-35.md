@@ -23,15 +23,14 @@ has a `case` branch:
 | branch head | before `LANG-45` | with the action returning `["::"]` | now |
 |---|---|---|---|
 | `1 + 2 ->` | `["->"]` | `["::"]` | no note |
-| `Foo ++ y ->` | the `ERR-32` list, `->` included | `["::"]` | no note |
+| `Foo ++ y ->` | the list of what begins an expression, `->` included | `["::"]` | no note |
 | `Just y => y` | the same list | the same list plus `"op"` | the same list plus `"op"` and `"["` |
 
 The `"::"` list was false (it sent the user to `1 :: 2` and dropped the `->` they needed), so
 the action returns an empty list and `Error::diagnostic` leaves the note out. That removes a
 note that was correct before. The last row is raised by LALRPOP itself, not by the action: the
-state accepts `"op"` for `::`, so it names the grammar's terminal, which is the wording problem
-of [ERR-32](err-32.md) and reads as an operator the user could type. `"["` there is new and
-true.
+state accepts `"op"` for `::`, so the note lists the terminal, which it words "an operator":
+true, but it does not say that only `::` is meant. `"["` there is new and true.
 
 **Approach:** the ticket does not pick.
 1. A dedicated token for `::`. The state then accepts `"::"` and no `"op"`, LALRPOP's expected
@@ -47,8 +46,9 @@ true.
    cons state. It does not help the third row.
 
 **Acceptance:** for `1 + 2 ->` the unexpected-token note lists `->` and `::`, and for
-`Foo ++ y ->` it lists the `ERR-32` list with `::` and no `"op"`; `only_a_double_colon_is_a_cons`
-in `crates/zelkova-syntax/tests/parser/patterns.rs`, which pins the empty list as a known gap
-today, asserts those lists instead, and is mutation-checked. `cargo test --workspace`,
+`Foo ++ y ->` it lists what begins an expression with `::` and no `"op"` (the terminal, which
+the note words "an operator"); `only_a_double_colon_is_a_cons` in
+`crates/zelkova-syntax/tests/parser/patterns.rs`, which pins the empty list as a known gap
+today, asserts those lists instead on the raw `expected`, and is mutation-checked. `cargo test --workspace`,
 `cargo clippy --workspace --all-features --all-targets -- -D warnings`,
 `cargo run -- compile std/core` and `cargo run -- test std/core` stay green.
