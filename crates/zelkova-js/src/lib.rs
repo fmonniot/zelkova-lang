@@ -329,6 +329,7 @@ use zelkova_compiler::ir::{
     Step, TypedTerm, TypedTermKind, decision_tree,
 };
 use zelkova_compiler::name::{Name, QualName};
+use zelkova_compiler::source::files::SourceFileId;
 use zelkova_compiler::typer::Type;
 use zelkova_compiler::{CheckedModule, ModuleName, PackageName, PhaseError, SpanLabel, scalars};
 use zelkova_syntax::position::NodeSpan;
@@ -433,6 +434,42 @@ pub enum Error {
         declaration: Name,
         span: NodeSpan,
     },
+    /// An error found while emitting a specialisation whose code was written in another module
+    /// than the one emitted ([`ir::Specialisation::origin`]).
+    ///
+    /// [`ir::specialise`] places a copy in the module that uses it, and the copy keeps the
+    /// spans of the module that wrote it, so a span of `error` is a place in `origin`'s
+    /// source and not in this module's. [`emit`] wraps each error it finds in such a copy,
+    /// and the wrapper takes over where the span is drawn: [`Error::labels`] draws
+    /// `error`'s in [`file`](Self::InCopy::file), and in no file when there is none, which
+    /// is a label left out and never one on the module being emitted.
+    ///
+    /// [`emit`] cannot fill `file`, since it is handed no file; it leaves `None`, and
+    /// [`Error::in_origin_file`] is what the caller fills it with.
+    InCopy {
+        /// The module the copied code was written in.
+        origin: ModuleName,
+        /// The file `origin` was read from, once the caller has said which.
+        file: Option<SourceFileId>,
+        /// What was found in the copy.
+        error: Box<Error>,
+    },
+}
+
+impl Error {
+    /// This error with the file of the module its span is in, which `file_of` finds from the
+    /// module's name. Only an [`InCopy`](Error::InCopy) has one to give: every other error's
+    /// span is a place in the module being emitted, whose file the caller already holds.
+    pub fn in_origin_file(self, file_of: impl Fn(&ModuleName) -> Option<SourceFileId>) -> Error {
+        match self {
+            Error::InCopy { origin, error, .. } => Error::InCopy {
+                file: file_of(&origin),
+                origin,
+                error,
+            },
+            other => other,
+        }
+    }
 }
 
 /// The expression forms [`Error::Unsupported`] names.
@@ -587,11 +624,43 @@ impl PhaseError for Error {
                 declaration.as_str(),
                 construct.describe()
             ),
+            Error::InCopy { error, .. } => error.message(),
+        }
+    }
+
+    fn notes(&self) -> Vec<String> {
+        match self {
+            Error::InCopy { origin, error, .. } => {
+                let mut notes = error.notes();
+                notes.push(format!(
+                    "this is a copy, made for the module that uses it, of code written in the module `{}` of the package `{}`",
+                    origin.name().as_str(),
+                    origin.package().as_str()
+                ));
+                notes
+            }
+            _ => Vec::new(),
         }
     }
 
     fn labels(&self) -> Vec<SpanLabel> {
         let (span, message) = match self {
+            // The span is a place in the module the code was written in. Drawn on that
+            // module's file when it is known, and not drawn when it is not: the module
+            // being emitted is the one file it cannot be in.
+            Error::InCopy { file, error, .. } => {
+                return match file {
+                    Some(file) => error
+                        .labels()
+                        .into_iter()
+                        .map(|label| SpanLabel {
+                            file: Some(*file),
+                            ..label
+                        })
+                        .collect(),
+                    None => Vec::new(),
+                };
+            }
             // No span exists for a `module foreign` line today — nothing in the parsed
             // or canonical AST carries the module header's position, only each
             // declaration's — so this names the facade and the target in `message()`
@@ -1480,6 +1549,7 @@ pub fn emit(
         };
 
         emitter.declaration = Some(declaration.name.clone());
+        let found = emitter.errors.len();
         emitter.binding(
             Item::Specialisation(index),
             &specialisation_name(index, &declaration.name),
@@ -1487,6 +1557,18 @@ pub fn emit(
             &mut functions,
             &mut constants,
         );
+
+        // The copy's spans are the ones of the module that wrote it, so what was found in it
+        // is not about this module's text unless the two are one module.
+        if specialisation.origin != ir.name {
+            for error in &mut emitter.errors[found..] {
+                *error = Error::InCopy {
+                    origin: specialisation.origin.clone(),
+                    file: None,
+                    error: Box::new(error.clone()),
+                };
+            }
+        }
     }
 
     if !emitter.errors.is_empty() {

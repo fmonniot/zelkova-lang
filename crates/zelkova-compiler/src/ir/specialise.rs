@@ -51,6 +51,10 @@
 //! A reading of that promise that covers it is a `SPEC-` ticket to file, and not a design to
 //! change here.
 //!
+//! A copy keeps the spans of the module that wrote it, which is not the module it is in:
+//! [`Specialisation::origin`] names the one that did, so that a backend can say whose source
+//! an error about the copy is a place in.
+//!
 //! A copy of a body written in another module names that module's values, so its
 //! references are carried across: a [`TopLevel`](ReferenceKind::TopLevel) name of the
 //! declaring module becomes a [`Foreign`](ReferenceKind::Foreign) one of the using module,
@@ -689,6 +693,7 @@ impl<'a> World<'a> {
             .into_iter()
             .filter_map(|spec| {
                 Some(super::Specialisation {
+                    origin: self.modules[spec.source.module()].ir.name.clone(),
                     of: spec.subject,
                     key: spec.key,
                     declaration: spec.declaration?,

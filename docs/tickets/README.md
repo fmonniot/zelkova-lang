@@ -193,7 +193,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-36 | task | — | closed 2026-12-16 | A facade signature that has a body is reported as an argument-count mismatch |
 | ERR-37 | task | — | closed 2026-12-16 | A facade declaration with a body hides the error in its own signature |
 | ERR-38 | task | — | closed 2026-12-16 | A facade signature written twice, with a body, hides the body's error |
-| [ERR-39](err-39.md) | task | — | open | An emitter error inside a copy from another module is drawn on the using module's file |
+| ERR-39 | task | — | closed 2026-12-20 | An emitter error inside a copy from another module is drawn on the using module's file |
 | [ERR-40](err-40.md) | task | — | open | An unexpected-token note lists seven soft keywords bare beside "a lowercase name" |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
