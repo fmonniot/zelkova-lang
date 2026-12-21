@@ -1218,10 +1218,12 @@ pub enum Solved {
     /// being merely absent, so a module with a type error still answers for every
     /// declaration it holds.
     ///
-    /// The one entry with no error there is an instance's binding that has no member of
-    /// its class to be held to, because the class did not canonicalize or does not have
-    /// a member of that name: canonicalization has reported that, and the binding is
-    /// left unchecked behind its error.
+    /// Not every entry has an error of its own there. An instance's binding that has no
+    /// member of its class to be held to is left unchecked behind the error
+    /// canonicalization reported for the class or the instance. So is a binding of a
+    /// derived instance whose class's derivations were rejected: the error is the
+    /// class's, and when the class is imported it is in the `TypeCheck` of the module
+    /// that declares it.
     Rejected,
 }
 

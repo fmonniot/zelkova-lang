@@ -1140,6 +1140,13 @@ impl PhaseError for Error {
                 "the type is not part of `{}`'s type, so no annotation on `{}` could say which it is",
                 self.declaration, self.declaration
             )),
+            ErrorKind::NotInReach {
+                missing: Missing::KernelReference(_),
+                ..
+            } => notes.push(
+                "nothing in the compiler builds a kernel reference, so this is a defect in the compiler and not in the source"
+                    .to_string(),
+            ),
             ErrorKind::NotInReach { .. } => notes.push(
                 "the name resolved, so this is a defect in the compiler and not in the source: it was checked against fewer declarations than it was resolved against"
                     .to_string(),
@@ -1849,8 +1856,9 @@ impl InstanceCheck<'_> {
     /// it.
     ///
     /// A binding with no member to be held to is [`Solved::Rejected`] and reports nothing
-    /// here: its class did not canonicalize, or does not have a member of that name, and
-    /// canonicalization has reported that.
+    /// here: its class did not canonicalize, does not have a member of that name, or has
+    /// a member whose signature does not mention the class variable, and canonicalization
+    /// has reported that.
     fn binding(
         &self,
         name: &Name,
@@ -5269,6 +5277,34 @@ mod tests {
             }) => assert_eq!(name, size),
             other => panic!("expected the value to be missing, got {:?}", other),
         }
+    }
+
+    /// The note on a [`ErrorKind::NotInReach`] does not say a kernel reference was "checked
+    /// against fewer declarations than it was resolved against": the typer reads no kernel
+    /// name, so there was no declaration to be short of.
+    ///
+    /// Mutation-checked by deleting the `Missing::KernelReference` arm of `notes`: the
+    /// kernel assertion goes red, and the one for a value stays green.
+    #[test]
+    fn the_note_on_a_missing_declaration_fits_the_kernel_reference() {
+        let error = |missing| Error {
+            kind: ErrorKind::NotInReach {
+                missing,
+                span: NodeSpan::none(),
+            },
+            span: NodeSpan::none(),
+            declaration: Name::new("main".to_string()),
+            within: Within::Value,
+            spellings: Spellings::default(),
+        };
+        let notes = |missing| error(missing).notes().join("\n");
+
+        let kernel = notes(Missing::KernelReference(qual("Kernel", "add")));
+        assert!(kernel.contains("builds a kernel reference"), "{}", kernel);
+        assert!(!kernel.contains("fewer declarations"), "{}", kernel);
+
+        let value = notes(Missing::Value(qual("Lib", "size")));
+        assert!(value.contains("fewer declarations"), "{}", value);
     }
 
     /// The four ways a reference or a pattern names something the translation was handed no
