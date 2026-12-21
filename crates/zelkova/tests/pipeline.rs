@@ -4481,7 +4481,8 @@ fn an_unrelated_error_beside_an_imported_constructor_is_reported() {
 /// `B.S` meeting `A.Size`: the declaration never reached the unifier.
 ///
 /// Mutation-checked by building `Translation::constructors` from this module's unions
-/// alone, which makes `B.S` untranslatable and the module check clean.
+/// alone, which makes `B.S` a `Missing::Constructor` error from the translation instead of
+/// the mismatch this test asserts.
 #[test]
 fn an_imported_constructor_does_not_build_another_modules_type() {
     let main = indoc::indoc! {r#"
@@ -8218,8 +8219,8 @@ fn a_hole_does_not_hide_a_type_error_beside_it() {
 /// tree: the pattern hole's argument is bound in the branch, at the type the branch body
 /// needs.
 ///
-/// Mutation-checked by refusing a pattern hole in `translate_pattern` (`return None`): `h`
-/// is then untranslatable, an unchecked declaration, and the lookup of it panics. The
+/// Mutation-checked by refusing a pattern hole in `translate_pattern` (returning its `Err`):
+/// `h` is then rejected, an unchecked declaration, and the lookup of it panics. The
 /// argument's type is checked by answering a pattern hole with the identity in
 /// `apply_pattern` (`TermPatternKind::Hole { args }` for itself): `y` then keeps the
 /// unsolved variable it was annotated with and the `Int` assertion goes red. The
@@ -8308,9 +8309,6 @@ fn a_pattern_hole_with_a_unit_argument_is_held_to_unit() {
 /// stays unreported (`a_declaration_with_no_ir_is_named_rather_than_dropped`'s `helper`,
 /// in `ir.rs`).
 ///
-/// `Solved::Untranslatable` takes the same arm in `ir::build`, and no source checked
-/// against its own interfaces reaches it, so it is not pinned from here.
-///
 /// Mutation-checked by setting `reported` to `false` for the `UnboundName` arm in
 /// `ir::build`: the assertion on `reported: true` goes red.
 #[test]
@@ -8348,6 +8346,49 @@ fn a_hole_the_typer_cannot_type_is_a_reported_unchecked_declaration() {
             .reported
     };
     assert!(reported("g"), "an unbound-name declaration holding a hole");
+}
+
+/// An instance's binding of a class that did not canonicalize has no member to be held to,
+/// and is an unchecked member with `reported: true`: the class's own error stands behind
+/// it, though the typer pushed none of its own.
+///
+/// Here the class's member names a type that does not exist, so the class is left out of
+/// what the typer reads and `pick` is checked against nothing.
+///
+/// Mutation-checked by answering `Solved::UnboundName` instead of `Solved::Rejected` for a
+/// binding with no member in `InstanceCheck::binding`: `ir::build` then reads it as a name
+/// the typer's environment does not hold, with no hole in the body, and `reported` is
+/// `false`.
+#[test]
+fn an_instance_binding_of_a_class_that_did_not_canonicalize_is_reported() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        class Pick a where
+          pick : a -> Nope
+        instance Pick Int where
+          pick n = 1
+    "#};
+
+    let (module, errors) = recovering(source);
+
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [CompilationError::Canonical(errors, _)]
+                if matches!(errors.as_slice(), [canonical::Error::TypeNotFound(..)])
+        ),
+        "got {:?}",
+        errors
+    );
+    let [instance] = module.ir.instances.as_slice() else {
+        panic!("expected one instance, got {:?}", module.ir.instances);
+    };
+    assert!(instance.members.is_empty(), "got {:?}", instance.members);
+    let [pick] = instance.unchecked.as_slice() else {
+        panic!("expected `pick` unchecked, got {:?}", instance.unchecked);
+    };
+    assert_eq!(pick.name, Name::from("pick"));
+    assert!(pick.reported);
 }
 
 /// A module whose declaration holds a hole is not among the modules that checked, though

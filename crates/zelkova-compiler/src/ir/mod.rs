@@ -382,9 +382,9 @@ pub struct Body {
 ///
 /// Why is decided in [`build`]. Canonicalization recorded it as broken
 /// ([`canonical::Module::broken`]), or inference reported an error for it
-/// ([`Solved::Rejected`]), and that error is the user's to fix; or the typer walked past
-/// it: a construct the translation cannot represent
-/// ([`Solved::Untranslatable`]), a name the typer's environment does not hold
+/// ([`Solved::Rejected`]) or could not read it ([`ErrorKind::NotInReach`](crate::typer::ErrorKind::NotInReach)),
+/// and that error is reported; or the typer walked past
+/// it: a name the typer's environment does not hold
 /// ([`Solved::UnboundName`]), or a facade declaration with no signature to read. The
 /// second kind is not a mistake in the user's source and not an error, but a gap in
 /// today's typer — unless the declaration also holds a hole, whose error stands behind
@@ -1192,23 +1192,6 @@ pub enum Solved {
     /// a second copy of it rather than something inference established. [`build`] is
     /// what reads it back out.
     NoBody,
-    /// `value_to_term_and_annotation` could not translate the declaration into the
-    /// typer's term language: a `VarKernel` reference, or a constructor naming a union
-    /// the typer was given no declaration of.
-    /// Nothing about the declaration was checked.
-    ///
-    /// Not an [`Error`](crate::typer::Error): it is a gap in the typer rather
-    /// than a mistake in the source. What it wants is a warning, which the compiler does not have yet (`ERR-8`, see
-    /// `docs/tickets/README.md`) — hence the span, so that the warning has a caret the
-    /// day it exists. *Which* of the constructs tripped it is not carried:
-    /// `value_to_term_and_annotation` answers `Option`, so the reason does not survive
-    /// the return.
-    Untranslatable {
-        /// Where the declaration was written, annotation and body together — the only
-        /// position available, since the construct that stopped the translation is not
-        /// reported back.
-        span: NodeSpan,
-    },
     /// Inference reached a name the typer's environment does not hold, and nothing
     /// about the declaration was checked.
     ///
@@ -1226,12 +1209,19 @@ pub enum Solved {
         /// Where it was written.
         span: NodeSpan,
     },
-    /// Inference reported an error for this declaration.
+    /// An error was reported for this declaration: inference's, or the translation's when
+    /// the declaration names something the typer was given no declaration of
+    /// ([`ErrorKind::NotInReach`](crate::typer::ErrorKind::NotInReach)).
     ///
     /// The error itself is in [`TypeCheck::errors`](crate::typer::TypeCheck::errors),
     /// beside the map this entry is in. The entry is what keeps the declaration from
     /// being merely absent, so a module with a type error still answers for every
     /// declaration it holds.
+    ///
+    /// The one entry with no error there is an instance's binding that has no member of
+    /// its class to be held to, because the class did not canonicalize or does not have
+    /// a member of that name: canonicalization has reported that, and the binding is
+    /// left unchecked behind its error.
     Rejected,
 }
 
@@ -1485,9 +1475,7 @@ fn declare(
         // and its error stands behind the declaration whatever else kept the typer from
         // typing it, so the entry is `reported` all the same
         // ([`DEC-23` decision 5](../../../docs/decisions/dec-23.md)).
-        Some(Solved::Untranslatable { .. }) | Some(Solved::UnboundName { .. }) => {
-            Err(unchecked(value.holds_hole()))
-        }
+        Some(Solved::UnboundName { .. }) => Err(unchecked(value.holds_hole())),
         // Impossible today, since the typer answers for every value it was given.
         None => Err(unchecked(false)),
     }
@@ -1609,17 +1597,19 @@ fn peel(term: TypedTerm, arity: usize) -> (Vec<TypeBinder>, TypedTerm) {
 /// constant](../../docs/spec/interop.md#facade-constants). That is the count a module
 /// importing the facade reads from its interface too.
 ///
-/// `None` is a signature whose type the typer cannot read, which none is today:
-/// `typer::canonical_type_to_typer_type` reads every canonical type, a record type
-/// included. A declaration carrying no annotation also answers `None`, which nothing
-/// produces today — a facade's declarations are signatures. `build` records either as an
-/// [`Unchecked`] with `reported: false`, since no error stands behind it.
+/// `None` is a declaration carrying no annotation, which nothing produces today — a
+/// facade's declarations are signatures. `build` records it as an [`Unchecked`] with
+/// `reported: false`, since no error stands behind it.
 fn facade_signature(value: &canonical::Value, counter: &mut u32) -> Option<Type> {
     match value {
         canonical::Value::Value { .. } => None,
         canonical::Value::TypedValue { tpe, .. } => {
             let mut variables = HashMap::new();
-            crate::typer::canonical_type_to_typer_type(tpe, &mut variables, counter)
+            Some(crate::typer::canonical_type_to_typer_type(
+                tpe,
+                &mut variables,
+                counter,
+            ))
         }
     }
 }

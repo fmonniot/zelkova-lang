@@ -581,10 +581,5 @@ pub(crate) fn instance_head_type(
         InstanceHead::Unit => crate::canonical::Type::Unit,
     };
 
-    // Every form of a canonical type translates, and a head is built from the three that
-    // can stand in one, so the fallback is a variable no one uses.
-    super::canonical_type_to_typer_type(&canonical, variables, counter).unwrap_or_else(|| {
-        *counter += 1;
-        Type::Variable(TypeVariable::flexible(*counter))
-    })
+    super::canonical_type_to_typer_type(&canonical, variables, counter)
 }

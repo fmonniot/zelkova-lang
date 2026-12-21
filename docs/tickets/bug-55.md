@@ -42,8 +42,8 @@ only because the typer never reaches them.
 
 This is a gap in the compiler and not a rule of the language. It is not a lost class
 obligation: nothing is dropped from an obligation, the declaration is not checked at all. No
-open ticket covers it: `ERR-8` is warnings, `TIDY-17` is `Solved::Untranslatable`, and `BUG-52`
-(closed) was the same silence for a class derivation's bindings.
+open ticket covers it: `ERR-8` is warnings, and `BUG-52` (closed) was the same silence for a
+class derivation's bindings.
 
 **Found:** in review of the `LANG-4` PR, where `sub 0 b` (the old reading of `-b`) went through
 the same unannotated `sub`. Left unfixed there because it predates that PR and changes what the

@@ -1344,25 +1344,27 @@ fn a_declaration_the_typer_cannot_resolve_comes_back_marked() {
     );
 }
 
-/// The other skip: a declaration the term language cannot express is present too, and
-/// says so.
+/// A declaration the term language cannot express is an error, not a skip: it comes back
+/// [`Solved::Rejected`], and the error says what the typer was not given.
 ///
 /// Canonicalization is given an interface that declares `Maybe` and the typer is not, so
 /// `Just` names a union the typer holds no declaration of and `translate_pattern` has no
 /// case to translate it to: nothing about `unwrap` is checked, including its annotation.
 /// A parameter's pattern goes through `translate_pattern` as a `case` branch's does. No
-/// source checked against the interfaces it was canonicalized with reaches this.
+/// source checked against the interfaces it was canonicalized with reaches this, which is
+/// why the mismatch has to be built by hand.
 ///
-/// The span is asserted because the warning `ERR-8` will make of this needs a caret,
-/// and the whole declaration is the only position available: which construct stopped
-/// the translation does not come back.
+/// The error is asserted by variant, and its caret on the pattern that names the union:
+/// the construct that stopped the translation is what the span points at, not the whole
+/// declaration.
 ///
-/// Mutation-checked twice: restoring the bare `continue` on the `else` branch of
-/// `value_to_term_and_annotation` in `type_check` makes `unwrap` go missing and the
-/// match falls through to the panic; handing `NodeSpan::none()` to the variant instead
-/// of `value.span()` leaves the first assertion passing and turns the range red.
+/// Mutation-checked twice: restoring the old skip in `type_check` (inserting
+/// `Solved::Rejected` and `continue`-ing without pushing the error) leaves `unwrap` marked
+/// and the error list empty, so the `NotInReach` assertion goes red; handing `NodeSpan::none()`
+/// to the variant in `translate_pattern` instead of `pattern.span` leaves the variant
+/// assertion passing and turns the range red.
 #[test]
-fn a_declaration_the_typer_cannot_translate_comes_back_marked() {
+fn a_declaration_the_typer_cannot_translate_is_an_error() {
     let source = indoc::indoc! {r#"
         module Test exposing (..)
         unwrap : Maybe Int -> Int
@@ -1374,25 +1376,93 @@ fn a_declaration_the_typer_cannot_translate_comes_back_marked() {
     let canonical = canonicalize_with_interfaces(source, &canonicalized_against)
         .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
     let typed_against = HashMap::from([basics_interface(), char_interface()]);
-    let solved = typer::type_check(&canonical, &typed_against)
-        .unwrap_or_else(|errors| panic!("expected the module to type check, got {:?}", errors));
+    let typer::TypeCheck { solved, errors, .. } =
+        typer::type_check_recovering(&canonical, &typed_against);
 
-    let span = match solved.get(&Name::new("unwrap")) {
-        Some(Solved::Untranslatable { span }) => *span,
-        other => panic!(
-            "expected `unwrap` to be marked untranslatable, got {:?}",
-            other
-        ),
+    assert!(
+        matches!(solved.get(&Name::new("unwrap")), Some(Solved::Rejected)),
+        "expected `unwrap` to be marked rejected, got {:?}",
+        solved.get(&Name::new("unwrap"))
+    );
+
+    let [error] = errors.as_slice() else {
+        panic!("expected one error, got {:?}", errors);
     };
+    assert_eq!(error.declaration, Name::new("unwrap"));
+    match &error.kind {
+        typer::ErrorKind::NotInReach {
+            missing: typer::Missing::Union(name),
+            ..
+        } => assert_eq!(name.unqualified_name(), Name::new("Maybe")),
+        other => panic!("expected the union to be missing, got {:?}", other),
+    }
+
+    assert!(error.message().contains("`Maybe`"), "{}", error.message());
 
     // `NodeSpan`'s `PartialEq` always answers `true`, so the range is what proves the
-    // position: the annotation merged with the binding under it.
+    // position: the pattern that names the union.
+    let labels = error.labels();
+    assert_eq!(ranges(&labels), vec![range_of(source, "Just k")]);
+}
+
+/// The same mismatch inside an instance's binding is an error on that binding, named as
+/// an instance's binding is, and the binding is [`Solved::Rejected`] like a declaration.
+///
+/// The binding's body names `Nothing`, a constructor of the union the typer is not
+/// given; the translation fails there and `InstanceCheck::of` pushes the error, with the
+/// instance's head line in its note.
+///
+/// Mutation-checked by restoring the old arm of `InstanceCheck::of` that skipped a binding
+/// it could not translate without an error: the error list is empty and the assertion on
+/// it goes red.
+#[test]
+fn an_instance_binding_the_typer_cannot_translate_is_an_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        class Pick a where
+          pick : a -> Int
+        instance Pick Int where
+          pick n =
+            case Nothing of
+              _ -> n
+    "#};
+
+    let canonicalized_against =
+        HashMap::from([basics_interface(), char_interface(), maybe_interface()]);
+    let canonical = canonicalize_with_interfaces(source, &canonicalized_against)
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+    let typed_against = HashMap::from([basics_interface(), char_interface()]);
+    let typer::TypeCheck {
+        instances, errors, ..
+    } = typer::type_check_recovering(&canonical, &typed_against);
+
+    let [error] = errors.as_slice() else {
+        panic!("expected one error, got {:?}", errors);
+    };
+    match &error.kind {
+        typer::ErrorKind::NotInReach {
+            missing: typer::Missing::Constructor(name),
+            ..
+        } => assert_eq!(name.unqualified_name(), Name::new("Nothing")),
+        other => panic!("expected the constructor to be missing, got {:?}", other),
+    }
+    assert_eq!(error.declaration, Name::new("pick"));
     assert_eq!(
-        span.to_range(),
-        Some(range_of(
-            source,
-            "unwrap : Maybe Int -> Int\nunwrap (Just k) = k"
-        ))
+        error.notes()[0],
+        "in the binding of `pick` in the instance `Pick Int`"
+    );
+    assert_eq!(ranges(&error.labels()), vec![range_of(source, "Nothing")]);
+
+    let [instance] = instances.as_slice() else {
+        panic!("expected one instance, got {:?}", instances);
+    };
+    assert!(
+        matches!(
+            instance.bindings.as_slice(),
+            [(name, Solved::Rejected)] if name == &Name::new("pick")
+        ),
+        "got {:?}",
+        instance.bindings
     );
 }
 
@@ -1525,7 +1595,7 @@ fn a_string_pattern_over_an_int_is_a_type_error() {
 /// as a `case` branch's pattern, a parameter's, and a tuple's element.
 ///
 /// Mutation-checked by removing either arm from `translate_pattern`: the declaration that
-/// writes that pattern comes back `Untranslatable` and `typed_declaration` panics.
+/// writes that pattern is rejected with an error and `typed_declaration` panics.
 #[test]
 fn float_and_string_patterns_type_what_they_match() {
     let solved = solved(indoc::indoc! {r#"
@@ -1584,8 +1654,7 @@ fn float_and_string_patterns_type_what_they_match() {
 /// returns are everything inference had to go on.
 ///
 /// Mutation-checked by restoring `wrap_with_patterns`'s `_ => None` for every pattern
-/// other than a variable or `_`: `first` comes back `Untranslatable` and the lookup
-/// panics.
+/// other than a variable or `_`: `first` is rejected and the lookup panics.
 #[test]
 fn a_tuple_pattern_parameter_is_typed() {
     let source = indoc::indoc! {r#"
@@ -1618,8 +1687,8 @@ fn a_tuple_pattern_parameter_is_typed() {
 /// translation is `translate_pattern`'s, which both positions share.
 ///
 /// Mutation-checked by removing `translate_pattern`'s `PatternKind::Tuple` arm, so a
-/// tuple pattern falls through to `None` again: `swap` comes back `Untranslatable` and
-/// the lookup panics.
+/// tuple pattern falls through to the catch-all again: `swap` is rejected and the lookup
+/// panics.
 #[test]
 fn a_tuple_pattern_in_a_case_is_typed() {
     let source = indoc::indoc! {r#"
@@ -1643,7 +1712,7 @@ fn a_tuple_pattern_in_a_case_is_typed() {
 /// itself on what the pattern bound.
 ///
 /// Mutation-checked by restoring `wrap_with_patterns`'s `_ => None`: `never` comes back
-/// `Untranslatable` and the lookup panics.
+/// rejected and the lookup panics.
 #[test]
 fn a_constructor_pattern_parameter_is_typed() {
     let source = indoc::indoc! {r#"
@@ -2116,8 +2185,8 @@ fn nested_bindings(pattern: &zelkova_compiler::ir::TermPattern) -> Vec<(String, 
 /// type `Circle` declares for its argument.
 ///
 /// Mutation-checked two ways, each red on its own: restoring the refusal in
-/// `translate_sub_pattern` (anything but a variable, `_` or `()` answers `None`), so
-/// `pick` comes back untranslatable and `typed_declaration` panics; and making
+/// `translate_sub_pattern` (anything but a variable, `_` or `()` answers an `Err`), so
+/// `pick` comes back rejected and `typed_declaration` panics; and making
 /// `pattern_constraints` stop at the top of a pattern rather than recurse into its
 /// sub-patterns, so nothing says what the elements are and the type comes out with two
 /// unsolved variables.
@@ -2149,7 +2218,7 @@ fn a_constructor_in_a_tuple_element_is_typed() {
 /// the scrutinee is.
 ///
 /// Mutation-checked by restoring the refusal in `translate_sub_pattern`: `inner` comes
-/// back untranslatable, and `typed_declaration` panics.
+/// back rejected, and `typed_declaration` panics.
 #[test]
 fn an_applied_constructor_in_a_constructor_argument_is_typed() {
     let source = format!(
@@ -3182,9 +3251,9 @@ fn a_record_type_outside_the_declarations_type_is_the_bodys_to_supply() {
 /// A constructor whose argument is a record is typed like any other, so a `case` on it
 /// reads the record's fields.
 ///
-/// Mutation-checked by having `canonical_type_to_typer_type` answer `None` for a record
-/// type again: `Link` then drops out of the environment, `value` comes back
-/// `Untranslatable`, and `typed_declaration` panics.
+/// Mutation-checked by having `canonical_type_to_typer_type` leave a record type out of the
+/// environment again: `Link` then drops out of it, `value` comes back rejected, and
+/// `typed_declaration` panics.
 #[test]
 fn a_constructor_holding_a_record_is_typed() {
     let solved = solved(indoc::indoc! {r#"
