@@ -3372,6 +3372,72 @@ fn refused_module(module: &CheckedModule) -> Vec<Error> {
     }
 }
 
+/// The errors a module holding a failed chunk is refused with, checked as far as it parses.
+fn refused_partly_parsed(source: &str) -> Vec<Error> {
+    use codespan_reporting::files::SimpleFile;
+    use zelkova_compiler::dependencies::Outcome;
+
+    let file = SimpleFile::new("Test.zel".to_string(), source.to_string());
+    let parsed = zelkova_syntax::parser::parse_recovering(&file);
+    assert!(
+        !parsed.failures.is_empty(),
+        "the source is meant to hold a syntax error"
+    );
+    let module = parsed.module.expect("the header parses");
+    let Outcome::Module(module, _) = zelkova_compiler::check_module_recovering(
+        &test_package(),
+        &HashMap::from([basics_interface()]),
+        &module,
+    ) else {
+        panic!("the module should come back");
+    };
+    refused_module(&module)
+}
+
+/// A declaration only a failed chunk declares is refused with the caret under the chunk: it
+/// has no span of what parsed, and a diagnostic with no span draws no caret at all. One
+/// with an annotation is underlined at the annotation, which is what parsed of it, not at
+/// the failed binding the syntax error is about.
+///
+/// Mutation-checked by emitting `unchecked.span` in `emit`'s `Error::Unchecked` instead of
+/// the fallback to the first failed chunk: the first assertion finds no range and goes red.
+#[test]
+fn a_declaration_a_failed_chunk_names_is_refused_where_it_was_written() {
+    let source = indoc! {r#"
+        module Test exposing (h)
+
+        h = = 2
+    "#};
+    let errors = refused_partly_parsed(source);
+    let [Error::Unchecked { name, span }] = errors.as_slice() else {
+        panic!("expected `h` alone refused, got {:?}", errors);
+    };
+    assert_eq!(name, &Name::new("h"));
+    let chunk = position(source, "h = = 2");
+    assert_eq!(
+        span.to_range().map(|range| range.start),
+        Some(chunk),
+        "the caret belongs under the failed chunk"
+    );
+
+    let source = indoc! {r#"
+        module Test exposing (f)
+
+        f : Int -> Int
+        f x = = x
+    "#};
+    let errors = refused_partly_parsed(source);
+    let [Error::Unchecked { span, .. }] = errors.as_slice() else {
+        panic!("expected `f` alone refused, got {:?}", errors);
+    };
+    let annotation = position(source, "f : Int -> Int");
+    assert_eq!(
+        span.to_range(),
+        Some(annotation..annotation + "f : Int -> Int".len()),
+        "what parsed is underlined, not the failed binding"
+    );
+}
+
 /// An instance binding the type checker did not check, and an instance it rejected, each refuse the
 /// module: emitted without them it would be missing what the source declares.
 ///

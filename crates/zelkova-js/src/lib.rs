@@ -1329,7 +1329,20 @@ pub fn emit(
         .iter()
         .map(|unchecked| Error::Unchecked {
             name: unchecked.name.clone(),
-            span: unchecked.span,
+            // What parsed of the declaration is underlined when anything did, so a
+            // declaration with an annotation and a failed binding is underlined at the
+            // annotation, not at the binding the syntax error is about. A declaration
+            // nothing of which parsed has no span of its own: point at the first chunk
+            // that would have declared it.
+            span: if unchecked.span.span().is_some() {
+                unchecked.span
+            } else {
+                unchecked
+                    .failed_chunks
+                    .first()
+                    .copied()
+                    .unwrap_or(unchecked.span)
+            },
         })
         .collect();
 

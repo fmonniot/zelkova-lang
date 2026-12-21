@@ -9549,7 +9549,19 @@ fn a_value_that_failed_to_parse_with_no_annotation_makes_the_module_incomplete()
             assert_eq!(broken.name.as_str(), "h");
             assert_eq!(broken.tpe, None);
             let chunk = source.find("h = = 2").expect("source declares `h`");
-            assert_eq!(broken.span.to_range().map(|range| range.start), Some(chunk));
+            assert!(
+                broken.span.span().is_none(),
+                "nothing of `h` parsed, so nothing is spanned: {:?}",
+                broken.span
+            );
+            assert_eq!(
+                broken
+                    .failed_chunks
+                    .iter()
+                    .map(|span| span.to_range().map(|range| range.start))
+                    .collect::<Vec<_>>(),
+                vec![Some(chunk)]
+            );
         }
         other => panic!("expected `h` alone to be broken, got {:?}", other),
     }
@@ -9710,17 +9722,23 @@ fn an_exposed_function_whose_annotation_failed_to_parse_is_not_reported_unannota
 }
 
 /// A function the parser kept an annotation of and a failed chunk also names is broken
-/// over the whole of what it was written as: its span starts at the annotation and ends
-/// at the end of the failed binding.
+/// with two spans, each where it was written: `span` is the annotation alone, and the
+/// failed binding is in `failed_chunks`. They are not merged, since the smallest span
+/// covering both encloses `g`, which stands between them.
 ///
-/// Mutation-checked by replacing the span merge in `Rejected::unparsed` with
-/// `let _ = chunk;`: the span ends with the annotation and the end assertion goes red.
+/// Mutation-checked by merging the chunk into `span` in `Rejected::unparsed` again
+/// (`rejected.broken.span = rejected.broken.span.merge(chunks[0])`): `span` then ends at
+/// the failed binding, and the assertion that it ends with the annotation goes red.
 #[test]
-fn a_function_named_by_a_failed_chunk_is_spanned_over_the_chunk_too() {
+fn a_function_named_by_a_failed_chunk_keeps_its_annotation_and_the_chunk_apart() {
     let source = indoc::indoc! {r#"
-        module Test exposing (f)
+        module Test exposing (f, g)
 
         f : Int -> Int
+
+        g : Int
+        g = 1
+
         f x = = x
     "#};
 
@@ -9731,16 +9749,95 @@ fn a_function_named_by_a_failed_chunk_is_spanned_over_the_chunk_too() {
     let [broken] = module.broken.as_slice() else {
         panic!("expected `f` alone to be broken, got {:?}", module.broken);
     };
-    let range = broken.span.to_range().expect("`f` is spanned");
-    assert_eq!(
-        range.start,
-        source.find("f : Int").expect("source declares `f`")
-    );
+    assert_eq!(broken.name.as_str(), "f");
+
+    let annotation = "f : Int -> Int";
+    let annotation_start = source.find(annotation).expect("source annotates `f`");
+    let annotation_range = annotation_start..annotation_start + annotation.len();
+    assert_eq!(broken.span.to_range(), Some(annotation_range.clone()));
+    assert_eq!(broken.annotation_span.to_range(), Some(annotation_range));
+
+    let binding = source.find("f x = = x").expect("source binds `f`");
+    let [chunk] = broken.failed_chunks.as_slice() else {
+        panic!("expected one failed chunk, got {:?}", broken.failed_chunks);
+    };
+    let chunk = chunk.to_range().expect("the chunk is spanned");
+    assert_eq!(chunk.start, binding);
     assert!(
-        range.end >= source.find("= x").expect("source holds the binding") + "= x".len(),
-        "the span ends at {}, before the failed binding does",
-        range.end
+        chunk.end >= binding + "f x = = x".len(),
+        "the chunk ends at {}, before the failed binding does",
+        chunk.end
     );
+
+    // `g`'s declaration lies inside neither of them.
+    let g = source.find("g : Int").expect("source declares `g`")
+        ..source.find("g = 1").expect("source binds `g`") + "g = 1".len();
+    let spans = [broken.span.to_range().expect("`f` is spanned"), chunk];
+    for span in spans {
+        assert!(
+            span.end <= g.start || span.start >= g.end,
+            "{:?} overlaps `g`, at {:?}",
+            span,
+            g
+        );
+    }
+}
+
+/// Two failed chunks naming one value are kept as two spans, in source order, and the
+/// declaration between them is inside neither. A declaration none of which parsed has
+/// no span of its own.
+///
+/// Mutation-checked by merging each chunk into the one before it in `unparsed_values`
+/// (the pre-fix `span.merge(chunk)`): the declaration has one span covering `g`, and the
+/// assertion on the number of chunks goes red.
+#[test]
+fn two_failed_chunks_naming_one_value_are_kept_apart() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (f, g)
+
+        f = = 1
+
+        g : Int
+        g = 1
+
+        f = = 2
+    "#};
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_partly_parsed(source, &HashMap::from([basics_interface()]));
+
+    assert!(errors.is_empty(), "got {:?}", errors);
+    let [broken] = module.broken.as_slice() else {
+        panic!("expected `f` alone to be broken, got {:?}", module.broken);
+    };
+    assert!(broken.span.span().is_none(), "got {:?}", broken.span);
+
+    let first = source
+        .find("f = = 1")
+        .expect("source holds the first chunk");
+    let second = source
+        .find("f = = 2")
+        .expect("source holds the second chunk");
+    let g_start = source.find("g : Int").expect("source declares `g`");
+    let g_end = source.find("g = 1").expect("source binds `g`") + "g = 1".len();
+
+    let chunks: Vec<_> = broken
+        .failed_chunks
+        .iter()
+        .map(|span| span.to_range().expect("each chunk is spanned"))
+        .collect();
+    assert_eq!(chunks.len(), 2, "got {:?}", chunks);
+    assert_eq!(chunks[0].start, first);
+    assert_eq!(chunks[1].start, second);
+    for chunk in &chunks {
+        assert!(
+            chunk.end <= g_start || chunk.start >= g_end,
+            "{:?} overlaps `g`, at {}..{}",
+            chunk,
+            g_start,
+            g_end
+        );
+    }
 }
 
 /// A facade function named by a failed chunk is still checked against the rules of a
@@ -12437,6 +12534,50 @@ fn a_member_and_a_value_of_one_name_are_an_error() {
             (true, range_of(source, "same : a -> a -> Bool")),
             (false, range_of(source, "same : Int\nsame =\n  1")),
         ]
+    );
+}
+
+/// A member and a value only a failed chunk declares are one name too: the error is the
+/// same, and its second label is where the first chunk naming the value was written, since
+/// nothing of the value parsed to span.
+///
+/// Mutation-checked by replacing the `unparsed` arm of `member_clashes` with `None` (no
+/// error is reported and the assertion on the errors goes red), and by taking `last()` of
+/// the chunks instead of `first()` (the label starts at the second chunk).
+#[test]
+fn a_member_and_a_value_only_a_failed_chunk_declares_are_an_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        class Same a where
+          same : a -> a -> Bool
+
+        same = = 1
+
+        other : Int
+        other = 1
+
+        same = = 2
+    "#};
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_partly_parsed(source, &HashMap::from([basics_interface()]));
+
+    let [error @ canonical::Error::MemberNameTaken(member, class, None, _, _)] = errors.as_slice()
+    else {
+        panic!("expected one MemberNameTaken, got {:?}", errors);
+    };
+    assert_eq!(member.as_str(), "same");
+    assert_eq!(class.as_str(), "Same");
+    let labels = label_ranges(error);
+    assert_eq!(labels.len(), 2, "got {:?}", labels);
+    assert_eq!(labels[0], (true, range_of(source, "same : a -> a -> Bool")));
+    assert!(!labels[1].0);
+    assert_eq!(
+        labels[1].1.start,
+        source
+            .find("same = = 1")
+            .expect("source holds the first chunk"),
+        "the clash points at the first chunk naming the value"
     );
 }
 

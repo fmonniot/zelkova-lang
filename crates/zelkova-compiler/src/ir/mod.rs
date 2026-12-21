@@ -394,8 +394,16 @@ pub struct Body {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unchecked {
     pub name: Name,
-    /// Where the declaration was written.
+    /// Where what parsed of the declaration was written; `NodeSpan::none()` when
+    /// nothing of it did. A copy of [`canonical::Broken::span`], which says what it
+    /// covers and what it can still enclose, for a declaration canonicalization recorded
+    /// as broken.
     pub span: NodeSpan,
+    /// Where each chunk that failed to parse and would have declared this name was
+    /// written, each on its own and in source order; empty for every entry but a
+    /// [`canonical::Broken`] one a failed chunk names. A copy of
+    /// [`canonical::Broken::failed_chunks`].
+    pub failed_chunks: Vec<NodeSpan>,
     /// Whether an error stands behind this entry: `true` for a declaration
     /// canonicalization recorded as broken or inference rejected, and for one the typer
     /// walked past whose body holds a hole (a name that did not resolve, with its error
@@ -1325,6 +1333,7 @@ pub fn build(
     unchecked.extend(module.broken.iter().map(|broken| Unchecked {
         name: broken.name.clone(),
         span: broken.span,
+        failed_chunks: broken.failed_chunks.clone(),
         reported: true,
     }));
     unchecked.sort_by(|left, right| left.name.as_str().cmp(right.name.as_str()));
@@ -1427,6 +1436,7 @@ fn declare(
     let unchecked = |reported| Unchecked {
         name: name.clone(),
         span,
+        failed_chunks: Vec::new(),
         reported,
     };
 
