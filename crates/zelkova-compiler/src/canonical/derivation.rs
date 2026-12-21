@@ -119,10 +119,10 @@
 use super::classes::mentions;
 use super::environment::{Environment, RootEnvironment};
 use super::{
-    CaseBranch, ClassSignature, Constraint, DeclarationSite, Derivation, DerivationBindings,
-    DerivationRole, Error, Expression, ExpressionKind, Field, HeadName, InstanceHead, LetBinding,
-    Member, Pattern, PatternField, PatternKind, Type, TypeConstructor, UnionType, Value,
-    binding_value,
+    ApplyForm, CaseBranch, ClassSignature, Constraint, DeclarationSite, Derivation,
+    DerivationBindings, DerivationRole, Error, Expression, ExpressionKind, Field, HeadName,
+    InstanceHead, LetBinding, Member, Pattern, PatternField, PatternKind, Type, TypeConstructor,
+    UnionType, Value, binding_value,
 };
 use crate::name::{Name, QualName};
 use crate::scalars;
@@ -1562,8 +1562,8 @@ impl<'a> Generated<'a> {
                 Some((replaced, with)) if replaced == name => return with.clone(),
                 _ => ExpressionKind::VarLocal(scope.renamed(name)),
             },
-            ExpressionKind::Apply(function, argument) => {
-                ExpressionKind::Apply(Box::new(again(function)), Box::new(again(argument)))
+            ExpressionKind::Apply(function, argument, form) => {
+                ExpressionKind::Apply(Box::new(again(function)), Box::new(again(argument)), *form)
             }
             ExpressionKind::If(condition, then, otherwise) => ExpressionKind::If(
                 Box::new(again(condition)),
@@ -1741,6 +1741,7 @@ impl<'a> Generated<'a> {
         self.expression(ExpressionKind::Apply(
             Box::new(function),
             Box::new(argument),
+            ApplyForm::Call,
         ))
     }
 

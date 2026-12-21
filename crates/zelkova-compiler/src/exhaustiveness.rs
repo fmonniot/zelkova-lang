@@ -244,7 +244,7 @@ impl<'a> Checker<'a> {
                     self.walk(value, &branch.expression);
                 }
             }
-            ExpressionKind::Apply(function, argument) => {
+            ExpressionKind::Apply(function, argument, _) => {
                 self.walk(value, function);
                 self.walk(value, argument);
             }

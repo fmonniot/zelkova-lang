@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 
 use indoc::indoc;
+use zelkova_compiler::canonical::ApplyForm;
 use zelkova_compiler::dependencies::ModuleWalker;
 use zelkova_compiler::ir::{
     self, Binding, CaseForm, Constructor, Decision, Declaration, LiteralValue, Occurrence, Outcome,
@@ -4771,6 +4772,167 @@ fn a_list_literal_reaches_the_ir_as_lists_constructors() {
     assert_eq!(constructor(second), cons);
     let end = link(second);
     assert_eq!(constructor(end), nil);
+}
+
+/// Every [`ApplyForm`] of the applications in `term`, in the order a reader meets them:
+/// the node, then what it applies, then its argument.
+fn apply_forms(term: &TypedTerm, into: &mut Vec<ApplyForm>) {
+    match &term.kind {
+        TypedTermKind::Apply { fun, arg, form, .. } => {
+            into.push(*form);
+            apply_forms(fun, into);
+            apply_forms(arg, into);
+        }
+        TypedTermKind::If {
+            cond,
+            true_branch,
+            false_branch,
+        } => {
+            apply_forms(cond, into);
+            apply_forms(true_branch, into);
+            apply_forms(false_branch, into);
+        }
+        _ => {}
+    }
+}
+
+/// `ERR-34`: the applications a list literal is built from carry [`ApplyForm::ListElement`]
+/// into the IR, and an application the source wrote carries [`ApplyForm::Call`], through
+/// `ir::specialise` (which rebuilds every spine, and copies a constrained function into the
+/// module that uses it) and through the tail-call pass (which marks the call and nothing
+/// else).
+///
+/// `pair x = [x, x]` is four applications, all of them the literal's, in the declaration and
+/// in its copy at `Int`; `use = pair 1` is one the source wrote; and in `loop`, which is
+/// `if True then [n] else loop n`, the self call is marked a tail call and is still a
+/// `Call`, while the literal's two applications are not marked and are still elements'.
+///
+/// Mutation-checked twice: building the rebuilt spine in `Reader::application`
+/// (`ir/specialise.rs`) with `ApplyForm::Call` turns the literal assertions red; and making
+/// the `Apply` arm of the tail-call pass in `ir/tail.rs` assign `*form = ApplyForm::Call`
+/// beside `*self_tail_call = marked` turns them red as well. The terms `ir/walk.rs` places
+/// for a derivation copy `form` too, but no literal the source wrote reaches them, so nothing
+/// here reads that.
+#[test]
+fn a_list_literals_applications_keep_their_form_through_specialisation_and_the_tail_pass() {
+    const LISTS: &str = indoc! {r#"
+        module Lists exposing (..)
+
+        class Eq a where
+          eq : a -> a -> Bool
+
+        instance Eq Int where
+          eq a b =
+            True
+
+        pair : Eq a => a -> List a
+        pair x =
+          [x, x]
+
+        loop : Int -> List Int
+        loop n =
+          if True then [n] else loop n
+    "#};
+    const MAIN: &str = indoc! {r#"
+        module Main exposing (..)
+
+        import Lists exposing (..)
+
+        use : List Int
+        use =
+          pair 1
+    "#};
+
+    let sources = [LISTS, MAIN];
+    let modules: Vec<_> = sources.iter().map(|source| parse_source(source)).collect();
+    let package = test_package();
+    let module_files = HashMap::new();
+    let walker = ModuleWalker::new(&modules, &module_files, &package).expect("no import cycle");
+    let mut interfaces = HashMap::from([basics_interface(), char_interface(), list_interface()]);
+    let mut checked: Vec<_> = walker
+        .check_in_order(
+            &package,
+            &mut interfaces,
+            &module_files,
+            check_module_recovering,
+        )
+        .into_iter()
+        .map(|outcome| match outcome {
+            zelkova_compiler::dependencies::Outcome::Module(module, errors) => {
+                assert!(errors.is_empty(), "{:?}", errors);
+                module
+            }
+            other => panic!("a module did not check: {:?}", other),
+        })
+        .collect();
+    specialise_all(&mut checked).unwrap_or_else(|errors| {
+        panic!(
+            "expected the build to specialise, got {:?}",
+            errors
+                .iter()
+                .map(|module| &module.errors)
+                .collect::<Vec<_>>()
+        )
+    });
+
+    let forms_of = |declaration: &Declaration, name: &str| {
+        let mut forms = Vec::new();
+        apply_forms(body(declaration, name), &mut forms);
+        forms
+    };
+
+    let lists = module_named(&checked, "Lists");
+    assert_eq!(
+        forms_of(declaration(&lists.ir, "pair"), "pair"),
+        vec![ApplyForm::ListElement; 4],
+        "the literal is two elements, and each is two applications"
+    );
+
+    let main = module_named(&checked, "Main");
+    assert_eq!(
+        forms_of(declaration(&main.ir, "use"), "use"),
+        vec![ApplyForm::Call],
+        "`pair 1` is an application the source wrote"
+    );
+    let [copy] = main.ir.specialisations.as_slice() else {
+        panic!(
+            "expected one specialisation, got {}",
+            main.ir.specialisations.len()
+        );
+    };
+    assert_eq!(
+        forms_of(&copy.declaration, "pair"),
+        vec![ApplyForm::ListElement; 4],
+        "the copy at `Int` is still a literal"
+    );
+
+    // `if True then [n] else loop n`: the condition, the literal, the self call.
+    let loop_ = declaration(&lists.ir, "loop");
+    let mut forms = Vec::new();
+    apply_forms(body(loop_, "loop"), &mut forms);
+    assert_eq!(
+        forms,
+        vec![
+            ApplyForm::ListElement,
+            ApplyForm::ListElement,
+            ApplyForm::Call
+        ]
+    );
+    let TypedTermKind::If { false_branch, .. } = &body(loop_, "loop").kind else {
+        panic!("expected an `if`");
+    };
+    assert!(
+        matches!(
+            &false_branch.kind,
+            TypedTermKind::Apply {
+                self_tail_call: true,
+                form: ApplyForm::Call,
+                ..
+            }
+        ),
+        "the self call is marked and is still a call: {:?}",
+        false_branch.kind
+    );
 }
 
 /// `LANG-45`: a `case` over a list lowers to the tree a `case` over any two-constructor

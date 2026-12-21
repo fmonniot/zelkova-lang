@@ -1002,9 +1002,10 @@ impl Reader<'_, '_> {
             arg,
             saturation,
             self_tail_call,
+            form,
         } = &head.kind
         {
-            spine.push((head, arg.as_ref(), *saturation, *self_tail_call));
+            spine.push((head, arg.as_ref(), *saturation, *self_tail_call, *form));
             head = fun;
         }
         spine.reverse();
@@ -1012,7 +1013,7 @@ impl Reader<'_, '_> {
         let mut built = self.term(head);
         let member_arity = self.member_arity(&built);
 
-        for (position, (node, argument, saturation, self_tail_call)) in
+        for (position, (node, argument, saturation, self_tail_call, form)) in
             spine.into_iter().enumerate()
         {
             let argument = self.term(argument);
@@ -1033,6 +1034,9 @@ impl Reader<'_, '_> {
                     // `read_module`, since a copy is a different function from what it is a
                     // copy of.
                     self_tail_call,
+                    // Kept as it was: a copy of a function holding a list literal is
+                    // still a list literal, whatever reads its terms.
+                    form,
                 },
             };
         }

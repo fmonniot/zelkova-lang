@@ -739,6 +739,10 @@ pub enum TermKind {
         fun: Box<Term>,
         arg: Box<Term>,
         saturation: Saturation,
+        /// What the source wrote that this application was built from. Typer provenance
+        /// and nothing else: only `typer/constraint.rs` reads it, to blame a list
+        /// literal's elements as elements, and no backend does.
+        form: canonical::ApplyForm,
     },
     If {
         cond: Box<Term>,
@@ -1096,6 +1100,9 @@ pub enum TypedTermKind {
         /// marks a copy's calls to the same copy. Neither marks anything in an instance's
         /// members. The `tail` module's doc comment is the account of which calls those are.
         self_tail_call: bool,
+        /// See [`TermKind::Apply`]. Carried through [`specialise`] and left alone by the
+        /// tail-call pass, since it says what the source wrote and not what the call does.
+        form: canonical::ApplyForm,
     },
     If {
         cond: Box<TypedTerm>,

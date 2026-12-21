@@ -311,7 +311,7 @@ fn case_expression_local_maybe() {
     assert!(
         matches!(
             &branches[0].expression.kind,
-            canonical::ExpressionKind::Apply(_, _)
+            canonical::ExpressionKind::Apply(_, _, _)
         ),
         "Just x branch expression should be Apply, got {:?}",
         branches[0].expression
@@ -6014,7 +6014,7 @@ fn a_constructor_entry_for_a_transparently_exposed_type_still_resolves() {
 
 /// A trimmed-down view of a canonicalized infix expression, asserting nesting
 /// only — which grouping re-association produced is what BUG-22 is about. `Op`
-/// recognizes the `Apply(Apply(operator, lhs), rhs)` shape re-association
+/// recognizes the `Apply(Apply(operator, lhs, _), rhs)` shape re-association
 /// builds for one step, and carries the name in that operator position: the
 /// *function* the operator's `infix` declaration points at (`sub` for `-`), not
 /// the symbol, since that is what an operator resolves to as a value. `Var` is
@@ -6031,11 +6031,11 @@ enum Shape {
 fn infix_shape(e: &canonical::Expression) -> Shape {
     match &e.kind {
         canonical::ExpressionKind::VarLocal(n) => Shape::Var(n.to_string()),
-        canonical::ExpressionKind::Apply(f, operand) if matches!(&f.kind, canonical::ExpressionKind::VarForeign(q, _, _) if q == &core_qual("Basics.negate")) => {
+        canonical::ExpressionKind::Apply(f, operand, _) if matches!(&f.kind, canonical::ExpressionKind::VarForeign(q, _, _) if q == &core_qual("Basics.negate")) => {
             Shape::Neg(Box::new(infix_shape(operand)))
         }
-        canonical::ExpressionKind::Apply(f, rhs) => match &f.kind {
-            canonical::ExpressionKind::Apply(op, lhs) => {
+        canonical::ExpressionKind::Apply(f, rhs, _) => match &f.kind {
+            canonical::ExpressionKind::Apply(op, lhs, _) => {
                 let op_name = match &op.kind {
                     canonical::ExpressionKind::VarTopLevel(q) => q.unqualified_name().to_string(),
                     canonical::ExpressionKind::VarLocal(n) => n.to_string(),
@@ -8065,7 +8065,7 @@ fn head_of(module: &canonical::Module, name: &str) -> String {
     };
 
     let mut expr = body;
-    while let canonical::ExpressionKind::Apply(fun, _) = &expr.kind {
+    while let canonical::ExpressionKind::Apply(fun, _, _) = &expr.kind {
         expr = fun;
     }
 
@@ -9925,7 +9925,7 @@ fn an_unresolved_value_in_a_sound_body_is_a_hole() {
     assert!(module.broken.is_empty(), "got {:?}", module.broken);
 
     match &body_of(&module, "g").kind {
-        canonical::ExpressionKind::Apply(_, argument) => {
+        canonical::ExpressionKind::Apply(_, argument, _) => {
             assert!(
                 matches!(argument.kind, canonical::ExpressionKind::Hole),
                 "got {:?}",
@@ -10090,7 +10090,7 @@ fn a_hole_in_an_incomplete_scope_drops_its_error_and_keeps_its_declaration() {
     assert!(module.incomplete);
 
     match &body_of(&module, "g").kind {
-        canonical::ExpressionKind::Apply(_, argument) => {
+        canonical::ExpressionKind::Apply(_, argument, _) => {
             assert!(
                 matches!(argument.kind, canonical::ExpressionKind::Hole),
                 "got {:?}",
@@ -11085,7 +11085,7 @@ fn a_module_name_applied_to_an_accessor_is_no_constructor() {
     .expect("a constructor applied to an accessor, and a qualified name, canonicalize");
 
     let f = body_of(&module, "f");
-    let canonical::ExpressionKind::Apply(ctor, arg) = &f.kind else {
+    let canonical::ExpressionKind::Apply(ctor, arg, _) = &f.kind else {
         panic!("expected an application, got {:?}", f);
     };
     assert!(
@@ -12308,8 +12308,8 @@ fn foreign_body(module: &canonical::Module, name: &str) -> QualName {
         panic!("`{}` is an annotated value", name);
     };
     match &body.kind {
-        canonical::ExpressionKind::Apply(callee, _) => match &callee.kind {
-            canonical::ExpressionKind::Apply(callee, _) => match &callee.kind {
+        canonical::ExpressionKind::Apply(callee, _, _) => match &callee.kind {
+            canonical::ExpressionKind::Apply(callee, _, _) => match &callee.kind {
                 canonical::ExpressionKind::VarForeign(qname, _, _) => qname.clone(),
                 other => panic!("expected a foreign value, got {:?}", other),
             },
@@ -14250,7 +14250,7 @@ fn every_node_of_a_generated_member_is_blamed_on_the_word_derived() {
 
         into.push(expression.span.span().map(|span| span.to_range()));
         match &expression.kind {
-            Apply(function, argument) => {
+            Apply(function, argument, _) => {
                 spans(function, into);
                 spans(argument, into);
             }
@@ -14774,12 +14774,15 @@ fn let_bindings_are_mutually_recursive() {
         panic!("expected a value binding, got {:?}", bindings[0]);
     };
     assert!(
-        matches!(&even.kind, canonical::ExpressionKind::Apply(callee, _)
+        matches!(&even.kind, canonical::ExpressionKind::Apply(callee, _, _)
             if matches!(&callee.kind, canonical::ExpressionKind::VarLocal(n) if n.as_str() == "isOdd")),
         "{:?}",
         even
     );
-    assert!(matches!(&body.kind, canonical::ExpressionKind::Apply(_, _)));
+    assert!(matches!(
+        &body.kind,
+        canonical::ExpressionKind::Apply(_, _, _)
+    ));
     assert_eq!(canonical::let_groups(bindings), vec![vec![0, 1]]);
 }
 
@@ -17052,10 +17055,10 @@ fn an_operator_in_parentheses_is_the_function_it_is_bound_to() {
         "the reference covers the parentheses"
     );
 
-    let canonical::ExpressionKind::Apply(outer, _) = &value_body(&module, "two").kind else {
+    let canonical::ExpressionKind::Apply(outer, _, _) = &value_body(&module, "two").kind else {
         panic!("`(+) 1 1` is an application");
     };
-    let canonical::ExpressionKind::Apply(callee, _) = &outer.kind else {
+    let canonical::ExpressionKind::Apply(callee, _, _) = &outer.kind else {
         panic!("`(+) 1` is an application");
     };
     assert!(
@@ -17166,7 +17169,8 @@ fn an_unresolved_operator_in_parentheses_is_a_hole_and_the_rest_of_the_declarati
 
     assert!(module.broken.is_empty(), "got {:?}", module.broken);
     for name in ["h", "k"] {
-        let canonical::ExpressionKind::Apply(function, argument) = &value_body(&module, name).kind
+        let canonical::ExpressionKind::Apply(function, argument, _) =
+            &value_body(&module, name).kind
         else {
             panic!("`{}` is an application", name);
         };
@@ -17287,8 +17291,8 @@ fn list_elements(expression: &canonical::Expression) -> Vec<&canonical::Expressi
             canonical::ExpressionKind::VarConstructor(name, _) if *name == nil => {
                 return elements;
             }
-            canonical::ExpressionKind::Apply(applied, tail) => match &applied.kind {
-                canonical::ExpressionKind::Apply(constructor, element)
+            canonical::ExpressionKind::Apply(applied, tail, _) => match &applied.kind {
+                canonical::ExpressionKind::Apply(constructor, element, _)
                     if matches!(
                         &constructor.kind,
                         canonical::ExpressionKind::VarConstructor(name, _) if *name == cons
@@ -18052,7 +18056,7 @@ fn an_annotation_is_a_functions_first_appearance_in_the_error_order() {
 /// Whether `e` is `Basics.negate` of `std/core` applied to the local `operand`, with the
 /// reference to `negate` underlined at the `-` and nothing else.
 fn is_negation_of(source: &str, e: &canonical::Expression, operand: &str) -> bool {
-    let canonical::ExpressionKind::Apply(function, argument) = &e.kind else {
+    let canonical::ExpressionKind::Apply(function, argument, _) = &e.kind else {
         return false;
     };
     let minus = nth_range(source, "-", 0);
@@ -18307,7 +18311,7 @@ fn prefix_negation_in_basics_is_its_own_negate() {
         .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
 
     let body = value_body(&module, "opposite");
-    let canonical::ExpressionKind::Apply(function, _) = &body.kind else {
+    let canonical::ExpressionKind::Apply(function, _, _) = &body.kind else {
         panic!("expected an application, got {:?}", body);
     };
     assert!(
