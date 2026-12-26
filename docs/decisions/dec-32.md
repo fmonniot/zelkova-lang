@@ -38,10 +38,11 @@ single numbers out from the string and character literals the grammar accepts th
 
 ## 4 — A companion that throws while it loads is the host's failure
 
-The promise that an abort names the export whose companion broke covers a companion's functions
-and values, and not the evaluation of its module. No export has been asked for at that point, so
-there is none to name. Keeping the wider promise needs a dynamic import, which makes every module
-that imports a facade asynchronous. [`GEN-28`](../tickets/README.md) moves the chapter.
+The rule is [*When a program aborts*](../spec/evaluation-semantics.md#when-a-program-aborts). The
+promise that an abort names the export whose companion broke covers a companion's functions and
+values, and not the evaluation of its module. No export has been asked for at that point, so there
+is none to name. Keeping the wider promise needs a dynamic import, which makes every module that
+imports a facade asynchronous.
 
 ## 5 — The function an `infix` declaration names must be annotated
 

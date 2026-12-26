@@ -153,6 +153,11 @@ Decision 7 sharpens the first cause into something a reader can act on: every ab
 own code can cause comes from a declaration with `unsafe` written on it, so *where can this
 program stop?* is a grep rather than an audit.
 
+**Narrowed 2026-12-26** by [DEC-32 decision
+4](dec-32.md#4--a-companion-that-throws-while-it-loads-is-the-hosts-failure): that holds for the
+aborts a companion's functions and constants cause. A companion that throws as it loads aborts
+under the third cause, whether or not its facade is `unsafe`.
+
 ## 5 — There is no `crash`
 
 Roc has one and Zelkova declines it. Every cause in decision 4 is the runtime reporting that it
