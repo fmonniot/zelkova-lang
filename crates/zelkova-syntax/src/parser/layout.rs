@@ -651,7 +651,9 @@ where
             Error::UnexpectedToken { token, .. } => {
                 let rejected = token.span.start;
 
-                if !token.value.is_written() || rejected.0 > branch_arrow(line_start, *branch_column)?.0 {
+                if !token.value.is_written()
+                    || rejected.0 > branch_arrow(line_start, *branch_column)?.0
+                {
                     return None;
                 }
             }

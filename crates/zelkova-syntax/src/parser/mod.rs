@@ -308,8 +308,7 @@ fn branch_arrow(
         .iter()
         .filter_map(|item| item.as_ref().ok())
         .collect();
-    let first = tokens
-        .partition_point(|token| token.span.start.absolute.0 < line_start.absolute.0);
+    let first = tokens.partition_point(|token| token.span.start.absolute.0 < line_start.absolute.0);
 
     let mut arrow = None;
     let mut line = line_start.line;
@@ -318,8 +317,7 @@ fn branch_arrow(
         let start = token.span.start;
         if start.line != line {
             line = start.line;
-            if start.column <= branch_column
-                || (brackets == 0 && start.column <= line_start.column)
+            if start.column <= branch_column || (brackets == 0 && start.column <= line_start.column)
             {
                 return None;
             }
