@@ -16,7 +16,7 @@ somewhere earlier or somewhere else:
 
 | What would otherwise fail | Where it goes instead |
 |---|---|
-| A `case` with no branch for the value | [Coverage](patterns.md#a-pattern-that-can-fail-and-one-that-cannot) is checked, so no such `case` compiles |
+| A `case` with no branch for the value, or a declaration with no clause for its arguments | [Coverage](patterns.md#a-pattern-that-can-fail-and-one-that-cannot) is checked, so neither compiles |
 | A name that is not in scope | [Name resolution](name-resolution.md#unresolved-names) |
 | Applying a value that is not a function | Type checking |
 | Integer division by zero | [Defined below](#an-operation-with-no-answer) to be `0`, because no `Int` value means *no answer* |

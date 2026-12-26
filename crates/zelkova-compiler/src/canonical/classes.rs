@@ -25,6 +25,7 @@ use super::{
 use crate::name::{Name, QualName};
 use crate::{ModuleName, SourceSpan, SpanLabel};
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use zelkova_syntax::parser;
 use zelkova_syntax::position::NodeSpan;
 use zelkova_syntax::tuple::Tuple;
@@ -305,6 +306,47 @@ pub struct InstanceSignature {
     /// Where the head line was written, `instance` through `where`, in the declaring
     /// module's source.
     pub span: NodeSpan,
+}
+
+/// `Eq a => Eq (Box a)`: how a message names an instance, which is its head line without the
+/// words `instance` and `where`.
+impl fmt::Display for InstanceSignature {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let constraints: Vec<String> = self
+            .context
+            .iter()
+            .map(|constraint| {
+                format!(
+                    "{} {}",
+                    constraint.class.unqualified_name(),
+                    constraint.variable
+                )
+            })
+            .collect();
+        match constraints.as_slice() {
+            [] => {}
+            [one] => write!(f, "{} => ", one)?,
+            many => write!(f, "({}) => ", many.join(", "))?,
+        }
+
+        write!(f, "{} ", self.class.unqualified_name())?;
+
+        let spaced =
+            |names: &[Name]| -> String { names.iter().map(|name| format!(" {}", name)).collect() };
+        match &self.head {
+            InstanceHead::Type(name, variables) if variables.is_empty() => {
+                write!(f, "{}", name.unqualified_name())
+            }
+            InstanceHead::Type(name, variables) => {
+                write!(f, "({}{})", name.unqualified_name(), spaced(variables))
+            }
+            InstanceHead::Tuple(elements) => {
+                let elements: Vec<&str> = elements.iter().map(Name::as_str).collect();
+                write!(f, "({})", elements.join(", "))
+            }
+            InstanceHead::Unit => write!(f, "()"),
+        }
+    }
 }
 
 /// An `instance` declaration of the module under check.

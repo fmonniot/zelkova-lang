@@ -29,8 +29,8 @@ pub enum Expect {
     /// kind when the prose names the diagnostic the reader will see.
     TypeError(Option<String>),
     /// The block parses, canonicalizes and type checks, and the exhaustiveness check
-    /// (`exhaustiveness::check`) then rejects it: some `case` does not cover the type it
-    /// matches. No kind is pinned, because that check has only the one error.
+    /// (`exhaustiveness::check`) then rejects it: some `case`, or some declaration's clauses,
+    /// do not cover the type they match. No kind is pinned, because that check has only the one error.
     ExhaustivenessError,
     Unimplemented,
     /// The group this block belongs to has no valid module order — its imports form

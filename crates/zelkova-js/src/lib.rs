@@ -302,9 +302,9 @@
 //! inside its own block — a binding may repeat a name the scrutinee expression reads
 //! ([Variable patterns](../docs/spec/patterns.md#variable-patterns)), and without
 //! that block the two would share a scope, putting the earlier read in the later
-//! binding's temporal dead zone. A [`Decision::Fail`] — the fall-through a `case`
-//! missing a branch reaches, because [coverage is not checked
-//! yet](../docs/spec/evaluation-semantics.md#two-outcomes) — calls the runtime's
+//! binding's temporal dead zone. A [`Decision::Fail`] — the fall-through at the end of
+//! the tests, which no value reaches because [coverage is
+//! checked](../docs/spec/evaluation-semantics.md#two-outcomes) — calls the runtime's
 //! `$abort`, naming the declaration the `case` was written in and, for a parameter
 //! written as a pattern, saying so rather than naming a `case` the source never wrote.
 //!
@@ -3135,10 +3135,9 @@ fn guarded_call(call: &str, binding: Option<&str>, export: &str) -> String {
 /// `case` — or, for [`CaseForm::Parameter`] and [`CaseForm::LambdaParameter`], parameter
 /// pattern — matched no branch.
 /// [Coverage is checked](../docs/spec/evaluation-semantics.md#two-outcomes) for a `case`
-/// and not for a declaration's parameter pattern, and a lambda's is irrefutable, so only a
-/// declaration's can reach that leaf; it is emitted
-/// after the last test of any `case` all the same, and reaching it aborts rather than
-/// falling through to `undefined`. `form` keeps the message in the
+/// and for a declaration's clauses, and a lambda's parameter is irrefutable, so nothing
+/// reaches that leaf; it is emitted after the last test all the same, and reaching it
+/// aborts rather than falling through to `undefined`. `form` keeps the message in the
 /// vocabulary the source actually used: a parameter written as a pattern has no `case`
 /// for the message to name.
 fn abort_description(declaration: &Name, form: CaseForm) -> String {

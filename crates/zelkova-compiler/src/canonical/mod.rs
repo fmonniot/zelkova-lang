@@ -2591,13 +2591,43 @@ pub struct CaseBranch {
     /// branch of one `case` has the same value.
     ///
     /// The `case` those clauses become is the canonical form's own: the source has no
-    /// `case` there, and a check that spoke of one — `exhaustiveness::check`'s message
-    /// says "the `case` expression in `f`", its witness is the tuple `pack` made of the
-    /// parameters — would speak of something the user did not write. Whether the clauses
-    /// cover their type is [`LANG-93`](../../docs/tickets/lang-93.md)'s, for one clause
-    /// and for several, so `exhaustiveness::check` reads no `case` whose branches are
-    /// clauses until it lands, and this marker is how it tells one apart.
+    /// `case` there, and a check that spoke of one, or of the tuple `pack` made of the
+    /// parameters, would speak of something the user did not write. This marker is how
+    /// `exhaustiveness::check` tells one apart: it reads such a `case` for the clauses'
+    /// own patterns ([`clause_patterns`](Self::clause_patterns)) and words its error as one
+    /// about the declaration.
     pub of_clause: bool,
+}
+
+impl CaseBranch {
+    /// The patterns of the clause this branch was built from, one for each of its
+    /// `arity` parameters: `pack` undone. `None` for a branch the source wrote under
+    /// `case … of`, or whose pattern does not have the shape `pack` gives `arity` of them.
+    pub fn clause_patterns(&self, arity: usize) -> Option<Vec<&Pattern>> {
+        if !self.of_clause {
+            return None;
+        }
+
+        let mut patterns = Vec::with_capacity(arity);
+        let mut packed = &self.pattern;
+        loop {
+            match (arity.checked_sub(patterns.len())?, &packed.kind) {
+                (1, _) => {
+                    patterns.push(packed);
+                    return Some(patterns);
+                }
+                (2, PatternKind::Tuple(Tuple::Two(first, second))) => {
+                    patterns.extend([&**first, &**second]);
+                    return Some(patterns);
+                }
+                (3.., PatternKind::Tuple(Tuple::Three(first, second, rest))) => {
+                    patterns.extend([&**first, &**second]);
+                    packed = rest;
+                }
+                _ => return None,
+            }
+        }
+    }
 }
 
 // end AST
@@ -7010,8 +7040,8 @@ const CLAUSE_PARAMETER: &str = "$clause$";
 /// have to try a later clause when an earlier parameter's match fails further in — within
 /// the arities [`Tuple`] has.
 ///
-/// Each branch is marked [`CaseBranch::of_clause`], so that [`exhaustiveness::check`] leaves
-/// the `case` to the declaration's own coverage rule, which is `LANG-93`'s.
+/// Each branch is marked [`CaseBranch::of_clause`], so that [`exhaustiveness::check`] speaks
+/// of the declaration's clauses rather than of a `case`.
 fn clauses_body(
     env: &dyn Environment,
     name: &Name,
@@ -7110,6 +7140,7 @@ fn clauses_body(
 /// `nodes` as the one node a `case` over a declaration's parameters matches, or has a
 /// branch match: `unit()` for none, the node itself for one, a tuple of two or three,
 /// and for more the first two with the packing of the rest as the third.
+/// [`CaseBranch::clause_patterns`] is the inverse.
 fn pack<T>(nodes: Vec<T>, unit: &dyn Fn() -> T, tuple: &dyn Fn(Tuple<T>) -> T) -> T {
     let mut nodes = nodes.into_iter();
 

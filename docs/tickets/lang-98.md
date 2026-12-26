@@ -13,9 +13,10 @@ builds the `case` and `pack`s its scrutinee, and `CaseBranch::of_clause`, which 
 
 **Found while:** implementing [LANG-20](README.md) (closed). A declaration written as several
 clauses is canonicalized into one `case` over the fresh parameters `$clause$0`, `$clause$1`, …,
-so what the typer sees is a `case` the user did not write. [LANG-93](lang-93.md) owns what the
-exhaustiveness check says about it, and `exhaustiveness::check` skips the `case`; the type
-checker has no such skip and was left alone there, because wording it is its own change.
+so what the typer sees is a `case` the user did not write. The exhaustiveness check
+words its error about it as one about the declaration's clauses
+(`exhaustiveness::Position::Clauses`); the type checker does not and was left alone there,
+because wording it is its own change.
 
 **Problem:** given `type Flag = On | Off`, a declaration
 
@@ -40,7 +41,7 @@ does not hold for it.
 1. *Where the typer learns it.* Either the `case` arm reads `CaseBranch::of_clause` and chooses
    other reasons (`Reason::ClauseBody`, `Reason::ClausePattern`) with their own labels and note
    ("this clause", "every clause of a declaration must have the same type"), or the canonical
-   form stops producing a `case` for it, which `LANG-93`'s matrix rows may want anyway.
+   form stops producing a `case` for it.
 2. *The tuple.* For two or more parameters the scrutinee is a tuple of the parameters, and an
    error against it is blamed on `Reason::TupleElements`. Either that reason is not used for a
    clause `case`'s scrutinee and the error names the clause's parameter that disagrees (which
