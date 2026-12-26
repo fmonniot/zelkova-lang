@@ -67,6 +67,10 @@ pub enum Token {
     /// has the reason this is a token of its own.
     SpacedDot,
     DotDot,
+    /// `\`, which opens a lambda, `\x -> x`. It is one character with one job: no
+    /// operator name holds it (`docs/decisions/dec-32.md`, decision 6), so an operator
+    /// written against it ends where it stands and `<\x` is `<` and then a lambda.
+    Backslash,
     Underscore,
     Colon,
     Pipe,
@@ -163,6 +167,7 @@ impl fmt::Display for Token {
             Token::FatArrow => f.write_str("=>"),
             Token::Dot | Token::AccessorDot | Token::SpacedDot => f.write_str("."),
             Token::DotDot => f.write_str(".."),
+            Token::Backslash => f.write_str("\\"),
             Token::Underscore => f.write_str("_"),
             Token::Colon => f.write_str(":"),
             Token::Pipe => f.write_str("|"),
@@ -290,6 +295,7 @@ impl Token {
             // Both are a `.` the user writes; what follows it is what tells them apart.
             "." => "`.` followed by a name".to_owned(),
             "accessor dot" => "a `.name` accessor".to_owned(),
+            "backslash" => "`\\`".to_owned(),
             // No production accepts it, so no list holds it; it is described all the same
             // so that the grammar's every terminal is.
             "spaced dot" => "a `.` with a space beside it".to_owned(),
@@ -325,6 +331,7 @@ impl Token {
             | Token::AccessorDot
             | Token::SpacedDot
             | Token::DotDot
+            | Token::Backslash
             | Token::Underscore
             | Token::Colon
             | Token::Pipe
@@ -397,6 +404,7 @@ impl Token {
             | Token::AccessorDot
             | Token::SpacedDot
             | Token::DotDot
+            | Token::Backslash
             | Token::Underscore
             | Token::Colon
             | Token::Pipe
@@ -475,7 +483,6 @@ fn is_operator_char(c: char) -> bool {
             | '>'
             | '?'
             | '@'
-            | '\\'
             | '^'
             | '|'
             | '~'
@@ -1066,6 +1073,10 @@ where
                 }
                 ',' => {
                     let spanned = self.skip_char_as(Token::Comma);
+                    self.processed_tokens.push(spanned);
+                }
+                '\\' => {
+                    let spanned = self.skip_char_as(Token::Backslash);
                     self.processed_tokens.push(spanned);
                 }
                 '_' => {
@@ -1754,6 +1765,7 @@ mod tests {
             Token::FatArrow => "=>".to_string(),
             Token::Dot | Token::AccessorDot | Token::SpacedDot => ".".to_string(),
             Token::DotDot => "..".to_string(),
+            Token::Backslash => "\\".to_string(),
             Token::Underscore => "_".to_string(),
             Token::Colon => ":".to_string(),
             Token::Pipe => "|".to_string(),
@@ -1816,6 +1828,7 @@ mod tests {
             Token::AccessorDot,
             Token::SpacedDot,
             Token::DotDot,
+            Token::Backslash,
             Token::Underscore,
             Token::Colon,
             Token::Pipe,
@@ -2459,6 +2472,26 @@ mod tests {
         assert_eq!(
             tokenize(r"f '\n' '\''"),
             vec![ident_token("f"), char_token('\n'), char_token('\'')]
+        );
+    }
+
+    /// `\` is a token of its own and in no operator: one written against it ends where it
+    /// stands (`docs/decisions/dec-32.md`, decision 6).
+    ///
+    /// Verified to fail by putting `'\\'` back in `is_operator_char` and dropping its own arm
+    /// in `consume_character`.
+    #[test]
+    fn a_backslash_is_no_operator_character() {
+        let operator = |spelling: &str| Token::Operator(spelling.to_owned());
+
+        assert_eq!(tokenize(r"\x"), vec![Token::Backslash, ident_token("x")]);
+        assert_eq!(
+            tokenize(r"<\x"),
+            vec![operator("<"), Token::Backslash, ident_token("x")]
+        );
+        assert_eq!(
+            tokenize(r"/\+"),
+            vec![operator("/"), Token::Backslash, operator("+")]
         );
     }
 

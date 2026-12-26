@@ -47,6 +47,8 @@ extern {
         "->" => Token::Arrow,
         "=>" => Token::FatArrow,
         "|"  => Token::Pipe,
+        // Named in words: LALRPOP writes a terminal escaped in its expected lists.
+        "backslash" => Token::Backslash,
         "_"  => Token::Underscore,
         "-"  => Token::Minus,
 
@@ -401,8 +403,6 @@ OperandExpr: Expression = {
 InfixExpr = {
     OperandExpr,
 
-    // TODO LambdaExpr which take AppExpr as a branch and replace AppExpr in Expr
-
     // A flat run of operator applications, exactly as written: `a + b - c` becomes
     // `InfixChain(a, [(+, _, b), (-, _, c)])`, not a tree. There is no operator
     // table in scope here — an operator's `infix` declaration may live in another
@@ -418,33 +418,34 @@ InfixExpr = {
     <l:@L> <first: OperandExpr> <rest: (<SpannedOp> <OperandExpr>)+> <r:@R> =>
         infix_chain(NodeSpan::new(l, r), first, rest, None),
 
-    // The last operand may instead be an `if`, a `case` or a `let`, which extends as far to the
-    // right as it can (`1 + if c then a else b + 1` is `1 + (if c then a else (b + 1))`).
+    // The last operand may instead be an `if`, a `case`, a `let` or a lambda, which extends
+    // as far to the right as it can (`1 + if c then a else b + 1` is `1 + (if c then a else (b + 1))`).
     // Whatever follows it is already inside it, so it can only be the last operand of
     // the run and no operator can follow: there is no alternative where it stands in
-    // the middle. One of the three as the *first* operand is not here — it is the
-    // whole of an `Expr` (`IfExpr`, `CaseExpr`, `LetExpr`) and swallows an operator after it by
-    // the same rule.
+    // the middle. One of the four as the *first* operand is not here — it is the
+    // whole of an `Expr` (`IfExpr`, `CaseExpr`, `LetExpr`, `LambdaExpr`) and swallows an
+    // operator after it by the same rule.
     <l:@L> <first: OperandExpr> <rest: (<SpannedOp> <OperandExpr>)*> <last: SpannedOp> <tail: TailExpr> =>
         // The end comes from `tail` rather than an `@R` after it, for the reason
         // `CaseExpr` gives.
         infix_chain(NodeSpan::to_end_of(l, tail.span), first, rest, Some((last, tail))),
 }
 
-// What may end a run of operators without being an `OperandExpr`: the three forms that
+// What may end a run of operators without being an `OperandExpr`: the four forms that
 // run to the right as far as they can.
 TailExpr: Expression = {
     IfExpr,
     CaseExpr,
     LetExpr,
+    LambdaExpr,
 }
 
 // A pattern is read in three tiers, `docs/spec/patterns.md`'s *Where a pattern is
 // parenthesised* (`DEC-26`).
 //
-// `PatternAtom` is what an argument position takes: a constructor's argument and a
-// declaration's parameter. Juxtaposition is the only thing that separates one argument
-// from the next, so an applied constructor or a cons there would swallow the arguments
+// `PatternAtom` is what an argument position takes: a constructor's argument, and a
+// declaration's or a lambda's parameter. Juxtaposition is the only thing that separates one
+// argument from the next, so an applied constructor or a cons there would swallow the arguments
 // after it, and it is written in parentheses. `Pattern` is the whole pattern and is what
 // every other position takes: a `case` branch's head, a tuple's element, a record
 // pattern's entry, a bracket pattern's element and the inside of a parenthesised pattern.
@@ -623,9 +624,9 @@ CaseBranch: CaseBranch = {
 }
 
 
-// `if`, `case` and `let` are productions of their own, and not alternatives written inside
-// `Expr`, because an operator's right operand may be any of them (`InfixExpr`'s last
-// alternative) and has to be one of these three forms and no other `Expr`.
+// `if`, `case`, `let` and a lambda are productions of their own, and not alternatives written
+// inside `Expr`, because an operator's right operand may be any of them (`InfixExpr`'s last
+// alternative) and has to be one of these four forms and no other `Expr`.
 IfExpr: Expression = {
     // The end comes from `if_false` rather than an `@R` after it — see
     // `NodeSpan::to_end_of`, and the `case` production below for the token that
@@ -670,19 +671,30 @@ LetExpr: Expression = {
         ),
 }
 
+// A lambda, `\x y -> e`. Its body is a whole `Expr`, so it extends as far to the right as
+// it can: `\x -> f x + 1` is `\x -> (f x + 1)`, and as an argument a lambda is
+// parenthesised. A parameter is a `PatternAtom`, as a declaration's is. `lambda` builds
+// one node per parameter. That the whole of it sits on one line is the layout pass's rule
+// (`Layout::lambda_step`), since only that pass sees lines.
+LambdaExpr: Expression = {
+    <l:@L> "backslash" <parameters: PatternAtom+> "->" <body: Expr> => lambda(l, parameters, body),
+}
+
 Expr = {
     InfixExpr,
 
     // Prefix negation is not here: it is an operand of `InfixExpr` (see
     // `OperandExpr`), so that it binds tighter than every infix operator instead of
     // swallowing the run to its right. One consequence is that `-` directly in front
-    // of an `if`, a `case` or a `let` does not parse — `-(if c then a else b)` does — which
+    // of an `if`, a `case`, a `let` or a lambda does not parse — `-(if c then a else b)` does — which
     // matches what an argument in the same position already required.
     IfExpr,
 
     LetExpr,
 
     CaseExpr,
+
+    LambdaExpr,
 }
 
 // Declarations

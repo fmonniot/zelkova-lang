@@ -4056,3 +4056,193 @@ fn mutual_tail_recursion_is_not_a_loop() {
     assert!(text.contains("return odd(m);"), "got:\n{}", text);
     assert!(text.contains("return even(m);"), "got:\n{}", text);
 }
+
+// ── Lambdas ───────────────────────────────────────────────────────────────────────────
+
+/// A lambda is an arrow function of one parameter, one for each it was written with, and one
+/// that is applied where it is written is parenthesised.
+///
+/// Mutation-checked by taking `Fun` out of `operand`'s parenthesised forms (`applied`), and by
+/// emitting the wildcard's name as it is written in the `Fun` arm (`second`).
+#[test]
+fn a_lambda_is_an_arrow_function_of_one_parameter() {
+    let text = emitted(indoc! {r#"
+        module Test exposing (first, second, applied, reserved)
+
+        first : Int -> Int -> Int
+        first =
+          \x y -> x
+
+        second : Int -> Int -> Int
+        second =
+          \_ _ -> 2
+
+        applied : Int -> Int
+        applied n =
+          (\x y -> x) n 1
+
+        reserved : Int -> Int
+        reserved =
+          \new -> new
+    "#});
+
+    for expected in [
+        "const first = (x) => (y) => x;",
+        "const second = ($_0) => ($_0) => 2n;",
+        "return ((x) => (y) => x)(n)(1n);",
+        "const reserved = ($new) => $new;",
+    ] {
+        assert!(text.contains(expected), "no `{}` in:\n{}", expected, text);
+    }
+}
+
+/// A body whose text begins with an object literal is parenthesised, since `=> {` opens a
+/// block.
+///
+/// Mutation-checked by dropping the `starts_with('{')` test from the `Fun` arm of
+/// `Emitter::expression`.
+#[test]
+fn a_lambda_answering_an_object_parenthesises_it() {
+    let text = emitted(indoc! {r#"
+        module Test exposing (boxed, unboxed, wrapped)
+
+        boxed : Int -> { value : Int }
+        boxed =
+          \n -> { value = n }
+
+        unboxed : Int -> Int
+        unboxed =
+          \n -> { value = n }.value
+
+        wrapped : Int -> Maybe Int
+        wrapped =
+          \n -> Just n
+    "#});
+
+    for expected in [
+        "(n) => ({value: n});",
+        "(n) => ({value: n}.value);",
+        "(n) => ({$: \"Just\", a: n});",
+    ] {
+        assert!(text.contains(expected), "no `{}` in:\n{}", expected, text);
+    }
+}
+
+/// A lambda's parameter written as a pattern is matched as a declaration's is.
+///
+/// Mutation-checked by translating the parameter under `CaseForm::Parameter`: the message is
+/// then the declaration's.
+#[test]
+fn a_lambdas_parameter_pattern_is_a_match_on_it() {
+    let text = emitted(indoc! {r#"
+        module Test exposing (first)
+
+        type Pair
+          = Pair Int Int
+
+        first : Pair -> Int
+        first =
+          \(Pair a _) -> a
+    "#});
+
+    assert!(
+        text.contains("const first = ($0) => (() => {"),
+        "got:\n{}",
+        text
+    );
+    assert!(
+        text.contains("$abort(\"a lambda's parameter pattern in `first` matched no value\")"),
+        "got:\n{}",
+        text
+    );
+}
+
+/// A loop whose body holds a lambda reassigns parameters of its own and declares the source's
+/// names inside each iteration, so that a lambda keeps the values of the iteration it was made
+/// in. `tests/js/LambdaChecks.mjs` runs one.
+///
+/// Mutation-checked by making `holds_lambda` answer `false`: the loop assigns `n` and `acc`.
+/// `a_declaration_with_a_self_tail_call_is_a_loop` goes red when it answers `true`.
+#[test]
+fn a_loop_holding_a_lambda_binds_its_parameters_in_each_iteration() {
+    let text = emitted(&format!(
+        indoc! {r#"
+            module Test exposing (wrap)
+
+            {}
+
+            wrap : Nat -> (Nat -> Nat) -> Nat -> Nat
+            wrap n k =
+              case n of
+                Zero ->
+                  k
+
+                Succ m ->
+                  wrap m (\r -> k n)
+        "#},
+        NAT
+    ));
+
+    assert_eq!(
+        function_of(&text, "wrap"),
+        indoc! {r#"
+            function wrap($loop0, $loop1) {
+              let $next0, $next1;
+              for (;; $loop0 = $next0, $loop1 = $next1) {
+                const n = $loop0, k = $loop1;
+                {
+                  const $scrutinee = n;
+                  if ($scrutinee.$ === "Zero") {
+                    {
+                      return k;
+                    }
+                  } else {
+                    if ($scrutinee.$ === "Succ") {
+                      {
+                        const m = $scrutinee.a;
+                        $next0 = m;
+                        $next1 = (r) => k(n);
+                        continue;
+                      }
+                    } else {
+                      return $abort("`wrap`'s case matched no branch");
+                    }
+                  }
+                }
+              }
+            }
+        "#}
+    );
+}
+
+/// A record walked by a class whose member answers with a function, and whose `combine` is
+/// written with that function's parameter, is a function for each part's answer.
+///
+/// Mutation-checked by emitting a `Fun` as its body alone in `Emitter::expression`.
+#[test]
+fn a_record_walked_into_a_function_emits() {
+    let package = emitted_package(&[indoc! {r#"
+        module Lib exposing (HashWith, run)
+
+        class HashWith a where
+          hashWith : a -> Int -> Int
+
+          derived hashWith
+            atConstructor p n =
+              n
+
+            combine x y n =
+              x (y n)
+
+        instance HashWith Int where
+          hashWith a n =
+            n
+
+        run : { a : Int, b : Int, c : Int } -> Int
+        run r =
+          hashWith r 1
+    "#}]);
+
+    let text = text_of(&package, "Lib");
+    assert!(text.contains("$extra) => "), "got:\n{}", text);
+}

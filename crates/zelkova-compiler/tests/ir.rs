@@ -1910,6 +1910,7 @@ fn walk<'a>(term: &'a TypedTerm, into: &mut Vec<&'a TypedTerm>) {
                 walk(branch, into);
             }
         }
+        TypedTermKind::Fun { body, .. } => walk(body, into),
         TypedTermKind::Tuple(tuple) => tuple.iter().for_each(|element| walk(element, into)),
         _ => {}
     }
@@ -4480,7 +4481,7 @@ fn the_body_of_a_let_in_tail_position_is_a_self_tail_call() {
 ///
 /// Mutation-checked by passing `tail` instead of `false` to both a `Fun`'s body and a `let`
 /// binding's value in `Walk::term`: `count acc x` is marked. Either change alone leaves it
-/// green, since each rule hides the other's mistake while the language has no lambda: the
+/// green, since each rule hides the other's mistake for a binding written this way: the
 /// `let` arm already hands the `Fun` a false bit, and the `Fun` arm already hands its body one.
 #[test]
 fn a_self_call_inside_a_let_bound_function_is_not_a_self_tail_call() {
@@ -5182,5 +5183,81 @@ fn every_role_takes_the_parameters_the_answer_has_arrows() {
          Nil -> case $right of { \
          Nil -> case $p1 of { n -> n }; \
          (Pair _ _) -> case Position 1 of { i -> case Position 0 of { j -> case $p1 of { n -> n } } } } }"
+    );
+}
+
+// ── LANG-34: what a lambda is ─────────────────────────────────────────────────
+
+/// A lambda is a `Fun` in the body, one per parameter, and never one of the declaration's own
+/// parameters, whose number is what the source wrote before the `=`. One written as a pattern
+/// is a match on `$0`, whichever parameter it is.
+///
+/// Mutation-checked by peeling every leading `Fun` off a declaration in `ir::build`, with no
+/// regard to its arity: `keepFirst` loses the lambda.
+#[test]
+fn a_lambda_is_a_function_in_the_body() {
+    let module = ir_of(indoc! {r#"
+        module Test exposing (..)
+
+        keepFirst : Int -> Int -> Int -> Int
+        keepFirst a =
+          \b (c) -> a
+
+        second : (Int, Int) -> Int
+        second =
+          \(_, b) -> b
+    "#});
+
+    let keep_first = declaration(&module, "keepFirst");
+    assert_eq!(keep_first.arity, 1);
+    assert_eq!(shown(body(keep_first, "keepFirst")), "fun b -> fun c -> a");
+
+    let second = declaration(&module, "second");
+    assert_eq!(second.arity, 0);
+    assert_eq!(
+        shown(body(second, "second")),
+        "fun $0 -> case $0 of { (_, b) -> b }"
+    );
+}
+
+/// A member and a constrained function used in a lambda are resolved as anywhere else, inside
+/// a declaration that is itself copied as in one that is not.
+///
+/// Mutation-checked by making the `Fun` arm of `ir::specialise`'s reader read nothing: the
+/// uses in the lambdas stay as they were written.
+#[test]
+fn a_class_is_resolved_inside_a_lambda() {
+    let main = indoc! {r#"
+        module Main exposing (..)
+
+        import Classes exposing (..)
+
+        member : Int -> Bool
+        member =
+          \n -> eq n 1
+
+        differs : Eq a => a -> a -> Bool
+        differs x =
+          \y -> same x y
+
+        use : Bool
+        use =
+          differs True False
+    "#};
+    let modules = specialised_package(&[SPECIALISED_CLASSES, main]);
+    let main = module_named(&modules, "Main");
+
+    assert_eq!(
+        resolutions(body(declaration(&main.ir, "member"), "member")),
+        vec!["Eq@Int.eq of Classes".to_string()]
+    );
+    assert_eq!(
+        specs(&modules, "Main"),
+        vec!["differs [Bool]".to_string(), "same [Bool]".to_string()]
+    );
+    let differs = &main.ir.specialisations[0].declaration;
+    assert_eq!(
+        resolutions(body(differs, "differs")),
+        vec!["spec 1".to_string()]
     );
 }

@@ -280,6 +280,20 @@ impl Error {
                     "every member of a `class` or `instance` starts on the column of the first one".to_owned()
                 ]),
 
+            Error::Layout(LayoutError::LambdaSpansLines { token, lambda_line }) => {
+                Diagnostic::error()
+                    .with_message("a lambda is written on one line")
+                    .with_labels(vec![Label::primary(name, non_empty(token_range(token)))
+                        .with_message(format!(
+                            "this continues the lambda that starts on line {}",
+                            lambda_line
+                        ))])
+                    .with_notes(vec![
+                        "write the lambda on one line, or move its body into a function with a name"
+                            .to_owned(),
+                    ])
+            }
+
             Error::Layout(LayoutError::LeadingIndentation { token }) => Diagnostic::error()
                 .with_message("the first token of the file does not start in column 1")
                 .with_labels(vec![Label::primary(name, non_empty(token_range(token)))

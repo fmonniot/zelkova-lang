@@ -101,6 +101,9 @@ pub enum Reason {
     /// of its value, which the uses of its name in its own group are held to
     /// (`infer_group`).
     DeclarationBody,
+    /// The body of a lambda that wrote its parameter as a pattern has the type the lambda
+    /// returns: what [`DeclarationBody`](Self::DeclarationBody) is for a declaration's.
+    LambdaBody,
     /// A `let` binding has the type of the value bound to it.
     LetBinding,
     /// The pattern of a destructuring `let` binding has to match the type of its value.
@@ -198,6 +201,7 @@ impl Reason {
             Reason::CasePattern => "this pattern",
             Reason::ParameterPattern => "this pattern",
             Reason::DeclarationBody => "the body of this declaration",
+            Reason::LambdaBody => "the body of this lambda",
             Reason::LetBinding => "the value bound here",
             Reason::LetPattern => "this pattern",
             Reason::LetBody => "the body of this `let`",
@@ -240,6 +244,7 @@ impl Reason {
             Reason::CasePattern => "expected because of this pattern",
             Reason::ParameterPattern => "expected because of this pattern",
             Reason::DeclarationBody => "expected because of this declaration's body",
+            Reason::LambdaBody => "expected because of this lambda's body",
             Reason::LetBinding => "expected because of this value",
             Reason::LetPattern => "expected because of this pattern",
             Reason::LetBody => "expected because of this `let` body",
@@ -2946,6 +2951,18 @@ fn canonical_expr_to_term(
             groups: translate_let(bindings, translation, counter)?,
             body: Box::new(canonical_expr_to_term(body, translation, counter)?),
         },
+        // One `Fun`, with the match the parameter becomes when it is written as a pattern.
+        canonical::ExpressionKind::Lambda(parameter, body) => {
+            let body = canonical_expr_to_term(body, translation, counter)?;
+            let lambda = wrap_with_patterns(
+                std::iter::once(parameter.as_ref()),
+                body,
+                CaseForm::LambdaParameter,
+                translation,
+                counter,
+            )?;
+            lambda.kind
+        }
         // Nothing builds one, and the typer reads no kernel name.
         canonical::ExpressionKind::VarKernel(qname) => {
             return Err(not_in_reach(
@@ -3358,7 +3375,13 @@ fn value_to_term_and_annotation(
     match value {
         canonical::Value::Value { patterns, body, .. } => {
             let body_term = canonical_expr_to_term(body, translation, counter)?;
-            let term = wrap_with_patterns(patterns.iter(), body_term, translation, counter)?;
+            let term = wrap_with_patterns(
+                patterns.iter(),
+                body_term,
+                CaseForm::Parameter,
+                translation,
+                counter,
+            )?;
             Ok((term, None))
         }
         canonical::Value::TypedValue {
@@ -3371,7 +3394,13 @@ fn value_to_term_and_annotation(
         } => {
             let body_term = canonical_expr_to_term(body, translation, counter)?;
             let pattern_iter = patterns.iter().map(|(p, _)| p);
-            let term = wrap_with_patterns(pattern_iter, body_term, translation, counter)?;
+            let term = wrap_with_patterns(
+                pattern_iter,
+                body_term,
+                CaseForm::Parameter,
+                translation,
+                counter,
+            )?;
             let mut var_map = HashMap::new();
             let tpe = canonical_type_to_typer_type(tpe, &mut var_map, counter);
             let tpe = make_rigid(tpe, &mut var_map, Binder::Annotation);
@@ -3404,12 +3433,15 @@ fn value_to_term_and_annotation(
     }
 }
 
-/// Wrap a body Term in nested Fun nodes for each parameter, outermost first.
+/// Wrap a body Term in nested Fun nodes for each parameter, outermost first: the parameters
+/// of a declaration or a `let` binding, or the one a lambda takes.
 ///
 /// A `Fun` binds one name, so a parameter written as a variable or `_` is bound as it
 /// is. A parameter written as any other pattern is bound under the name
 /// [`pattern_parameter`] gives its position, and matched by a single-branch
-/// [`CaseForm::Parameter`] `Case` on that name: `first (x, _) = x` is translated as
+/// `Case` on that name, whose [`CaseForm`] is the caller's `form`: [`CaseForm::Parameter`]
+/// for a declaration's or a `let` binding's parameters, [`CaseForm::LambdaParameter`] for a
+/// lambda's one. `first (x, _) = x` is translated as
 /// `first $0 = case $0 of (x, _) -> x` would be. The pattern goes through
 /// [`translate_pattern`], the same translation a `case` branch's gets, so a parameter
 /// admits exactly the patterns a branch does. Returns the pattern's `Err` when it does not.
@@ -3427,6 +3459,7 @@ fn value_to_term_and_annotation(
 fn wrap_with_patterns<'a>(
     patterns: impl Iterator<Item = &'a canonical::Pattern>,
     body: Term,
+    form: CaseForm,
     translation: &Translation,
     counter: &mut u32,
 ) -> Result<Term, ErrorKind> {
@@ -3462,7 +3495,7 @@ fn wrap_with_patterns<'a>(
                         kind: TermKind::Identifier(Reference::local(name)),
                     }),
                     branches: vec![(pattern, Box::new(acc))],
-                    form: CaseForm::Parameter,
+                    form,
                 },
             }
         });
@@ -5797,9 +5830,8 @@ mod tests {
     /// have had to contain itself in is built out of everything it was unified
     /// against — so one type is enough to hold two same-named declarations.
     ///
-    /// Written by hand because no Zelkova source available today produces a circular
-    /// type at all: the constructs that do (`let`, lambdas) are unimplemented, and
-    /// `unifier.rs` is the only thing that raises the variant.
+    /// Written by hand to name two declarations alike, from two modules; a circular type a
+    /// source raises is `tests/typer.rs`'s to check.
     ///
     /// Mutation-checked by quoting `tpe` through `Display` unconditionally, the way
     /// the arm was first written, which reports *contain itself in `Box Size Size`*.

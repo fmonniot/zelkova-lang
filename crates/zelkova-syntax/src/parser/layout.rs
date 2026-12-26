@@ -57,6 +57,13 @@ pub enum LayoutError {
         token: Spanned<Position, Token>,
         member_column: usize,
     },
+    /// A token of a lambda that sits on a later line than the lambda's `\`, which is on
+    /// `lambda_line`. `docs/spec/expressions.md`, *Lambdas*, has the rule: a lambda is
+    /// written on one line. The layout pass's `lambda_step` says where a lambda ends.
+    LambdaSpansLines {
+        token: Spanned<Position, Token>,
+        lambda_line: usize,
+    },
     /// The first token of the file does not start in column 1: something, in practice
     /// spaces, comes before it on its line. `docs/spec/layout.md`, *A file starts at
     /// column 1*, has the rule. `token` is that first token, and its start column is how
@@ -276,6 +283,20 @@ impl Contexts {
     }
 }
 
+/// A lambda whose end has not been read, and what was open around it when its `\` was:
+/// what [`Layout::lambda_step`] tells its end by.
+#[derive(Debug, Clone, Copy)]
+struct OpenLambda {
+    /// The line its `\` is on.
+    line: usize,
+    /// How many contexts were open.
+    contexts: usize,
+    /// How many brackets were open.
+    brackets: usize,
+    /// How many `if`s were still to reach their `else`.
+    ifs: usize,
+}
+
 /// The Layout struct is an iterator over a serie of Spanned tokens
 /// which is managing some indentation rules.
 ///
@@ -358,6 +379,11 @@ pub(crate) struct Layout<I> {
     /// and the second time the context on top may be the scrutinee of an enclosing
     /// `case` — `case (case v of …) of` — which it must not close as well.
     of_closed_scrutinee: bool,
+    /// The lambdas being read, innermost last. See [`lambda_step`](Self::lambda_step).
+    lambdas: Vec<OpenLambda>,
+    /// How many `if`s have been read whose `else` has not. Only `lambda_step` reads it, to
+    /// tell a `then` or an `else` of an `if` inside a lambda from one the lambda is inside.
+    open_ifs: usize,
     /// Where the input ends. The blocks still open when `tokens` runs out are
     /// closed here, so a declaration left unfinished is reported where its text
     /// stops rather than at the start of the file.
@@ -385,6 +411,8 @@ where
             after_derived: false,
             brackets: vec![],
             of_closed_scrutinee: false,
+            lambdas: vec![],
+            open_ifs: 0,
             end,
         }
     }
@@ -783,6 +811,7 @@ where
     /// first read, because a block token may be emitted before it is.
     fn handle_next_token(&mut self) -> Result<Spanned<Position, Token>, Error> {
         let emitted = self.layout_token()?;
+        self.lambda_step(&emitted)?;
 
         match emitted.value {
             Token::LPar | Token::LBracket | Token::LBrace => {
@@ -795,6 +824,69 @@ where
         }
 
         Ok(emitted)
+    }
+
+    /// Hold every lambda to one line (`docs/spec/expressions.md`, *Lambdas*): `emitted`, the
+    /// token about to leave this pass, is an error when it belongs to a lambda whose `\` is
+    /// on an earlier line.
+    ///
+    /// A lambda's body runs to the right as far as it can, so what ends one is something it
+    /// sits in going on, and each of these is read off what was open when its `\` was:
+    ///
+    /// - the block it is in is closed, which this pass emits a `CloseBlock` for. That is how
+    ///   the next declaration, `case` branch or `let` binding ends it, and an `of` or an `in`;
+    /// - the bracket it is in is closed, or goes on with a `,` or an update's `|`;
+    /// - the `if` it is in reaches its `then` or its `else`.
+    ///
+    /// Any other token continues the lambda, whether or not the grammar will accept it
+    /// there.
+    fn lambda_step(&mut self, emitted: &Spanned<Position, Token>) -> Result<(), Error> {
+        let contexts = self.contexts.stack.len();
+        let brackets = self.brackets.len();
+        let open_ifs = self.open_ifs;
+
+        while self
+            .lambdas
+            .last()
+            .is_some_and(|lambda| match emitted.value {
+                Token::CloseBlock => contexts < lambda.contexts,
+                Token::RPar | Token::RBracket | Token::RBrace | Token::Comma | Token::Pipe => {
+                    brackets <= lambda.brackets
+                }
+                Token::Then | Token::Else => open_ifs <= lambda.ifs,
+                _ => false,
+            })
+        {
+            self.lambdas.pop();
+        }
+
+        // The tokens this pass makes up are on whichever line the next real one is.
+        if !emitted.value.is_written() {
+            return Ok(());
+        }
+
+        let line = emitted.start().line;
+        if let Some(lambda) = self.lambdas.last().filter(|lambda| lambda.line < line) {
+            return Err(LayoutError::LambdaSpansLines {
+                token: emitted.clone(),
+                lambda_line: lambda.line,
+            }
+            .into());
+        }
+
+        match emitted.value {
+            Token::Backslash => self.lambdas.push(OpenLambda {
+                line,
+                contexts,
+                brackets,
+                ifs: open_ifs,
+            }),
+            Token::If => self.open_ifs += 1,
+            Token::Else => self.open_ifs = open_ifs.saturating_sub(1),
+            _ => (),
+        }
+
+        Ok(())
     }
 
     /// Whether `token` ends the `case` blocks that were opened inside the innermost

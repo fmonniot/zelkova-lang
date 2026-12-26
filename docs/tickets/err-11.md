@@ -58,16 +58,12 @@ expression is legal and common — `std/core/src/Maybe.zel` relies on it through
 grammar, so "new branch" and "continuation of the previous expression" look alike to it.
 
 1. **Catch it at the `->`.** Add an arm for `(Token::Arrow, Context::CaseBranch)` to step 3's
-   match: an arrow seen while inside a branch body can only be a misindented branch, because
-   there is no other construct in the language that puts an `->` in expression position. Cheap
-   and precise, and it can name the column the block expects.
+   match: an arrow seen while inside a branch body can only be a misindented branch, unless
+   it is a [lambda](../spec/expressions.md#lambdas)'s, the one other construct that puts an `->`
+   in expression position. Each open `\` accounts for one `->`, which `Layout::lambdas` could
+   be made to record. Precise, and it can name the column the block expects.
 
-   **This assumption expires.** `CLAUDE.md`'s *Language notes* lists lambdas as not implemented;
-   the moment `\x -> x` exists, an `->` inside a branch body is ordinary. Whoever takes this
-   route should say so at the arm, so that whoever adds lambdas finds the note rather than the
-   bug.
-
-2. **Leave it to the grammar and improve the message there.** No expiring assumption, but
+2. **Leave it to the grammar and improve the message there.** Nothing to say about lambdas, but
    `parser::Error::UnexpectedToken` would need to learn enough layout context to say "this
    looks like a branch indented too far", which is knowledge the grammar does not have and
    arguably should not grow.

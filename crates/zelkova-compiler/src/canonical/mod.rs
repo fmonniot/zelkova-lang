@@ -916,6 +916,9 @@ fn expression_holds_hole(expr: &Expression) -> bool {
                 }
             }) || expression_holds_hole(body)
         }
+        ExpressionKind::Lambda(parameter, body) => {
+            pattern_holds_hole(parameter) || expression_holds_hole(body)
+        }
         ExpressionKind::Tuple(tuple) => tuple.iter().any(expression_holds_hole),
         ExpressionKind::Record(fields) => fields
             .iter()
@@ -1232,7 +1235,6 @@ pub enum ExpressionKind {
     Int(i64),
     Float(f64),
     // List
-    // Lambda
     /// One argument applied to one function; `f a b` is `Apply(Apply(f, a), b)`. The
     /// [`ApplyForm`] says what the source wrote that this application was built from.
     Apply(Box<Expression>, Box<Expression>, ApplyForm),
@@ -1245,6 +1247,13 @@ pub enum ExpressionKind {
     /// binds is a [`VarLocal`](ExpressionKind::VarLocal) in every binding's body and in
     /// the expression, and nowhere outside the `let`.
     Let(Vec<LetBinding>, Box<Expression>),
+    /// A [lambda](../../docs/spec/expressions.md#lambdas), `\x -> e`: its one parameter and
+    /// its body, in which every variable of the parameter is a
+    /// [`VarLocal`](ExpressionKind::VarLocal). `\x y -> e` is two of these, nested.
+    ///
+    /// The parameter cannot fail: `Expression::from_parser` reports one that can as
+    /// [`Error::RefutableLambdaPattern`].
+    Lambda(Box<Pattern>, Box<Expression>),
     Case(Box<Expression>, Vec<CaseBranch>),
     /// An [accessor](../../docs/spec/records.md#the-accessor), `.name`, the function
     /// reading that field: the label, and where the label alone was written.
@@ -1546,8 +1555,8 @@ pub fn let_groups(bindings: &[LetBinding]) -> Vec<Vec<usize>> {
 }
 
 /// Every name of `names` that `expr` refers to as a local, skipping the places an inner
-/// binding position shadows it: a `case` branch's pattern, and an inner `let`'s
-/// bindings and their parameters.
+/// binding position shadows it: a `case` branch's pattern, a lambda's parameter, and an
+/// inner `let`'s bindings and their parameters.
 fn local_references(expr: &Expression, names: &HashSet<Name>, out: &mut HashSet<Name>) {
     let without = |shadowing: &[Name]| -> HashSet<Name> {
         let mut inner = names.clone();
@@ -1603,6 +1612,9 @@ fn local_references(expr: &Expression, names: &HashSet<Name>, out: &mut HashSet<
                 local_references(value, &scope, out);
             }
             local_references(body, &inner, out);
+        }
+        ExpressionKind::Lambda(parameter, body) => {
+            local_references(body, &without(&pattern_variables(parameter)), out);
         }
         ExpressionKind::Tuple(tuple) => tuple.iter().for_each(|e| local_references(e, names, out)),
         ExpressionKind::Record(fields) => fields
@@ -1910,6 +1922,21 @@ impl Expression {
             parser::ExpressionKind::Let(bindings, body) => {
                 canonicalize_let(bindings, body, env, unresolved)?
             }
+            // A parameter that can fail still binds its names, so the body is read whether or
+            // not there is an error for the pattern.
+            parser::ExpressionKind::Lambda(parameter, body) => {
+                let parameter = Pattern::from_parser(parameter, env, unresolved)?;
+                let mut scoped = env.new_scope();
+
+                unresolved.extend(repeated_binders([&parameter]));
+                unresolved
+                    .extend(refutable_part(&parameter, env).map(Error::RefutableLambdaPattern));
+                scoped.expose_pattern(&parameter);
+
+                let body = Expression::from_parser(body, &scoped, unresolved)?;
+
+                ExpressionKind::Lambda(Box::new(parameter), Box::new(body))
+            }
         };
 
         Ok(Expression::new(e.span, kind))
@@ -2191,8 +2218,8 @@ fn let_value(
 /// The part of `pattern` that can fail to match, when there is one: a literal, or a
 /// constructor of a union with more than one constructor in scope. `None` when the
 /// pattern matches every value of its type, which is what a destructuring `let`
-/// binding has to do (`docs/spec/patterns.md`, *A pattern that can fail, and one that
-/// cannot*).
+/// binding, and a lambda's parameter, has to do (`docs/spec/patterns.md`, *A pattern that can
+/// fail, and one that cannot*).
 ///
 /// A constructor is counted against the constructors `env` can name with the same type,
 /// each name once. A union whose other constructors are out of scope cannot be named in
@@ -3176,9 +3203,9 @@ pub enum Error {
     /// first were written.
     LetNameRepeated(Name, NodeSpan, NodeSpan),
     /// A name one binding position of a declaration or a `case` branch binds twice — within
-    /// one pattern, or across the parameters of one declaration — with where the repeat
-    /// and the first occurrence were written. One error per repeat, each naming the first,
-    /// so a name written three times is two.
+    /// one pattern, a lambda's parameter included, or across the parameters of one declaration —
+    /// with where the repeat and the first occurrence were written. One error per repeat, each
+    /// naming the first, so a name written three times is two.
     ///
     /// [Patterns](../../docs/spec/patterns.md#a-pattern-binds-each-name-once) makes every
     /// variable of one pattern position distinct, and a declaration's parameters one
@@ -3189,6 +3216,9 @@ pub enum Error {
     /// of it that can fail was written: a literal, or a constructor of a union with other
     /// constructors.
     RefutableLetPattern(NodeSpan),
+    /// A lambda's parameter whose pattern can fail to match, and where the part of it that
+    /// can fail was written, as in [`RefutableLetPattern`](Error::RefutableLetPattern).
+    RefutableLambdaPattern(NodeSpan),
     /// An annotation on a `let` binding that names a type variable or writes a context,
     /// and where it was written. Whether such a variable is the enclosing declaration's
     /// or the binding's own is not decided, so neither reading is accepted.
@@ -3915,6 +3945,9 @@ impl PhaseError for Error {
             Error::RefutableLetPattern(_) => {
                 "the pattern of this `let` binding can fail to match".to_owned()
             }
+            Error::RefutableLambdaPattern(_) => {
+                "the pattern of this lambda's parameter can fail to match".to_owned()
+            }
             Error::LetAnnotationVariable(name, _) => format!(
                 "the annotation of `{}` names a type variable, which a `let` binding's annotation cannot do yet",
                 name
@@ -4607,7 +4640,7 @@ impl PhaseError for Error {
                 }));
                 labels
             }
-            Error::RefutableLetPattern(span) => primary(
+            Error::RefutableLetPattern(span) | Error::RefutableLambdaPattern(span) => primary(
                 span,
                 "this part of the pattern does not match every value of its type",
             ),
@@ -4808,6 +4841,10 @@ impl PhaseError for Error {
             }
             Error::RefutableLetPattern(..) => vec![
                 "a `let` has nowhere to go when its pattern does not match, so match on the value with `case … of` instead"
+                    .to_owned(),
+            ],
+            Error::RefutableLambdaPattern(..) => vec![
+                "a lambda has one body and nowhere to go when its parameter does not match, so take a variable and match on it with `case … of` in the body"
                     .to_owned(),
             ],
             Error::LetAnnotationVariable(..) => vec![
@@ -6196,6 +6233,9 @@ fn collect_top_level_refs(expr: &Expression, out: &mut Vec<Name>) {
             }
             collect_top_level_refs(body, out);
         }
+        // A lambda's body runs only when the lambda is applied, which code that was handed
+        // it can do, so its references are the enclosing body's (`dependency_graph`).
+        ExpressionKind::Lambda(_, body) => collect_top_level_refs(body, out),
         ExpressionKind::Tuple(tuple) => {
             for e in tuple.iter() {
                 collect_top_level_refs(e, out);

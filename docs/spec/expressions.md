@@ -992,33 +992,62 @@ f n =
 [application](#application) and the [function arrow](types.md#the-function-arrow) already
 associate.
 
-```zel expect=unimplemented
-module Example exposing (f)
+```zel expect=ok
+module Example exposing (Flag, first)
 
-f =
-  \x y -> add x y
+type Flag
+  = On
+  | Off
+
+first : Flag -> Flag -> Flag
+first =
+  \x y -> x
 ```
 
-**Not implemented:** there is no lambda production — the compiler reads `\` as an operator character, so
-`\x -> x` is rejected as an operator in a position where an expression was wanted. Its
-parameters are meant to be the patterns a function declaration's parameters accept, for the
-same reason: a lambda has one body, so a pattern that can fail has nowhere to fall through to.
-Only [irrefutable patterns](patterns.md#a-pattern-that-can-fail-and-one-that-cannot) may
-appear.
+Each parameter is a [binding position](name-resolution.md#scopes) of its own, visible in the
+parameters' one body. The parameters of `\x x -> x` are two bindings, and the body names the
+second.
 
-```zel expect=unimplemented
-module Example exposing (Point, f)
+A parameter is a pattern, [parenthesised as an argument
+is](patterns.md#where-a-pattern-is-parenthesised). A lambda has one body, so a pattern that can
+fail has nowhere to fall through to: only
+[irrefutable patterns](patterns.md#a-pattern-that-can-fail-and-one-that-cannot) may appear.
+
+```zel expect=ok
+module Example exposing (Point, first)
 
 type Point a
   = Point a a
 
-f =
-  \(Point x y) -> add x y
+first : Point a -> a
+first =
+  \(Point x y) -> x
+```
+
+```zel expect=canonical-error:RefutableLambdaPattern
+module Example exposing (Maybe, get)
+
+type Maybe a
+  = Just a
+  | Nothing
+
+get : Maybe a -> a
+get =
+  \(Just x) -> x
 ```
 
 A lambda's body extends as far to the right as it can, so `\x -> f x y` is `\x -> (f x y)` and
 a lambda used as an argument is parenthesised like any other non-atomic expression. A lambda
-cannot span multiple lines.
+cannot span multiple lines: everything from its `\` to the end of its body is on one line.
+
+```zel expect=parse-error:LayoutError
+module Example exposing (identity)
+
+identity : a -> a
+identity =
+  \x ->
+    x
+```
 
 ## Forms specified in other chapters
 

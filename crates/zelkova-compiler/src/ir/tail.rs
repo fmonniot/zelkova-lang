@@ -116,11 +116,8 @@ impl<F: Fn(&Reference, &[Predicate]) -> bool> Walk<F> {
             }
             // A function value's body is evaluated when the value is applied, not as the
             // declaration's value, so a call in it is never a tail call of the declaration.
-            // `peel` has taken off the declaration's own parameters; the `Fun` reached today is
-            // the value of a `let` binding written with parameters, which the `Let` arm below
-            // visits with the bit false, so this arm is not what keeps `go x = count acc x`
-            // unmarked yet. It is what will keep a lambda in tail position from carrying the
-            // bit into its body.
+            // `peel` has taken off the declaration's own parameters, so a `Fun` in tail position
+            // is a lambda the declaration answers with.
             TypedTermKind::Fun { body, .. } => self.term(body, false),
             TypedTermKind::If {
                 cond,

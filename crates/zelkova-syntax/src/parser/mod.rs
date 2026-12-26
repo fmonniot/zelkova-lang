@@ -56,6 +56,25 @@ pub(crate) fn infix_chain(
     Expression::new(span, ExpressionKind::InfixChain(Box::new(first), rest))
 }
 
+/// The lambda whose `\` starts at `start`, taking `parameters` in order: one
+/// [`Lambda`](ExpressionKind::Lambda) for each, the first outermost, since `\x y -> e` means
+/// `\x -> \y -> e` (`docs/spec/expressions.md`, *Lambdas*).
+///
+/// The outermost node spans the whole of what was written. The node of a later parameter,
+/// which the source wrote no `\` for, spans that parameter through the body.
+pub(crate) fn lambda(start: BytePos, parameters: Vec<Pattern>, body: Expression) -> Expression {
+    let end = body.span;
+    let mut lambda = parameters.into_iter().rev().fold(body, |body, parameter| {
+        Expression::new(
+            parameter.span.merge(end),
+            ExpressionKind::Lambda(Box::new(parameter), Box::new(body)),
+        )
+    });
+
+    lambda.span = NodeSpan::to_end_of(start, end);
+    lambda
+}
+
 /// Parse `source_file` into a `Module`, or report the first syntax error in it.
 ///
 /// This is [`parse_recovering`] reduced to its first failure: a source with none is
@@ -1259,6 +1278,10 @@ pub enum ExpressionKind {
     /// here, as nothing does for a module's declarations until
     /// `Module::from_declarations`: that is canonicalization's job for a `let`.
     Let(Vec<LetBinding>, Box<Expression>),
+    /// A lambda, `\x -> e`: its one parameter and its body. A lambda written with several
+    /// parameters is one node for each, nested, and nothing here says which spelling was
+    /// used (see `lambda`).
+    Lambda(Box<Pattern>, Box<Expression>),
 }
 
 /// One binding of a `let`, as written (`docs/spec/expressions.md`, *`let … in`*).
