@@ -300,6 +300,12 @@ fn a_body_on_a_later_line_is_asked_for_on_one_line() {
             "y",
             39,
         ),
+        // The `->` after the deeper line is the next branch's.
+        (
+            "f a =\n  case a of\n    1 -> \\x -> x\n      y\n    2 -> 2\n",
+            "y",
+            41,
+        ),
         // The lambda holds the `case`, so moving the branch would not be enough.
         (
             "f =\n  \\a -> case a of 1 -> 1\n                      2 -> 2\n",

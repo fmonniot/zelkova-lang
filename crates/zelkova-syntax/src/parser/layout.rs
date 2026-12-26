@@ -67,6 +67,9 @@ pub enum LayoutError {
     MisalignedBranch {
         token: Spanned<Position, Token>,
         branch_column: usize,
+        /// Set when the line also ended a `case` in the branch body above, whose branches
+        /// start on this column: the line may have been meant for either `case`.
+        nested_column: Option<usize>,
     },
     /// A token of a lambda that sits on a later line than the lambda's `\`, which is on
     /// `lambda_line`. `docs/spec/expressions.md`, *Lambdas*, has the rule: a lambda is
@@ -369,6 +372,16 @@ struct OpenLambda {
     ifs: usize,
 }
 
+/// A line continuing the body of a `case` branch, as [`Layout::misaligned_branch`] reads it.
+struct BranchContinuation {
+    /// The line's first token.
+    first: Spanned<Position, Token>,
+    /// The column the branches of that `case` start on.
+    branch_column: usize,
+    /// The column of the branches of a `case` in the body above that this line ended.
+    nested_column: Option<usize>,
+}
+
 /// The Layout struct is an iterator over a serie of Spanned tokens
 /// which is managing some indentation rules.
 ///
@@ -434,7 +447,10 @@ pub(crate) struct Layout<I> {
     /// and the column the branches of that `case` start on. A line inside a bracket the body
     /// opened, or inside a `let` it holds, continues that instead and is not recorded. Read
     /// only by `explain`.
-    branch_continuation: Option<(Spanned<Position, Token>, usize)>,
+    branch_continuation: Option<BranchContinuation>,
+    /// The token that last closed a block of `case` branches by where it stands, and the
+    /// column those branches start on. A token closing several leaves the outermost.
+    closed_case: Option<(Position, usize)>,
     /// Set while the declaration this `Layout` is reading has opened on `class` or
     /// `instance` and has not yet reached its `where`. The `where` that clears it opens the
     /// declaration's [`Context::Members`]; a `where` met when it is not set is an ordinary
@@ -487,6 +503,7 @@ where
             line_start: None,
             top_level_continuation: None,
             branch_continuation: None,
+            closed_case: None,
             awaiting_where: false,
             in_class: false,
             after_derived: false,
@@ -547,7 +564,7 @@ where
         error: Error,
         tokens: &[RawToken],
         complete_before: impl FnOnce(Position) -> bool,
-        branch_arrow: impl FnOnce(Position) -> Option<BytePos>,
+        branch_arrow: impl FnOnce(Position, usize) -> Option<BytePos>,
     ) -> Error {
         if let Some(misaligned) = self.misaligned_branch(&error, tokens, branch_arrow) {
             return misaligned.into();
@@ -607,9 +624,9 @@ where
     ///
     /// The line in question is the recorded continuation of a branch body, and it has to
     /// open the way a branch does. `branch_arrow` says whether it does: given where the line
-    /// starts, it answers where the `->` after its pattern begins. No expression contains an
-    /// `->` outside a lambda, so such a line is never a valid continuation, and `error` is
-    /// about it in one of two ways:
+    /// starts and the column of the branches, it answers where the `->` after its pattern
+    /// begins. No expression contains an `->` outside a lambda, so such a line is never a
+    /// valid continuation, and `error` is about it in one of two ways:
     ///
     /// - The grammar rejected a token of the pattern (`_` is no expression) or its `->`. An
     ///   error anywhere else is some other mistake.
@@ -621,16 +638,20 @@ where
         &self,
         error: &Error,
         tokens: &[RawToken],
-        branch_arrow: impl FnOnce(Position) -> Option<BytePos>,
+        branch_arrow: impl FnOnce(Position, usize) -> Option<BytePos>,
     ) -> Option<LayoutError> {
-        let (first, branch_column) = self.branch_continuation.as_ref()?;
+        let BranchContinuation {
+            first,
+            branch_column,
+            nested_column,
+        } = self.branch_continuation.as_ref()?;
         let line_start = first.span.start;
 
         match error {
             Error::UnexpectedToken { token, .. } => {
                 let rejected = token.span.start;
 
-                if !token.value.is_written() || rejected.0 > branch_arrow(line_start)?.0 {
+                if !token.value.is_written() || rejected.0 > branch_arrow(line_start, *branch_column)?.0 {
                     return None;
                 }
             }
@@ -643,7 +664,7 @@ where
                 if token != first || !inside_the_branch || !lambda_body_begun(tokens, line_start) {
                     return None;
                 }
-                branch_arrow(line_start)?;
+                branch_arrow(line_start, *branch_column)?;
             }
             _ => return None,
         }
@@ -651,6 +672,7 @@ where
         Some(LayoutError::MisalignedBranch {
             token: first.clone(),
             branch_column: *branch_column,
+            nested_column: *nested_column,
         })
     }
 
@@ -1332,6 +1354,9 @@ where
                     // context, so we close that context.
                     let Span { start, end } = token.span;
 
+                    if let Context::CaseBlock(Some(column)) = offside.context {
+                        self.closed_case = Some((start, column));
+                    }
                     self.contexts.pop();
                     self.reprocess_tokens.push(token);
                     return Ok(spanned(start, end, Token::CloseBlock));
@@ -1388,7 +1413,14 @@ where
             && first_of_its_line
             && self.brackets.last().is_none_or(|opened| *opened < depth)
         {
-            self.branch_continuation = Some((token.clone(), offside.indent.saturating_sub(1)));
+            self.branch_continuation = Some(BranchContinuation {
+                first: token.clone(),
+                branch_column: offside.indent.saturating_sub(1),
+                nested_column: self
+                    .closed_case
+                    .filter(|(closed_by, _)| closed_by.absolute == start.absolute)
+                    .map(|(_, column)| column),
+            });
         }
 
         // Third, we create new tokens, new contexts and emit block tokens as required

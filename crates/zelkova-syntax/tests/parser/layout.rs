@@ -814,6 +814,7 @@ fn misaligned_branch(body: &str) -> (String, usize) {
     let LayoutError::MisalignedBranch {
         token,
         branch_column,
+        ..
     } = error
     else {
         panic!("expected a misaligned branch, got {error:?}\n{source}");
@@ -905,6 +906,12 @@ fn a_misaligned_branch_is_found_in_any_case() {
         ),
         ("  case m of\n    A -> 1 +\n      B -> 2\n", "B -> 2", 5),
         ("  case m of\n    A ->\n      B -> 2\n", "B -> 2", 5),
+        // A pattern over several lines, inside a bracket it opened.
+        (
+            "  case m of\n    A -> 1\n      (a,\n      b) -> 2\n",
+            "(a,",
+            5,
+        ),
     ] {
         assert_eq!(misaligned_branch(body), (line.to_owned(), column), "{body}");
     }
@@ -912,12 +919,15 @@ fn a_misaligned_branch_is_found_in_any_case() {
 
 /// An `->` that no misindented branch explains keeps the grammar's error: a second one on a
 /// branch's line, one on a line that does not open with a pattern, one inside a bracket the
-/// body opened, and one that comes after a mistake elsewhere.
+/// body opened, one whose pattern is a later line's or may have begun on an earlier one, and
+/// one that comes after a mistake elsewhere.
 ///
 /// Mutation-checked in `Layout`: having `branch_arrow` answer with the next `->` whatever
 /// comes before it turns the second and third sources red, not looking at `brackets` when the
 /// line is recorded the fourth, dropping the bound on `rejected` the fifth, and dropping the
-/// `is_written` check the last.
+/// `is_written` check the last. In `branch_arrow`, not stopping at a later line turns the
+/// sources with a later `->` red, and not looking above the recorded line those with a
+/// pattern begun above.
 #[test]
 fn an_arrow_that_starts_no_branch_keeps_the_grammar_error() {
     for body in [
@@ -934,6 +944,39 @@ fn an_arrow_that_starts_no_branch_keeps_the_grammar_error() {
     // The first mistake on the line is the `)`, before any `->`.
     let source = "module Example exposing (f)\n\nf m =\n  case m of\n    A -> 1\n      B ) -> 2\n";
     assert_left_to_the_grammar(source, Token::RPar, source);
+
+    // The next `->` belongs to a later branch, or to a later line that does not continue
+    // the deeper one, so the deeper line starts no branch.
+    for (body, rejected) in [
+        (
+            "  case m of\n    A ->\n      Just _\n    C -> 2\n",
+            Token::Underscore,
+        ),
+        (
+            "  case m of\n    A ->\n      Person { name }\n    C -> 2\n",
+            Token::RBrace,
+        ),
+        (
+            "  case m of\n    A ->\n      Just _\n      C -> 2\n",
+            Token::Underscore,
+        ),
+    ] {
+        let source = format!("module Example exposing (f)\n\nf m =\n{body}");
+        assert_left_to_the_grammar(&source, rejected, body);
+    }
+
+    // The pattern may have started on the line above, so the last line is not blamed.
+    for body in [
+        "  case m of\n    A -> 1\n      Just\n        x -> 2\n",
+        "  case m of\n    A -> 1\n      first ::\n        rest -> 2\n",
+        "  case m of\n    A -> 1\n      Just\n        a\n          b -> 2\n",
+    ] {
+        let source = format!("module Example exposing (f)\n\nf m =\n{body}");
+        assert_left_to_the_grammar(&source, Token::Arrow, body);
+    }
+    let body = "  case m of\n    A -> 1\n      Just\n        _ -> 2\n";
+    let source = format!("module Example exposing (f)\n\nf m =\n{body}");
+    assert_left_to_the_grammar(&source, Token::Underscore, body);
 
     // The `->` is on the branches' column, so it ends the branch above and its `if`.
     let source =
@@ -956,6 +999,56 @@ fn a_branch_body_on_deeper_lines_parses() {
         let file = SimpleFile::new("test".to_owned(), source);
 
         assert!(parser::parse(&file).is_ok(), "{body}");
+    }
+}
+
+/// A deeper line that also ends a `case` of the body above may be meant for either one,
+/// and the diagnostic names the column of each. Of several it ends, it names the outermost.
+///
+/// Mutation-checked by recording `nested_column` as `None`, and by keeping the first block
+/// a token closes in `closed_case` instead of the last.
+#[test]
+fn a_branch_that_ends_a_nested_case_names_both_columns() {
+    for (body, column, nested) in [
+        (
+            "  case m of\n    A ->\n      case m of\n        X -> 1\n      Y -> 2\n    B -> 3\n",
+            7,
+            9,
+        ),
+        (
+            "  case m of\n    A -> case m of\n          X -> 1\n      Y -> 2\n",
+            7,
+            11,
+        ),
+        (
+            "  case m of\n    A ->\n      case m of\n        X ->\n          case m of\n            Z -> 1\n      Y -> 2\n",
+            7,
+            9,
+        ),
+    ] {
+        let source = format!("module Example exposing (f)\n\nf m =\n{body}");
+        let file = SimpleFile::new("test".to_owned(), source.clone());
+        let error = parser::parse(&file).expect_err(body);
+        let diagnostic = error.diagnostic(());
+
+        assert_eq!(
+            (
+                diagnostic.message.as_str(),
+                diagnostic.labels[0].message.as_str(),
+                diagnostic.labels[0].range.start,
+            ),
+            (
+                "this `case` branch is not on the column of either `case` it could belong to",
+                format!(
+                    "this branch starts at column {column}: the branches of the `case` nested \
+                     above start at column {nested}, and those of the `case` around it at \
+                     column 5"
+                )
+                .as_str(),
+                source.find("Y -> 2").unwrap(),
+            ),
+            "{body}"
+        );
     }
 }
 
