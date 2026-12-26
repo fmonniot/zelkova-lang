@@ -1048,7 +1048,11 @@ impl PhaseError for Error {
         // have the same type" is on the branch constraint; "a body must have the
         // type its annotation declares" is on the annotation, which is normally the
         // explanation rather than the failure.
-        if let Some(origin) = self.kind.origin() {
+        // An escape's origin is the annotation of a `let` binding, and the rule
+        // `Reason::Annotation` names is about a declaration's: its own note says it all.
+        if let Some(origin) = self.kind.origin()
+            && !matches!(self.kind, ErrorKind::LetVariableEscapes { .. })
+        {
             let rule = origin
                 .reason
                 .note()
@@ -1065,12 +1069,20 @@ impl PhaseError for Error {
                     notes.push(difference);
                 }
             }
-            ErrorKind::LetVariableEscapes { variable, .. } => notes.push(format!(
-                "a use of the binding chooses what `{}` is, so it cannot be the type of a parameter or a binding around it; a variable is an enclosing one only when an enclosing annotation writes its name",
-                variable
-            )),
+            ErrorKind::LetVariableEscapes { variable, .. } => {
+                // An instance's head writes variables where a reader can see them, and is
+                // not an annotation.
+                let head = match &self.within {
+                    Within::Binding(_) => ", and an instance's head is not an annotation",
+                    Within::Value | Within::Instance | Within::Derivation(_) => "",
+                };
+                notes.push(format!(
+                    "a use of the binding chooses what `{}` is, so it cannot be the type of a parameter or a binding around it; a variable is an enclosing one only when an enclosing annotation writes its name{}",
+                    variable, head
+                ))
+            }
             ErrorKind::LetVariableConstrained { .. } => notes.push(
-                "a constraint can be written only on a declaration's annotation or an instance's context"
+                "a `let` binding's annotation cannot have a context: leave the annotation off, so that the uses of the binding decide its one type, or move the binding to a declaration of its own, whose annotation has the context, passing it what it reads from around it"
                     .to_string(),
             ),
             ErrorKind::RigidVariable {
@@ -4964,6 +4976,9 @@ struct Types {
     /// One entry for each annotated `let` binding with variables of its own, whose value
     /// has been annotated.
     held: Vec<Held>,
+    /// The types of the holes in the `let` groups solved so far, each read through its
+    /// group's own solution (`annotate::generalise`).
+    holes: Vec<Type>,
 }
 
 /// The variables a `let` binding's annotation has of its own, and what they must not
@@ -5028,6 +5043,7 @@ impl Types {
             env,
             globals,
             held: Vec::new(),
+            holes: Vec::new(),
         }
     }
 
@@ -5061,13 +5077,23 @@ impl Types {
 
     /// Reject a `substitution` under which the type of something around a `let` binding
     /// has one of the variables of the binding's own.
+    ///
+    /// A variable that the type of a hole in a `let` group also holds is passed over: the
+    /// name that did not resolve has its error already, and could have resolved to a
+    /// binding that works at any type.
     fn check_let_variables(&self, substitution: &Substitution) -> Result<(), ErrorKind> {
+        let of_holes: HashSet<TypeVariable> = self
+            .holes
+            .iter()
+            .flat_map(|hole| free_variables_in_order(&substitution.apply_type(hole)))
+            .collect();
+
         for held in &self.held {
             for variable in &held.enclosing {
                 let solved = substitution.apply_type(&Type::Variable(variable.clone()));
                 if let Some(escaped) = free_variables_in_order(&solved)
                     .into_iter()
-                    .find(|variable| held.own.contains(variable))
+                    .find(|variable| held.own.contains(variable) && !of_holes.contains(variable))
                 {
                     return Err(ErrorKind::LetVariableEscapes {
                         variable: escaped.spelling(),

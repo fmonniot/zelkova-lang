@@ -11,9 +11,12 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use zelkova_compiler::dependencies::Outcome;
 use zelkova_compiler::ir::{Solved, TypedTerm, TypedTermKind};
 use zelkova_compiler::name::Name;
-use zelkova_compiler::{CompilationError, PhaseError, SpanLabel, check_module, typer};
+use zelkova_compiler::{
+    CompilationError, PhaseError, SpanLabel, check_module, check_module_recovering, typer,
+};
 
 mod support;
 
@@ -8563,7 +8566,8 @@ fn an_inner_let_annotation_sees_an_outer_binding_s_own_variable() {
 ///
 /// Mutation-checked by returning early from `Types::check_let_variables`, which turns
 /// the test red, and by dropping each of its calls after a whole declaration is solved,
-/// which the last two sources turn red.
+/// which the last two sources turn red. The fourth source alone turns red without the
+/// call in `generalise`: its error is then `RigidVariable`.
 #[test]
 fn a_let_annotation_s_own_variable_may_not_reach_the_enclosing_scope() {
     for (annotation, source) in [
@@ -8612,6 +8616,22 @@ fn a_let_annotation_s_own_variable_may_not_reach_the_enclosing_scope() {
                 g = x
               in
               g
+        "#},
+        ),
+        // What escapes is a parameter of an annotated declaration. The check after the
+        // group names the escape; the declaration's own would say `a` is not `Int`.
+        (
+            "g : a -> a",
+            indoc::indoc! {r#"
+            module Test exposing ()
+
+            f : Int -> Int
+            f x =
+              let
+                g : a -> a
+                g y = x
+              in
+              g 1
         "#},
         ),
         // Only the field read, after every equation, connects `a` to `r`.
@@ -8669,6 +8689,86 @@ fn a_let_annotation_s_own_variable_may_not_reach_the_enclosing_scope() {
             error.labels()
         );
     }
+}
+
+/// A name that did not resolve could have resolved to a binding that works at any type,
+/// so the binding it is the value of does not make a variable escape: the missing name is
+/// the one error.
+///
+/// Mutation-checked by dropping `of_holes` from the filter in `check_let_variables`, and
+/// by not extending `Types::holes` in `generalise`: either way a type error joins the
+/// canonical one.
+#[test]
+fn a_name_that_did_not_resolve_makes_no_variable_escape() {
+    for value in ["missing", "missing x"] {
+        let source = indoc::formatdoc! {r#"
+            module Test exposing ()
+
+            f x =
+              let
+                m = {value}
+
+                g : a -> a
+                g y = m
+              in
+              x
+        "#};
+        let interfaces = HashMap::from([basics_interface(), char_interface()]);
+        let outcome = check_module_recovering(&test_package(), &interfaces, &parse_source(&source));
+        let Outcome::Module(_, errors) = outcome else {
+            panic!("expected a module");
+        };
+
+        assert!(
+            matches!(errors.as_slice(), [CompilationError::Canonical(errors, _)] if errors.len() == 1),
+            "{}\n{:?}",
+            source,
+            errors
+        );
+    }
+}
+
+/// An instance's head writes a variable a reader can see, so the note on an escape inside
+/// a binding of the instance says a head is not an annotation. It does not say what the
+/// annotation of a declaration must do, which is not what went wrong.
+///
+/// Mutation-checked by giving `Within::Binding` the empty `head`, and by dropping the
+/// `LetVariableEscapes` test ahead of the rule's note in `notes`.
+#[test]
+fn an_escape_in_an_instance_says_its_head_is_not_an_annotation() {
+    let source = with_eq(indoc::indoc! {r#"
+        type Wrap a = Wrap a
+
+        instance Eq a => Eq (Wrap a) where
+          eq (Wrap x) r =
+            let
+              z : a
+              z = x
+            in
+            True
+    "#});
+    let error = one_type_error(&source);
+    let notes = error.notes();
+
+    assert!(
+        matches!(error.kind, typer::ErrorKind::LetVariableEscapes { .. }),
+        "{:?}",
+        error
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.ends_with("an instance's head is not an annotation")),
+        "{:?}",
+        notes
+    );
+    assert!(
+        !notes
+            .iter()
+            .any(|note| note.contains("a declaration's body")),
+        "{:?}",
+        notes
+    );
 }
 
 /// An annotation more general than its body is an error at the annotation.

@@ -3218,9 +3218,9 @@ pub enum Error {
     /// A lambda's parameter whose pattern can fail to match, and where the part of it that
     /// can fail was written, as in [`RefutableLetPattern`](Error::RefutableLetPattern).
     RefutableLambdaPattern(NodeSpan),
-    /// An annotation on a `let` binding that names a type variable or writes a context,
-    /// and where it was written. Whether such a variable is the enclosing declaration's
-    /// or the binding's own is not decided, so neither reading is accepted.
+    /// An annotation on a `let` binding that writes a context, which it cannot have
+    /// ([*`let … in`*](../../docs/spec/expressions.md#let--in)), and where the annotation
+    /// was written. A type variable in one is accepted.
     LetAnnotationContext(Name, NodeSpan),
     /// An annotation on a `let` binding, of a name that a destructuring pattern of the same
     /// `let` binds and no value or function binding does, with where the annotation was

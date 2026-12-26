@@ -332,6 +332,7 @@ pub(super) fn annotate_group(
 fn generalise(group: &[TypedLetTerm], types: &mut Types) -> Result<(), ErrorKind> {
     let mut equations = Vec::new();
     let mut undecided = Vec::new();
+    let mut hole_types = Vec::new();
 
     for binding in group {
         equations.push(constraint::let_binding_equation(binding));
@@ -348,10 +349,15 @@ fn generalise(group: &[TypedLetTerm], types: &mut Types) -> Result<(), ErrorKind
             undecided.push(field.field);
         }
         undecided.extend(obligations.into_iter().map(|obligation| obligation.tpe));
-        undecided.extend(holes);
+        hole_types.extend(holes);
     }
 
     let substitution = unifier::unify(equations)?;
+    // Kept for the later groups too, which have none of this group's equations.
+    types
+        .holes
+        .extend(hole_types.iter().map(|hole| substitution.apply_type(hole)));
+    undecided.extend(hole_types);
     types.check_let_variables(&substitution)?;
 
     let names: Vec<String> = group.iter().map(|b| b.binder.name.clone()).collect();
