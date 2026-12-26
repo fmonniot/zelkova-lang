@@ -21,7 +21,7 @@ pub mod layout;
 pub mod tokenizer;
 
 use crate::name::Name;
-use crate::position::{BytePos, NodeSpan, Span};
+use crate::position::{BytePos, NodeSpan, Position, Span};
 use crate::tuple::Tuple;
 pub use error::Error;
 use lalrpop_util::ParseError;
@@ -260,7 +260,8 @@ type LayoutItem = Result<(BytePos, tokenizer::Token, BytePos), Error>;
 /// A grammar error can be a layout rule seen from the grammar's side, which only the
 /// layout pass can recognise, so it gets to explain the error first. What it asks back —
 /// whether the chunk's tokens before a line parse on their own — is answered with the
-/// same entry point, on a `Layout` that ends where that line starts.
+/// same entry point, on a `Layout` that ends where that line starts. [`branch_arrow`]
+/// answers the other question it asks.
 fn parse_chunk<T>(
     chunk: &chunk::Chunk,
     entry: impl Fn(
@@ -272,13 +273,103 @@ fn parse_chunk<T>(
     entry(&mut indented).map_err(|e| {
         let error = after_a_name(e.into(), &chunk.tokens);
 
-        indented.explain(error, &chunk.tokens, |line_start| {
-            let before = chunk.tokens.iter().take_while(|item| {
-                matches!(item, Ok(token) if token.span.start.absolute.0 < line_start.absolute.0)
-            });
-            entry(&mut layout::Layout::new(before.cloned(), line_start)).is_ok()
-        })
+        indented.explain(
+            error,
+            &chunk.tokens,
+            |line_start| {
+                let before = chunk.tokens.iter().take_while(|item| {
+                    matches!(item, Ok(token) if token.span.start.absolute.0 < line_start.absolute.0)
+                });
+                entry(&mut layout::Layout::new(before.cloned(), line_start)).is_ok()
+            },
+            |line_start, branch_column| branch_arrow(&chunk.tokens, line_start, branch_column),
+        )
     })
+}
+
+/// Where the `->` of the `case` branch that starts at `line_start` begins, or `None` when no
+/// branch can be told to start there. `branch_column` is the column the branches of the
+/// `case` start on.
+///
+/// The tokens from `line_start` to the next `->` have to be a whole pattern, which the
+/// grammar's `Pattern` entry point answers. The search for that `->` gives up at a later line
+/// that starts at or left of `branch_column`, or, outside a bracket the pattern opened, at or
+/// left of the column of `line_start`: what is written there is not more of this pattern.
+///
+/// A pattern may also have started on an earlier line: `Just`, and a deeper `x -> 2` under
+/// it. So the answer is `None` too when a line above, left of this one and right of
+/// `branch_column`, makes a whole pattern with what runs up to the `->`.
+fn branch_arrow(
+    tokens: &[chunk::RawToken],
+    line_start: Position,
+    branch_column: usize,
+) -> Option<BytePos> {
+    let tokens: Vec<_> = tokens
+        .iter()
+        .filter_map(|item| item.as_ref().ok())
+        .collect();
+    let first = tokens.partition_point(|token| token.span.start.absolute.0 < line_start.absolute.0);
+
+    let mut arrow = None;
+    let mut line = line_start.line;
+    let mut brackets = 0usize;
+    for (index, token) in tokens.iter().enumerate().skip(first) {
+        let start = token.span.start;
+        if start.line != line {
+            line = start.line;
+            if start.column <= branch_column || (brackets == 0 && start.column <= line_start.column)
+            {
+                return None;
+            }
+        }
+
+        match token.value {
+            tokenizer::Token::LPar | tokenizer::Token::LBracket | tokenizer::Token::LBrace => {
+                brackets += 1;
+            }
+            tokenizer::Token::RPar | tokenizer::Token::RBracket | tokenizer::Token::RBrace => {
+                brackets = brackets.saturating_sub(1);
+            }
+            tokenizer::Token::Arrow => {
+                arrow = Some(index);
+                break;
+            }
+            _ => (),
+        }
+    }
+    let arrow = arrow?;
+
+    let is_pattern = |from: usize| {
+        let pattern = tokens[from..arrow].iter().map(|token| {
+            Ok::<_, Error>((
+                token.span.start.absolute,
+                token.value.clone(),
+                token.span.end.absolute,
+            ))
+        });
+
+        grammar::PatternParser::new().parse(pattern).is_ok()
+    };
+
+    if !is_pattern(first) {
+        return None;
+    }
+
+    for above in (0..first).rev() {
+        let start = tokens[above].span.start;
+        let opens_its_line = above == 0 || tokens[above - 1].span.start.line != start.line;
+        if !opens_its_line {
+            continue;
+        }
+        if start.column <= branch_column {
+            break;
+        }
+        if start.column < line_start.column && is_pattern(above) {
+            return None;
+        }
+    }
+
+    Some(tokens[arrow].span.start.absolute)
 }
 
 /// `error`, with an [`Error::SpacedDot`]'s `continues_a_name` kept only when the token
