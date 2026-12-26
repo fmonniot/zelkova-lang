@@ -161,6 +161,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-54 | bug | low | closed 2026-12-16 | A module's functions are canonicalized in `HashMap` order, so independent diagnostics come out in a different order on each run |
 | [BUG-55](bug-55.md) | bug | medium | open | A declaration that refers to an unannotated declaration of its own module is never type checked |
 | [BUG-56](bug-56.md) | bug | low | open | A trailing space after an annotation is reported as an annotation standing apart |
+| [BUG-57](bug-57.md) | bug | medium | open | A diagnostic in a file with `\r\n` line endings underlines the wrong text |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |
@@ -327,7 +328,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-77 | task | — | closed 2026-09-30 | String literals are specified but not tokenized |
 | [LANG-78](lang-78.md) | task | — | open | `std/core`'s `Task` has no `andThen` |
 | [LANG-79](lang-79.md) | task | — | open | Multi-line `"""` string literals are specified but not tokenized |
-| [LANG-80](lang-80.md) | task | — | open | The spec does not settle a string's unknown escape, surrogate escape or `\u{…}` digit count |
+| LANG-80 | task | — | closed 2026-12-26 | The spec does not settle a string's unknown escape, surrogate escape or `\u{…}` digit count |
 | LANG-81 | task | — | closed 2026-10-06 | A `Float` or `String` literal pattern is not checked by the typer and not emitted |
 | LANG-82 | task | — | closed 2026-12-13 | A character literal recognises no escape sequence |
 | LANG-83 | task | — | closed 2026-10-04 | A derivation is not checked, and a `derived` instance has no members |

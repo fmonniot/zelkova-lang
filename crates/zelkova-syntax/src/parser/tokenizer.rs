@@ -1274,7 +1274,7 @@ where
     ///
     /// Every character between the quotes is taken as written, except a `\`, which
     /// begins an escape sequence ([`consume_escape`](#method.consume_escape)). A string
-    /// may not contain an unescaped line ending, so meeting one — or the end of the file
+    /// may not contain a line ending, so meeting one — or the end of the file
     /// — before the closing quote is a `StringNotClosedError`; the line ending itself is
     /// left unconsumed, and the next poll resumes from it. A horizontal tab and a
     /// carriage return are rejected inside a string exactly as they are anywhere else
