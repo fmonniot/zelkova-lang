@@ -4285,3 +4285,60 @@ fn a_record_walked_into_a_function_emits() {
         "#}
     );
 }
+
+/// A facade signature written through an imported alias emits the boundary check of the
+/// type the alias names, effectful and `unsafe` alike.
+///
+/// Mutation-checked by building `Type::Type` for an alias in `Type::from_parser_type`: the
+/// aliased facade no longer canonicalizes.
+#[test]
+fn a_facade_behind_an_alias_emits_what_its_expansion_does() {
+    let mut interfaces = HashMap::from([
+        basics_interface(),
+        task_interface(),
+        result_interface(),
+        string_interface(),
+    ]);
+    let lib = checked_against(
+        indoc! {r#"
+            module Lib exposing (Effect, Pair)
+
+            import Task exposing (Task, Failure)
+            import Result exposing (Result)
+
+            type alias Effect a = Task (Result Failure a)
+
+            type alias Pair = (Int, Bool)
+        "#},
+        interfaces.clone(),
+    );
+    interfaces.insert(lib.canonical.name.name().clone(), lib.to_interface(None));
+
+    let aliased = checked_against(
+        indoc! {r#"
+            module foreign Test exposing (swap, run)
+
+            import Lib exposing (Effect, Pair)
+
+            unsafe swap : Pair -> Pair
+
+            run : Int -> Effect Pair
+        "#},
+        interfaces.clone(),
+    );
+    let written = checked_against(
+        indoc! {r#"
+            module foreign Test exposing (swap, run)
+
+            import Task exposing (Task, Failure)
+            import Result exposing (Result)
+
+            unsafe swap : (Int, Bool) -> (Int, Bool)
+
+            run : Int -> Task (Result Failure (Int, Bool))
+        "#},
+        interfaces,
+    );
+
+    assert_eq!(emit(&aliased), emit(&written));
+}

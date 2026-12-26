@@ -77,6 +77,7 @@ extern {
         "unsafe" => Token::Unsafe,
         "where" => Token::Where,
         "derived" => Token::Derived,
+        "alias" => Token::Alias,
     }
 }
 
@@ -123,8 +124,9 @@ CommaZeroOrMore<T>: Vec<T> = {
 // A soft keyword is a keyword in exactly one position and an ordinary lowercase
 // identifier everywhere else, so every token the lexer's soft-keyword table needs
 // an arm somewhere in `VarIdent`'s closure: `left`/`right`/`non` away from an
-// `infix` declaration's associativity, `foreign` away from a module header, and
-// `derived` away from a class or instance body, are re-admitted right here.
+// `infix` declaration's associativity, `foreign` away from a module header,
+// `derived` away from a class or instance body, and `alias` away from the position
+// after `type`, are re-admitted right here.
 // `unsafe`'s and `where`'s arms live one level up, each for its own reason.
 // Adding a word to the soft-keyword table without giving it an arm anywhere in
 // `VarIdent`'s closure takes the name out of the language in every position instead
@@ -135,6 +137,7 @@ NameIdent: Name = {
     "non" => Name::new("non"),
     "foreign" => Name::new("foreign"),
     "derived" => Name::new("derived"),
+    "alias" => Name::new("alias"),
 
     <"lo_ident"> => Name::new(<>),
 };
@@ -908,6 +911,18 @@ Union: UnionType = {
     },
 }
 
+// A type alias, `type alias Name a = Type`. `alias` is a keyword here alone: a type's
+// name is uppercase-initial, so the token after `type` says which declaration this is.
+Alias: TypeAlias = {
+    <l:@L> "type" "alias" <name: TypeIdent> <type_arguments: TypeVarIdent*> "=" <tpe: Type> <r:@R> =>
+        TypeAlias {
+            name,
+            type_arguments,
+            tpe,
+            span: NodeSpan::new(l, r)
+        },
+}
+
 Associativity: Associativity = {
     "left" => Associativity::Left,
     "right" => Associativity::Right,
@@ -1000,6 +1015,7 @@ Decl: Declaration = {
     "open block" <FunType> "close block" => Declaration::FunctionType(<>),
     "open block" <Infix> "close block" => Declaration::Infix(<>),
     "open block" <Union> "close block" => Declaration::Union(<>),
+    "open block" <Alias> "close block" => Declaration::Alias(<>),
     "open block" <ClassDecl> "close block" => Declaration::Class(<>),
     "open block" <InstanceDecl> "close block" => Declaration::Instance(<>),
 };

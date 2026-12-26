@@ -2406,6 +2406,7 @@ fn helper_interface() -> (Name, Interface) {
         values,
         unions: HashMap::new(),
         opaque_declarations: Default::default(),
+        aliases: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
@@ -3810,6 +3811,7 @@ fn basics_interface_with_plus() -> (Name, Interface) {
         values,
         unions,
         opaque_declarations: Default::default(),
+        aliases: Default::default(),
         opaque_unions: Default::default(),
         infixes,
         infix_functions: HashMap::new(),
@@ -9173,4 +9175,47 @@ fn an_emit_error_in_a_copy_in_its_own_module_is_drawn_there() {
     assert_eq!(label.file_id, ids[0]);
     assert_eq!(label.range.start, start);
     assert!(diagnostic.notes.is_empty(), "got {:?}", diagnostic.notes);
+}
+
+/// An alias imported from another module is the type it names there, both ways, and an
+/// instance of the named type is the alias's too.
+///
+/// Mutation-checked by publishing no aliases in `Module::to_interface`.
+#[test]
+fn an_imported_alias_and_what_it_names_are_one_type() {
+    let pkg = test_package();
+    let mut interfaces: HashMap<Name, Interface> = HashMap::from([basics_interface()]);
+
+    let lib = indoc::indoc! {r#"
+        module Lib exposing (Size, Pair, Same, origin)
+
+        class Same a where
+          same : a -> a
+
+        type Size = Small
+
+        type alias Pair a b = (a, b)
+
+        instance Same (Pair a b) where
+          same x = x
+
+        origin : Pair Size Size
+        origin = (Small, Small)
+    "#};
+    let lib = check_module(&pkg, &interfaces, &parse_source(lib)).expect("Lib should compile");
+    interfaces.insert(lib.canonical.name.name().clone(), lib.to_interface(None));
+
+    let app = indoc::indoc! {r#"
+        module App exposing ()
+
+        import Lib exposing (Size, Pair, Same, origin)
+
+        written : (Size, Size)
+        written = same origin
+
+        aliased : Pair Size Size
+        aliased = written
+    "#};
+    let app = check_module(&pkg, &interfaces, &parse_source(app));
+    assert!(app.is_ok(), "App should compile, got {:?}", app);
 }

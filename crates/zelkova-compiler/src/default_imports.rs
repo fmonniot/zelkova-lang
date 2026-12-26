@@ -195,8 +195,8 @@ impl DefaultImport {
     /// That is what `Maybe`, `Result` and `List` are, and `Char` and `String`, whose
     /// declarations in `std/core` are each a one-constructor union of their own name, as
     /// is [`Task`](../../docs/spec/evaluation-semantics.md#effects). The chapter does
-    /// not oblige `Task` to be a union: if it were declared as anything else — a type
-    /// alias, or a type the compiler knows without a declaration — this entry would be
+    /// not oblige `Task` to be a union: a type alias satisfies this entry too, and if it
+    /// were a type the compiler knows without a declaration, this entry would be
     /// silently dropped and nothing here would go red.
     ///
     /// A [`Unqualified::TypeAndVariants`] entry also needs the module to expose that
@@ -208,7 +208,9 @@ impl DefaultImport {
         let name = self.name();
         match self.unqualified {
             Unqualified::Everything | Unqualified::Nothing => true,
-            Unqualified::Type => interface.unions.contains_key(&name),
+            Unqualified::Type => {
+                interface.unions.contains_key(&name) || interface.aliases.contains_key(&name)
+            }
             Unqualified::TypeAndVariants => {
                 interface.unions.contains_key(&name) && !interface.opaque_unions.contains(&name)
             }
@@ -304,6 +306,7 @@ mod tests {
                 values: HashMap::new(),
                 unions,
                 opaque_declarations: Default::default(),
+                aliases: Default::default(),
                 opaque_unions: Default::default(),
                 infixes: HashMap::new(),
                 infix_functions: HashMap::new(),

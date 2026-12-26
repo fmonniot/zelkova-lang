@@ -88,7 +88,7 @@ A [type alias](types.md#type-aliases) over a record therefore names a record typ
 nothing else — no new type, and no constructor function of its fields. `Point` below is
 `{ x : Celsius, y : Celsius }` spelled shorter, in both directions.
 
-```zel expect=unimplemented
+```zel expect=ok
 module Example exposing (Celsius, Point, origin)
 
 type Celsius
@@ -100,9 +100,6 @@ origin : Point
 origin =
   { x = Celsius, y = Celsius }
 ```
-
-**Not implemented:** `type alias` is a syntax error before the braces are reached; see
-[Types](types.md#type-aliases).
 
 ## Building a record
 

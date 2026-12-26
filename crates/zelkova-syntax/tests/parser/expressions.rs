@@ -11,6 +11,7 @@ fn module(body: Expression) -> Module {
         imports: vec![],
         infixes: vec![],
         types: vec![],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![Function {
@@ -982,7 +983,7 @@ fn trailing_comma_record_is_rejected_at_the_close_brace_as_written() {
 }
 
 /// `ERR-18`: a stray `,`, and a soft keyword's word in a position that wants a type name
-/// (`type alias ...`, where `alias` is an ordinary lowercase name), print their text.
+/// (`type derived ...`, where `derived` is an ordinary lowercase name), print their text.
 #[test]
 fn stray_comma_and_name_are_named_as_written() {
     assert_eq!(
@@ -990,8 +991,8 @@ fn stray_comma_and_name_are_named_as_written() {
         "unexpected token: `,`"
     );
     assert_eq!(
-        rejection_message("module Main exposing (..)\n\ntype alias Pair = Int\n"),
-        "unexpected token: `alias`"
+        rejection_message("module Main exposing (..)\n\ntype derived Pair = Int\n"),
+        "unexpected token: `derived`"
     );
 }
 

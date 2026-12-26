@@ -528,6 +528,8 @@ pub struct Module {
     pub imports: Vec<Import>,
     pub infixes: Vec<Infix>,
     pub types: Vec<UnionType>,
+    /// Every `type alias` declaration, in source order.
+    pub aliases: Vec<TypeAlias>,
     /// Every `class` declaration, in source order.
     pub classes: Vec<ClassDecl>,
     /// Every `instance` declaration, in source order.
@@ -681,6 +683,7 @@ impl Module {
         let binding_foreign = matches!(modifier, Some(tokenizer::Token::Foreign));
 
         let mut types = vec![];
+        let mut aliases = vec![];
         let mut infixes = vec![];
         let mut classes = vec![];
         let mut instances = vec![];
@@ -718,6 +721,7 @@ impl Module {
                 }
                 Declaration::Infix(i) => infixes.push(i),
                 Declaration::Union(t) => types.push(t),
+                Declaration::Alias(a) => aliases.push(a),
                 Declaration::Class(c) => classes.push(c),
                 Declaration::Instance(i) => instances.push(i),
             }
@@ -785,6 +789,7 @@ impl Module {
             imports,
             infixes,
             types,
+            aliases,
             classes,
             instances,
             functions,
@@ -921,10 +926,11 @@ pub enum Declaration {
     FunctionType(FunType),
     /// Union types are also called custom types in Elm
     Union(UnionType),
+    Alias(TypeAlias),
     Infix(Infix),
     Class(ClassDecl),
     Instance(InstanceDecl),
-    // type aliases, infixes and ports will end up here
+    // ports will end up here
 }
 
 /// A `class` declaration: `class Eq a => Comparable a where`, and the members under it.
@@ -1078,6 +1084,17 @@ pub struct UnionType {
     pub type_arguments: Vec<Name>,
     pub variants: Vec<Type>, // TODO Restrict to Type::Unqualified
     /// Where the whole `type … = …` declaration was written.
+    pub span: NodeSpan,
+}
+
+/// `type alias Name a = Type`: a second name for a type. It declares no constructor.
+#[derive(Debug, PartialEq)]
+pub struct TypeAlias {
+    pub name: Name,
+    pub type_arguments: Vec<Name>,
+    /// The type to the right of the `=`.
+    pub tpe: Type,
+    /// Where the whole `type alias … = …` declaration was written.
     pub span: NodeSpan,
 }
 

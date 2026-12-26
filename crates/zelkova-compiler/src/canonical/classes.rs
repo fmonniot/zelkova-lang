@@ -423,7 +423,7 @@ pub(super) fn member_names(class: &parser::ClassDecl) -> impl Iterator<Item = (&
 pub(super) fn declare_classes<'a>(
     env: &mut RootEnvironment,
     classes: &'a [parser::ClassDecl],
-    types: &[parser::UnionType],
+    types: &HashMap<&Name, NodeSpan>,
 ) -> (Vec<(usize, &'a Name, &'a Name)>, Vec<Error>) {
     let mut declared: Vec<(usize, &Name, &Name)> = Vec::new();
     let mut first: HashMap<&Name, NodeSpan> = HashMap::new();
@@ -435,12 +435,12 @@ pub(super) fn declare_classes<'a>(
             continue;
         };
 
-        if let Some(tpe) = types.iter().find(|tpe| &tpe.name == name) {
+        if let Some(tpe) = types.get(name) {
             errors.push(Error::ClassNameTaken(
                 name.clone(),
                 NameTakenBy::Type,
                 class.span,
-                tpe.span,
+                *tpe,
             ));
             continue;
         }
@@ -629,19 +629,21 @@ pub(super) fn constraints(
         };
 
         let variable = match args {
-            [
-                parser::Type {
-                    kind: parser::TypeKind::Variable(variable),
-                    span,
-                },
-            ] => {
-                if bound.contains(&variable) {
-                    Some(variable.clone())
-                } else {
-                    errors.push(unbound(variable.clone(), *span));
+            [argument] => match constrained_variable(env, argument) {
+                Ok(Some(variable)) if bound.contains(&&variable) => Some(variable),
+                Ok(Some(variable)) => {
+                    errors.push(unbound(variable, argument.span));
                     None
                 }
-            }
+                Ok(None) => {
+                    errors.push(Error::ConstraintNotOnVariable(written.span));
+                    None
+                }
+                Err(error) => {
+                    errors.push(error);
+                    None
+                }
+            },
             _ => {
                 errors.push(Error::ConstraintNotOnVariable(written.span));
                 None
@@ -662,6 +664,31 @@ pub(super) fn constraints(
     } else {
         Err(errors)
     }
+}
+
+/// The type variable the argument of a constraint is: written as one, or through a type
+/// alias that names one. `None` for any other type.
+fn constrained_variable(
+    env: &RootEnvironment,
+    argument: &parser::Type,
+) -> Result<Option<Name>, Error> {
+    match &argument.kind {
+        parser::TypeKind::Variable(variable) => Ok(Some(variable.clone())),
+        parser::TypeKind::Unqualified(name, _) if is_alias(env, name) => {
+            Ok(match Type::from_parser_type(env, argument)? {
+                Type::Variable(variable) => Some(variable),
+                _ => None,
+            })
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Whether the type `name` in scope is a type alias.
+fn is_alias(env: &RootEnvironment, name: &Name) -> bool {
+    env.find_type(name)
+        .and_then(Provided::single)
+        .is_some_and(|declared| declared.alias.is_some())
 }
 
 /// The class and the head `instance` names, or every error that kept them from
@@ -713,6 +740,50 @@ fn instance_head(
     }
 }
 
+/// The head a type alias applied in one names: the expansion, held to the forms a head
+/// may take, as though it had been written. `argument` is where every error about it
+/// points.
+fn aliased_head_type(
+    env: &RootEnvironment,
+    argument: &parser::Type,
+) -> Result<InstanceHead, Vec<Error>> {
+    let invalid = |problem| vec![Error::InvalidInstanceHead(problem, argument.span)];
+    // The names of `types`, each of which has to be a type variable no earlier one is.
+    let variables = |types: &[&Type]| {
+        let mut variables: Vec<Name> = Vec::new();
+        for tpe in types {
+            match tpe {
+                Type::Variable(name) if variables.contains(name) => {
+                    return Err(invalid(InstanceHeadProblem::RepeatedVariable(name.clone())));
+                }
+                Type::Variable(name) => variables.push(name.clone()),
+                _ => return Err(invalid(InstanceHeadProblem::ArgumentNotVariable)),
+            }
+        }
+        Ok(variables)
+    };
+
+    match Type::from_parser_type(env, argument).map_err(|error| vec![error])? {
+        Type::Type(name, args) => Ok(InstanceHead::Type(
+            name,
+            variables(&args.iter().collect::<Vec<_>>())?,
+        )),
+        Type::Tuple(tuple) => {
+            variables(&tuple.iter().collect::<Vec<_>>())?;
+            Ok(InstanceHead::Tuple(tuple.try_map(
+                |element| match element {
+                    Type::Variable(name) => Ok(name.clone()),
+                    _ => Err(invalid(InstanceHeadProblem::ArgumentNotVariable)),
+                },
+            )?))
+        }
+        Type::Unit => Ok(InstanceHead::Unit),
+        Type::Variable(name) => Err(invalid(InstanceHeadProblem::Variable(name))),
+        Type::Arrow(..) => Err(invalid(InstanceHeadProblem::Function)),
+        Type::Record(_) => Err(invalid(InstanceHeadProblem::Record)),
+    }
+}
+
 /// The type an instance head applies its class to, held to the three forms a head may
 /// take.
 fn instance_head_type(
@@ -720,6 +791,9 @@ fn instance_head_type(
     argument: &parser::Type,
 ) -> Result<InstanceHead, Vec<Error>> {
     match &argument.kind {
+        parser::TypeKind::Unqualified(name, _) if is_alias(env, name) => {
+            aliased_head_type(env, argument)
+        }
         parser::TypeKind::Unqualified(name, args) => {
             let found = match env.find_type(name) {
                 Some(Provided::Own(declared) | Provided::One(declared, _)) => Some(declared),

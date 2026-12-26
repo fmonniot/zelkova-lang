@@ -29,7 +29,7 @@
 //! the module declares for it:
 //!
 //! - values: a function's name, and a class member's name (a member is a top-level value);
-//! - types: a `type` declaration's name;
+//! - types: the name of a `type` or `type alias` declaration;
 //! - constructors: each variant of a `type` declaration;
 //! - operators: an `infix` declaration's operator;
 //! - classes: a `class` declaration's name.
@@ -69,6 +69,7 @@ use crate::name::Name;
 use crate::{ModuleName, SourceSpan};
 use std::collections::HashSet;
 use zelkova_syntax::parser;
+use zelkova_syntax::position::NodeSpan;
 
 /// One error for each value, class member, type, constructor, operator or class this module
 /// declares that an import also brings in unqualified, in the order values, members, types,
@@ -99,6 +100,13 @@ pub(super) fn import_clashes(env: &RootEnvironment, source: &parser::Module) -> 
                 _ => None,
             })
     });
+    let mut types: Vec<(&Name, NodeSpan)> = source
+        .types
+        .iter()
+        .map(|tpe| (&tpe.name, tpe.span))
+        .chain(source.aliases.iter().map(|alias| (&alias.name, alias.span)))
+        .collect();
+    types.sort_by_key(|(_, span)| span.span().map(|span| span.start.0));
     let classes = source
         .classes
         .iter()
@@ -107,10 +115,9 @@ pub(super) fn import_clashes(env: &RootEnvironment, source: &parser::Module) -> 
         .chain(members)
         .map(|(name, span)| (ClashKind::Value, name, span))
         .chain(
-            source
-                .types
-                .iter()
-                .map(|tpe| (ClashKind::Type, &tpe.name, tpe.span)),
+            types
+                .into_iter()
+                .map(|(name, span)| (ClashKind::Type, name, span)),
         )
         .chain(constructors.map(|(name, span)| (ClashKind::Constructor, name, span)))
         .chain(
