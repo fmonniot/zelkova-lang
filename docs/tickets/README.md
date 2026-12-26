@@ -189,7 +189,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-26 | task | — | closed 2026-12-13 | A qualified type whose module is not imported is reported as a missing type |
 | ERR-27 | task | — | closed 2026-12-13 | A name collision's labels blame the file that matches its path when the other one does not |
 | ERR-28 | task | — | closed 2026-12-13 | A module-name mismatch's "declare `module X`" note suggests a name no module can have |
-| [ERR-29](err-29.md) | task | — | open | A field access on a number is rejected by the typer for `1.name` and by the tokenizer for `1.5.name` |
+| ERR-29 | task | — | closed 2026-12-26 | A field access on a number is rejected by the typer for `1.name` and by the tokenizer for `1.5.name` |
 | ERR-30 | task | — | closed 2026-12-13 | An exposed name that two imports both brought in is reported with no "imported from" note |
 | ERR-31 | task | — | closed 2026-12-13 | A declaration-versus-import note advises a qualified spelling the module's own name cannot give when the import is aliased |
 | ERR-32 | task | — | closed 2026-12-20 | An unexpected-token error's "expected" note lists the grammar's terminal names, `Debug`-quoted |

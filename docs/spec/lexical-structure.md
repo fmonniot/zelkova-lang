@@ -643,12 +643,10 @@ A `.` that no digit follows is not part of the literal. `1.name` is the literal 
 [field access](records.md#reading-a-field), and `1.5.name` is the literal `1.5` followed by one; a
 number is not a record, so each is a type error.
 
-**Known gap:** the second is rejected as a malformed number, before the type checker sees it
-([`docs/tickets/err-29.md`](../tickets/err-29.md)):
-
-```zel expect=parse-error:MultipleDecimalPoints
+```zel expect=type-error:NotARecord
 module Example exposing ()
 
+f : Int
 f = 1.5.name
 ```
 

@@ -531,8 +531,8 @@ pub enum TokenizerErrorType {
     /// *Integers* in `docs/spec/lexical-structure.md` makes a literal outside that range
     /// an error. `docs/decisions/dec-16.md` is the argument for that width.
     IntegerOverflow,
-    /// A numeric literal (`consume_number`) contains a second `.` — `1.2.3` — which no
-    /// float grammar accepts. Raised as soon as the second point is seen, rather than
+    /// A numeric literal (`consume_number`) contains a second `.` that a digit follows —
+    /// `1.2.3` — which no float grammar accepts. Raised as soon as the second point is seen, rather than
     /// handed to `f64::from_str` on a buffer no error message could describe precisely
     /// (`BUG-12`).
     MultipleDecimalPoints,
@@ -1572,7 +1572,10 @@ where
     ///
     /// The accumulation loop only ever puts ASCII digits and at most one `.` into
     /// `buf`, and a `.` only when an ASCII digit follows it, so `buf` never ends in
-    /// one (`docs/spec/lexical-structure.md`, *Floats*). Rust's float grammar accepts
+    /// one (`docs/spec/lexical-structure.md`, *Floats*). A second `.` that an ASCII
+    /// digit follows is [`TokenizerErrorType::MultipleDecimalPoints`]; a `.` that
+    /// none follows ends the literal (*Numeric literals that are rejected*, in the
+    /// same chapter). Rust's float grammar accepts
     /// every such string, so `f64::from_str` cannot fail on it; `i64::from_str` still
     /// can, on sheer magnitude. Both `from_str` calls at the end nevertheless report their failure
     /// as an error: before this tightened the loop to `is_ascii_digit`,
@@ -1596,10 +1599,11 @@ where
             if c.is_ascii_digit() {
                 buf.push(c);
             } else if c == '.' {
-                // A float has a digit on each side of its point. Without one after
-                // it the `.` is not part of this literal: it is left in the input
-                // as punctuation, and the integer ends here.
-                if !is_float && !self.lookahead.1.is_some_and(|next| next.is_ascii_digit()) {
+                // A `.` continues the literal only when a digit follows it, before
+                // the fraction and after it alike. Otherwise it is not part of this
+                // literal: it is left in the input as punctuation, and the number
+                // ends here.
+                if !self.lookahead.1.is_some_and(|next| next.is_ascii_digit()) {
                     break;
                 }
                 if is_float {
@@ -2261,18 +2265,13 @@ mod tests {
         }
     }
 
-    /// Neighbouring spellings of a point after an integer, which the rule above decides
-    /// without anyone having asked (`LANG-3`): the guard looks only at the character
-    /// after the *first* `.`, so `1.name` is the integer `1`, a [`Token::Dot`] and `name`
-    /// (the grammar then reads a field access on a literal), and `1..2` is `1`, `..` and
-    /// `2` rather than a `MultipleDecimalPoints` error. `1.5.name` is untouched: the
-    /// guard has already let its first `.` through, so the second still ends in
-    /// `MultipleDecimalPoints`.
+    /// A `.` that no digit follows is not part of the literal before it, so `1.name` is the
+    /// integer `1`, a [`Token::Dot`] and `name` (the grammar then reads a field access on a
+    /// literal), and `1..2` is `1`, `..` and `2` rather than a `MultipleDecimalPoints` error.
     ///
     /// Verified to fail by deleting the `lookahead.1` guard at the top of
     /// `consume_number`'s `'.'` arm: `1.name` then reads as `Float { value: 1.0 }` and
-    /// `name`, and the first assertion goes red. The `1.5.name` assertion pins behaviour
-    /// the guard does not touch, so it is not affected by that mutation.
+    /// `name`, and the first assertion goes red.
     #[test]
     fn point_after_an_integer_is_decided_by_the_next_character() {
         assert_eq!(
@@ -2283,17 +2282,25 @@ mod tests {
             tokenize("1..2"),
             vec![int_token(1), Token::DotDot, int_token(2)]
         );
+    }
 
-        let items = drain_capped("1.5.name", 20);
+    /// The same rule after a fraction: the literal ends at a second `.` that no digit
+    /// follows, so `1.5.name` reads a field off `1.5` as `1.name` reads one off `1`, `1.5.`
+    /// is a float and a [`Token::SpacedDot`], and `1.5..2` is a float, `..` and `2`.
+    ///
+    /// Verified to fail by restoring the `!is_float &&` condition to the `lookahead.1`
+    /// guard in `consume_number`'s `'.'` arm: each of the three is then a
+    /// `MultipleDecimalPoints`.
+    #[test]
+    fn point_after_a_fraction_is_decided_by_the_next_character() {
         assert_eq!(
-            errors_of(&items),
-            vec![&TokenizerError::new(
-                BytePos(0),
-                BytePos(4),
-                TokenizerErrorType::MultipleDecimalPoints
-            )],
-            "got {:?}",
-            items
+            tokenize("1.5.name"),
+            vec![float_token(1.5), Token::Dot, ident_token("name")]
+        );
+        assert_eq!(tokenize("1.5."), vec![float_token(1.5), Token::SpacedDot]);
+        assert_eq!(
+            tokenize("1.5..2"),
+            vec![float_token(1.5), Token::DotDot, int_token(2)]
         );
     }
 
