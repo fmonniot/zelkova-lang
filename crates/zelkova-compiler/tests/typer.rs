@@ -1306,42 +1306,360 @@ fn a_typed_declaration_carries_the_types_of_its_interior() {
     assert_eq!(format!("{}", cond.tpe), "Bool");
 }
 
-/// A declaration whose body reaches a name the typer's environment does not hold is
-/// present in what comes back, marked as un-typed.
+/// A declaration that mentions one that does not type check is present in what comes back,
+/// marked as un-typed, and is not blamed: the one error is the helper's.
 ///
-/// `helper` carries no annotation, so the typer's first pass — which registers the
-/// module's *annotated* values — never puts it in the environment, and `answer`'s body
-/// cannot be inferred. Neither is a mistake in the source, so neither is an error; what
-/// it may not be is missing, because a backend handed a map without `answer` in it
-/// cannot tell that from a declaration that checked.
+/// `helper` has no annotation and its body does not check, so it has no type. `answer` also
+/// holds a mistake of its own, `'c'` where its annotation says `Int`, which is not reported
+/// either: nothing about it was checked. What `answer` may not be is missing, or typed,
+/// because a backend would take either for a declaration that checked. `through` mentions
+/// it only by way of `between`, which is walked past in its turn.
 ///
-/// `helper` itself is asserted typed, so this cannot pass by the whole map being empty.
-///
-/// Mutation-checked by restoring the bare `continue` on the
-/// `Err(ErrorKind::UnboundVariable { .. })` arm of `type_check`: `answer` goes missing
-/// and the lookup panics.
+/// Mutation-checked by putting a rejected declaration in the environment at a fresh
+/// variable: `answer` is then checked and reports its `'c'`.
 #[test]
-fn a_declaration_the_typer_cannot_resolve_comes_back_marked() {
+fn a_declaration_naming_one_that_does_not_check_comes_back_marked() {
     let source = indoc::indoc! {r#"
-        module Test exposing (answer)
-        helper = 1
+        module Test exposing (answer, through)
+        helper = if 1 then 2 else 3
         answer : Int
-        answer = helper
+        answer = if True then helper else 'c'
+        between = helper
+        through : Int
+        through = between
     "#};
 
+    let interfaces = HashMap::from([basics_interface(), char_interface()]);
+    let canonical = canonicalize_with_interfaces(source, &interfaces)
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+    let typer::TypeCheck { solved, errors, .. } =
+        typer::type_check_recovering(&canonical, &interfaces);
+
+    match errors.as_slice() {
+        [error] => assert_eq!(error.declaration.as_str(), "helper"),
+        other => panic!("expected `helper`'s error alone, got {:?}", other),
+    }
+    assert!(matches!(
+        solved.get(&Name::new("helper")),
+        Some(Solved::Rejected)
+    ));
+    for (user, named) in [
+        ("answer", "test-project:Test.helper"),
+        ("between", "test-project:Test.helper"),
+        ("through", "test-project:Test.between"),
+    ] {
+        match solved.get(&Name::new(user)) {
+            Some(Solved::UnboundName { name, .. }) => assert_eq!(name, named),
+            other => panic!("expected `{}` to be marked un-typed, got {:?}", user, other),
+        }
+    }
+}
+
+// ── BUG-55: declarations written without an annotation ───────────────────────
+
+/// A declaration that uses an unannotated helper of its own module is checked: the mistake
+/// in it is reported, under `Just` in `a + Just 2`, with the annotation that asked for the
+/// `Int` as its explanation.
+///
+/// Mutation-checked by not inserting an inferred declaration's type in the environment: `f`
+/// is then `Solved::UnboundName` and the module checks.
+#[test]
+fn a_mistake_beside_an_unannotated_helper_is_reported() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (f)
+
+        import Maybe exposing (Maybe(..))
+
+        k a b =
+          a
+
+        f : Int -> Int
+        f a =
+          k (a + Just 2) a
+    "#};
+    let mut interfaces = core_interfaces();
+    let (name, maybe) = maybe_interface();
+    interfaces.insert(name, maybe);
+
+    let errors = match check_module(&test_package(), &interfaces, &parse_source(source)) {
+        Err(CompilationError::Type(errors, _)) => errors,
+        other => panic!("expected a type error, got {:?}", other),
+    };
+    let [error] = errors.as_slice() else {
+        panic!("expected one type error, got {:?}", errors);
+    };
+    assert!(
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "{:?}",
+        error.kind
+    );
+    assert_eq!(error.declaration.as_str(), "f");
+    assert_eq!(
+        ranges(&error.labels()),
+        vec![
+            range_within(source, "a + Just 2", "Just"),
+            range_of(source, "f : Int -> Int"),
+        ]
+    );
+}
+
+/// An unannotated helper is as general as its body allows, so one declaration may use it at
+/// two types, and it is inferred before the helpers that use it whatever their names: `a`
+/// needs `b`'s type and `b` needs `c`'s.
+///
+/// Mutation-checked by reversing the groups `inference_groups` returns (`a` is inferred
+/// first and is `UnboundName`), and by checking each use at the inferred type itself instead
+/// of an instance of it, which `Types::by_name` does for a binder.
+#[test]
+fn an_unannotated_helper_is_general_and_inferred_before_its_users() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (both)
+        a x = b x
+        b x = c x
+        c x = x
+        both : Int -> Bool -> (Int, Bool)
+        both n p = (a n, a p)
+    "#};
     let solved = solved(source);
 
-    match solved.get(&Name::new("answer")) {
-        Some(Solved::UnboundName { name, .. }) => {
-            assert_eq!(name, "test-project:Test.helper")
+    for helper in ["a", "b", "c"] {
+        match &typed_declaration(&solved, helper).tpe {
+            typer::Type::Fun {
+                param_tpe,
+                return_tpe,
+            } => {
+                assert!(matches!(**param_tpe, typer::Type::Variable(_)));
+                assert_eq!(param_tpe, return_tpe, "`{}`", helper);
+            }
+            other => panic!("expected `{}` to be a function, got {}", helper, other),
         }
-        other => panic!("expected `answer` to be marked un-typed, got {:?}", other),
     }
+    typed_declaration(&solved, "both");
+}
+
+/// Unannotated declarations that mention each other are inferred together, so a use of one
+/// is held to what the other's body says: `odd` is a function of an `Int` only because `even`
+/// passes it one.
+///
+/// Mutation-checked by inferring each member of a group on its own: `even` is then
+/// `UnboundName`, and so is `f`.
+#[test]
+fn unannotated_declarations_that_mention_each_other_are_inferred_together() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        even n p = if p then 0 else odd n p
+        odd n p = if p then n else even n p
+        f : Bool -> Int
+        f b =
+          odd 'c' b
+    "#};
+    let error = one_type_error(source);
+
+    assert_eq!(error.declaration.as_str(), "f");
+    assert_eq!(ranges(&error.labels())[0], range_of(source, "'c'"));
+}
+
+/// Two members of one group that disagree are one error, at the member whose text the
+/// failing constraint is about, and none of the group has a type.
+///
+/// Mutation-checked by blaming the group's first member for every such error: the
+/// declaration named is `p`.
+#[test]
+fn a_disagreement_inside_a_group_is_blamed_on_one_member() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        p b = if b then 1 else q b
+        q b = if b then p b else 'c'
+        f : Bool -> Bool
+        f b = p b
+    "#};
+    let error = one_type_error(source);
+
+    assert!(
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "{:?}",
+        error.kind
+    );
+    assert_eq!(error.declaration.as_str(), "q");
+    assert_eq!(ranges(&error.labels())[0], range_of(source, "'c'"));
+}
+
+/// Each member of a group with a mistake of its own is reported, in the order of the names,
+/// and one member's mistake does not hide another's.
+///
+/// Mutation-checked by returning at the first member `infer_group` finds an error in.
+#[test]
+fn every_member_of_a_group_with_a_mistake_is_reported() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+        p b = if 1 then b else q b
+        q b = if 2 then b else r b
+        r b = p b
+    "#};
+    let errors = type_errors(source);
 
     assert_eq!(
-        format!("{}", typed_declaration(&solved, "helper").tpe),
-        "Int"
+        errors
+            .iter()
+            .map(|error| error.declaration.as_str())
+            .collect::<Vec<_>>(),
+        vec!["p", "q"]
     );
+}
+
+/// The errors of a module's values come out in the order of their names, although the
+/// unannotated ones are checked first.
+///
+/// Mutation-checked by leaving out the sort in `type_check_recovering`: `z` comes first.
+#[test]
+fn errors_of_unannotated_and_annotated_declarations_are_in_name_order() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (a)
+        z = if 1 then 2 else 3
+        a : Int
+        a = 'c'
+    "#};
+
+    assert_eq!(
+        type_errors(source)
+            .iter()
+            .map(|error| error.declaration.as_str())
+            .collect::<Vec<_>>(),
+        vec!["a", "z"]
+    );
+}
+
+/// A reference to an annotated declaration reads its annotation, so a cycle through one is
+/// not a group: `h` is inferred alone, against `f : a -> Int`, and may use `f` at a type
+/// `f`'s own use of `h` does not.
+///
+/// Mutation-checked by keeping the annotated declarations in `inference_groups`' graph and
+/// dropping them from what it returns: `h` and `k` are then one group, `k` is one type
+/// throughout it, and `h`'s two uses of `k` disagree.
+#[test]
+fn an_annotated_declaration_breaks_a_cycle() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        h x = f (k 1, k 'c')
+        k x = if True then x else keep x (f x)
+        keep a b = a
+        f : a -> Int
+        f a = h (h a)
+    "#};
+
+    assert_eq!(
+        format!("{}", typed_declaration(&solved(source), "f").tpe.clone())
+            .split(" -> ")
+            .last(),
+        Some("Int")
+    );
+}
+
+/// A use of a declaration from another one does not supply its record type, members of one
+/// group included: `q` passes `p` a record, and `r.x` in `p` is an error all the same.
+///
+/// Mutation-checked by solving the group's members together only: `r` is then `{ x : Int }`
+/// and the module checks.
+#[test]
+fn a_member_of_a_group_does_not_supply_anothers_record_type() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        p b r = if b then r.x else q b
+        q b = p b { x = 1 }
+        f : Bool -> Int
+        f b = q b
+    "#};
+    let error = one_type_error(source);
+
+    assert!(
+        matches!(error.kind, typer::ErrorKind::RecordTypeUnknown { .. }),
+        "{:?}",
+        error.kind
+    );
+    assert_eq!(error.declaration.as_str(), "p");
+    assert_eq!(ranges(&error.labels())[0], range_of(source, "r.x"));
+}
+
+/// A constraint is not inferred for a helper another declaration uses: the helper is
+/// reported once, and neither the use that could have decided its type nor the one that is
+/// wrong adds an error.
+///
+/// Mutation-checked by not discharging a group's obligations: `same` then checks, and the
+/// error is `wrong`'s `'c'`.
+#[test]
+fn a_helper_needing_a_constraint_is_reported_once() {
+    let source = with_eq(indoc::indoc! {r#"
+        same x y = eq x y
+
+        right : Int -> Bool
+        right n = same n n
+
+        wrong : Int -> Bool
+        wrong n = same n 'c'
+    "#});
+    let error = one_type_error(&source);
+
+    assert!(
+        matches!(
+            error.kind,
+            typer::ErrorKind::ConstraintNeedsAnnotation { .. }
+        ),
+        "{:?}",
+        error.kind
+    );
+    assert_eq!(error.declaration.as_str(), "same");
+}
+
+/// The class obligations of a group are read against what the whole group solved. `p`'s `eq`
+/// is on a variable its own body leaves open and `q` makes an `Int`, so nothing is left to
+/// ask an annotation for. In the second module nothing makes it anything, and the error is at
+/// `p`, whose `eq` it is, and not at `q`.
+///
+/// Mutation-checked by discharging each member's obligations against its own solution: the
+/// first module is rejected.
+#[test]
+fn a_groups_obligations_are_read_against_the_whole_group() {
+    let decided = with_eq(indoc::indoc! {r#"
+        p n m = if eq n m then True else q n m
+        q n m = if eq n 1 then True else p m n
+    "#});
+    assert!(run(&decided).is_ok(), "{:?}", run(&decided).err());
+
+    let open = with_eq(indoc::indoc! {r#"
+        p n m = if eq n m then True else q n m
+        q n m = p m n
+    "#});
+    let error = one_type_error(&open);
+    assert!(
+        matches!(
+            error.kind,
+            typer::ErrorKind::ConstraintNeedsAnnotation { .. }
+        ),
+        "{:?}",
+        error.kind
+    );
+    assert_eq!(error.declaration.as_str(), "p");
+}
+
+/// A name that did not resolve explains a field read from it in a group of several members
+/// as it does in one declaration, so the group reports nothing beside the name's own error.
+///
+/// Mutation-checked by handing the group's joint solve no holes: `missing.x` is then
+/// reported as a record type nothing supplies.
+#[test]
+fn a_hole_explains_a_field_read_from_it_in_a_group() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+        p b = if b then missing.x else q b
+        q b = p b
+    "#};
+    let interfaces = HashMap::from([basics_interface(), char_interface()]);
+    let zelkova_compiler::canonical::Canonicalized {
+        module: canonical, ..
+    } = canonicalize_recovering_with_interfaces(source, &interfaces);
+    let typer::TypeCheck { errors, .. } = typer::type_check_recovering(&canonical, &interfaces);
+
+    assert!(errors.is_empty(), "{:?}", errors);
 }
 
 /// A declaration the term language cannot express is an error, not a skip: it comes back
@@ -6213,23 +6531,20 @@ fn a_derivation_that_shadows_a_binder_is_still_checked() {
     assert_eq!(ranges(&error.labels())[0], range_of(source, "1"),);
 }
 
-/// A derivation binding that names an unannotated value of its own module is one the typer
-/// walks past, as it walks past a declaration naming one: `helper` has no type in the typer's
-/// environment, so `combine` answers `UnboundName`. That is no error, and the binding is
-/// accounted for as unchecked rather than dropped, so a class nothing derives does not pass
-/// for one whose derivation checked. Annotated `helper : Int`, the same `combine` is a type
-/// error, which is what the record stands in for.
+/// A derivation binding is checked against the type inferred for an unannotated value it
+/// names, and one that names a value that does not check is walked past, as a declaration
+/// naming one is: the value's error is the only one, the class is not rejected for it, and
+/// the binding is accounted for as unchecked, with that error behind it, rather than dropped.
 ///
-/// Mutation-checked by answering `continue` for `Some(Ok(_)) | None` in `DerivationCheck::of`:
-/// nothing is recorded and the first `unchecked_derivations` assertion goes red; and by
-/// changing the `true` the `Some(Err(kind))` arm ends in to `continue`: the rejected binding is
-/// not recorded and the second goes red.
+/// Mutation-checked by answering `continue` for `Ok(_)` in `DerivationCheck::of`: nothing is
+/// recorded and the first `unchecked_derivations` assertion goes red; and by doing so at the
+/// end of the `Err(kind)` arm: the rejected binding is not recorded and the second goes red.
 #[test]
-fn a_derivation_binding_naming_an_unannotated_value_is_recorded_unchecked() {
+fn a_derivation_binding_naming_a_value_that_does_not_check_is_recorded_unchecked() {
     let source = indoc::indoc! {r#"
         module Test exposing ()
 
-        helper = 1
+        helper = if 1 then 2 else 3
 
         class Eq a where
           eq : a -> a -> Bool
@@ -6251,7 +6566,10 @@ fn a_derivation_binding_naming_an_unannotated_value_is_recorded_unchecked() {
         ..
     } = typer::type_check_recovering(&canonical, &interfaces);
 
-    assert!(errors.is_empty(), "{:?}", errors);
+    match errors.as_slice() {
+        [error] => assert_eq!(error.declaration.as_str(), "helper"),
+        other => panic!("expected `helper`'s error alone, got {:?}", other),
+    }
     assert!(
         rejected_derivations.is_empty(),
         "{:?}",
@@ -6262,7 +6580,7 @@ fn a_derivation_binding_naming_an_unannotated_value_is_recorded_unchecked() {
             assert_eq!(unchecked.class.as_str(), "Eq");
             assert_eq!(unchecked.member.as_str(), "eq");
             assert_eq!(unchecked.binding.name.as_str(), "combine");
-            assert!(!unchecked.binding.reported);
+            assert!(unchecked.binding.reported);
             assert_eq!(
                 unchecked
                     .binding
@@ -6275,10 +6593,10 @@ fn a_derivation_binding_naming_an_unannotated_value_is_recorded_unchecked() {
         other => panic!("expected `combine` alone to be unchecked, got {:?}", other),
     }
 
-    // Annotated `helper : Int`, `combine` is rejected, and a rejected binding is recorded
-    // too, with its error reported.
-    let annotated = source.replace("helper = 1", "helper : Int\nhelper = 1");
-    let canonical = canonicalize_with_interfaces(&annotated, &interfaces)
+    // With a `helper` that checks, `combine` is rejected for answering its `Int`, and a
+    // rejected binding is recorded too, with its error reported.
+    let sound = source.replace("helper = if 1 then 2 else 3", "helper = 1");
+    let canonical = canonicalize_with_interfaces(&sound, &interfaces)
         .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
     let typer::TypeCheck {
         errors,
