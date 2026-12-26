@@ -434,10 +434,14 @@ was written, so `infix left 6 (+) = add` is equally correct whether `add` names 
 parameters, names one, or names none — all three are ways of writing a function of type
 `a -> b -> c`.
 
-**Not implemented:** the `infix` declaration is accepted whatever the function's type, and so
-is every use of the operator, so a function of the wrong shape is caught nowhere
-([`docs/tickets/lang-28.md`](../tickets/lang-28.md)). No block above pins this, because no
-phase rejects the declaration.
+The function must be annotated, whether or not the operator is
+[exposed](modules.md#an-exposed-operators-function-must-be-annotated), and the annotation is
+where its two arguments are read from.
+
+**Not implemented:** the `infix` declaration is accepted whatever the function's type and
+whether or not it is annotated, and so is every use of the operator
+([`docs/tickets/lang-28.md`](../tickets/lang-28.md)). Several examples in these chapters declare
+an operator over an unannotated function for that reason.
 
 ### An operator has one `infix` declaration
 

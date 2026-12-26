@@ -41,6 +41,10 @@ canonicalizes and type-checks (the JavaScript backend refuses a `let` for the un
 that it cannot emit one yet), with the annotation of `x` three lines above its binding and a blank
 line and a comment between them.
 
+**Settled (2026-12-26, by the language owner):** a `let` annotation follows the declaration rule, directly above its binding. The compiler change is a follow-up `LANG-` ticket, as the approach says.
+[`DEC-32` decision 13](../decisions/dec-32.md#13--a-let-bindings-annotation-stands-directly-above-it) has the reasons. Where the text below says the
+choice is open, this paragraph answers it.
+
 **Approach:** the ticket does not choose; the answer is the language owner's.
 
 - *A `let` annotation follows the declaration rule.* The sentence in `expressions.md` is replaced

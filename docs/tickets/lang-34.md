@@ -42,6 +42,10 @@ Found while writing [`docs/spec/name-resolution.md`](../spec/name-resolution.md)
 whose *Scopes* section names lambdas as a binding position the language has and the compiler
 does not.
 
+**Settled (2026-12-26, by the language owner):** `\` is not an operator character in any position of an operator name. The chapter's character list has already dropped it, with a **Known gap:** block this ticket turns red.
+[`DEC-32` decision 6](../decisions/dec-32.md#6---is-not-an-operator-character) has the reasons. Where the text below says the
+choice is open, this paragraph answers it.
+
 **Approach:** three things move, and the ticket picks none of them:
 
 1. **`\` stops being an operator character.** Removing it from `is_operator_char` and adding a

@@ -480,12 +480,25 @@ an unclosed single-line string. [`docs/tickets/lang-79.md`](../tickets/lang-79.m
 An operator is a run of one or more of these characters:
 
 ```
-! # $ % & * + - . / < = > ? @ \ ^ | ~ :
+! # $ % & * + - . / < = > ? @ ^ | ~ :
 ```
 
 Operators are subject to maximal munch like every other token, so `a<=b` is `a`, `<=`, `b`,
 and an operator only ends where a character outside that set begins. Two consecutive hyphens
-start a comment, so no operator may contain `--`.
+start a comment, so no operator may contain `--`. `\` opens a
+[lambda](expressions.md#lambdas) and is not an operator character.
+
+**Known gap:** the compiler still reads `\` as an operator character, so it accepts an operator
+spelled with one ([`docs/tickets/lang-34.md`](../tickets/lang-34.md)):
+
+```zel expect=ok
+module Example exposing ()
+
+infix left 5 (/\) = both
+
+both a b =
+  a
+```
 
 Seven spellings are punctuation rather than operator names, and may not be declared or
 redefined:
@@ -588,6 +601,19 @@ A numeric literal may contain at most one `.`; a second one ends the literal in 
 module Example exposing (f)
 
 f = 1.2.3
+```
+
+A `.` that no digit follows is not part of the literal. `1.name` is the literal `1` followed by a
+[field access](records.md#reading-a-field), and `1.5.name` is the literal `1.5` followed by one; a
+number is not a record, so each is a type error.
+
+**Known gap:** the second is rejected as a malformed number, before the type checker sees it
+([`docs/tickets/err-29.md`](../tickets/err-29.md)):
+
+```zel expect=parse-error:MultipleDecimalPoints
+module Example exposing ()
+
+f = 1.5.name
 ```
 
 A numeric literal may not continue into a non-ASCII digit. `1١` looks, to a human, like two

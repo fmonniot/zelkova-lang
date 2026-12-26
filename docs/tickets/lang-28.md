@@ -35,6 +35,10 @@ inference hits `UnboundVariable` is skipped rather than reported — the gap
 declarations in `std/core/src` go unchecked today. So an operator of the wrong shape is
 caught nowhere, and the first thing that would notice is code generation.
 
+**Settled (2026-12-26, by the language owner):** the annotation placement, in `do_infixes`, and every function an `infix` names must be annotated, exposed operator or not. An unannotated one is an error too. The chapter states both rules; the spec examples and fixtures that declare an operator over an unannotated function gain an annotation here.
+[`DEC-32` decision 5](../decisions/dec-32.md#5--the-function-an-infix-declaration-names-must-be-annotated) has the reasons. Where the text below says the
+choice is open, this paragraph answers it.
+
 **Approach:** two placements, with different reach, and this ticket does not choose.
 
 *From the annotation, in `do_infixes`.* Count the arrows on the `parser::Type` the function

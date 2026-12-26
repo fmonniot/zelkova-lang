@@ -83,7 +83,8 @@ x = Widget.small
 
 A type variable is a lowercase-initial identifier. It stands for a complete type, and it is
 universally quantified over the declaration it appears in: a variable in an annotation means
-*the caller chooses*, and the declaration must work for every choice.
+*the caller chooses*, and the declaration must work for every choice. An annotation inside a
+`let` may also name a variable of [the annotation around it](expressions.md#let--in).
 
 ```zel expect=ok
 module Example exposing (constant)

@@ -821,6 +821,25 @@ f n =
   (let y = n in y, y)
 ```
 
+A `let` may appear wherever an expression may, parenthesised in argument position and bare
+elsewhere, and it extends rightward as far as it can. Used as an operator's right operand it
+swallows everything after it, so `1 + let y = 2 in y + 3` is `1 + (let y = 2 in (y + 3))`.
+
+**Not implemented:** a `let` is rejected as an operator's operand unless it is parenthesised
+([`docs/tickets/lang-97.md`](../tickets/lang-97.md)).
+
+```zel expect=unimplemented
+module Example exposing ()
+
+infix left 6 (+) = add
+
+add a b =
+  a
+
+f =
+  1 + let y = 2 in y
+```
+
 A binding written without an annotation is as general as its body allows, so one function a
 `let` binds may be used at two types in the same expression. A binding's type is never more
 general than the names it uses from outside the `let`: a binding that uses a parameter of the
@@ -855,9 +874,17 @@ f n b =
   y
 ```
 
-**Known gap:** an annotation on a `let` binding that names a type variable or a context
-should be accepted, and is rejected ([`LANG-92`](../tickets/lang-92.md)); what such a variable
-names is [an open question](#open-questions).
+A type variable in a `let` binding's annotation is the enclosing annotation's variable of that
+name when there is one: the annotation of the declaration the `let` is written in, or of a `let`
+binding around it. A name no enclosing annotation writes is a variable of the binding's own, and
+the binding must work for every choice of it. So in a declaration annotated `f : a -> a`, a
+binding annotated `y : a` has the type of `f`'s argument.
+
+A context on a `let` binding's annotation is an error; whether one should be allowed is
+[an open question](#open-questions).
+
+**Known gap:** an annotation on a `let` binding that names a type variable is rejected
+([`LANG-92`](../tickets/lang-92.md)):
 
 ```zel expect=canonical-error:LetAnnotationVariable
 module Example exposing ()
@@ -926,8 +953,6 @@ f r =
 
 ## Open questions
 
-- **What a type variable in a `let` binding's annotation names.** Whether the `a` of
-  `same : a -> a`, written inside a declaration, is a variable of the binding's own or the
-  enclosing declaration's `a` when that declaration's annotation names one is unsettled, and a
-  context on such an annotation raises the same question. The [Known gap](#let--in) above is
-  the compiler's side of it.
+- **Whether a `let` binding's annotation may carry a context.** `same : Eq a => a -> a`, written
+  inside a declaration, would be a constrained function that is local to it. Whether the language
+  has those is unsettled.

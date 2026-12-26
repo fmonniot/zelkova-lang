@@ -39,6 +39,10 @@ the table, but three inputs are left open, and `consume_escape` answers each one
 Elm and Rust reject 1 and cap 3 at six, so these are probably the right answers. This ticket
 does not pick either: it is the place someone does, on purpose.
 
+**Settled (2026-12-26, by the language owner):** an unknown escape is an error, and `\u{…}` takes one to six digits, both in character literals and in strings. That is what the tokenizer does, so this is a spec edit.
+[`DEC-32` decision 8](../decisions/dec-32.md#8--an-unknown-escape-is-an-error-and-u-takes-one-to-six-digits) has the reasons. Where the text below says the
+choice is open, this paragraph answers it.
+
 **Approach:**
 
 1. Decide rules 1 and 3, in a `docs/decisions/` entry if the digit-count choice is argued
