@@ -41,12 +41,12 @@ addSubAndMulOnFloats =
 
 powOnInts : Test
 powOnInts =
-  Test.check ((pow 3 2 == 9) && (pow 3 3 == 27) && (pow 2 10 == 1024))
+  Test.check ((pow 3 2 == 9) && (pow 3 3 == 27) && (pow 2 10 == 1024) && (pow 2 (0 - 1) == 0))
 
 
 powOnFloats : Test
 powOnFloats =
-  Test.check ((pow 2.0 3.0 == 8.0) && (pow 2.0 0.5 == sqrt 2.0))
+  Test.check ((pow 2.0 3.0 == 8.0) && (pow 2.0 0.5 == sqrt 2.0) && (pow 2.0 (0.0 - 1.0) == 0.5))
 
 
 negateOnInts : Test
