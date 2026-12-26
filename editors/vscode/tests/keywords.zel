@@ -117,3 +117,12 @@ class Derivable a where
 --^^^^^^^ variable.other.zelkova
   derived = True
 --^^^^^^^ - keyword.other.soft.zelkova
+
+twice = \x -> x
+--      ^ keyword.other.lambda.zelkova
+--       ^ variable.other.zelkova
+--         ^^ keyword.operator.zelkova
+
+under = 1 <\x -> x
+--        ^ keyword.operator.zelkova
+--         ^ keyword.other.lambda.zelkova

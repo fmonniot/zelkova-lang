@@ -263,6 +263,7 @@ impl<'a> Checker<'a> {
                 self.walk(value, body);
             }
             ExpressionKind::Access(record, _, _) => self.walk(value, record),
+            ExpressionKind::Lambda(_, body) => self.walk(value, body),
             ExpressionKind::Tuple(tuple) => {
                 for element in tuple.iter() {
                     self.walk(value, element);

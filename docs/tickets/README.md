@@ -284,7 +284,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-31 | task | — | closed 2026-12-12 | A variant may use a type variable its declaration does not bind |
 | LANG-32 | task | — | closed 2026-12-12 | A module may declare one type twice, and the second silently replaces the first |
 | LANG-33 | task | — | closed 2026-12-09 | There is no `let … in` production, so a local binding cannot be written |
-| [LANG-34](lang-34.md) | task | — | open | There is no lambda production, so `\x -> x` is read as an operator |
+| LANG-34 | task | — | closed 2026-12-26 | There is no lambda production, so `\x -> x` is read as an operator |
 | LANG-35 | task | — | closed 2026-09-20 | A parameterless binding may depend on itself, and nothing notices |
 | LANG-36 | task | — | closed 2026-12-12 | `std/core`'s `Basics` documents three semantics the language does not have |
 | LANG-37 | task | — | closed 2026-09-27 | A type annotation may carry a constraint context, written `Class a =>` |
@@ -384,7 +384,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [GEN-27](gen-27.md) | task | — | open | A `let` expression is not emitted |
 | GEN-28 | task | — | closed 2026-12-26 | A companion module that throws as it loads does not abort naming its export |
 | [GEN-29](gen-29.md) | task | — | open | A list crosses the JavaScript facade boundary as a `Cons` chain, not as an array |
-| [GEN-30](gen-30.md) | task | — | open | A record walked by a function-answering derivation is an anonymous function the backend refuses |
+| GEN-30 | task | — | closed 2026-12-26 | A record walked by a function-answering derivation is an anonymous function the backend refuses |
 | AST-1 | task | — | closed 2026-08-25 | Remove `Box<Vec<_>>` from the parser AST |
 | AST-2 | task | — | closed 2026-08-26 | Unify the tuple representation across the parser and canonical ASTs |
 | AST-3 | task | — | closed 2026-08-26 | Unify the typer's tuple representation with `Tuple<T>` |

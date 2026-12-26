@@ -1,0 +1,52 @@
+-- A class whose member answers with a function, so that a walk of a value builds functions.
+module Walks exposing (..)
+
+import Basics exposing (..)
+
+
+-- `combine` takes the parameter of the function it answers with, so the walk of a record
+-- makes a function of the answer for each part.
+class HashWith a where
+  hashWith : a -> Int -> Int
+
+  derived hashWith
+    atConstructor p n =
+      n
+
+    combine x y n =
+      x (y n)
+
+
+instance HashWith Int where
+  hashWith a n =
+    n * 10 + a
+
+
+hashed : { a : Int, b : Int, c : Int } -> Int
+hashed r =
+  hashWith r 0
+
+
+-- The same class with the function written as a lambda, which binds names of its own.
+class Hash a where
+  hash : a -> Int -> Int
+
+  derived hash
+    atConstructor p =
+      \n -> n
+
+    combine x y =
+      \n -> x (y n)
+
+
+instance Hash Int where
+  hash a =
+    \n -> n * 10 + a
+
+
+type Three
+  = Three Int Int Int
+
+
+instance Hash Three where
+  derived

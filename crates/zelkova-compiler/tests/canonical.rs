@@ -18519,3 +18519,132 @@ fn prefix_negation_is_not_reported_when_basics_is_what_failed() {
     );
     assert!(module.incomplete);
 }
+
+// ── Lambdas (LANG-34) ─────────────────────────────────────────────────────────
+
+/// The names and the kinds of name in `f`'s body, a lambda of `depth` parameters.
+fn lambda_body(module: &canonical::Module, depth: usize) -> &canonical::Expression {
+    let mut body = value_body(module, "f");
+    for _ in 0..depth {
+        let canonical::ExpressionKind::Lambda(_, inner) = &body.kind else {
+            panic!("expected a lambda, got {:?}", body.kind);
+        };
+        body = inner;
+    }
+    body
+}
+
+/// A lambda's parameter is a local in its body, whatever else has its name: a top-level
+/// declaration, a declaration's parameter, or an outer lambda's, which a second parameter of
+/// one spelling is.
+///
+/// Neutralised by dropping `scoped.expose_pattern` from the `Lambda` arm of
+/// `Expression::from_parser`: `g` is then the top-level function.
+#[test]
+fn a_lambdas_parameter_shadows_what_encloses_it() {
+    for (source, depth) in [
+        ("module Test exposing ()\n\ng = 1\n\nf = \\g -> g\n", 1),
+        ("module Test exposing ()\n\nf g = \\g -> g\n", 1),
+        ("module Test exposing ()\n\nf = \\g g -> g\n", 2),
+        ("module Test exposing ()\n\nf = \\(_, g) -> g\n", 1),
+    ] {
+        let module = canonicalize_standalone(source).expect(source);
+        assert!(
+            matches!(
+                &lambda_body(&module, depth).kind,
+                canonical::ExpressionKind::VarLocal(name) if name.as_str() == "g"
+            ),
+            "{source}"
+        );
+    }
+}
+
+/// The parameter is no name outside the body.
+///
+/// Neutralised by dropping `scoped.expose_pattern` from the `Lambda` arm: the first `x` is
+/// then an error beside the second.
+#[test]
+fn a_lambdas_parameter_is_not_in_scope_outside_it() {
+    let source = "module Test exposing ()\n\nf = (\\x -> x, x)\n";
+    let errors = canonicalize_standalone(source).expect_err("`x` is bound in the lambda alone");
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+}
+
+/// A parameter that can fail, and one binding a name twice, are each an error at the part of
+/// the pattern that is wrong, and the body is read all the same: `gone` is reported beside it.
+///
+/// Neutralised by dropping, one at a time, the two `unresolved.extend` of the `Lambda` arm of
+/// `Expression::from_parser`: only `gone` is then reported.
+#[test]
+fn a_lambdas_parameter_cannot_fail_and_binds_a_name_once() {
+    use zelkova_compiler::PhaseError;
+
+    for (parameter, at, message) in [
+        (
+            "(a, 1)",
+            "1",
+            "the pattern of this lambda's parameter can fail to match",
+        ),
+        (
+            "(a, a)",
+            "a",
+            "`a` is bound more than once in one binding position",
+        ),
+    ] {
+        let source = format!("module Test exposing ()\n\nf = \\{parameter} -> gone a\n");
+        let errors = canonicalize_standalone(&source).expect_err("the parameter is wrong");
+        let error = errors
+            .iter()
+            .find(|error| error.message() == message)
+            .unwrap_or_else(|| {
+                panic!(
+                    "no {message:?} in {:?}",
+                    errors.iter().map(|e| e.message()).collect::<Vec<_>>()
+                )
+            });
+
+        assert_eq!(errors.len(), 2, "got {:?}", errors);
+        let label = error
+            .labels()
+            .into_iter()
+            .find(|label| label.primary)
+            .expect("the error has a caret");
+        assert_eq!(&source[label.span.to_range()], at);
+    }
+}
+
+/// What a lambda's body names counts as named by the declaration it is in, so a parameterless
+/// binding that names itself in one is a cycle, and a function that does is not.
+///
+/// Neutralised by dropping the `Lambda` arm's walk in `collect_top_level_refs`: the binding
+/// is accepted.
+#[test]
+fn a_binding_that_names_itself_in_a_lambda_depends_on_itself() {
+    let errors = canonicalize_standalone("module Test exposing ()\n\nf = \\x -> f x\n")
+        .expect_err("`f` is evaluated from itself");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::SelfDependency(..)]),
+        "got {:?}",
+        errors
+    );
+
+    canonicalize_standalone("module Test exposing ()\n\nf y = \\x -> f x\n")
+        .expect("a function may name itself");
+}
+
+/// A `let` binding reached from a lambda's body is a dependency of the binding the lambda is
+/// in, unless the lambda's parameter has its name.
+///
+/// Neutralised two ways in the `Lambda` arm of `local_references`: walking nothing accepts
+/// the first source, and walking the body under the names unchanged refuses the second.
+#[test]
+fn a_let_binding_named_in_a_lambda_is_a_dependency() {
+    let source = |parameter: &str| {
+        format!(
+            "module Test exposing ()\n\nf =\n  let\n    a = \\{parameter} -> b\n    b = a\n  in\n  a\n"
+        )
+    };
+
+    canonicalize_standalone(&source("x")).expect_err("`a` and `b` are each made from the other");
+    canonicalize_standalone(&source("b")).expect("the `b` of the lambda is its parameter");
+}

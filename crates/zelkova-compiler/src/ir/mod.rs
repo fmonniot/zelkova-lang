@@ -816,9 +816,9 @@ pub struct Field<T> {
 
 /// What the source wrote that a `Case` term was built from.
 ///
-/// A parameter written as a pattern — `first (x, _) = x` — is a match like any other,
-/// and it is translated as one: the parameter becomes a plain one named by
-/// `pattern_parameter`, and the declaration's body a single-branch `Case` on it. So a
+/// A parameter written as a pattern — `first (x, _) = x`, or a lambda's — is a match like any
+/// other, and it is translated as one: the parameter becomes a plain one named by
+/// `pattern_parameter`, and the body under it a single-branch `Case` on it. So a
 /// backend lowers a pattern in either position the same way, and the term language keeps
 /// one binding construct, [`TermKind::Fun`], that only ever binds a name.
 ///
@@ -833,6 +833,9 @@ pub enum CaseForm {
     /// A parameter the declaration wrote as a pattern. The `Case` has exactly one
     /// branch, and its scrutinee is the local reference `pattern_parameter` names.
     Parameter,
+    /// The parameter of a lambda written as a pattern, a [`Parameter`](Self::Parameter) in
+    /// every way but whose it is. Canonicalization has rejected a pattern that can fail here.
+    LambdaParameter,
     /// One variable of a destructuring `let` binding. The `Case` has exactly one branch,
     /// the binding's pattern, whose body is the variable; its scrutinee is the local
     /// reference `destructured_value` names.
@@ -855,7 +858,10 @@ pub(crate) fn destructured_value(serial: u32) -> String {
 /// It is the scrutinee of the [`CaseForm::Parameter`] match the parameter becomes, and
 /// nothing else refers to it. It cannot meet a name the source wrote, because a Zelkova
 /// identifier never contains a `$`, and it cannot meet another parameter's, because two
-/// parameters of one declaration never share a position. A declaration's parameters are
+/// parameters of one declaration never share a position. A lambda's parameter is at position
+/// nought whatever it is written inside, so its `$0` may shadow the declaration's or an outer
+/// lambda's, which nothing under it reads: each is read by its own match alone, and those
+/// are outside the body the lambda is in. A declaration's parameters are
 /// the only names its body is in scope of besides the ones a pattern binds, which are
 /// source names, so that is every name it could meet — but for the parameters of a
 /// declaration written as several clauses, which are not this function's: they are named
@@ -1588,8 +1594,9 @@ pub(crate) fn variants_of(union: &canonical::UnionType) -> Vec<Variant> {
 /// Split `arity` parameters off the front of a typed term.
 ///
 /// `value_to_term_and_annotation` wraps a declaration's body in one `Fun` per parameter,
-/// so the first `arity` nodes of the spine are exactly those parameters and nothing else
-/// builds a `Fun` — the language has no lambda. Stopping early on anything that is not a
+/// so the first `arity` nodes of the spine are exactly those parameters. A `Fun` past them is
+/// a lambda the body answers with, which stays in the body: `f x = \y -> y` has one
+/// parameter. Stopping early on anything that is not a
 /// `Fun` keeps a term that somehow disagreed with its declaration from being read past
 /// its end; the parameters handed back are the ones that were really there, which is why
 /// [`Declaration::arity`] is their count.

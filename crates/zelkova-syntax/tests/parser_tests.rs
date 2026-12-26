@@ -6,6 +6,7 @@ mod parser {
     mod diagnostics;
     mod expressions;
     mod field_access;
+    mod lambdas;
     mod layout;
     mod let_in;
     mod lists;

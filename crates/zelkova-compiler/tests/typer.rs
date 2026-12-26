@@ -9266,3 +9266,117 @@ fn negating_a_type_with_no_number_instance_is_an_instance_error_at_the_minus() {
     let minus = range_of(source, "-x");
     assert_eq!(ranges(&error.labels()), vec![minus.start..minus.start + 1]);
 }
+
+// ── Lambdas (LANG-34) ─────────────────────────────────────────────────────────
+
+/// A lambda has a function type, one arrow per parameter, whether its parameter is a name, a
+/// pattern or nothing, and it is checked against the type wanted where it stands.
+///
+/// Mutation-checked by translating a `Lambda` as its body alone in `canonical_expr_to_term`:
+/// nothing checks.
+#[test]
+fn a_lambda_is_a_function_of_its_parameters() {
+    let solved = solved(indoc::indoc! {r#"
+        module Test exposing ()
+
+        pick : Int -> Bool -> Int
+        pick a b =
+          a
+
+        apply : (Int -> Bool) -> Int -> Bool
+        apply f x =
+          f x
+
+        first = \x y -> pick x y
+
+        swap = \(a, b) -> (b, pick a b)
+
+        used = apply (\_ -> True) 1
+    "#});
+
+    for (name, tpe) in [
+        ("first", "Int -> Bool -> Int"),
+        ("swap", "( Int, Bool ) -> ( Bool, Int )"),
+        ("used", "Bool"),
+    ] {
+        assert_eq!(
+            typed_declaration(&solved, name).tpe.to_string(),
+            tpe,
+            "{name}"
+        );
+    }
+}
+
+/// A mismatch under a lambda is blamed on what is wrong inside it: the pattern its parameter
+/// is written as, or its body, and neither is called a `case` or a declaration's.
+///
+/// Mutation-checked by translating a lambda's pattern under `CaseForm::Expression`, and under
+/// `CaseForm::Parameter`, in `canonical_expr_to_term`: the first speaks of a `case`, and the
+/// second of the declaration's body.
+#[test]
+fn a_mismatch_in_a_lambda_is_blamed_inside_it() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        apply : (Int -> Bool) -> Int -> Bool
+        apply f x =
+          f x
+
+        used = apply (\(a, b) -> True) 1
+    "#};
+    let error = one_type_error(source);
+    let labels = error.labels();
+    assert_eq!(labels[0].span.to_range(), range_of(source, "(a, b)"));
+    assert_eq!(labels[0].message, "this pattern");
+
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        type Wrapped
+          = Wrapped Int
+
+        only : (Wrapped -> Bool) -> Bool
+        only f =
+          f (Wrapped 1)
+
+        used = only (\(Wrapped a) -> a)
+    "#};
+    let labels = one_type_error(source).labels();
+    assert_eq!(
+        labels[0].span.to_range(),
+        range_within(source, "-> a)", "a")
+    );
+    assert_eq!(labels[0].message, "the body of this lambda");
+}
+
+/// The parameter of a lambda has one type in its body, so one applied to itself has none.
+///
+/// Mutation-checked with the first test above: the parameter is then no name at all.
+#[test]
+fn a_parameter_applied_to_itself_is_a_circular_type() {
+    let error = one_type_error("module Test exposing ()\n\nf = \\x -> x x\n");
+    assert!(
+        matches!(&error.kind, typer::ErrorKind::CircularType { .. }),
+        "got {:?}",
+        error.kind
+    );
+}
+
+/// A `case` in a lambda's body has to cover its type like any other.
+///
+/// Mutation-checked by making the `Lambda` arm of `exhaustiveness::Checker::walk` walk
+/// nothing: no error is found.
+#[test]
+fn a_case_in_a_lambda_is_checked_for_coverage() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        invert : Flag -> Flag
+        invert = \flag -> case flag of On -> Off
+    "#};
+    let (value, range, missing) = one_uncovered_case(source);
+
+    assert_eq!(value, "invert");
+    assert_eq!(&source[range], "case flag of On -> Off");
+    assert_eq!(missing, vec!["Off".to_string()]);
+}

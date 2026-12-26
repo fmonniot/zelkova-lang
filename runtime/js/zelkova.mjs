@@ -13,10 +13,9 @@ goes through `$curry`:
   - an application that supplies more — over-application: `f 1 2` where `f` takes one argument
     and returns a function is two applications the emitted call site may not know apart — hands
     the surplus to whatever the first `arity` arguments produced, with a plain JavaScript call.
-    That plain call is always correct by induction: every function value this runtime hands
-    around is either a reference to a declaration, called elsewhere only when the call site
-    knows it is saturated, or something `$curry` itself produced, which already knows how to
-    accumulate or finish. Nothing a `$curry` result is applied to is a bare, arity-less closure.
+    Emitted code calls a function value with one argument at a time, so that call holds
+    one argument, and every function value takes one: `$curry`'s own accumulates or finishes, and
+    a lambda is emitted as an arrow function of one parameter.
 
 `$abort` is the other piece the backend does not generate.
 docs/spec/evaluation-semantics.md#when-a-program-aborts is when the runtime can no longer keep
