@@ -368,6 +368,12 @@ the second [aborts the program](evaluation-semantics.md#when-a-program-aborts).
 exactly as any other crossing is, and a value that fails
 [aborts](evaluation-semantics.md#when-a-program-aborts).
 
+**Loading a companion is no call to it.** A companion that throws while the host loads it, from a
+top-level statement or while computing a value it exports,
+[aborts the program](evaluation-semantics.md#when-a-program-aborts) as a failure of the host. The
+abort names no export. This holds behind an `unsafe` signature and an
+[effectful](#an-effectful-facade) one alike: no `Err (Threw ..)` is produced.
+
 ## Facade constants
 
 A facade signature may also declare a constant — a type with no arrow, taking no arguments.

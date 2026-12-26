@@ -808,15 +808,15 @@ companion declared as a function that throws, or that returns a value its declar
 admit, leaves its caller owed a value that nothing produced. An effectful facade has somewhere to
 put that and an `unsafe` one has nowhere.
 
-So every abort a program's own code can cause is attributable to a declaration carrying that
-word.
+So every abort that calling a facade's function or reading its constant can cause is attributable
+to a declaration carrying that word.
 
 **Exhaustion.** No memory left to hold a value, or no stack left to enter a call. The second is
 reachable from Zelkova alone, by a recursion that neither the
 [tail-call rule](#recursion-and-tail-calls) nor [a `Task`'s sequencing](#running-a-task) covers.
 
-**The host.** Whatever runs the program can stop it.
+**The host.** Whatever runs the program can stop it. A facade's companion that throws while the
+host [loads it](interop.md#an-unsafe-facade) is one such failure.
 
-An abort says what caused it, and one caused by a facade names the export whose companion broke.
-
-Only the first is a promise broken. The other two are the runtime running out of what it needs.
+An abort says what caused it. One caused by a facade's function or constant names the export whose
+companion broke; one caused by loading a companion names no export, since none has been asked for.
