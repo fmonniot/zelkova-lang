@@ -397,10 +397,24 @@ fn describe_token(token: &Token) -> String {
 
 /// The tokens a parser state would have accepted, as a note lists them: each terminal as
 /// [`Token::describe_terminal`] words it, joined by commas, in the order LALRPOP reports
-/// them. The list is not shortened, however long: it is what the grammar accepts there.
+/// them.
+///
+/// The list is not shortened, with one exception. Where the state accepts `lo_ident`, the
+/// soft keywords ([`Token::is_soft_keyword_terminal`]) are left out, so a list reads "a
+/// lowercase name" and not that followed by seven bare words, each looking as if it began
+/// something of its own. For `left`, `right`, `non`, `foreign` and `where` that loses
+/// nothing: the grammar accepts each as an ordinary name wherever the state accepts
+/// `lo_ident`. It does lose something for two. In a class or instance body `derived` is
+/// also a keyword, and a declaration's start also accepts the `unsafe` facade modifier, and
+/// the fold hides both from the list (`ERR-41`). A state that does not accept `lo_ident`
+/// is one where such a word is only a keyword (an `infix` declaration's associativity,
+/// say), and it is listed.
 fn describe_expected(expected: &[String]) -> String {
+    let names_a_value = expected.iter().any(|terminal| terminal == "lo_ident");
+
     expected
         .iter()
+        .filter(|terminal| !(names_a_value && Token::is_soft_keyword_terminal(terminal)))
         .map(|terminal| Token::describe_terminal(terminal))
         .collect::<Vec<_>>()
         .join(", ")
