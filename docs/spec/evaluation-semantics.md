@@ -815,8 +815,10 @@ to a declaration carrying that word.
 reachable from Zelkova alone, by a recursion that neither the
 [tail-call rule](#recursion-and-tail-calls) nor [a `Task`'s sequencing](#running-a-task) covers.
 
-**The host.** Whatever runs the program can stop it. A facade's companion that throws while the
-host [loads it](interop.md#an-unsafe-facade) is one such failure.
+**The host.** Whatever runs the program can stop it, and it does when a facade's companion throws
+while the host [loads it](interop.md#an-unsafe-facade).
 
 An abort says what caused it. One caused by a facade's function or constant names the export whose
 companion broke; one caused by loading a companion names no export, since none has been asked for.
+
+Only the first of the three is a promise broken.
