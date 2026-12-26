@@ -702,7 +702,7 @@ type is one.
 ```zel expect=unimplemented
 module foreign Core.File exposing (read)
 
-import Task exposing (Failure)
+import Task exposing (Task, Failure)
 
 read : String -> Task (Result Failure String)
 ```
@@ -788,9 +788,9 @@ reporting a missing file apart from a broken companion, is `String -> Task (Resu
 [publishes `read`](packages.md#what-a-package-exposes) outside its package is where the two
 `Result`s collapse into the one its dependents see.
 
-**Not implemented:** the `read` block under [Where a `Task` comes from](#where-a-task-comes-from)
-fails at its `import Task`, because this harness compiles a block against stand-ins for `Basics`
-and `List`, and `zelkova-core`'s own `Task` is not among its interfaces. The block above
+The `read` block under [Where a `Task` comes from](#where-a-task-comes-from) is not checked as a
+whole program: a block here is compiled against stand-ins for `Basics` and `List`, and
+`zelkova-core`'s own `Task` is not among them. The block above
 compiles by naming `module Task`, which puts it in the core package, where the [scalar type
 names](modules.md#the-default-imports), `String` included, are in scope without an import.
 
