@@ -1,0 +1,55 @@
+module App exposing (inOrder, handedOn, afterFailure, rightNested, leftNested)
+
+import Effects
+import Result exposing (Result(..))
+import Task exposing (Task, Failure)
+
+
+{-| The first effect finishes only when its companion's promise is resolved. -}
+inOrder : Task (Result Failure Int)
+inOrder =
+  Task.andThen (\_ -> Effects.note 2) (Effects.wait 1)
+
+
+{-| The `Result` of a failed effect is a value like any other, and reaches the function. -}
+handedOn : Task (Result Failure Int)
+handedOn =
+  Task.andThen Task.succeed (Effects.refuse 1)
+
+
+afterFailure : Task (Result Failure Int)
+afterFailure =
+  Task.andThen recover (Effects.refuse 1)
+
+
+recover : Result Failure Int -> Task (Result Failure Int)
+recover result =
+  case result of
+    Ok n ->
+      Task.succeed (Ok n)
+
+    Err _ ->
+      Effects.note 2
+
+
+{-| Each step builds the rest of the chain, inside the function handed to `andThen`. -}
+rightNested : Int -> Int -> Task Int
+rightNested n total =
+  if n == 0 then
+    Task.succeed total
+  else
+    Task.andThen (rightNested (n - 1)) (Task.succeed (total + 1))
+
+
+{-| Each step wraps the chain built so far, as the `Task` handed to `andThen`. -}
+leftNested : Int -> Task Int -> Task Int
+leftNested n task =
+  if n == 0 then
+    task
+  else
+    leftNested (n - 1) (Task.andThen addOne task)
+
+
+addOne : Int -> Task Int
+addOne n =
+  Task.succeed (n + 1)

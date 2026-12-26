@@ -1,0 +1,12 @@
+# The fixture `tests/js/SequencingChecks.mjs` compiles and loads. `src/Effects.zel` is an
+# effectful facade whose companion, `src/Effects.mjs`, records each call, and `src/App.zel`
+# chains those effects, and plain `Task`s, with `Task.andThen`.
+# `cargo test` never loads it; `node --test 'tests/js/**/*.mjs'` does.
+name = "package-and-then"
+version = "0.1.0"
+private-modules = []
+
+[dependencies.zelkova-core]
+path = "../../../std/core"
+
+[test-dependencies]

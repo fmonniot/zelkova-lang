@@ -2682,19 +2682,20 @@ fn run_with_task(
     )
 }
 
-/// `Task.succeed` and `Task.map` have the types the
+/// `Task.succeed`, `Task.map` and `Task.andThen` have the types the
 /// [chapter](../docs/spec/evaluation-semantics.md#sequencing) writes, and a module with
 /// no `import` reaches `Task` through the default imports.
 ///
-/// Each annotation is the whole signature, so a `succeed` or `map` typed any more
+/// Each annotation is the whole signature, so a function typed any more
 /// loosely or differently (`map` with its arguments swapped, say) would not unify with it.
 ///
 /// Mutation-checked by narrowing `map`'s annotation in `Task.zel` to
 /// `(a -> a) -> Task a -> Task a`, which keeps `Task.zel` itself valid: the `mapped` line
 /// below then fails to type. (Swapping `map`'s parameters instead breaks `Task.zel`, and
-/// every test here goes red at load.)
+/// every test here goes red at load.) Narrowing `andThen`'s annotation to
+/// `(a -> Task a) -> Task a -> Task a` makes the `sequenced` line fail the same way.
 #[test]
-fn task_succeed_and_map_have_the_documented_signatures() {
+fn task_functions_have_the_documented_signatures() {
     let source = indoc::indoc! {r#"
         module Test exposing (..)
         one : Task Int
@@ -2705,10 +2706,38 @@ fn task_succeed_and_map_have_the_documented_signatures() {
 
         mapped : (Int -> Bool) -> Task Int -> Task Bool
         mapped = Task.map
+
+        sequenced : (Int -> Task Bool) -> Task Int -> Task Bool
+        sequenced = Task.andThen
     "#};
 
     if let Err(error) = run_with_task(source) {
         panic!("expected the module to type check, got {:?}", error);
+    }
+}
+
+/// `Task.andThen`'s result is the `Task` its function returns, not the one it was handed: a
+/// function returning a `Task Bool`, handed a `Task Int`, does not give a `Task Int`.
+///
+/// Mutation-checked by annotating `andThen` in `Task.zel` as
+/// `(a -> Task b) -> Task a -> Task c`, with its helpers removed and a body that satisfies
+/// any `c`: the module then checks.
+#[test]
+fn and_then_gives_the_task_its_function_returns() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        yes : Int -> Task Bool
+        yes _ = Task.succeed True
+
+        sequenced : Task Int
+        sequenced = Task.andThen yes (Task.succeed 1)
+    "#};
+
+    match run_with_task(source) {
+        Err(CompilationError::Type(errors, _)) => {
+            assert_eq!(errors.len(), 1, "expected one type error, got {:?}", errors)
+        }
+        other => panic!("expected a type error, got {:?}", other.map(|_| ())),
     }
 }
 

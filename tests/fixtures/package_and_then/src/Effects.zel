@@ -1,0 +1,8 @@
+module foreign Effects exposing (note, refuse, wait)
+
+import Task exposing (Task, Failure)
+
+
+note : Int -> Task (Result Failure Int)
+refuse : Int -> Task (Result Failure Int)
+wait : Int -> Task (Result Failure Int)
