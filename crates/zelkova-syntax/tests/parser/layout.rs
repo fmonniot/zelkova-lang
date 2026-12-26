@@ -926,7 +926,8 @@ fn a_misaligned_branch_is_found_in_any_case() {
 /// comes before it turns the second and third sources red, not looking at `brackets` when the
 /// line is recorded the fourth, dropping the bound on `rejected` the fifth, and dropping the
 /// `is_written` check the last. In `branch_arrow`, not stopping at a later line turns the
-/// sources with a later `->` red, and not looking above the recorded line those with a
+/// sources with a later `->` red, comparing that line with the recorded one alone and not
+/// with the branches' column the one with a bracket left open, and not looking above the recorded line those with a
 /// pattern begun above.
 #[test]
 fn an_arrow_that_starts_no_branch_keeps_the_grammar_error() {
@@ -958,6 +959,11 @@ fn an_arrow_that_starts_no_branch_keeps_the_grammar_error() {
         ),
         (
             "  case m of\n    A ->\n      Just _\n      C -> 2\n",
+            Token::Underscore,
+        ),
+        // A bracket the deeper line left open does not reach back to the branches' column.
+        (
+            "  case m of\n    A -> 1\n      (_,\n    C) -> 2\n",
             Token::Underscore,
         ),
     ] {
