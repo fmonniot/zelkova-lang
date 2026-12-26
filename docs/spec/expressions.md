@@ -895,6 +895,21 @@ f =
   1 + let y = 2 in y + 3
 ```
 
+As the operand of a prefix negation it needs its parentheses, so this is an error:
+
+```zel expect=parse-error:UnexpectedToken
+module Example exposing ()
+
+infix left 6 (+) = add
+
+add : Int -> Int -> Int
+add a b =
+  a
+
+f =
+  1 + -let y = 2 in y
+```
+
 A binding written without an annotation is as general as its body allows, so one function a
 `let` binds may be used at two types in the same expression. A binding's type is never more
 general than the names it uses from outside the `let`: a binding that uses a parameter of the
