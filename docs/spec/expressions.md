@@ -713,10 +713,10 @@ f n =
 A `let` binding takes any form a module's declarations take — a
 [type annotation](types.md#type-annotations), a value binding, and a function binding with
 parameters — and one more, a [destructuring pattern](patterns.md#where-a-pattern-may-appear)
-on the left of the `=`. An annotation describes the binding of its name, and stands on the
-same column; as at the top level, it need not be the line before the binding. Two bindings of one name that stand together are clauses of one binding, read as
-a [declaration's clauses](declarations.md#the-clauses-stand-together) are. Apart from that, no
-name is bound twice by one `let`, whether by two patterns or by a pattern and a binding:
+on the left of the `=`. Two bindings of one name that stand together are clauses of one
+binding, read as a [declaration's clauses](declarations.md#the-clauses-stand-together) are.
+Apart from that, no name is bound twice by one `let`, whether by two patterns or by a pattern
+and a binding:
 
 ```zel expect=canonical-error:LetNameRepeated
 module Example exposing ()
@@ -766,6 +766,34 @@ f n =
     g Off = On
   in
   n
+```
+
+An annotation describes the binding of its name, and
+[goes where a declaration's does](types.md#where-an-annotation-goes): on the line directly above
+the binding, on the same column, with nothing between the two, not another binding, a comment or
+a blank line. A `let` binding carries at most one.
+
+**Known gap:** an annotation that stands apart from its binding is accepted
+([`LANG-101`](../tickets/lang-101.md)):
+
+```zel expect=ok
+module Example exposing ()
+
+type Flag
+  = On
+  | Off
+
+f : Flag -> Flag
+f n =
+  let
+    x : Flag
+
+    -- another binding, between the two
+    y = On
+
+    x = n
+  in
+  x
 ```
 
 A variable a destructuring pattern binds has no binding of its own for an annotation to
