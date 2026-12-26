@@ -19274,10 +19274,10 @@ fn an_instance_head_is_read_through_an_alias_at_any_depth() {
 }
 
 /// A head an alias is written inside is refused as its expansion is, under the argument it
-/// is written in.
+/// is written in, or under the whole head when the head is the alias.
 ///
-/// Mutation-checked by judging the head as written in `instance_head_type`, and by giving
-/// `distinct_variables` no spans.
+/// Mutation-checked by judging the head as written in `instance_head_type`, by dropping its
+/// `is_alias` guard, and by giving `distinct_variables` no spans.
 #[test]
 fn an_instance_head_through_a_nested_alias_gets_the_errors_of_its_expansion() {
     use canonical::InstanceHeadProblem::*;
@@ -19292,12 +19292,15 @@ fn an_instance_head_through_a_nested_alias_gets_the_errors_of_its_expansion() {
         ("Id (a -> a)", Function, "Id (a -> a)"),
         ("Id {x : a}", Record, "Id {x : a}"),
         ("Id a", Variable("a".into()), "Id a"),
+        // The head is the alias, so no written argument stands for one of the expansion's.
+        ("Sw a a", RepeatedVariable("a".into()), "Sw a a"),
+        ("Sw a Int", ArgumentNotVariable, "Sw a Int"),
     ] {
         let source = format!(
             "module Test exposing ()\n\nclass Same a where\n  same : a -> a -> Bool\n\n\
              type Box a = Box a\n\ntype Pair a b = Pair a b\n\ntype alias Id a = a\n\n\
              type alias Keep a b = a\n\ntype alias Fn a = a -> a\n\n\
-             type alias Rec a = {{x : a}}\n\n\
+             type alias Rec a = {{x : a}}\n\ntype alias Sw a b = Pair b a\n\n\
              instance Same ({head}) where\n  same x y = True\n"
         );
         let errors = canonicalize_with_scalars(&source).expect_err("the head is refused");
