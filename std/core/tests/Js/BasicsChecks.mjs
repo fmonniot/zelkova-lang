@@ -326,17 +326,18 @@ export function powOfAnOddBaseWrapsPastExponent64() {
 export function powComputesOnFloats() {
     assert.equal(pow(2.0, 0.5), Math.SQRT2);
     assert.equal(pow(3.0, 3.0), 27.0);
+    assert.equal(pow(2.0, -1.0), 0.5);
 }
 
-// A negative Int exponent has no committed answer yet (LANG-66): `**` throws
-// on a negative BigInt exponent, and pow does not catch it. This pins that
-// today's behaviour is "throws", not some silently invented value, so a
-// later fix for LANG-66 is what has to touch this test, not an accident.
-// It asserts the error's type, not V8's wording, which differs between Node
-// versions.
-// PINS pow still throws on a negative Int exponent, pending LANG-66
-export function powThrowsOnANegativeIntExponent() {
-    assert.throws(() => pow(2n, -1n), RangeError);
+// Mutation check: with `pow`'s negative guard removed, the loop does not run
+// and every case below answers `1n`.
+// PINS pow answers 0 on a negative Int exponent, whatever the base
+export function powAnswersZeroOnANegativeIntExponent() {
+    for (const base of [2n, 1n, -1n, 0n, INT_MAX, INT_MIN]) {
+        assert.equal(pow(base, -1n), 0n);
+        assert.equal(pow(base, -2n), 0n);
+        assert.equal(pow(base, INT_MIN), 0n);
+    }
 }
 
 // NEGATE AND ABS (`Number`'s two members that are not binary)

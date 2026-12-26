@@ -32,7 +32,7 @@ module Js.BasicsTests exposing
   , powAnswersAHugeExponentPromptly
   , powOfAnOddBaseWrapsPastExponent64
   , powComputesOnFloats
-  , powThrowsOnANegativeIntExponent
+  , powAnswersZeroOnANegativeIntExponent
   , negateOnIntsWrapsAt64Bits
   , absOnIntsWrapsAt64Bits
   , negateAndAbsOnFloatsFollowIEEE
@@ -192,9 +192,9 @@ powComputesOnFloats =
   Test.succeeds Checks.powComputesOnFloats
 
 
-powThrowsOnANegativeIntExponent : Test
-powThrowsOnANegativeIntExponent =
-  Test.succeeds Checks.powThrowsOnANegativeIntExponent
+powAnswersZeroOnANegativeIntExponent : Test
+powAnswersZeroOnANegativeIntExponent =
+  Test.succeeds Checks.powAnswersZeroOnANegativeIntExponent
 
 
 negateOnIntsWrapsAt64Bits : Test
