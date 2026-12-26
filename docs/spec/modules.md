@@ -809,11 +809,9 @@ import Alone
 x = 1
 ```
 
-Every module behaves as though it began with the eight [default
-imports](#the-default-imports), so each of them is an imported module, written or not. No
-import of another module may be aliased `Basics`, `List`, `Maybe`, `Result`, `Task`, `Char`,
-`String` or `Tuple`. A module of [`zelkova-core`](#the-default-imports) receives none of the
-eight, and there only the modules it imports count.
+So `Basics` names one module everywhere, and no import of another module may take it as an
+alias. A module of [`zelkova-core`](#the-default-imports) receives no default imports, and
+there only the modules it imports count.
 
 ```zel expect=canonical-error:EnvironmentErrors package=duplicates
 module Merged exposing ()
