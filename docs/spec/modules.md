@@ -739,10 +739,10 @@ the general rule lives, including what shadows what.
 ### One module, one import
 
 A module may be imported at most once in a file, an alias may name at most one module,
-and an alias may not collide with the name of another imported module. Each of the three
-would otherwise let one prefix mean two things at once. A module cannot import itself.
-Each is an error at the `import` line that breaks it, and a file with several of them has
-every one reported.
+and an alias may not collide with the name of another imported module,
+[a default import](#the-default-imports) included. Each of the three would otherwise let one
+prefix mean two things at once. A module cannot import itself. Each is an error at the
+`import` line that breaks it, and a file with several of them has every one reported.
 
 ```zel expect=ok package=duplicates
 module Widget exposing (Size, label)
@@ -809,12 +809,11 @@ import Alone
 x = 1
 ```
 
-An alias may not collide with the name of a [default import](#the-default-imports) either:
-every module behaves as though it began with all eight imports, so a default is an imported
-module like any other. The default that counts is one the file does not replace: `import
-Basics as B` replaces it, so `B` collides with nothing, but `import Widget as Basics` leaves
-`Basics` in force. It counts whether or not the package can yet provide it, so `import
-Widget as Char` is an error while `Char` is still [a gap](#the-default-imports).
+Every module behaves as though it began with the eight [default
+imports](#the-default-imports), so each of them is an imported module, written or not. No
+import of another module may be aliased `Basics`, `List`, `Maybe`, `Result`, `Task`, `Char`,
+`String` or `Tuple`. A module of [`zelkova-core`](#the-default-imports) receives none of the
+eight, and there only the modules it imports count.
 
 ```zel expect=canonical-error:EnvironmentErrors package=duplicates
 module Merged exposing ()
@@ -825,6 +824,19 @@ x = Basics.label
 
 y = Basics.not
 ```
+
+A written `import` that [replaces](#the-default-imports) a default leaves its module name
+taken, whatever alias it gives.
+
+```zel expect=canonical-error:EnvironmentErrors package=duplicates
+module Replaced exposing ()
+
+import Basics as B
+import Widget as Basics
+```
+
+A default counts whether or not the package can provide it, so `Char` is taken while `Char`
+is still [a gap](#the-default-imports).
 
 ```zel expect=canonical-error:EnvironmentErrors package=duplicates
 module Unprovided exposing ()
