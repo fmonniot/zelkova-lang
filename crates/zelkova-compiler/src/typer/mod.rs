@@ -1062,6 +1062,10 @@ impl PhaseError for Error {
                         "it is not part of `{}`'s type, so no annotation on `{}` could supply it",
                         self.declaration, self.declaration
                     ),
+                    Supplier::Cycle => format!(
+                        "`{}` is in a cycle of declarations without annotations, and none of them supplies the type of a record another one reads; a type annotation takes a declaration out of the cycle",
+                        self.declaration
+                    ),
                 });
             }
             ErrorKind::MissingField {
@@ -1808,10 +1812,11 @@ enum GroupFailure {
 /// written.
 ///
 /// Each member is solved on its own first, with whatever it says of the others and nothing
-/// of what they say of it. That is where its field constraints are held to [the
-/// rule](../../docs/spec/records.md#a-use-does-not-decide-a-records-type) that a use of a
-/// declaration from another one supplies no record type, and it gives each member the error
-/// that is its own. Then the members are solved together, and what fails there is a
+/// of what they say of it. Its field constraints are read there, so no other member supplies
+/// a record type to it. For what a caller would supply that is [the
+/// rule](../../docs/spec/records.md#a-use-does-not-decide-a-records-type); for the type of a
+/// member it calls, the chapter says nothing about a cycle (`SPEC-47`). Solving alone also
+/// gives each member the error that is its own. Then the members are solved together, and what fails there is a
 /// disagreement between two of them, blamed on the member whose text the failing
 /// constraint is about.
 ///
@@ -1869,7 +1874,15 @@ fn infer_group(
         };
         match unifier::solve(own_equations, placed_after(1, &own.fields), &declaration) {
             Ok(substitution) => solution = substitution,
-            Err(kind) => rejected.push((index, kind)),
+            Err(mut kind) => {
+                if let ErrorKind::RecordTypeUnknown { supplier, .. } = &mut kind
+                    && typed.len() > 1
+                    && *supplier == Supplier::Body
+                {
+                    *supplier = Supplier::Cycle;
+                }
+                rejected.push((index, kind));
+            }
         }
 
         fields.extend(placed_after(equations.len(), &own.fields));
@@ -4095,6 +4108,10 @@ pub enum Supplier {
     /// value is taken, as in `first n .x` — so no annotation on the declaration could
     /// supply it, and only its body can.
     Body,
+    /// As [`Body`](Self::Body), in a declaration inferred together with others it is in a
+    /// cycle with (`infer_group`). An annotation does more there than write a type: it
+    /// takes the declaration it is on out of the cycle.
+    Cycle,
 }
 
 /// A type said to be a record holding `label`, with that field at `field`: what a field
@@ -4163,6 +4180,8 @@ pub enum Supplier {
 /// inside the one declaration that wrote it, and a use of that declaration from another one
 /// never supplies its record type — which is the rule as
 /// [Records](../../docs/spec/records.md#a-use-does-not-decide-a-records-type) states it.
+/// Within a group it also means a member gets no record type from another's body
+/// (`SPEC-47`).
 /// A type variable an annotation writes, `get : { x : a } -> a`, is a variable inside a
 /// record type and not a record type's variable, so `r.x` reads it; one written for the
 /// record itself, `f : a -> Int` with body `r.x`, supplies no record type and is

@@ -1580,6 +1580,63 @@ fn a_member_of_a_group_does_not_supply_anothers_record_type() {
     assert_eq!(ranges(&error.labels())[0], range_of(source, "r.x"));
 }
 
+/// The note for a record type a member of a group reads from another member says that an
+/// annotation breaks the cycle, which `rd : Int -> Int` does here.
+///
+/// Mutation-checked by leaving the supplier at `Body` in `infer_group`: the note then says
+/// no annotation on `rd` could supply the type.
+#[test]
+fn a_record_type_missing_in_a_cycle_says_an_annotation_breaks_it() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (o1)
+
+        mk n = if True then { x = 3 } else { x = rd n }
+
+        rd n = (mk n).x
+
+        o1 : Int
+        o1 = rd 3
+    "#};
+    let error = one_type_error(source);
+
+    assert_eq!(error.declaration.as_str(), "rd");
+    assert_eq!(ranges(&error.labels()), vec![range_of(source, "(mk n).x")]);
+    assert_eq!(
+        error.notes().last().map(String::as_str),
+        Some(
+            "`rd` is in a cycle of declarations without annotations, and none of them supplies the type of a record another one reads; a type annotation takes a declaration out of the cycle"
+        )
+    );
+}
+
+/// In a group, a record pattern's entry is read at its place among all the members'
+/// equations: what `p`, solved before `q`, says of `r` gives `x` its type before `q`'s
+/// branch is solved, so the disagreement is reported at `if x`.
+///
+/// Mutation-checked by not moving `read_at` along in `placed_after`: the entry of `q`, the
+/// second member, waits for the late read and the error is elsewhere.
+#[test]
+fn a_record_pattern_in_a_later_member_of_a_group_is_read_in_place() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (mk, same)
+        mk : a -> { x : a }
+        mk a = { x = a }
+        same : a -> a -> a
+        same a b = a
+        p b = q b (mk 'c')
+        q b r =
+          case r of
+            { x } -> if x then same r (mk x) else p b
+    "#};
+    let error = one_type_error(source);
+
+    assert_eq!(error.declaration.as_str(), "q");
+    assert_eq!(
+        ranges(&error.labels())[0],
+        range_within(source, "if x then", "x")
+    );
+}
+
 /// A constraint is not inferred for a helper another declaration uses: the helper is
 /// reported once, and neither the use that could have decided its type nor the one that is
 /// wrong adds an error.
