@@ -14,7 +14,8 @@
 // returning a `Bounce` of the call turns the left-nested test red with a stack overflow, and
 // `succeedRun` and `andThenContinue` doing the same as well turns the right-nested one red. In
 // runtime/js/zelkova.mjs, `$effect` going on without waiting for a companion's promise turns the
-// two tests of the order red.
+// two tests of the order red, and its `catch` throwing again turns the two tests of a failed
+// effect red. Those two pin the runtime: `andThen` cannot tell a failed `Result` from any value.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

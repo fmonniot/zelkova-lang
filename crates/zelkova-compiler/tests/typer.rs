@@ -2686,8 +2686,10 @@ fn run_with_task(
 /// [chapter](../docs/spec/evaluation-semantics.md#sequencing) writes, and a module with
 /// no `import` reaches `Task` through the default imports.
 ///
-/// Each annotation is the whole signature, so a function typed any more
-/// loosely or differently (`map` with its arguments swapped, say) would not unify with it.
+/// Each annotation is an instance of the whole signature, so a function whose type is
+/// narrower or of another shape (`map` with its arguments swapped, say) does not unify with
+/// it. One typed more loosely does, which is what
+/// [`and_then_gives_the_task_its_function_returns`] rules out for `andThen`.
 ///
 /// Mutation-checked by narrowing `map`'s annotation in `Task.zel` to
 /// `(a -> a) -> Task a -> Task a`, which keeps `Task.zel` itself valid: the `mapped` line
