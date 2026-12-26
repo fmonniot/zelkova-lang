@@ -1,6 +1,7 @@
 use super::support::*;
 use zelkova_syntax::parser;
 use zelkova_syntax::parser::*;
+use zelkova_syntax::tuple::Tuple;
 
 // module
 
@@ -17,6 +18,7 @@ test_parse_ok!(
         imports: vec![],
         infixes: vec![],
         types: vec![],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![],
@@ -105,6 +107,7 @@ test_parse_ok!(
         imports: vec![],
         infixes: vec![],
         types: vec![],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![],
@@ -143,6 +146,7 @@ test_parse_ok!(
         ],
         infixes: vec![],
         types: vec![],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![],
@@ -179,6 +183,7 @@ test_parse_ok!(
         ],
         infixes: vec![],
         types: vec![],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![],
@@ -231,6 +236,7 @@ test_parse_ok!(
         ],
         infixes: vec![],
         types: vec![],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![],
@@ -261,6 +267,7 @@ test_parse_ok!(
             function_name: name("apL"),
         }],
         types: vec![],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![],
@@ -289,6 +296,7 @@ test_parse_ok!(
             function_name: name("idiv"),
         }],
         types: vec![],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![],
@@ -317,6 +325,7 @@ test_parse_ok!(
             function_name: name("eq"),
         }],
         types: vec![],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![],
@@ -861,6 +870,7 @@ test_parse_ok!(
         imports: vec![],
         infixes: vec![],
         types: vec![],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![Function {
@@ -905,6 +915,7 @@ test_parse_ok!(
         imports: vec![],
         infixes: vec![],
         types: vec![],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![Function {
@@ -946,6 +957,7 @@ test_parse_ok!(
         imports: vec![],
         infixes: vec![],
         types: vec![],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![Function {
@@ -993,6 +1005,7 @@ test_parse_ok!(
         imports: vec![],
         infixes: vec![],
         types: vec![],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![Function {
@@ -1202,4 +1215,37 @@ fn a_misplaced_import_fails_only_its_own_chunk() {
     assert_eq!(parsed.failures.len(), 1);
     assert_eq!(module.imports.len(), 0);
     assert_eq!(module.functions.len(), 2);
+}
+
+// type aliases (`LANG-86`)
+
+/// `type alias` is a declaration of its own, and `alias` stays an ordinary name
+/// everywhere else, a type's name after it included.
+///
+/// Mutation-checked by dropping `"alias"` from `NameIdent` in the grammar, which refuses
+/// `alias = 1`.
+#[test]
+fn a_type_alias_is_its_own_declaration() {
+    let module = parse_str(
+        "module Main exposing (..)\n\ntype alias Pair a = (a, Size)\n\n\
+         type alias Alias = Size\n\nalias = 1\n",
+    )
+    .expect("should parse");
+
+    assert!(module.types.is_empty());
+    let [pair, named] = module.aliases.as_slice() else {
+        panic!("expected two aliases, got {:?}", module.aliases);
+    };
+    assert_eq!(pair.name.as_str(), "Pair");
+    assert_eq!(pair.type_arguments, vec![name("a")]);
+    assert_eq!(
+        pair.tpe,
+        Type::bare(TypeKind::Tuple(Tuple::two(
+            Type::bare(TypeKind::Variable(name("a"))),
+            Type::unqualified(no_span(), name("Size")),
+        )))
+    );
+    assert_eq!(named.name.as_str(), "Alias");
+    assert!(named.type_arguments.is_empty());
+    assert_eq!(module.functions[0].name.as_str(), "alias");
 }

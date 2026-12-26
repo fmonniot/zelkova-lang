@@ -9859,3 +9859,63 @@ fn a_case_in_a_lambda_is_checked_for_coverage() {
     assert_eq!(&source[range], "case flag of On -> Off");
     assert_eq!(missing, vec!["Off".to_string()]);
 }
+
+/// A type alias introduces no new type: a value annotated with one is accepted where its
+/// expansion is wanted, and the reverse.
+///
+/// Mutation-checked by building `Type::Type` for an alias in `Type::from_parser_type`.
+#[test]
+fn an_alias_and_what_it_names_are_one_type() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        type alias Pair = (Int, Int)
+
+        aliased : Pair
+        aliased = (1, 2)
+
+        written : (Int, Int)
+        written = aliased
+
+        back : Pair
+        back = written
+
+        takes : Pair -> (Int, Int)
+        takes pair = pair
+
+        given : (Int, Int)
+        given = takes (3, 4)
+    "#};
+    run(source).expect("the alias and its expansion are interchangeable");
+
+    let error = one_type_error(indoc::indoc! {r#"
+        module Test exposing ()
+
+        type alias Size = Int
+
+        size : Size
+        size = 'a'
+    "#});
+    assert!(
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "got {:?}",
+        error
+    );
+}
+
+/// The arguments of an alias replace its parameters all at once: `Swap b a` is `(a, b)`,
+/// where one parameter at a time would capture `b` and make it `(a, a)` or `(b, b)`.
+///
+/// Mutation-checked by substituting one parameter after the other in `aliases::expand`.
+#[test]
+fn an_alias_argument_is_not_captured_by_a_later_parameter() {
+    run(indoc::indoc! {r#"
+        module Test exposing ()
+
+        type alias Swap a b = (b, a)
+
+        keep : Swap b a -> (a, b)
+        keep pair = pair
+    "#})
+    .expect("`Swap b a` is `(a, b)`");
+}

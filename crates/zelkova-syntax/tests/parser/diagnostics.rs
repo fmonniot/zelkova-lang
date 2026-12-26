@@ -78,7 +78,7 @@ fn an_expected_keyword_is_quoted_as_written() {
 #[test]
 fn an_expected_class_of_token_is_described() {
     assert_eq!(
-        rejection_notes("type alias Pair = Int\n"),
+        rejection_notes("import alias\n"),
         vec!["we were expecting one of the following tokens: an uppercase name".to_owned()]
     );
 }
@@ -169,7 +169,7 @@ fn no_diagnostic_names_a_grammar_terminal() {
         "f =\n",
         "f = case x of\n",
         "f : (Int, Int, Int, Int)\nf = 1\n",
-        "type alias Pair = Int\n",
+        "type pair = Int\n",
         "f = (1 2\n",
         "f = if x then",
         "f = (",

@@ -108,6 +108,7 @@ pub enum Token {
     Unsafe,
     Where,
     Derived,
+    Alias,
 
     // Layout
     OpenBlock,
@@ -195,6 +196,7 @@ impl fmt::Display for Token {
             Token::Unsafe => f.write_str("unsafe"),
             Token::Where => f.write_str("where"),
             Token::Derived => f.write_str("derived"),
+            Token::Alias => f.write_str("alias"),
             Token::OpenBlock => f.write_str("the start of an indented block"),
             Token::CloseBlock => f.write_str("the end of the block"),
         }
@@ -246,6 +248,7 @@ impl Token {
                 | Token::Unsafe
                 | Token::Where
                 | Token::Derived
+                | Token::Alias
         )
     }
 
@@ -358,7 +361,8 @@ impl Token {
             | Token::Foreign
             | Token::Unsafe
             | Token::Where
-            | Token::Derived => true,
+            | Token::Derived
+            | Token::Alias => true,
         }
     }
 
@@ -384,6 +388,7 @@ impl Token {
             | Token::Unsafe
             | Token::Where
             | Token::Derived
+            | Token::Alias
             | Token::Integer { .. }
             | Token::Float { .. }
             | Token::Char { .. }
@@ -461,6 +466,7 @@ fn keyword(s: &str) -> Option<Token> {
         "unsafe" => Some(Token::Unsafe),
         "where" => Some(Token::Where),
         "derived" => Some(Token::Derived),
+        "alias" => Some(Token::Alias),
 
         _ => None,
     }
@@ -1793,6 +1799,7 @@ mod tests {
             Token::Unsafe => "unsafe".to_string(),
             Token::Where => "where".to_string(),
             Token::Derived => "derived".to_string(),
+            Token::Alias => "alias".to_string(),
             Token::OpenBlock => "the start of an indented block".to_string(),
             Token::CloseBlock => "the end of the block".to_string(),
         }
@@ -1856,6 +1863,7 @@ mod tests {
             Token::Unsafe,
             Token::Where,
             Token::Derived,
+            Token::Alias,
             Token::OpenBlock,
             Token::CloseBlock,
         ];
@@ -2023,7 +2031,7 @@ mod tests {
         assert_eq!(
             soft,
             [
-                "left", "right", "non", "foreign", "unsafe", "where", "derived"
+                "left", "right", "non", "foreign", "unsafe", "where", "derived", "alias"
             ]
         );
     }
