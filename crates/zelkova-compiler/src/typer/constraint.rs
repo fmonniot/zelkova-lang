@@ -31,6 +31,7 @@ use super::{
     CaseForm, Constraint, FieldConstraint, Reason, RecordUse, SubPattern, TermPattern,
     TermPatternKind, Type, TypeLiteral, TypedLetTerm, TypedTerm, TypedTermKind, bool_type,
 };
+use crate::canonical::ApplyForm;
 use zelkova_syntax::tuple::Tuple;
 
 pub(super) fn collect(term: &TypedTerm) -> Constraints {
@@ -131,19 +132,24 @@ fn walk(term: &TypedTerm, out: &mut Constraints) {
         // constrains the node around it. Its type is remembered all the same, for the one
         // question asked of it later (see `Constraints::holes`).
         TypedTermKind::Hole => out.holes.push(tpe.clone()),
-        TypedTermKind::Apply { fun, arg, .. } => {
+        TypedTermKind::Apply { fun, arg, form, .. } => {
             let param_tpe = Box::new(arg.tpe.clone());
             let return_tpe = Box::new(tpe.clone());
             // The span is the *applied* expression's, not the whole application's:
             // "the expression being applied" is only useful pointing at the thing
-            // being applied.
+            // being applied. An application a list literal was canonicalized into is
+            // blamed as the literal's element, since the user wrote none.
+            let reason = match form {
+                ApplyForm::Call => Reason::Application,
+                ApplyForm::ListElement => Reason::ListElement,
+            };
             out.equations.push(Constraint::new(
                 fun.tpe.clone(),
                 Type::Fun {
                     param_tpe,
                     return_tpe,
                 },
-                Reason::Application,
+                reason,
                 fun.span,
             ));
 
@@ -620,6 +626,7 @@ mod tests {
                 arg: Box::new(arg),
                 saturation: Saturation::Partial,
                 self_tail_call: false,
+                form: ApplyForm::Call,
             },
         );
 

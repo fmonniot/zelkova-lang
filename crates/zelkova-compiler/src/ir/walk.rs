@@ -65,7 +65,7 @@ use super::{
     Saturation, SubPattern, TermPattern, TermPatternKind, TypeBinder, TypedLetTerm, TypedTerm,
     TypedTermKind,
 };
-use crate::canonical::DerivationRole;
+use crate::canonical::{ApplyForm, DerivationRole};
 use crate::name::QualName;
 use crate::typer::Type;
 use zelkova_syntax::position::NodeSpan;
@@ -320,6 +320,7 @@ impl Walker {
                 arg: Box::new(arg),
                 saturation: Saturation::Partial,
                 self_tail_call: false,
+                form: ApplyForm::Call,
             },
         )
     }
@@ -588,11 +589,13 @@ impl Walker {
                 arg,
                 saturation,
                 self_tail_call,
+                form,
             } => TypedTermKind::Apply {
                 fun: Box::new(self.rewrite(fun, scope)),
                 arg: Box::new(self.rewrite(arg, scope)),
                 saturation: *saturation,
                 self_tail_call: *self_tail_call,
+                form: *form,
             },
             TypedTermKind::Fun { param, body } => {
                 let mut inner = scope.clone();

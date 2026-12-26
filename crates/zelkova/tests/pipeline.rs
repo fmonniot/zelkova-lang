@@ -3728,7 +3728,7 @@ fn foreign_names(value: &canonical::Value) -> Vec<String> {
             canonical::ExpressionKind::VarForeign(qual, _, _) => {
                 out.push(qual.to_name().to_string())
             }
-            canonical::ExpressionKind::Apply(f, arg) => {
+            canonical::ExpressionKind::Apply(f, arg, _) => {
                 walk(f, out);
                 walk(arg, out);
             }

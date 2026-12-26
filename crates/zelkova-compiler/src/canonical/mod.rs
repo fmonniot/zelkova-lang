@@ -898,7 +898,7 @@ fn expression_holds_hole(expr: &Expression) -> bool {
         // A label is not a name, so it never resolves and is never a hole.
         | ExpressionKind::Accessor(_, _) => false,
         ExpressionKind::Access(record, _, _) => expression_holds_hole(record),
-        ExpressionKind::Apply(a, b) => expression_holds_hole(a) || expression_holds_hole(b),
+        ExpressionKind::Apply(a, b, _) => expression_holds_hole(a) || expression_holds_hole(b),
         ExpressionKind::If(cond, then, els) => {
             expression_holds_hole(cond) || expression_holds_hole(then) || expression_holds_hole(els)
         }
@@ -1233,7 +1233,9 @@ pub enum ExpressionKind {
     Float(f64),
     // List
     // Lambda
-    Apply(Box<Expression>, Box<Expression>),
+    /// One argument applied to one function; `f a b` is `Apply(Apply(f, a), b)`. The
+    /// [`ApplyForm`] says what the source wrote that this application was built from.
+    Apply(Box<Expression>, Box<Expression>, ApplyForm),
     If(Box<Expression>, Box<Expression>, Box<Expression>),
     /// [`let bindings in expression`](../../docs/spec/expressions.md#let--in): the
     /// bindings, in the order the source wrote them, and the expression after `in`.
@@ -1281,6 +1283,25 @@ pub enum ExpressionKind {
     /// its body is still checked ([`DEC-23` decision
     /// 6](../../../docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)).
     Hole,
+}
+
+/// What the source wrote that an [`Apply`](ExpressionKind::Apply) was built from.
+///
+/// Canonicalization builds a list literal out of applications of `Cons`
+/// ([`DEC-30`](../../docs/decisions/dec-30.md)), and nothing after it learns about lists:
+/// this is not a list node, it says "this application is one element's". The one reader
+/// is the typer, which blames a type error in the literal in the vocabulary of brackets
+/// (`Reason::ListElement`) rather than of an application the user did not write. It
+/// is carried on the node through the typer's term and the IR, as
+/// [`CaseForm`](crate::ir::CaseForm) is; only the typer reads it, and no backend does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ApplyForm {
+    /// An application the source wrote, or one it wrote as an operator or a prefix `-`.
+    #[default]
+    Call,
+    /// One of the two applications that put an element on the front of the rest of a
+    /// list literal: `Cons` to the element, and the result to the rest.
+    ListElement,
 }
 
 /// One field of a [record](ExpressionKind::Record) or an
@@ -1554,7 +1575,7 @@ fn local_references(expr: &Expression, names: &HashSet<Name>, out: &mut HashSet<
         | ExpressionKind::Accessor(_, _)
         | ExpressionKind::Hole => {}
         ExpressionKind::Access(record, _, _) => local_references(record, names, out),
-        ExpressionKind::Apply(a, b) => {
+        ExpressionKind::Apply(a, b, _) => {
             local_references(a, names, out);
             local_references(b, names, out);
         }
@@ -1779,7 +1800,7 @@ impl Expression {
                 let a = Expression::from_parser(a, env, unresolved)?;
                 let b = Expression::from_parser(b, env, unresolved)?;
 
-                ExpressionKind::Apply(Box::new(a), Box::new(b))
+                ExpressionKind::Apply(Box::new(a), Box::new(b), ApplyForm::Call)
             }
             parser::ExpressionKind::InfixChain(first, rest) => {
                 let first = Expression::from_parser(first, env, unresolved)?;
@@ -2471,12 +2492,12 @@ fn apply_infix(op: ResolvedInfixOp, lhs: Expression, rhs: Expression) -> Express
 
     let partial = Expression::new(
         op.span,
-        ExpressionKind::Apply(Box::new(op.expr), Box::new(lhs)),
+        ExpressionKind::Apply(Box::new(op.expr), Box::new(lhs), ApplyForm::Call),
     );
 
     Expression::new(
         span,
-        ExpressionKind::Apply(Box::new(partial), Box::new(rhs)),
+        ExpressionKind::Apply(Box::new(partial), Box::new(rhs), ApplyForm::Call),
     )
 }
 
@@ -5824,9 +5845,11 @@ fn list_literal(
     elements.into_iter().rev().fold(nil, |rest, first| {
         // The `Cons` and the application of it to its element are given the element's
         // span, and only the outermost application the literal's. A type error in the
-        // chain is blamed on the node being applied (`Reason::Application`, in the typer), so an
-        // element that disagrees with the rest — whether or not it is a literal that
-        // blames itself — is where the caret lands, and not the whole list.
+        // chain is blamed on the node being applied, so an element that disagrees with
+        // the rest — whether or not it is a literal that blames itself — is where the
+        // caret lands, and not the whole list. Both applications are marked
+        // `ApplyForm::ListElement`, so the typer words the blame as the literal's
+        // (`Reason::ListElement`) and not as an application's.
         let at_element = first.span;
         let constructor = Expression::new(
             at_element,
@@ -5834,11 +5857,15 @@ fn list_literal(
         );
         let applied = Expression::new(
             at_element,
-            ExpressionKind::Apply(Box::new(constructor), Box::new(first)),
+            ExpressionKind::Apply(
+                Box::new(constructor),
+                Box::new(first),
+                ApplyForm::ListElement,
+            ),
         );
         Expression::new(
             span,
-            ExpressionKind::Apply(Box::new(applied), Box::new(rest)),
+            ExpressionKind::Apply(Box::new(applied), Box::new(rest), ApplyForm::ListElement),
         )
     })
 }
@@ -5881,7 +5908,11 @@ fn negation(
     };
     Expression::new(
         span,
-        ExpressionKind::Apply(Box::new(Expression::new(minus, kind)), Box::new(operand)),
+        ExpressionKind::Apply(
+            Box::new(Expression::new(minus, kind)),
+            Box::new(operand),
+            ApplyForm::Call,
+        ),
     )
 }
 
@@ -6100,7 +6131,7 @@ fn collect_top_level_refs(expr: &Expression, out: &mut Vec<Name>) {
         // A name that did not resolve names no declaration of this module.
         | ExpressionKind::Hole => {}
         ExpressionKind::Access(record, _, _) => collect_top_level_refs(record, out),
-        ExpressionKind::Apply(a, b) => {
+        ExpressionKind::Apply(a, b, _) => {
             collect_top_level_refs(a, out);
             collect_top_level_refs(b, out);
         }

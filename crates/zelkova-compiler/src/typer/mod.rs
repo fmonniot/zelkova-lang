@@ -71,6 +71,18 @@ pub enum Reason {
     FunctionShape,
     /// What is applied has to be a function from the argument's type.
     Application,
+    /// An element of a list literal has to have the type of the elements after it, and
+    /// the literal the type of a list of them. Carried, in place of
+    /// [`Application`](Self::Application), by the two applications of `Cons` a literal is
+    /// canonicalized into ([`canonical::ApplyForm::ListElement`]), so that a mismatch is blamed in
+    /// the vocabulary of brackets and not of an application the source never wrote.
+    ///
+    /// It has no rule note, on purpose. The constraint that fails when a
+    /// *whole* literal disagrees with its context (`bad : Int` / `bad = [1]`, `f [1]`) is
+    /// the inner `Cons`-to-first-element application, so a note here would be given for
+    /// errors that are not about elements disagreeing, and would displace the note of the
+    /// constraint that is: the annotation's, for `bad`.
+    ListElement,
     /// The condition of an `if` has to be a `Bool`.
     IfCondition,
     /// Every branch of an `if` has the type of the whole `if`.
@@ -175,6 +187,7 @@ impl Reason {
             Reason::Literal => "this literal",
             Reason::FunctionShape => "this function",
             Reason::Application => "the expression being applied",
+            Reason::ListElement => "this element",
             Reason::IfCondition => "this condition",
             Reason::IfBranch => "this branch of the `if`",
             Reason::CaseBranch => "this branch of the `case`",
@@ -216,6 +229,7 @@ impl Reason {
             Reason::Literal => "expected because of this literal",
             Reason::FunctionShape => "expected because of this function",
             Reason::Application => "expected because of this application",
+            Reason::ListElement => "expected because of the other elements of this list",
             Reason::IfCondition => "expected because this is an `if` condition",
             Reason::IfBranch => "expected because of this branch",
             Reason::CaseBranch => "expected because of this branch",
@@ -2604,13 +2618,13 @@ fn canonical_expr_to_term(
         // whether a call is saturated is a fact about the callee and the number of
         // arguments reaching it. Each node keeps its own canonical span, so a type
         // error still points where it did.
-        canonical::ExpressionKind::Apply(_, _) => {
+        canonical::ExpressionKind::Apply(_, _, _) => {
             let (callee, applications) = spine(expr);
             let arity = translation.callee_arity(callee);
 
             let mut term = canonical_expr_to_term(callee, translation, counter)?;
 
-            for (supplied, (application, argument)) in applications.into_iter().enumerate() {
+            for (supplied, (application, argument, form)) in applications.into_iter().enumerate() {
                 let argument = canonical_expr_to_term(argument, translation, counter)?;
                 // The node that consumes the callee's last argument is the direct
                 // call; everything before it is a partial application and everything
@@ -2626,6 +2640,7 @@ fn canonical_expr_to_term(
                         fun: Box::new(term),
                         arg: Box::new(argument),
                         saturation,
+                        form,
                     },
                 };
             }
@@ -2818,18 +2833,23 @@ fn translate_fields(
 /// `f a b` is `Apply(Apply(f, a), b)` in the canonical AST, and one `Apply` node on its
 /// own cannot say whether the call it is part of supplies everything `f` takes. This is
 /// what turns the nesting back into a callee and a count. `applications[i]` supplies the
-/// `i + 1`th argument, and the last of them is `expr` itself.
+/// `i + 1`th argument, and the last of them is `expr` itself. Each also carries its
+/// [`ApplyForm`](canonical::ApplyForm), which is read off the node and not worked out.
 fn spine(
     expr: &canonical::Expression,
 ) -> (
     &canonical::Expression,
-    Vec<(&canonical::Expression, &canonical::Expression)>,
+    Vec<(
+        &canonical::Expression,
+        &canonical::Expression,
+        canonical::ApplyForm,
+    )>,
 ) {
     let mut applications = Vec::new();
     let mut callee = expr;
 
-    while let canonical::ExpressionKind::Apply(fun, argument) = &callee.kind {
-        applications.push((callee, argument.as_ref()));
+    while let canonical::ExpressionKind::Apply(fun, argument, form) = &callee.kind {
+        applications.push((callee, argument.as_ref(), *form));
         callee = fun;
     }
 
@@ -4188,11 +4208,13 @@ impl Substitution {
                 arg,
                 saturation,
                 self_tail_call,
+                form,
             } => TypedTermKind::Apply {
                 fun: Box::new(self.apply_term(*fun)),
                 arg: Box::new(self.apply_term(*arg)),
                 saturation,
                 self_tail_call,
+                form,
             },
             TypedTermKind::If {
                 cond,
@@ -4910,6 +4932,7 @@ mod tests {
             fun: Box::new(fun),
             arg: Box::new(arg),
             saturation: Saturation::Partial,
+            form: canonical::ApplyForm::Call,
         })
     }
     fn let_(binding: &str, value: Term, body: Term) -> Term {

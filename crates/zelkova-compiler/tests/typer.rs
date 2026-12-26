@@ -7466,11 +7466,23 @@ fn a_case_is_found_in_every_position_an_expression_has() {
         ),
         (
             "the function of an application",
-            Box::new(move |case| ExpressionKind::Apply(boxed(case), boxed(unit()))),
+            Box::new(move |case| {
+                ExpressionKind::Apply(
+                    boxed(case),
+                    boxed(unit()),
+                    zelkova_compiler::canonical::ApplyForm::Call,
+                )
+            }),
         ),
         (
             "the argument of an application",
-            Box::new(move |case| ExpressionKind::Apply(boxed(unit()), boxed(case))),
+            Box::new(move |case| {
+                ExpressionKind::Apply(
+                    boxed(unit()),
+                    boxed(case),
+                    zelkova_compiler::canonical::ApplyForm::Call,
+                )
+            }),
         ),
         (
             "the first element of a tuple",
@@ -8260,10 +8272,13 @@ fn a_list_literal_has_the_type_of_its_elements() {
 }
 
 /// A list holds one type, so `[1, 'a']` is a type error, blamed on the element that
-/// disagrees with the one before it.
+/// disagrees with the one before it, and neither label names an application (`ERR-34`).
 ///
 /// Mutation-checked by reading `interface.unions` in place of `declared_unions()` in
-/// `Translation::of`: the declaration is left unchecked and the module type checks.
+/// `Translation::of`: the declaration is left unchecked and the module type checks. And,
+/// for the wording, by making `walk`'s `Apply` arm in `typer/constraint.rs` ignore `form`
+/// and always choose `Reason::Application`: the secondary label reads "expected because of
+/// this application" and the assertions on it go red.
 #[test]
 fn a_list_of_two_types_is_a_type_error_at_the_element() {
     let source = indoc::indoc! {r#"
@@ -8285,13 +8300,35 @@ fn a_list_of_two_types_is_a_type_error_at_the_element() {
     let labels = error.labels();
     assert_eq!(labels[0].span.to_range(), range_of(source, "'a'"));
     assert!(labels[0].primary, "the disagreeing element is the error");
+
+    // Neither label speaks of an application, which the source never wrote (`ERR-34`):
+    // the secondary one, under the `1` that fixed the element type, says why.
+    let [_, why] = labels.as_slice() else {
+        panic!("expected two labels, got {:?}", labels);
+    };
+    assert_eq!(why.span.to_range(), range_of(source, "1"));
+    assert!(!why.primary);
+    assert_eq!(
+        why.message,
+        "expected because of the other elements of this list"
+    );
+    for label in &labels {
+        assert!(
+            !label.message.contains("application"),
+            "{:?} speaks of an application",
+            label
+        );
+    }
 }
 
 /// An element that is not itself a literal is blamed as the literal's own element, not
 /// the whole list: `[1, flag, 3]` underlines `flag`, and so does `[[1], [flag]]`.
 ///
 /// Mutation-checked by giving the `Cons` of an element the literal's span in
-/// `list_literal`: the caret covers the whole list and the first assertion goes red.
+/// `list_literal`: the caret covers the whole list and the span assertion goes red. And by
+/// making `walk`'s `Apply` arm in `typer/constraint.rs` ignore `form` and always choose
+/// `Reason::Application`: the primary label reads "the expression being applied" and the
+/// message assertions go red (`ERR-34`).
 #[test]
 fn a_non_literal_element_that_disagrees_is_blamed_not_the_whole_list() {
     for (literal, element) in [("[1, flag, 3]", "flag"), ("[[1], [flag]]", "flag")] {
@@ -8313,9 +8350,25 @@ fn a_non_literal_element_that_disagrees_is_blamed_not_the_whole_list() {
         };
 
         let labels = error.labels();
-        // The text is the typer's vocabulary for an application, which a literal is not
-        // (`ERR-34`); the caret is what this pins.
-        assert_eq!(labels[0].message, "the expression being applied");
+        // A literal is not an application, and its labels do not speak of one
+        // (`ERR-34`): the caret is under the element, which is "this element", and the
+        // other label says what required its type.
+        assert_eq!(labels[0].message, "this element", "{}", literal);
+        for label in &labels {
+            assert!(
+                !label.message.contains("application"),
+                "{}: {:?} speaks of an application",
+                literal,
+                label
+            );
+        }
+        assert!(
+            labels.iter().any(|label| !label.primary
+                && label.message == "expected because of the other elements of this list"),
+            "{}: {:?}",
+            literal,
+            labels
+        );
         let primary: Vec<_> = labels.iter().filter(|label| label.primary).collect();
         assert_eq!(primary.len(), 1, "{}: {:?}", literal, labels);
         assert_eq!(
@@ -8325,6 +8378,117 @@ fn a_non_literal_element_that_disagrees_is_blamed_not_the_whole_list() {
             literal
         );
     }
+}
+
+/// The reason a list literal's elements carry is the literal's alone: an application the
+/// source did write, one that has a literal for its argument, keeps the application's
+/// wording. `f [1]` with `f : Int -> Int` is rejected, and the label that says why `Int` was
+/// expected is under `f` and speaks of an application.
+///
+/// Where the other label lands is not what this pins: the literal is where the types
+/// disagree, and the typer blames its first element for it.
+///
+/// Mutation-checked by making the canonical `Apply` that `Expression::from_parser` builds
+/// for a written application `ApplyForm::ListElement`: the secondary label reads "expected
+/// because of the other elements of this list" and the assertion goes red.
+#[test]
+fn an_application_with_a_list_argument_keeps_the_applications_wording() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        f : Int -> Int
+        f n = n
+
+        bad = f [1]
+    "#};
+    let errors = check_with_list(source).expect_err("expected a type error");
+    let [error] = errors.as_slice() else {
+        panic!("expected one type error, got {:?}", errors);
+    };
+
+    let labels = error.labels();
+    let [_, why] = labels.as_slice() else {
+        panic!("expected two labels, got {:?}", labels);
+    };
+    assert!(!why.primary);
+    assert_eq!(why.span.to_range(), range_within(source, "f [1]", "f"));
+    assert_eq!(why.message, "expected because of this application");
+}
+
+/// A list literal that disagrees with its *context* as a whole keeps the note of the
+/// constraint that says so, and is given no rule note of its own: the failing constraint is
+/// the `Cons`-to-first-element application, whose reason is `Reason::ListElement`, and a
+/// note on that reason displaced the annotation's (`ERR-34`). `bad : Int` / `bad = [1]`
+/// says a declaration's body must have the type its annotation declares; `f [1]` and
+/// `[1, 2] 3` say nothing of the elements of a list.
+///
+/// Mutation-checked by giving `Reason::ListElement` the note "every element of a list must
+/// have the same type" in `Reason::note`: the annotation case reads that note in place of
+/// the annotation's, and the other two gain it, so every assertion here goes red.
+#[test]
+fn a_literal_that_disagrees_with_its_context_gets_no_list_element_note() {
+    let element_note = "every element of a list must have the same type";
+    let annotation_note = "a declaration's body must have the type its annotation declares";
+    let cases = [
+        ("bad : Int\nbad = [1]\n", vec![annotation_note.to_owned()]),
+        ("f : Int -> Int\nf n = n\n\nbad = f [1]\n", Vec::new()),
+        ("f : Int -> Int\nf n = n\n\nbad = f [1, 2]\n", Vec::new()),
+        ("bad = [1, 2] 3\n", Vec::new()),
+    ];
+    for (body, expected_notes) in cases {
+        let source = format!("module Test exposing ()\n\n{}", body);
+        let errors = check_with_list(&source).expect_err("expected a type error");
+        let [error] = errors.as_slice() else {
+            panic!("expected one type error for {:?}, got {:?}", body, errors);
+        };
+        // The note that names the declaration is the same on every one; the rule is the
+        // other.
+        let notes: Vec<String> = error
+            .notes()
+            .into_iter()
+            .filter(|note| !note.starts_with("in the declaration of"))
+            .collect();
+        assert!(
+            !notes.contains(&element_note.to_owned()),
+            "{:?}: a list's elements are not what disagrees: {:?}",
+            body,
+            notes
+        );
+        assert_eq!(notes, expected_notes, "{:?}", body);
+    }
+}
+
+/// A type error in an ordinary application is worded as before: the caret under the
+/// applied expression says it is "the expression being applied". `flag 1` applies a `Bool`.
+///
+/// Mutation-checked by making `walk`'s `Apply` arm in `typer/constraint.rs` choose
+/// `Reason::ListElement` for every application: the label reads "this element" and the
+/// assertion goes red.
+#[test]
+fn an_ordinary_application_is_still_the_expression_being_applied() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        flag : Bool
+        flag = True
+
+        bad = flag 1
+    "#};
+    let errors = check_with_list(source).expect_err("expected a type error");
+    let [error] = errors.as_slice() else {
+        panic!("expected one type error, got {:?}", errors);
+    };
+
+    let labels = error.labels();
+    let primary: Vec<_> = labels.iter().filter(|label| label.primary).collect();
+    let [primary] = primary.as_slice() else {
+        panic!("expected one primary label, got {:?}", labels);
+    };
+    assert_eq!(
+        primary.span.to_range(),
+        range_within(source, "flag 1", "flag")
+    );
+    assert_eq!(primary.message, "the expression being applied");
 }
 
 // ── LANG-45: a list pattern's type ───────────────────────────────────────────

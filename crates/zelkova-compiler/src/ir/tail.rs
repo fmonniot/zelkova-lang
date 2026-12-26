@@ -215,6 +215,7 @@ mod tests {
 
     use super::*;
     use crate::PackageName;
+    use crate::canonical::ApplyForm;
     use crate::ir::{Body, TypeBinder};
     use crate::name::Name;
     use crate::typer::Type;
@@ -250,6 +251,7 @@ mod tests {
             })),
             saturation,
             self_tail_call: false,
+            form: ApplyForm::Call,
         });
 
         Declaration {

@@ -58,6 +58,7 @@ pub(super) fn annotate(term: Term, types: &mut Types) -> Result<TypedTerm, Error
             fun,
             arg,
             saturation,
+            form,
         } => {
             let fun = Box::new(annotate(*fun, types)?);
             let arg = Box::new(annotate(*arg, types)?);
@@ -69,6 +70,7 @@ pub(super) fn annotate(term: Term, types: &mut Types) -> Result<TypedTerm, Error
                     arg,
                     saturation,
                     self_tail_call: false,
+                    form,
                 },
             )
         }
