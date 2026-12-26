@@ -272,7 +272,7 @@ fn parse_chunk<T>(
     entry(&mut indented).map_err(|e| {
         let error = after_a_name(e.into(), &chunk.tokens);
 
-        indented.explain(error, |line_start| {
+        indented.explain(error, &chunk.tokens, |line_start| {
             let before = chunk.tokens.iter().take_while(|item| {
                 matches!(item, Ok(token) if token.span.start.absolute.0 < line_start.absolute.0)
             });

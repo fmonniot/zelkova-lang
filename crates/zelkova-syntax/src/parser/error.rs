@@ -280,7 +280,26 @@ impl Error {
                     "every member of a `class` or `instance` starts on the column of the first one".to_owned()
                 ]),
 
-            Error::Layout(LayoutError::LambdaSpansLines { token, lambda_line }) => {
+            Error::Layout(LayoutError::LambdaSpansLines {
+                token,
+                lambda_line,
+                operator_follows,
+            }) => {
+                let note = if *operator_follows {
+                    format!(
+                        "a lambda's body runs as far right as it can, over later lines too: if \
+                         the lambda ends on line {lambda_line}, put parentheses round it; if its \
+                         body goes on, write all of it on one line or move the body into a \
+                         function with a name"
+                    )
+                } else {
+                    "a lambda's body runs as far right as it can, over later lines too: write \
+                     all of the lambda on one line, or move its body into a function with a name. \
+                     A line meant to start a `case` branch, a `let` binding or a declaration is \
+                     indented too far"
+                        .to_owned()
+                };
+
                 Diagnostic::error()
                     .with_message("a lambda is written on one line")
                     .with_labels(vec![Label::primary(name, non_empty(token_range(token)))
@@ -288,10 +307,7 @@ impl Error {
                             "this continues the lambda that starts on line {}",
                             lambda_line
                         ))])
-                    .with_notes(vec![
-                        "write the lambda on one line, or move its body into a function with a name"
-                            .to_owned(),
-                    ])
+                    .with_notes(vec![note])
             }
 
             Error::Layout(LayoutError::LeadingIndentation { token }) => Diagnostic::error()

@@ -230,3 +230,137 @@ fn what_is_around_a_lambda_may_be_on_later_lines() {
         body_of(source);
     }
 }
+
+/// The message, the notes, and the text and offset of the primary label of the error
+/// `source`, the lines after the header, is refused with.
+fn report(source: &str) -> (String, Vec<String>, String, usize) {
+    let source = format!("module Example exposing (f)\n\n{source}");
+    let diagnostic = parsed(&source).unwrap_err().diagnostic(());
+    let range = diagnostic.labels[0].range.clone();
+
+    (
+        diagnostic.message,
+        diagnostic.notes,
+        source[range.clone()].to_owned(),
+        range.start - "module Example exposing (f)\n\n".len(),
+    )
+}
+
+/// An operator on a later line, after what could have ended an expression, is told to
+/// parenthesise the lambda.
+///
+/// Mutation-checked by passing `operator_follows: false` in `lambda_step`: every source gets
+/// the other note.
+#[test]
+fn an_operator_on_a_later_line_asks_for_parentheses() {
+    for (source, at, offset) in [
+        ("f a =\n  a\n    |> \\x -> x\n    |> \\y -> y\n", "|>", 29),
+        ("f =\n  \\x -> x\n    + 1\n", "+", 18),
+        ("f =\n  \\x -> x\n    - 1\n", "-", 18),
+    ] {
+        let line = source[..source.find('\\').unwrap()].matches('\n').count() + 3;
+        assert_eq!(
+            report(source),
+            (
+                "a lambda is written on one line".to_owned(),
+                vec![format!(
+                    "a lambda's body runs as far right as it can, over later lines too: if the \
+                     lambda ends on line {line}, put parentheses round it; if its body goes on, \
+                     write all of it on one line or move the body into a function with a name"
+                )],
+                at.to_owned(),
+                offset,
+            ),
+            "{source}"
+        );
+    }
+}
+
+/// A body that goes on, and a line indented too far, are not told to add parentheses.
+///
+/// Mutation-checked by dropping `&& !self.unfinished` in `lambda_step`: the second source is
+/// told to parenthesise. Passing `operator_follows: true` turns all of them red.
+#[test]
+fn a_body_on_a_later_line_is_asked_for_on_one_line() {
+    let note = "a lambda's body runs as far right as it can, over later lines too: write all of \
+                the lambda on one line, or move its body into a function with a name. A line \
+                meant to start a `case` branch, a `let` binding or a declaration is indented \
+                too far";
+
+    for (source, at, offset) in [
+        ("f =\n  \\x ->\n    x\n", "x", 16),
+        ("f =\n  \\x ->\n    -x\n", "-", 16),
+        ("f =\n  \\x -> x +\n    1\n", "1", 20),
+        ("f =\n  \\x -> g\n    x\n", "x", 18),
+        (
+            "f a =\n  case a of\n    1 -> \\x -> x\n      2 -> \\x -> 1\n",
+            "2",
+            41,
+        ),
+    ] {
+        assert_eq!(
+            report(source),
+            (
+                "a lambda is written on one line".to_owned(),
+                vec![note.to_owned()],
+                at.to_owned(),
+                offset,
+            ),
+            "{source}"
+        );
+    }
+}
+
+/// An indented declaration under a lambda is reported as one.
+///
+/// Mutation-checked by removing `explain`'s `LambdaSpansLines` branch: each source is
+/// reported as a lambda on two lines.
+#[test]
+fn an_indented_declaration_under_a_lambda_is_reported_as_one() {
+    for (source, at, offset) in [
+        ("f = \\x -> x\n  g = 2\n", "g", 14),
+        ("f =\n  \\x -> x\n  g : Int\n", "g", 16),
+        ("f = \\x -> x\n  g y = y\n", "g", 14),
+        ("f = \\x -> x\n  type T = A\n", "type", 14),
+    ] {
+        let (message, notes, labelled, start) = report(source);
+
+        assert_eq!(
+            (message.as_str(), labelled.as_str(), start),
+            (
+                "this line is indented, so it continues the declaration above it",
+                at,
+                offset
+            ),
+            "{source}"
+        );
+        assert_eq!(
+            notes,
+            [
+                "a top-level declaration begins in column 1; move this line there if it starts a \
+              new declaration"
+            ],
+            "{source}"
+        );
+    }
+}
+
+/// A line that holds an `=` or a `:` inside brackets or behind a `let`, or that follows an
+/// unfinished body, is no declaration.
+///
+/// Mutation-checked by dropping, in turn, the `brackets == 0` guard, the `Token::Let` arm and
+/// the `complete_before` call in `explain`'s `LambdaSpansLines` branch.
+#[test]
+fn a_line_of_a_lambda_is_not_taken_for_a_declaration() {
+    for source in [
+        "f = \\x -> g\n  h { a = 1 }\n",
+        "f = \\x -> g\n  h let y = 1 in y\n",
+        "f = \\x ->\n  g = 2\n",
+    ] {
+        assert_eq!(
+            report(source).0,
+            "a lambda is written on one line",
+            "{source}"
+        );
+    }
+}
