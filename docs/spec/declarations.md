@@ -440,8 +440,7 @@ where its two arguments are read from.
 
 **Not implemented:** the `infix` declaration is accepted whatever the function's type and
 whether or not it is annotated, and so is every use of the operator
-([`docs/tickets/lang-28.md`](../tickets/lang-28.md)). Several examples in these chapters declare
-an operator over an unannotated function for that reason.
+([`docs/tickets/lang-28.md`](../tickets/lang-28.md)).
 
 ### An operator has one `infix` declaration
 

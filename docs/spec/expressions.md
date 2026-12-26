@@ -821,8 +821,8 @@ f n =
   (let y = n in y, y)
 ```
 
-A `let` may appear wherever an expression may, parenthesised in argument position and bare
-elsewhere, and it extends rightward as far as it can. Used as an operator's right operand it
+A `let` may appear wherever an `if` may: parenthesised in argument position and as the operand of
+a [prefix negation](#prefix-negation), bare elsewhere. It extends rightward as far as it can. Used as an operator's right operand it
 swallows everything after it, so `1 + let y = 2 in y + 3` is `1 + (let y = 2 in (y + 3))`.
 
 **Not implemented:** a `let` is rejected as an operator's operand unless it is parenthesised
@@ -833,6 +833,7 @@ module Example exposing ()
 
 infix left 6 (+) = add
 
+add : Int -> Int -> Int
 add a b =
   a
 
@@ -877,7 +878,8 @@ f n b =
 A type variable in a `let` binding's annotation is the enclosing annotation's variable of that
 name when there is one: the annotation of the declaration the `let` is written in, or of a `let`
 binding around it. A name no enclosing annotation writes is a variable of the binding's own, and
-the binding must work for every choice of it. So in a declaration annotated `f : a -> a`, a
+the binding must work for every choice of it. An instance's head is not an annotation, so a
+variable it writes is not one a `let` inside the instance can name. So in a declaration annotated `f : a -> a`, a
 binding annotated `y : a` has the type of `f`'s argument.
 
 A context on a `let` binding's annotation is an error; whether one should be allowed is
@@ -912,7 +914,7 @@ f =
   \x y -> add x y
 ```
 
-**Not implemented:** there is no lambda production — `\` is an ordinary operator character, so
+**Not implemented:** there is no lambda production — the compiler reads `\` as an operator character, so
 `\x -> x` is rejected as an operator in a position where an expression was wanted. Its
 parameters are meant to be the patterns a function declaration's parameters accept, for the
 same reason: a lambda has one body, so a pattern that can fail has nowhere to fall through to.

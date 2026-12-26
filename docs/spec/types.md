@@ -443,8 +443,9 @@ grow s =
 ### An exposed declaration must be annotated
 
 A declaration named in its module's [`exposing` list](modules.md#the-exposing-list) **must**
-carry an annotation. A declaration the module keeps to itself need not: it gets whatever type
-the checker infers for it.
+carry an annotation. A declaration the module keeps to itself need not, unless [an `infix`
+declaration names it](declarations.md#the-function-is-declared-in-the-same-module): it gets
+whatever type the checker infers for it.
 
 The rule is drawn at the module boundary because that is where a type stops being the
 compiler's business and becomes a promise to someone else — the sense of *promise* the
@@ -485,8 +486,8 @@ count = Small
 importer's side: an exposed value that fails this check is left out of its module's interface,
 so an importer naming it finds nothing to resolve.
 
-The rule reaches one declaration the list does not name: the function behind an [exposed
-operator](modules.md#an-exposed-operators-function-must-be-annotated).
+The rule reaches one declaration the list does not name: the function behind an operator,
+[exposed](modules.md#an-exposed-operators-function-must-be-annotated) or not.
 
 ### An annotation is a promise
 

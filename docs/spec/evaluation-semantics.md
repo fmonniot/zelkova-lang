@@ -529,9 +529,9 @@ Nothing else is — not an argument, not an operand, not a scrutinee, not an `if
 use stack proportional to `n`.
 
 The guarantee covers a call to the declaration the call is written in. An instance's binding is
-such a declaration: a call it makes to the member it defines, at the instance it belongs to, is a
-call to itself. A call to that member at another instance is not, and neither is a call from one
-of an instance's bindings to another. Mutual tail recursion between two declarations carries no
+such a declaration: a call it makes to the member it defines, at the type the binding is running
+at, is a call to itself. A call to that member at any other type is not, and neither is a call from
+one of an instance's bindings to another. Mutual tail recursion between two declarations carries no
 guarantee.
 
 **Not implemented:** a self tail call in an instance's binding uses stack like any other call

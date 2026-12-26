@@ -595,7 +595,7 @@ module Example exposing (f)
 f = 99999999999999999999
 ```
 
-A numeric literal may contain at most one `.`; a second one ends the literal in an error:
+A numeric literal may contain at most one `.`; a second one followed by a digit is an error:
 
 ```zel expect=parse-error:MultipleDecimalPoints
 module Example exposing (f)
