@@ -22,7 +22,7 @@ beyond the binding itself.
 **Nothing beyond the tail-call rule** was the cheapest to write and the most permissive for a
 backend, and it loses on the reader it leaves behind. A program that binds a large structure to a
 second name would have no portable way to know whether that costs anything, and would find out
-only by measuring whatever [`GEN-1`](../tickets/gen-1.md) happens to emit. A promise this weak is
+only by measuring whatever [`GEN-1`](../tickets/README.md) happened to emit. A promise this weak is
 not neutral — it makes the first generated backend's incidental behaviour the specification,
 which is the outcome `SPEC-16` was filed to avoid.
 
@@ -38,8 +38,7 @@ its body needs from its scope, and says nothing about whether two such values, b
 same partial application, are one value or two — committing to "one" would be a real
 strengthening of that section, and this decision leaves it unmade.
 
-Nothing outside this decision checks either half of it: the spec harness type checks the
-modules it reads and observes nothing about a running program's memory, and no program runs at
-all until there is a code generator. Whether one honours the sharing promise is
-[`GEN-1`](../tickets/gen-1.md)'s problem, on the same terms as every other rule this directory
-hands it unenforced today.
+When this was decided nothing outside it checked either half: the spec harness type checks the
+modules it reads and observes nothing about a running program's memory, and no program ran at
+all. Honouring the sharing promise was left to the code generator,
+[`GEN-1`](../tickets/README.md)'s program.

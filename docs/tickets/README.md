@@ -27,8 +27,12 @@ any of these is a question for the language owner, not a call a session makes on
 | `SPEC-` | Specifying and documenting the language itself, under `docs/spec/` |
 | `LANG-` | Bringing the compiler into line with a rule `docs/spec/` has since settled |
 | `SITE-` | The public GitHub Pages site built from this repo — rustdoc, the rendered spec, the landing page |
-| `GEN-` | Code generation — turning a checked module into runnable JavaScript, a phase that does not exist yet |
+| `GEN-` | Code generation — turning a checked module into code that runs, JavaScript being the one target built |
 | `TOOL-` | Developer tooling outside the compile pipeline — editor support, the language server, and the crate layout that serves them |
+
+**A front-end ticket that lands a construct gets a sibling `GEN-` ticket for its emitter.** The
+`LANG-` ticket does not grow a code-generation half, and no one ticket collects the emitters
+([DEC-18 decision 7](../decisions/dec-18.md#7--the-program-covers-the-language-the-front-end-accepts-today)).
 
 Two distinctions worth keeping straight when filing a new ticket:
 
@@ -346,7 +350,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | SITE-1 | task | — | closed 2026-09-11 | Publish a landing page and the rendered spec alongside the rustdoc on GitHub Pages |
 | SITE-2 | task | — | closed 2026-12-14 | An image reference in a chapter is not rewritten, and has nowhere to land |
 | [SITE-3](site-3.md) | task | — | open | A doc comment's link into `docs/` resolves nowhere, and nothing checks it |
-| [GEN-1](gen-1.md) | task | — | open | Emit runnable JavaScript for a checked module |
+| GEN-1 | task | — | closed 2026-12-26 | Emit runnable JavaScript for a checked module |
 | GEN-2 | task | — | closed 2026-09-28 | Emit the boundary predicate a facade signature promises |
 | GEN-3 | task | — | closed 2026-09-21 | The typer hands back the types it solved |
 | GEN-4 | task | — | closed 2026-09-21 | The backend IR |

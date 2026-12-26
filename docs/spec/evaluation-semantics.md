@@ -5,11 +5,6 @@ is evaluated by a rule below. Two properties decide almost all of them. Evaluati
 **strict**: a subexpression is evaluated when it is reached, not when its value is demanded. And
 it is **pure**: evaluating an expression produces a value and has no other consequence.
 
-**Not implemented:** the compiler turns a module into JavaScript text, but writes that text
-nowhere and runs none of it, so an `expect=ok` block here is a program the type checker accepted
-and nothing holds it to the value a rule below says it has.
-[`GEN-1`](../tickets/gen-1.md) is the ticket.
-
 ## Two outcomes
 
 Evaluating an expression either produces a value or does not terminate. There is no third
@@ -794,13 +789,10 @@ reporting a missing file apart from a broken companion, is `String -> Task (Resu
 `Result`s collapse into the one its dependents see.
 
 **Not implemented:** the `read` block under [Where a `Task` comes from](#where-a-task-comes-from)
-fails at its `import Task`, because this harness compiles a block against a stand-in `Basics` and
-nothing else, and `zelkova-core`'s own `Task` is not among its interfaces. The block above
-compiles by naming `module Task`, which puts it in the core package and gets it the
-[scalar type names](types.md#scalar-types) — `String` included — directly rather than through
-an [import](modules.md#the-default-imports) `zelkova-core` does not ship. No facade
-wrapper is generated, and nothing runs a program at all — the pipeline ends at type checking, so
-there is no runtime for a `Task` to be handed to ([`GEN-1`](../tickets/gen-1.md)).
+fails at its `import Task`, because this harness compiles a block against stand-ins for `Basics`
+and `List`, and `zelkova-core`'s own `Task` is not among its interfaces. The block above
+compiles by naming `module Task`, which puts it in the core package, where the [scalar type
+names](modules.md#the-default-imports), `String` included, are in scope without an import.
 
 ## When a program aborts
 
