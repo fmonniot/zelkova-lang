@@ -1685,10 +1685,13 @@ fn exposed_operator_with_annotated_function_is_accepted() {
     assert!(interface.infix_functions.contains_key(&"add".into()));
 }
 
-/// An operator and an unannotated function that nothing exposes stay private: the
-/// `exposing` list is the only thing the annotation rule reads.
+/// An operator the module keeps to itself needs its function annotated too: one error,
+/// labelled on the function and on the `infix` declaration. The operator is kept.
+///
+/// Mutation-checked by not pushing `InfixFunctionNotAnnotated` in `do_infixes`: no error
+/// is reported and the pattern fails.
 #[test]
-fn private_operator_with_unannotated_function_compiles() {
+fn private_operator_with_unannotated_function_is_an_error() {
     let source = indoc::indoc! {r#"
         module Test exposing (answer)
 
@@ -1697,12 +1700,123 @@ fn private_operator_with_unannotated_function_compiles() {
         infix left 6 (+++) = add
 
         answer : Int
-        answer = 1
+        answer = 1 +++ 2
+    "#};
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &scalar_interfaces());
+    let [error @ canonical::Error::InfixFunctionNotAnnotated(operator, function, ..)] =
+        errors.as_slice()
+    else {
+        panic!("expected one InfixFunctionNotAnnotated, got {:?}", errors);
+    };
+    assert_eq!(operator.as_str(), "+++");
+    assert_eq!(function.as_str(), "add");
+    assert_eq!(
+        label_ranges(error),
+        vec![
+            (true, range_of(source, "add a b = a")),
+            (false, range_of(source, "infix left 6 (+++) = add")),
+        ]
+    );
+    assert!(module.infixes.contains_key(&"+++".into()));
+}
+
+/// A function of fewer than two arguments cannot be an operator's: the error is on the
+/// annotation, the operator is dropped, and a use of it adds no second error.
+///
+/// Mutation-checked by changing `arguments < 2` in `do_infixes` to `arguments < 0`, which
+/// reports nothing, and by calling `env.insert_local_infix` before the error is returned,
+/// which lets the header export `(+)`.
+#[test]
+fn an_operator_over_a_function_of_fewer_than_two_arguments_is_an_error() {
+    for (annotation, takes) in [("Flag", "none"), ("Flag -> Flag", "one")] {
+        let source = format!(
+            "module Test exposing ((+))\n\ntype Flag\n  = On\n\ninfix left 6 (+) = zero\n\n\
+             zero : {annotation}\nzero = On\n\nuse = On + On\n"
+        );
+
+        let canonical::Canonicalized { module, errors } =
+            canonicalize_recovering_with_interfaces(&source, &HashMap::new());
+        let [error @ canonical::Error::InfixFunctionNotBinary(..)] = errors.as_slice() else {
+            panic!("expected one InfixFunctionNotBinary, got {:?}", errors);
+        };
+        use zelkova_compiler::PhaseError;
+        assert_eq!(
+            error.message(),
+            format!(
+                "the infix operator `+` needs a function of two arguments, \
+                 but the type of `zero` takes {takes}"
+            )
+        );
+        assert_eq!(
+            label_ranges(error),
+            vec![
+                (true, range_of(&source, &format!("zero : {annotation}"))),
+                (false, range_of(&source, "infix left 6 (+) = zero")),
+            ]
+        );
+        assert!(module.infixes.is_empty());
+        let canonical::Exports::Specifics(exports) = &module.exports else {
+            panic!("the header lists what it exposes");
+        };
+        assert!(exports.is_empty(), "got {:?}", exports);
+    }
+}
+
+/// A member of a class is judged by its signature in the class body.
+///
+/// Mutation-checked by dropping the `member` branch of `do_infixes`' `annotation`: the
+/// member then has no annotation and nothing is reported.
+#[test]
+fn an_operator_over_a_member_of_fewer_than_two_arguments_is_an_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        class Zero a where
+          zero : a -> a
+
+        infix left 6 (+) = zero
     "#};
 
     let canonical::Canonicalized { errors, .. } =
-        canonicalize_recovering_with_interfaces(source, &scalar_interfaces());
-    assert!(errors.is_empty(), "got {:?}", errors);
+        canonicalize_recovering_with_interfaces(source, &HashMap::new());
+    let [error @ canonical::Error::InfixFunctionNotBinary(_, _, 1, ..)] = errors.as_slice() else {
+        panic!("expected one InfixFunctionNotBinary, got {:?}", errors);
+    };
+    assert_eq!(
+        label_ranges(error),
+        vec![
+            (true, range_of(source, "zero : a -> a")),
+            (false, range_of(source, "infix left 6 (+) = zero")),
+        ]
+    );
+}
+
+/// A function whose annotation did not parse is not also reported as having none.
+///
+/// Mutation-checked by dropping the `unparsed` test before `InfixFunctionNotAnnotated` is
+/// pushed: it is then reported for `add`.
+#[test]
+fn a_function_with_an_unparsed_annotation_is_not_reported_as_unannotated() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        infix left 6 (+) = add
+
+        add : ->
+        add a b = a
+    "#};
+
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_partly_parsed(source, &HashMap::new());
+    assert!(
+        !errors
+            .iter()
+            .any(|error| matches!(error, canonical::Error::InfixFunctionNotAnnotated(..))),
+        "got {:?}",
+        errors
+    );
 }
 
 /// `exposing (..)` reaches the same function through `values`, which the `Open` arm
@@ -5059,9 +5173,11 @@ fn an_operator_declared_twice_is_an_error_under_the_second_with_the_first_labell
 
         infix right 7 (+) = mul
 
+        add : a -> b -> a
         add a b =
           a
 
+        mul : a -> b -> a
         mul a b =
           a
     "#};
@@ -5116,9 +5232,11 @@ fn every_repeated_infix_declaration_is_reported() {
         infix right 7 (*) = mul
         infix non 6 (+) = add
 
+        add : a -> b -> a
         add a b =
           a
 
+        mul : a -> b -> a
         mul a b =
           a
     "#};
@@ -5180,6 +5298,7 @@ fn a_first_infix_declaration_naming_a_missing_function_still_counts_as_the_first
 
         infix right 7 (+) = mul
 
+        mul : a -> b -> a
         mul a b =
           a
     "#};
@@ -5237,9 +5356,11 @@ fn an_expression_using_a_repeated_operator_groups_by_the_first_declaration() {
 
         infix right 7 (+) = mul
 
+        add : a -> b -> a
         add a b =
           a
 
+        mul : a -> b -> a
         mul a b =
           a
 
@@ -5284,6 +5405,7 @@ fn a_repeated_infix_declaration_does_not_hide_an_unrelated_not_found() {
 
         infix right 7 (+) = add
 
+        add : a -> b -> a
         add a b =
           a
 
@@ -6119,8 +6241,11 @@ const ADD_SUB_MUL: &str = indoc::indoc! {r#"
     infix left 6 (-) = sub
     infix left 7 (*) = mul
 
+    add : a -> b -> a
     add a b = a
+    sub : a -> b -> a
     sub a b = a
+    mul : a -> b -> a
     mul a b = a
 "#};
 
@@ -6179,6 +6304,7 @@ fn infix_right_groups_rightward() {
     let preamble = indoc::indoc! {r#"
         infix right 5 (++) = append
 
+        append : a -> b -> a
         append a b = a
     "#};
     assert_eq!(
@@ -6201,6 +6327,7 @@ fn infix_non_chained_with_itself_is_an_ambiguous_precedence_error() {
 
         infix non 4 (==) = eq
 
+        eq : a -> b -> a
         eq a b = a
 
         chain a b c =
@@ -6248,8 +6375,10 @@ fn infix_left_against_infix_right_at_equal_precedence_is_rejected() {
 
         infix right 9 (>>) = composeR
 
+        composeL : a -> b -> a
         composeL a b = a
 
+        composeR : a -> b -> a
         composeR a b = a
 
         chain a b c =
@@ -6276,8 +6405,10 @@ fn two_different_infix_non_operators_are_rejected_and_say_why() {
 
         infix non 4 (>) = gt
 
+        lt : a -> b -> a
         lt a b = a
 
+        gt : a -> b -> a
         gt a b = a
 
         chain a b c =

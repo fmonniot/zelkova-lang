@@ -532,6 +532,7 @@ module Example exposing ()
 
 infix left 5 (/\) = both
 
+both : a -> b -> a
 both a b =
   a
 ```
@@ -558,6 +559,7 @@ module Example exposing ()
 
 infix left 6 (|+|) = combine
 
+combine : a -> b -> a
 combine a b =
   a
 ```

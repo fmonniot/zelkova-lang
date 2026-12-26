@@ -63,6 +63,7 @@ module Example exposing ()
 
 infix left 6 (+) = add
 
+add : a -> b -> a
 add a b =
   a
 
@@ -109,6 +110,7 @@ type Bool
 
 infix right 3 (&&) = and
 
+and : Basics.Bool -> Bool -> Bool
 and a b =
   if a then b else False
 
@@ -389,6 +391,7 @@ type Bool
 
 infix non 4 (==) = eq
 
+eq : a -> b -> Bool
 eq a b =
   True
 
@@ -609,6 +612,7 @@ module Example exposing ()
 
 infix left 7 (//) = idiv
 
+idiv : a -> b -> a
 idiv a b =
   a
 
