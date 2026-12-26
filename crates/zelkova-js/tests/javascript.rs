@@ -1380,20 +1380,22 @@ fn a_parameter_written_as_a_pattern_emits_as_a_single_branch_match() {
     );
 }
 
-/// A parameter written as a pattern can fail to match — `unwrap`'s parameter names only
-/// `Just`, so a `Nothing` reaches the same `Fail` leaf a `case` missing a branch would —
-/// and the `$abort` it calls describes itself as a parameter pattern, not a `case`, since
-/// that is what the source actually wrote ([`ir::CaseForm::Parameter`]).
+/// The tree of a parameter written as a pattern ends in the same `Fail` leaf a `case`'s
+/// does, which no value reaches, since a head has to cover its type. The `$abort` it calls
+/// describes itself as a parameter pattern, not a `case`, since that is what the source
+/// actually wrote ([`ir::CaseForm::Parameter`]).
 ///
 /// Mutation-checked by having `abort_description` ignore `form` and always build the
 /// `case`-worded message: the assertion below then looks for text that is not there.
 #[test]
-fn a_failing_parameter_pattern_describes_itself_as_a_parameter_not_a_case() {
+fn the_fall_through_of_a_parameter_pattern_speaks_of_a_parameter_not_a_case() {
     let text = emitted(indoc! {r#"
-        module Test exposing (unwrap)
+        module Test exposing (Box, unwrap)
 
-        unwrap : Maybe Int -> Int
-        unwrap (Just n) =
+        type Box = Box Int
+
+        unwrap : Box -> Int
+        unwrap (Box n) =
           n
     "#});
 

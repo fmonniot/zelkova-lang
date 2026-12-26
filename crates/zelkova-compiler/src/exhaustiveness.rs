@@ -1,21 +1,24 @@
-//! The exhaustiveness checker: does every `case` cover the type it matches?
+//! The exhaustiveness checker: does every `case`, and every declaration's clauses, cover
+//! the type it matches?
 //!
 //! [Patterns](../../../docs/spec/patterns.md#a-pattern-that-can-fail-and-one-that-cannot)
 //! is the rule. A pattern need not be irrefutable; the patterns in a position have to
-//! **cover** the type between them. [`check`] holds each `case` the source wrote to it. A
-//! declaration of several clauses is canonicalized into a `case` over its parameters
-//! (`clauses_body` in `canonical/mod.rs`), which its branches mark as clauses
-//! (`CaseBranch::of_clause`) and which [`check`] skips: an error about it would speak of a
-//! `case` the source never wrote. A declaration of one clause is no `case` at all. So the
-//! head of a declaration, of one clause or of several, is not read: that is
-//! [`LANG-93`](../../../docs/tickets/lang-93.md)'s.
+//! **cover** the type between them. [`check`] holds two positions to it: a `case` the
+//! source wrote, by its branches, and a binding with parameters, by its clauses.
+//!
+//! A binding of one clause has its patterns on the [`Value`] itself. One of several is
+//! canonicalized into a `case` over its parameters (`clauses_body` in `canonical/mod.rs`),
+//! whose branches are marked as clauses (`CaseBranch::of_clause`). That `case` is read for
+//! the clauses' patterns, one per parameter ([`CaseBranch::clause_patterns`]), and is not
+//! checked as a `case`: the source has none there, so the error speaks of the clauses
+//! ([`Position::Clauses`]) and writes a missing value as a clause's parameters would be.
 //!
 //! # The algorithm
 //!
 //! Maranget's usefulness check, in the form that answers with a value nothing matches
 //! (*Warnings for pattern matching*, 2007). A `case`'s branches are the rows of a
-//! matrix, one column wide, and `Checker::uncovered` asks which vectors of values no
-//! row matches. It looks at the first column, and what it finds there decides which of
+//! matrix, one column wide, and a binding's clauses are the rows of one with a column per
+//! parameter. `Checker::uncovered` asks which vectors of values no row matches. It looks at the first column, and what it finds there decides which of
 //! four moves it makes:
 //!
 //! - **a union constructor.** When the column names every constructor of the union
@@ -60,8 +63,8 @@
 //!
 //! # What it declines to say
 //!
-//! A `case` is skipped, and reports nothing, when its patterns cannot be read as the
-//! rule needs them: a constructor that did not resolve ([`PatternKind::Hole`], whose
+//! A `case`, or a binding's clauses, is skipped and reports nothing when its patterns
+//! cannot be read as the rule needs them: a constructor that did not resolve ([`PatternKind::Hole`], whose
 //! own error has been reported), a union that is not in reach, a column whose patterns
 //! are of different kinds, and a constructor pattern whose argument count is not the
 //! count its constructor was declared with. Canonicalization rejects the last
@@ -69,7 +72,7 @@
 //! holds one; the checker must not guess which constructor's arguments a short or long
 //! pattern stands for, and neither index past a list nor invent a wildcard. [`check`]
 //! does not know what the typer said: the caller drops a finding in a declaration the
-//! typer rejected, so that an ill-typed `case` is left to that error
+//! typer rejected, so that an ill-typed `case` or clause is left to that error
 //! (`check_module_recovering`).
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -77,57 +80,163 @@ use std::fmt;
 use zelkova_syntax::position::NodeSpan;
 
 use super::canonical::{
-    CaseBranch, DerivationBindings, Expression, ExpressionKind, LetBinding, Module, Pattern,
-    PatternField, PatternKind, TypeConstructor, UnionType, Value,
+    CaseBranch, Expression, ExpressionKind, LetBinding, Module, Pattern, PatternField, PatternKind,
+    TypeConstructor, UnionType, Value,
 };
 use super::name::{Name, QualName};
 use super::{Interface, PhaseError, SpanLabel, scalars};
 
-/// A `case` expression whose branches do not cover every value of the type it
-/// scrutinises.
+/// A `case` expression, or a binding with parameters, whose patterns do not cover every
+/// value that can arrive there.
 #[derive(Debug, PartialEq)]
 pub enum Error {
     NonExhaustiveMatch {
-        /// The value whose body holds the `case` expression.
+        /// The declaration the patterns were written in: a value of the module, a member
+        /// an instance binds, or a binding of a derivation. For a function a `let` binds
+        /// it is the declaration around the `let`.
         value: Name,
-        /// Where the `case` expression was written, from the `case` keyword to the end of
-        /// its last branch.
+        /// Which patterns they are.
+        position: Position,
+        /// Where they were written. For a `case`, from its keyword to the end of its last
+        /// branch. For a binding of one clause, its parameters. For one of several
+        /// clauses, from the first clause's first parameter to the end of the last clause.
         span: NodeSpan,
-        /// Patterns, written as the source would write them, that no branch matches:
-        /// `Off`, `Circle _`, `(On, _)`. A position nothing constrains is `_`, which is
+        /// Patterns, written as the source would write them, that nothing matches:
+        /// `Off`, `Circle _`, `(On, _)` for a `case`, and `next Off`, `pick On (Circle _)`
+        /// for a binding's clauses. A position nothing constrains is `_`, which is
         /// also all that can be said of the values a literal pattern leaves out. Never
         /// empty.
         missing: Vec<String>,
     },
 }
 
+/// What the patterns of an [`Error::NonExhaustiveMatch`] belong to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Position {
+    /// The branches of a `case … of`.
+    Case,
+    /// The clauses of the binding `name`, which has `parameters` parameters and
+    /// `clauses` clauses.
+    Clauses {
+        name: Name,
+        parameters: usize,
+        clauses: usize,
+        owner: Owner,
+    },
+}
+
+/// Where a binding with parameters stands.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Owner {
+    /// At the top level of the module.
+    Module,
+    /// In a `let`.
+    Let,
+    /// In the body of this instance, written as its head line is.
+    Instance(String),
+    /// In the derivation of this member.
+    Derivation(Name),
+}
+
 impl PhaseError for Error {
     fn message(&self) -> String {
         match self {
-            Error::NonExhaustiveMatch { value, .. } => format!(
-                "the `case` expression in `{}` does not cover every value of the type it matches",
-                value
-            ),
+            Error::NonExhaustiveMatch {
+                value, position, ..
+            } => match position {
+                Position::Case => format!(
+                    "the `case` expression in `{}` does not cover every value of the type it matches",
+                    value
+                ),
+                Position::Clauses {
+                    name,
+                    clauses,
+                    owner,
+                    ..
+                } => {
+                    let binding = match owner {
+                        Owner::Let => format!("`{}`, bound in `{}`,", name, value),
+                        _ => format!("`{}`", name),
+                    };
+                    if *clauses == 1 {
+                        format!(
+                            "the only clause of {} does not cover every value it can be called with",
+                            binding
+                        )
+                    } else {
+                        format!(
+                            "the clauses of {} do not cover every value it can be called with",
+                            binding
+                        )
+                    }
+                }
+            },
         }
     }
 
     fn notes(&self) -> Vec<String> {
         match self {
-            Error::NonExhaustiveMatch { missing, .. } => vec![
+            Error::NonExhaustiveMatch {
+                position: Position::Case,
+                missing,
+                ..
+            } => vec![
                 format!("no branch matches: {}", missing.join(", ")),
                 "add a branch for what is missing, or a branch that matches anything, like `_ -> …`"
                     .to_owned(),
             ],
+            Error::NonExhaustiveMatch {
+                position:
+                    Position::Clauses {
+                        name,
+                        parameters,
+                        owner,
+                        ..
+                    },
+                missing,
+                ..
+            } => {
+                let mut notes = Vec::new();
+                match owner {
+                    Owner::Module | Owner::Let => {}
+                    Owner::Instance(instance) => notes.push(format!(
+                        "in the binding of `{}` in the instance `{}`",
+                        name, instance
+                    )),
+                    Owner::Derivation(member) => notes.push(format!(
+                        "in the binding `{}` of the derivation of `{}`",
+                        name, member
+                    )),
+                }
+                notes.push(format!("no clause matches: {}", missing.join(", ")));
+                notes.push(match owner {
+                    Owner::Module | Owner::Let => format!(
+                        "add a clause for what is missing, or a clause that matches anything, like `{}{} = …`",
+                        name,
+                        " _".repeat(*parameters)
+                    ),
+                    // A second clause there is an error of its own.
+                    Owner::Instance(_) | Owner::Derivation(_) => format!(
+                        "`{}` has one clause here, so name what it is given and match on it with a `case` in the body",
+                        name
+                    ),
+                });
+                notes
+            }
         }
     }
 
     fn labels(&self) -> Vec<SpanLabel> {
         match self {
-            Error::NonExhaustiveMatch { span, .. } => span
+            Error::NonExhaustiveMatch { position, span, .. } => span
                 .span()
                 .map(|span| SpanLabel {
                     span,
-                    message: "some values reach no branch".to_owned(),
+                    message: match position {
+                        Position::Case => "some values reach no branch",
+                        Position::Clauses { .. } => "some values match no clause",
+                    }
+                    .to_owned(),
                     primary: true,
                     file: None,
                 })
@@ -137,7 +246,8 @@ impl PhaseError for Error {
     }
 }
 
-/// Verify that every `case` expression in `module` covers the type it matches.
+/// Verify that every `case` expression in `module` covers the type it matches, and that
+/// the clauses of every binding with parameters cover their types between them.
 ///
 /// `interfaces` is what `module` was canonicalized against: a constructor pattern names
 /// a union that an import may have declared, and that union's other constructors are
@@ -147,9 +257,9 @@ impl PhaseError for Error {
 /// read as ([`DEC-30`](../../docs/decisions/dec-30.md)). Every declaration with a body is read — the
 /// module's values, the bindings of a written instance and the bindings of a class's
 /// derivations. A derived instance's bindings are generated out of those derivations, so
-/// they are not read a second time. One uncovered `case` does not hide the next: every
-/// one is reported, in the order its declaration was written and then in the order the
-/// `case`s were.
+/// they are not read a second time. One error does not hide the next: every
+/// one is reported, in the order its declaration was written, a binding's clauses before
+/// what their bodies hold, and then in the order the `case`s were.
 pub fn check(module: &Module, interfaces: &HashMap<Name, Interface>) -> Result<(), Vec<Error>> {
     let mut unions: HashMap<QualName, &UnionType> = HashMap::new();
     for interface in interfaces.values() {
@@ -170,28 +280,34 @@ pub fn check(module: &Module, interfaces: &HashMap<Name, Interface>) -> Result<(
         errors: Vec::new(),
     };
 
-    let mut values: Vec<&Value> = module.values.values().collect();
+    let mut values: Vec<(&Value, Owner)> = module
+        .values
+        .values()
+        .map(|value| (value, Owner::Module))
+        .collect();
     for instance in module.instances.iter().filter(|instance| !instance.derived) {
-        values.extend(&instance.bindings);
+        let written = instance.signature.to_string();
+        values.extend(
+            instance
+                .bindings
+                .iter()
+                .map(|value| (value, Owner::Instance(written.clone()))),
+        );
     }
     for class in module.classes.values() {
         for derivation in &class.signature.derivations {
-            match &derivation.bindings {
-                DerivationBindings::Pair {
-                    matched,
-                    differed,
-                    combine,
-                } => values.extend([&**matched, &**differed, &**combine]),
-                DerivationBindings::Single {
-                    at_constructor,
-                    combine,
-                } => values.extend([&**at_constructor, &**combine]),
-            }
+            values.extend(
+                derivation
+                    .bindings
+                    .roles()
+                    .into_iter()
+                    .map(|(_, value)| (value, Owner::Derivation(derivation.member.clone()))),
+            );
         }
     }
     // A map's order is not the source's. Declarations come in the order written, one with
     // no position after those that have one, and a name settles a tie.
-    values.sort_by_key(|value| {
+    values.sort_by_key(|(value, _)| {
         let start = value.span().span().map(|span| span.start.0);
         (
             start.is_none(),
@@ -200,8 +316,8 @@ pub fn check(module: &Module, interfaces: &HashMap<Name, Interface>) -> Result<(
         )
     });
 
-    for value in values {
-        checker.walk(value_name(value), value_body(value));
+    for (value, owner) in values {
+        checker.check_binding(value_name(value), value, owner);
     }
 
     if checker.errors.is_empty() {
@@ -223,6 +339,13 @@ fn value_body(value: &Value) -> &Expression {
     }
 }
 
+fn value_patterns(value: &Value) -> Vec<&Pattern> {
+    match value {
+        Value::Value { patterns, .. } => patterns.iter().collect(),
+        Value::TypedValue { patterns, .. } => patterns.iter().map(|(pattern, _)| pattern).collect(),
+    }
+}
+
 /// The state of one [`check`]: the unions in reach and the errors found so far.
 struct Checker<'a> {
     unions: HashMap<QualName, &'a UnionType>,
@@ -230,11 +353,20 @@ struct Checker<'a> {
 }
 
 /// A pattern the matrix cannot be read from: it is left uninterpreted, and the `case`
-/// holding it reports nothing. See *What it declines to say* in the module comment.
+/// or the clauses holding it report nothing. See *What it declines to say* in the module comment.
 struct Uninterpretable;
 
 impl<'a> Checker<'a> {
-    /// Check every `case` in `expr`, the outer one before the ones inside it.
+    /// Check the clauses of `binding`, then every `case` and every function a `let` binds
+    /// in its body. `value` is the declaration it stands in, which is its own name unless
+    /// a `let` binds it.
+    fn check_binding(&mut self, value: &Name, binding: &Value, owner: Owner) {
+        self.check_clauses(value, binding, owner);
+        self.walk(value, value_body(binding));
+    }
+
+    /// Check every `case` in `expr`, the outer one before the ones inside it, and the
+    /// clauses of every function a `let` in it binds.
     fn walk(&mut self, value: &Name, expr: &Expression) {
         match &expr.kind {
             ExpressionKind::Case(scrutinee, branches) => {
@@ -256,7 +388,7 @@ impl<'a> Checker<'a> {
             ExpressionKind::Let(bindings, body) => {
                 for binding in bindings {
                     match binding {
-                        LetBinding::Value(bound) => self.walk(value, value_body(bound)),
+                        LetBinding::Value(bound) => self.check_binding(value, bound, Owner::Let),
                         LetBinding::Destructure { body, .. } => self.walk(value, body),
                     }
                 }
@@ -297,8 +429,8 @@ impl<'a> Checker<'a> {
 
     /// Report `branches` if some value reaches none of them.
     fn check_case(&mut self, value: &Name, span: NodeSpan, branches: &[CaseBranch]) {
-        // The clauses of a declaration are no `case` the source wrote, and whether they
-        // cover the type is `LANG-93`'s: see `CaseBranch::of_clause`.
+        // The clauses of a declaration are no `case` the source wrote, and have been read
+        // by `check_clauses`.
         if branches.iter().any(|branch| branch.of_clause) {
             return;
         }
@@ -333,6 +465,75 @@ impl<'a> Checker<'a> {
 
         self.errors.push(Error::NonExhaustiveMatch {
             value: value.clone(),
+            position: Position::Case,
+            span,
+            missing,
+        });
+    }
+
+    /// Report the clauses of `binding` if some values of its parameters match none of
+    /// them. A binding of no parameters has no pattern to fail.
+    fn check_clauses(&mut self, value: &Name, binding: &Value, owner: Owner) {
+        let parameters = value_patterns(binding);
+        let arity = parameters.len();
+        if arity == 0 {
+            return;
+        }
+
+        // Several clauses are the branches of the binding's own `case`, and one is the
+        // parameters the binding was written with.
+        let (clauses, span) = match &value_body(binding).kind {
+            ExpressionKind::Case(_, branches) if branches.iter().any(|branch| branch.of_clause) => {
+                let clauses: Option<Vec<Vec<&Pattern>>> = branches
+                    .iter()
+                    .map(|branch| branch.clause_patterns(arity))
+                    .collect();
+                let Some(clauses) = clauses else {
+                    return;
+                };
+                let spans = branches.iter().map(|branch| branch.span);
+                (clauses, spans.fold(NodeSpan::none(), NodeSpan::merge))
+            }
+            _ => {
+                let spans = parameters.iter().map(|pattern| pattern.span);
+                let span = spans.fold(NodeSpan::none(), NodeSpan::merge);
+                (vec![parameters], span)
+            }
+        };
+
+        if !clauses
+            .iter()
+            .flatten()
+            .all(|pattern| pattern_is_readable(pattern))
+        {
+            return;
+        }
+
+        let rows: Vec<Vec<Cell>> = clauses
+            .iter()
+            .map(|clause| clause.iter().copied().map(Cell::Pattern).collect())
+            .collect();
+
+        let Ok(Some(uncovered)) = self.uncovered(&rows, arity) else {
+            return;
+        };
+
+        // A clause's head is written as a constructor pattern is: a name, and each
+        // argument parenthesised when it is more than one word.
+        let name = value_name(binding);
+        let missing = uncovered
+            .into_iter()
+            .map(|arguments| Witness::Constructor(name.clone(), arguments).to_string())
+            .collect();
+
+        self.errors.push(Error::NonExhaustiveMatch {
+            value: value.clone(),
+            position: Position::Clauses {
+                name: name.clone(),
+                parameters: arity,
+                clauses: clauses.len(),
+                owner,
+            },
             span,
             missing,
         });
@@ -559,8 +760,8 @@ impl<'a> Checker<'a> {
 
 /// Whether every pattern in `pattern` is one the algorithm can interpret: no constructor
 /// that did not resolve, and no constructor given a number of arguments other than the
-/// one it was declared with. Checked up front so that a `case` is read whole or not at
-/// all, whichever rows the matrix would have got to.
+/// one it was declared with. Checked up front so that a matrix is read whole or not at
+/// all, whichever rows the algorithm would have got to.
 fn pattern_is_readable(pattern: &Pattern) -> bool {
     match &pattern.kind {
         PatternKind::Hole(_) => false,
@@ -654,7 +855,7 @@ fn rebuild(
         .collect()
 }
 
-/// A pattern for values no branch matches, as the user's source would spell it.
+/// A pattern for values nothing matches, as the user's source would spell it.
 #[derive(Debug, Clone, PartialEq)]
 enum Witness {
     Any,
