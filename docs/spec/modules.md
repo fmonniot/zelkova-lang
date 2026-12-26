@@ -908,12 +908,11 @@ to](packages.md#zelkova-core-is-a-dependency-of-every-package) receives any of t
 eight themselves, and not the modules beside them. `Basics` cannot import `Basics`, `Maybe` and
 `Result` would import each other, and a facade `Basics` is built from cannot import `Basics`
 back: each is [an import cycle](#imports-may-not-form-a-cycle). Core's modules write every
-import they use, the way `Basics.zel`, `Maybe.zel` and `Bitwise.zel` already do. A [prefix
-negation](expressions.md#prefix-negation) uses `Basics`, so a module of core other than
-`Basics` imports it to write `-e`. That exception
+import they use, the way `Basics.zel`, `Maybe.zel` and `Bitwise.zel` already do. That exception
 belongs to `zelkova-core` alone, so a package of [any other
 name](packages.md#zelkova-core-is-a-dependency-of-every-package) declaring a module under one
-of the eight is rejected.
+of the eight is rejected. A [prefix negation](expressions.md#prefix-negation)
+uses `Basics`, so a module of core other than `Basics` imports it to write `-e`.
 
 ```zel expect=ok package=core-shaped
 module Basics exposing (Int, (+), add)
