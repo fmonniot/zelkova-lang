@@ -277,8 +277,22 @@ describe f =
 ```
 
 A deeper line begins a branch when it opens with a [pattern](patterns.md) followed by `->`.
-The error is reported on the first token of that line, here `Off`, and names the column the
-branches start on.
+Here the error is reported on `Off`, and names the column the branches start on.
+
+**Known gap:** a branch exactly one column right of the others should be rejected, and is
+accepted. A branch body starting one column right of its pattern should be accepted, and is
+rejected. [`docs/tickets/bug-59.md`](../tickets/bug-59.md) tracks both.
+
+```zel expect=ok
+module Example exposing ()
+
+type Flag
+  = On
+  | Off
+
+describe f = case f of On -> 1
+                        Off -> 0
+```
 
 Even where a branch satisfies the enclosing block's own indentation, sitting level with
 `case` — or left of it — is an error:
