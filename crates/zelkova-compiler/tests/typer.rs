@@ -9902,3 +9902,20 @@ fn an_alias_and_what_it_names_are_one_type() {
         error
     );
 }
+
+/// The arguments of an alias replace its parameters all at once: `Swap b a` is `(a, b)`,
+/// where one parameter at a time would capture `b` and make it `(a, a)` or `(b, b)`.
+///
+/// Mutation-checked by substituting one parameter after the other in `aliases::expand`.
+#[test]
+fn an_alias_argument_is_not_captured_by_a_later_parameter() {
+    run(indoc::indoc! {r#"
+        module Test exposing ()
+
+        type alias Swap a b = (b, a)
+
+        keep : Swap b a -> (a, b)
+        keep pair = pair
+    "#})
+    .expect("`Swap b a` is `(a, b)`");
+}

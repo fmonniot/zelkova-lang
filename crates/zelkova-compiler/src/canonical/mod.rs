@@ -5397,12 +5397,15 @@ pub fn canonicalize(
 /// 3](../../../docs/decisions/dec-23.md#3--an-error-that-restates-a-reported-failure-is-dropped-by-a-flag-on-the-scope)).
 /// Each sub-pass's errors are filtered by the flag as it stood **before** that sub-pass
 /// ran: a declaration's own failure is reported, and what it makes incomplete is
-/// everything after it. A failed `infix` declaration makes the scope incomplete for
+/// everything after it. A failed `type alias` declaration makes the scope incomplete for
+/// everything after the aliases but the `infix` declarations, which an alias supplies
+/// nothing to, a failed `infix` declaration for
 /// everything after the infixes, a failed `type` declaration for everything after the
 /// types, a failed `class` declaration for the values, the bindings of the classes and
 /// the instances, and the `exposing` list, a derivation that failed its checks for the
 /// instances, and the `exposing` list, and a failed `instance` declaration for the
-/// `exposing` list. A `module foreign` facade that declares a `type` or an `infix` is the
+/// `exposing` list. A `module foreign` facade that declares a `type`, a `type alias` or an
+/// `infix` is the
 /// exception to the order: the declaration is never registered, so the scope is incomplete
 /// from the facade's own signatures on. Dropping an error does not make
 /// its declaration sound. A declaration the dropped error broke is left out all the same;
@@ -5741,6 +5744,10 @@ pub fn canonicalize_recovering(
 
         // The aliases come before everything that reads a type, the `infix` check on a
         // signature's arguments included: each use is replaced by what the alias names.
+        //
+        // The infixes are filtered by the flag as it stood before the aliases: an alias
+        // can supply no function, so one that failed restates none of their errors.
+        let before_aliases = env.is_incomplete();
         let aliases::Aliases {
             aliases,
             errors: alias_errors,
@@ -5751,7 +5758,6 @@ pub fn canonicalize_recovering(
         }
         errors.extend(alias_errors);
 
-        let incomplete = env.is_incomplete();
         let (infixes, infix_errors, unannotated) =
             do_infixes(source, &mut env, &members, &unparsed);
         if infix_errors
@@ -5763,7 +5769,7 @@ pub fn canonicalize_recovering(
             // nothing is missing, and setting the flag would drop an unrelated not-found.
             env.set_incomplete();
         }
-        errors.extend(without_restated(infix_errors, incomplete));
+        errors.extend(without_restated(infix_errors, before_aliases));
         errors.extend(unannotated);
 
         let incomplete = env.is_incomplete();
@@ -7504,8 +7510,8 @@ fn member_signature<'a>(
 }
 
 /// How many arguments the type `tpe` takes: the arrows written, and the ones a type alias
-/// after the last of them names. `None` when that last type names nothing in an incomplete
-/// scope, where it may be an alias that failed.
+/// after the last of them names. `None` when that last type does not resolve, so the count is
+/// not known; the annotation that holds it is what reports why.
 fn argument_count(env: &dyn Environment, tpe: &parser::Type) -> Option<usize> {
     let mut tpe = tpe;
     let mut count = 0;
@@ -7513,11 +7519,9 @@ fn argument_count(env: &dyn Environment, tpe: &parser::Type) -> Option<usize> {
         count += 1;
         tpe = result;
     }
-    match Type::from_parser_type(env, tpe) {
-        Ok(result) => Some(count + result.arrow_count()),
-        Err(Error::TypeNotFound(..)) => None,
-        Err(_) => Some(count),
-    }
+    Type::from_parser_type(env, tpe)
+        .ok()
+        .map(|result| count + result.arrow_count())
 }
 
 /// Whether the module header exposes `function`, by its own name or through `operator`.
