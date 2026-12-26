@@ -246,7 +246,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [SPEC-43](spec-43.md) | task | — | open | Whether the constant-stack guarantee covers an instance binding that recurses through its class member |
 | [SPEC-44](spec-44.md) | task | — | open | Whether an alias spelled like an auto-imported module should shadow it, rather than collide with it |
 | [SPEC-45](spec-45.md) | task | — | open | Whether a `let` binding's annotation must stand directly above it, as a declaration's must |
-| [SPEC-46](spec-46.md) | task | — | open | The spec does not say which `negate` a prefix negation applies |
+| SPEC-46 | task | — | closed 2026-12-26 | The spec does not say which `negate` a prefix negation applies |
 | LANG-1 | task | — | closed 2026-10-01 | Remove the `true`/`false` keywords; booleans are ordinary constructors |
 | LANG-2 | task | — | closed 2026-09-13 | `javascript` is reserved outright, unlike the other three soft keywords — subsumed by LANG-54 |
 | LANG-3 | task | — | closed 2026-12-12 | The tokenizer accepts a titlecase-initial identifier and a float with no digit after the point |
