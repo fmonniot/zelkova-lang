@@ -263,7 +263,7 @@ describe f =
 A branch that starts **right** of it is equally an error: a deeper line that begins a new
 branch is a mistake, not a continuation of the branch above it:
 
-```zel expect=parse-error:UnexpectedToken
+```zel expect=parse-error:LayoutError
 module Example exposing (describe)
 
 type Flag
@@ -276,12 +276,9 @@ describe f =
       Off -> 0
 ```
 
-**Known gap:** the compiler rejects that today, but for the wrong reason and with the wrong
-caret: layout has no rule for the deeper line, so it is absorbed into the previous branch's
-body and the grammar then trips on the second `->`.
-[`docs/tickets/err-11.md`](../tickets/err-11.md) tracks the diagnostic. The language's
-answer is unchanged by that ticket, and the block pins today's `UnexpectedToken` so this
-paragraph goes red along with it.
+A deeper line begins a branch when it opens with a [pattern](patterns.md) followed by `->`.
+The error is reported on the first token of that line, here `Off`, and names the column the
+branches start on.
 
 Even where a branch satisfies the enclosing block's own indentation, sitting level with
 `case` — or left of it — is an error:

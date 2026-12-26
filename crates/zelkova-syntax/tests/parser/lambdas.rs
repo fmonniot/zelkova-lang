@@ -279,23 +279,32 @@ fn an_operator_on_a_later_line_asks_for_parentheses() {
 /// A body that goes on, and a line indented too far, are not told to add parentheses.
 ///
 /// Mutation-checked by dropping `&& !self.unfinished` in `lambda_step`: the second source is
-/// told to parenthesise. Passing `operator_follows: true` turns all of them red.
+/// told to parenthesise. Passing `operator_follows: true` turns all of them red. The last
+/// three are also mutation-checked in `Layout::misaligned_branch`, by dropping its
+/// `lambda_body_begun` and its `inside_the_branch` conditions.
 #[test]
 fn a_body_on_a_later_line_is_asked_for_on_one_line() {
     let note = "a lambda's body runs as far right as it can, over later lines too: write all of \
                 the lambda on one line, or move its body into a function with a name. A line \
-                meant to start a `case` branch, a `let` binding or a declaration is indented \
-                too far";
+                meant to start a `let` binding or a declaration is indented too far";
 
     for (source, at, offset) in [
         ("f =\n  \\x ->\n    x\n", "x", 16),
         ("f =\n  \\x ->\n    -x\n", "-", 16),
         ("f =\n  \\x -> x +\n    1\n", "1", 20),
         ("f =\n  \\x -> g\n    x\n", "x", 18),
+        // A branch pattern under a lambda that has no body yet may be the lambda's own.
+        ("f a =\n  case a of\n    1 -> \\x\n      y -> x\n", "y", 36),
         (
-            "f a =\n  case a of\n    1 -> \\x -> x\n      2 -> \\x -> 1\n",
+            "f a =\n  case a of\n    1 -> \\x ->\n      y -> x\n",
+            "y",
+            39,
+        ),
+        // The lambda holds the `case`, so moving the branch would not be enough.
+        (
+            "f =\n  \\a -> case a of 1 -> 1\n                      2 -> 2\n",
             "2",
-            41,
+            51,
         ),
     ] {
         assert_eq!(

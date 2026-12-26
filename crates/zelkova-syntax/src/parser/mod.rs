@@ -21,7 +21,7 @@ pub mod layout;
 pub mod tokenizer;
 
 use crate::name::Name;
-use crate::position::{BytePos, NodeSpan, Span};
+use crate::position::{BytePos, NodeSpan, Position, Span};
 use crate::tuple::Tuple;
 pub use error::Error;
 use lalrpop_util::ParseError;
@@ -260,7 +260,8 @@ type LayoutItem = Result<(BytePos, tokenizer::Token, BytePos), Error>;
 /// A grammar error can be a layout rule seen from the grammar's side, which only the
 /// layout pass can recognise, so it gets to explain the error first. What it asks back —
 /// whether the chunk's tokens before a line parse on their own — is answered with the
-/// same entry point, on a `Layout` that ends where that line starts.
+/// same entry point, on a `Layout` that ends where that line starts. [`branch_arrow`]
+/// answers the other question it asks.
 fn parse_chunk<T>(
     chunk: &chunk::Chunk,
     entry: impl Fn(
@@ -272,13 +273,44 @@ fn parse_chunk<T>(
     entry(&mut indented).map_err(|e| {
         let error = after_a_name(e.into(), &chunk.tokens);
 
-        indented.explain(error, &chunk.tokens, |line_start| {
-            let before = chunk.tokens.iter().take_while(|item| {
-                matches!(item, Ok(token) if token.span.start.absolute.0 < line_start.absolute.0)
-            });
-            entry(&mut layout::Layout::new(before.cloned(), line_start)).is_ok()
-        })
+        indented.explain(
+            error,
+            &chunk.tokens,
+            |line_start| {
+                let before = chunk.tokens.iter().take_while(|item| {
+                    matches!(item, Ok(token) if token.span.start.absolute.0 < line_start.absolute.0)
+                });
+                entry(&mut layout::Layout::new(before.cloned(), line_start)).is_ok()
+            },
+            |line_start| branch_arrow(&chunk.tokens, line_start),
+        )
     })
+}
+
+/// Where the `->` of the `case` branch that starts at `line_start` begins, or `None` when no
+/// branch does: the tokens from there to the next `->` have to be a whole pattern, which the
+/// grammar's `Pattern` entry point answers.
+fn branch_arrow(tokens: &[chunk::RawToken], line_start: Position) -> Option<BytePos> {
+    let line: Vec<_> = tokens
+        .iter()
+        .filter_map(|item| item.as_ref().ok())
+        .skip_while(|token| token.span.start.absolute.0 < line_start.absolute.0)
+        .collect();
+    let arrow = line
+        .iter()
+        .position(|token| token.value == tokenizer::Token::Arrow)?;
+    let pattern = line[..arrow].iter().map(|token| {
+        Ok::<_, Error>((
+            token.span.start.absolute,
+            token.value.clone(),
+            token.span.end.absolute,
+        ))
+    });
+
+    grammar::PatternParser::new()
+        .parse(pattern)
+        .is_ok()
+        .then(|| line[arrow].span.start.absolute)
 }
 
 /// `error`, with an [`Error::SpacedDot`]'s `continues_a_name` kept only when the token
