@@ -970,10 +970,7 @@ binding annotated `y : a` has the type of `f`'s argument.
 A context on a `let` binding's annotation is an error; whether one should be allowed is
 [an open question](#open-questions).
 
-**Known gap:** an annotation on a `let` binding that names a type variable is rejected
-([`LANG-92`](../tickets/lang-92.md)):
-
-```zel expect=canonical-error:LetAnnotationVariable
+```zel expect=ok
 module Example exposing ()
 
 f n =

@@ -92,11 +92,12 @@ pub(super) fn annotate(term: Term, types: &mut Types) -> Result<TypedTerm, Error
                 },
             )
         }
-        // One group at a time, in the order `TermKind::Let` holds them: a group's
-        // binders are in scope in its own values at one type each, then the group is
-        // solved and generalised (`generalise`), and only then are its names in scope
-        // for the groups after it and for the body, each use at an instance. A binder
-        // shadows what an enclosing scope bound under its name until the `let` ends.
+        // An annotated binder is in scope throughout the `let`, each use at an instance
+        // of its annotation. The rest go one group at a time, in the order
+        // `TermKind::Let` holds them: a group's binders are in scope in its own values
+        // at one type each, then the group is solved and generalised (`generalise`), and
+        // only then are its names in scope for the groups after it and for the body,
+        // each use at an instance. A binder shadows what an enclosing scope bound under its name until the `let` ends.
         TermKind::Let { groups, body } => {
             let mut shadowed = Vec::new();
             let annotated = annotate_let(groups, *body, types, &mut shadowed);
@@ -233,6 +234,15 @@ fn annotate_let(
 ) -> Result<(Vec<Vec<TypedLetTerm>>, TypedTerm), ErrorKind> {
     let mut typed_groups = Vec::new();
 
+    for binding in groups.iter().flatten() {
+        if let Some(annotation) = &binding.annotation {
+            shadowed.push((
+                binding.name.clone(),
+                types.add_annotated_binder(&binding.name, annotation),
+            ));
+        }
+    }
+
     for group in groups {
         let typed = annotate_group(group, types, shadowed)?;
         generalise(&typed, types)?;
@@ -255,22 +265,34 @@ pub(super) fn annotate_group(
 ) -> Result<Vec<TypedLetTerm>, ErrorKind> {
     let mut binders = Vec::new();
     for binding in &group {
-        // An annotation names no variable, so the binder is its type.
-        let tpe = match &binding.annotation {
-            Some((tpe, _)) => tpe.clone(),
-            None => types.fresh_var(),
+        let (binder, previous) = match &binding.annotation {
+            Some(annotation) => (
+                TypeBinder::new(binding.name.clone(), annotation.tpe.clone()),
+                types.add_annotated_binder(&binding.name, annotation),
+            ),
+            None => {
+                let binder = TypeBinder::new(binding.name.clone(), types.fresh_var());
+                let previous = types.add_binder(binder.clone());
+                (binder, previous)
+            }
         };
-        let binder = TypeBinder::new(binding.name.clone(), tpe);
-        shadowed.push((binding.name.clone(), types.add_binder(binder.clone())));
+        shadowed.push((binding.name.clone(), previous));
         binders.push(binder);
     }
 
     let mut typed = Vec::new();
     for (binding, binder) in group.into_iter().zip(binders) {
+        let value = annotate(binding.value, types)?;
+        // Read with the value's own binders out of scope again, so what is left is what
+        // encloses the binding.
+        if let Some(annotation) = &binding.annotation {
+            types.hold_in(&binding.name, annotation);
+        }
+
         typed.push(TypedLetTerm {
             binder,
-            annotation: binding.annotation.map(|(_, span)| span),
-            value: annotate(binding.value, types)?,
+            annotation: binding.annotation.map(|annotation| annotation.span),
+            value,
         });
     }
 
@@ -299,11 +321,14 @@ pub(super) fn annotate_group(
 ///   class is required of is decided by the uses of the binding instead.
 ///
 /// A rigid variable is also left alone, as a guard and not as a case that decides anything:
-/// the group is solved without the enclosing annotation's equation, so a rigid variable
-/// reaches a group's type only through a parameter binder, and `shared_variables` keeps that
-/// binder's variable already. No test can tell the filter is there.
+/// a rigid variable reaches an unannotated group's type only through a binder of an
+/// enclosing scope, and `shared_variables` keeps that binder's variable already. No test can
+/// tell the filter is there.
 ///
-/// An annotated binding is not generalised at all: its annotation names no variable.
+/// An annotated binding is not generalised here: it was bound at its annotation's type,
+/// generalised over the annotation's own variables, before its value was read. What is
+/// checked here is that the group's equations leave those variables inside the binding
+/// ([`Types::check_let_variables`]).
 fn generalise(group: &[TypedLetTerm], types: &mut Types) -> Result<(), ErrorKind> {
     let mut equations = Vec::new();
     let mut undecided = Vec::new();
@@ -327,6 +352,7 @@ fn generalise(group: &[TypedLetTerm], types: &mut Types) -> Result<(), ErrorKind
     }
 
     let substitution = unifier::unify(equations)?;
+    types.check_let_variables(&substitution)?;
 
     let names: Vec<String> = group.iter().map(|b| b.binder.name.clone()).collect();
     let mut kept = types.shared_variables(&substitution, &names);
