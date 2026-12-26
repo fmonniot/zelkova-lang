@@ -52,9 +52,8 @@ pub enum Error {
     MainNotTask {
         /// The type `main` was judged to have: the one inference solved, or, when the typer
         /// marked `main` unchecked rather than failing it, the one its annotation
-        /// declares. `None` only when the annotation cannot be read as a typer type, which
-        /// no annotation is today: `typer::canonical_type_to_typer_type` reads every
-        /// canonical type.
+        /// declares. `None` only when `main` has no annotation to read, which
+        /// canonicalization rejects for an exposed value.
         found: Option<Type>,
         /// `main`'s annotation, which every exposed value has
         /// ([*An exposed declaration must be
@@ -84,18 +83,19 @@ pub fn check(module: &CheckedModule) -> Result<(), Error> {
     // `declarations`, and has no solved type. Its annotation is judged instead: every
     // exposed value has one, and canonicalization has already validated it. Emission
     // reports the unchecked declaration itself.
-    let found = module
-        .ir
-        .declarations
-        .iter()
-        .find(|declaration| declaration.name == main)
-        .map(|declaration| declaration.tpe.clone())
-        .or_else(|| match value {
-            super::canonical::Value::TypedValue { tpe, .. } => {
-                canonical_type_to_typer_type(tpe, &mut HashMap::new(), &mut 0)
-            }
-            _ => None,
-        });
+    let found =
+        module
+            .ir
+            .declarations
+            .iter()
+            .find(|declaration| declaration.name == main)
+            .map(|declaration| declaration.tpe.clone())
+            .or_else(|| match value {
+                super::canonical::Value::TypedValue { tpe, .. } => Some(
+                    canonical_type_to_typer_type(tpe, &mut HashMap::new(), &mut 0),
+                ),
+                _ => None,
+            });
 
     match found {
         Some(tpe) if is_task_of_unit(&tpe) => Ok(()),

@@ -32,7 +32,9 @@ would produce one (unused imports, unreachable branches) are themselves unwritte
 exhaustiveness checker reports a `case` that misses a value as an error, and does not look
 for a branch that can never be reached. This ticket may be premature: building the severity
 channel before there is a single caller risks guessing wrong about what the callers need, and
-the invariant rewrite above is not free.
+the invariant rewrite above is not free. `Solved::Untranslatable` was once a candidate caller,
+a declaration the typer skipped that wanted a caret; it is gone (`TIDY-17`): the state it marked
+is an error now, so it is not a warning waiting for a channel.
 
 Prefer to pick this up **together with the first real warning** — most likely from the
 exhaustiveness checker, or from an unused-import check in canonicalization, where the

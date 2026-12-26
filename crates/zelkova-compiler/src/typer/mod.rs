@@ -583,6 +583,40 @@ pub enum ErrorKind {
         class: QualName,
         origin: Box<Origin>,
     },
+    /// The declaration names something the typer was given no declaration of, so it
+    /// cannot be turned into the typer's terms and nothing about it was checked.
+    ///
+    /// Not a mistake in the source: canonicalization resolved the name, so what it names
+    /// is declared, and the typer reads each declaration in reach from the module and the
+    /// interfaces it was handed (`Translation`). Raised where those two disagree — a
+    /// `canonical::Module` type checked against a different set of interfaces than it was
+    /// canonicalized against, or a canonicalization that resolved a name to something it
+    /// never recorded. It is an error rather than a silent skip so that a module the
+    /// typer could not read does not pass for one it checked.
+    NotInReach {
+        /// What the typer was not given.
+        missing: Missing,
+        /// Where the construct naming it was written.
+        span: NodeSpan,
+    },
+}
+
+/// What the typer was not given a declaration of, for [`ErrorKind::NotInReach`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Missing {
+    /// A `VarKernel` reference. Nothing builds one: a facade is the way a module reaches
+    /// JavaScript ([*Interop*](../../docs/spec/interop.md)), and the typer reads no
+    /// kernel name.
+    KernelReference(QualName),
+    /// The union a constructor in a pattern belongs to, which neither this module nor an
+    /// interface in reach declares.
+    Union(QualName),
+    /// A constructor, written in an expression or a pattern, that no union in reach has a
+    /// case of: the constructor's union is declared and has no case of that name, or the
+    /// constructor builds `Basics.Bool` and is neither `True` nor `False`.
+    Constructor(QualName),
+    /// A value another module declares, which no interface in reach publishes.
+    Value(QualName),
 }
 
 /// A field of a record, as an error about the walk of the record names it.
@@ -628,7 +662,8 @@ impl ErrorKind {
             ErrorKind::UnboundVariable { .. }
             | ErrorKind::RecordTypeUnknown { .. }
             | ErrorKind::MissingField { .. }
-            | ErrorKind::NotARecord { .. } => None,
+            | ErrorKind::NotARecord { .. }
+            | ErrorKind::NotInReach { .. } => None,
         }
     }
 
@@ -791,6 +826,24 @@ impl ErrorKind {
                 "`{}` is required of a type nothing in this declaration determines",
                 class.unqualified_name()
             ),
+            ErrorKind::NotInReach { missing, .. } => match missing {
+                Missing::KernelReference(name) => format!(
+                    "cannot check the kernel reference `{}`: the type checker reads none",
+                    name.to_name()
+                ),
+                Missing::Union(name) => format!(
+                    "cannot check this pattern: the type checker was given no declaration of the type `{}`",
+                    name.unqualified_name()
+                ),
+                Missing::Constructor(name) => format!(
+                    "cannot check the constructor `{}`: no type in reach declares it",
+                    name.unqualified_name()
+                ),
+                Missing::Value(name) => format!(
+                    "cannot check the use of `{}`: no module in reach publishes it",
+                    name.to_name()
+                ),
+            },
         }
     }
 
@@ -1087,6 +1140,17 @@ impl PhaseError for Error {
                 "the type is not part of `{}`'s type, so no annotation on `{}` could say which it is",
                 self.declaration, self.declaration
             )),
+            ErrorKind::NotInReach {
+                missing: Missing::KernelReference(_),
+                ..
+            } => notes.push(
+                "nothing in the compiler builds a kernel reference, so this is a defect in the compiler and not in the source"
+                    .to_string(),
+            ),
+            ErrorKind::NotInReach { .. } => notes.push(
+                "the name resolved, so this is a defect in the compiler and not in the source: it was checked against fewer declarations than it was resolved against"
+                    .to_string(),
+            ),
             _ => (),
         }
 
@@ -1108,6 +1172,16 @@ impl PhaseError for Error {
                     labels.push(SpanLabel {
                         span,
                         message: "not found in this scope".to_owned(),
+                        primary: true,
+                        file: None,
+                    });
+                }
+            }
+            ErrorKind::NotInReach { span, .. } => {
+                if let Some(span) = span.span() {
+                    labels.push(SpanLabel {
+                        span,
+                        message: "the type checker cannot read this".to_owned(),
                         primary: true,
                         file: None,
                     });
@@ -1257,9 +1331,9 @@ pub struct TypeCheck {
     pub rejected_derivations: Vec<Name>,
     /// Every binding of this module's classes' derivations that did not check, classes in
     /// the order of their names: one whose check reported an error, which is in
-    /// [`errors`](Self::errors), and one the typer walked past — a name its environment does
-    /// not hold ([`Solved::UnboundName`]), or a binding or an answer type it cannot
-    /// translate.
+    /// [`errors`](Self::errors) — a binding the typer could not translate
+    /// ([`ErrorKind::NotInReach`]) included — and one the typer walked past, a name its
+    /// environment does not hold ([`Solved::UnboundName`]).
     pub unchecked_derivations: Vec<UncheckedDerivation>,
     /// Every binding of this module's classes' derivations that did check, classes in the
     /// order of their names, each derivation's bindings in the order the chapter lists them.
@@ -1366,10 +1440,9 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
     // operator resolves to a `VarForeign` naming it all the same.
     for interface in interfaces.values() {
         for (name, signature) in interface.values.iter().chain(&interface.infix_functions) {
-            if let Some(scheme) = scheme_of(&signature.tpe, &signature.context, &mut counter) {
-                let qname = interface.module_name.qualify_name(name);
-                global.insert(environment_key(&qname), scheme);
-            }
+            let scheme = scheme_of(&signature.tpe, &signature.context, &mut counter);
+            let qname = interface.module_name.qualify_name(name);
+            global.insert(environment_key(&qname), scheme);
         }
 
         // A member is in no interface's `values`: it travels with its class, and is
@@ -1412,13 +1485,12 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
         .filter_map(|broken| Some((&broken.name, broken.tpe.as_ref()?, &broken.context)));
 
     for (name, tpe, context) in annotated.chain(broken) {
-        if let Some(scheme) = scheme_of(tpe, context, &mut counter) {
-            // Add both qualified (e.g. "test-project:Test.not") and unqualified (e.g.
-            // "not") names
-            let qname = environment_key(&module.name.qualify_name(name));
-            global.insert(qname, scheme.clone());
-            global.insert(name.as_str().to_string(), scheme);
-        }
+        let scheme = scheme_of(tpe, context, &mut counter);
+        // Add both qualified (e.g. "test-project:Test.not") and unqualified (e.g.
+        // "not") names
+        let qname = environment_key(&module.name.qualify_name(name));
+        global.insert(qname, scheme.clone());
+        global.insert(name.as_str().to_string(), scheme);
     }
 
     // What the canonical AST is read against: every union in reach, their
@@ -1455,13 +1527,8 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
                 let params: Vec<Type> = ctor
                     .type_parameters
                     .iter()
-                    .filter_map(|t| {
-                        canonical_type_to_typer_type(t, &mut translate_var_map, &mut counter)
-                    })
+                    .map(|t| canonical_type_to_typer_type(t, &mut translate_var_map, &mut counter))
                     .collect();
-                if params.len() != ctor.type_parameters.len() {
-                    continue; // untranslatable param type, skip this constructor
-                }
                 // Build Fun type: p1 -> p2 -> ... -> result_type
                 params
                     .into_iter()
@@ -1514,14 +1581,23 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
     let mut values: Vec<(&Name, &canonical::Value)> = module.values.iter().collect();
     values.sort_by(|left, right| left.0.cmp(right.0));
     for (name, value) in values {
-        let Some((term, annotation)) =
-            value_to_term_and_annotation(value, &translation, &mut counter)
-        else {
-            // Unsupported construct: nothing was checked, and the entry says so
-            // rather than the declaration going missing — see [`Solved`].
-            solved.insert(name.clone(), Solved::Untranslatable { span: value.span() });
-            continue;
-        };
+        let (term, annotation) =
+            match value_to_term_and_annotation(value, &translation, &mut counter) {
+                Ok(translated) => translated,
+                // Nothing was checked, and the error says why rather than the declaration
+                // going missing: see [`ErrorKind::NotInReach`].
+                Err(kind) => {
+                    errors.push(Error {
+                        kind,
+                        span: value.span(),
+                        declaration: name.clone(),
+                        within: Within::Value,
+                        spellings: spellings.clone(),
+                    });
+                    solved.insert(name.clone(), Solved::Rejected);
+                    continue;
+                }
+            };
 
         // The annotation is handed to inference rather than checked against its
         // result afterwards, which is what lets a mismatch *inside* the body know
@@ -1748,9 +1824,9 @@ impl InstanceCheck<'_> {
                 names: &names,
             };
 
-            let answer = match self.binding(value, class, &scope, counter) {
-                Some(Ok(answer)) => answer,
-                Some(Err(kind)) => {
+            let answer = match self.binding(name, value, class, &scope, counter) {
+                Ok(answer) => answer,
+                Err(kind) => {
                     if !restated {
                         errors.push(Error {
                             kind,
@@ -1762,7 +1838,6 @@ impl InstanceCheck<'_> {
                     }
                     Solved::Rejected
                 }
-                None => Solved::Untranslatable { span: value.span() },
             };
             bindings.push((name.clone(), answer));
         }
@@ -1775,22 +1850,32 @@ impl InstanceCheck<'_> {
         }
     }
 
-    /// One binding of an instance's body, inferred against the signature of the member it
-    /// defines, with the class variable replaced by the instance's head. `None` when it
-    /// cannot be read: the binding does not translate, or its class has no member of that
-    /// name in reach — which canonicalization has reported.
+    /// One binding `name` of an instance's body, inferred against the signature of the
+    /// member it defines, with the class variable replaced by the instance's head. The
+    /// `Err` is the error to report: the binding does not translate, or inference rejected
+    /// it.
+    ///
+    /// A binding with no member to be held to is [`Solved::Rejected`] and reports nothing
+    /// here: its class did not canonicalize, does not have a member of that name, or has
+    /// a member whose signature does not mention the class variable, and canonicalization
+    /// has reported that.
     fn binding(
         &self,
+        name: &Name,
         value: &canonical::Value,
         class: Option<&canonical::ClassSignature>,
         scope: &InstanceScope,
         counter: &mut u32,
-    ) -> Option<Result<Solved, ErrorKind>> {
-        let canonical::Value::Value { name, .. } = value else {
-            return None;
+    ) -> Result<Solved, ErrorKind> {
+        let Some((class, member)) = class.and_then(|class| {
+            class
+                .members
+                .iter()
+                .find(|member| &member.name == name)
+                .map(|member| (class, member))
+        }) else {
+            return Ok(Solved::Rejected);
         };
-        let class = class?;
-        let member = class.members.iter().find(|member| &member.name == name)?;
 
         let (term, _) = value_to_term_and_annotation(value, self.translation, counter)?;
 
@@ -1798,9 +1883,11 @@ impl InstanceCheck<'_> {
         // any annotation, and the variable it came out as is replaced by the head: every
         // other variable of the signature stays one of its own.
         let mut variables: HashMap<String, TypeVariable> = HashMap::new();
-        let signature = canonical_type_to_typer_type(&member.tpe, &mut variables, counter)?;
+        let signature = canonical_type_to_typer_type(&member.tpe, &mut variables, counter);
         let signature = make_rigid(signature, &mut variables, Binder::MemberSignature);
-        let class_variable = variables.get(class.variable.as_str())?;
+        let Some(class_variable) = variables.get(class.variable.as_str()) else {
+            return Ok(Solved::Rejected);
+        };
         let tpe = Substitution::substitute(signature, class_variable, scope.head);
 
         // What the signature binds besides the class variable is the member's own, and is
@@ -1827,7 +1914,7 @@ impl InstanceCheck<'_> {
             written: Written::InstanceContext,
         };
 
-        Some(solve(term, Some(annotation), self.global, self.table))
+        solve(term, Some(annotation), self.global, self.table)
     }
 }
 
@@ -1903,7 +1990,7 @@ impl DerivationCheck<'_> {
                     // A binding the typer walked past is accounted for the way a declaration
                     // is: no error stands behind it unless its body holds a hole.
                     let reported = match self.binding(derivation, role, value, counter) {
-                        Some(Ok(Solved::Typed { term, .. })) => {
+                        Ok(Solved::Typed { term, .. }) => {
                             checked.push(SolvedDerivation {
                                 class: name.clone(),
                                 member: derivation.member.clone(),
@@ -1914,8 +2001,8 @@ impl DerivationCheck<'_> {
                             });
                             continue;
                         }
-                        Some(Ok(_)) | None => value.holds_hole(),
-                        Some(Err(kind)) => {
+                        Ok(_) => value.holds_hole(),
+                        Err(kind) => {
                             errors.push(Error {
                                 kind,
                                 span: value.span(),
@@ -1946,19 +2033,19 @@ impl DerivationCheck<'_> {
     }
 
     /// One binding of a derivation, inferred against the type its role has over the
-    /// derivation's answer type, to what [`solve`] answers for it. `None` when the binding or
-    /// the answer type does not translate.
+    /// derivation's answer type, to what [`solve`] answers for it. The `Err` is the error to
+    /// report: the binding does not translate, or inference rejected it.
     fn binding(
         &self,
         derivation: &canonical::Derivation,
         role: canonical::DerivationRole,
         value: &canonical::Value,
         counter: &mut u32,
-    ) -> Option<Result<Solved, ErrorKind>> {
+    ) -> Result<Solved, ErrorKind> {
         let (term, _) = value_to_term_and_annotation(value, self.translation, counter)?;
 
         let mut variables: HashMap<String, TypeVariable> = HashMap::new();
-        let answer = canonical_type_to_typer_type(&derivation.result, &mut variables, counter)?;
+        let answer = canonical_type_to_typer_type(&derivation.result, &mut variables, counter);
         // A variable of the answer type is one the member's signature binds beyond the
         // class's, which every caller of the member chooses for itself: a binding is held
         // to every type it may stand for.
@@ -2001,7 +2088,7 @@ impl DerivationCheck<'_> {
             written: Written::Derivation,
         };
 
-        Some(solve(term, Some(annotation), self.global, self.table))
+        solve(term, Some(annotation), self.global, self.table)
     }
 }
 
@@ -2046,9 +2133,9 @@ fn scheme_of(
     tpe: &canonical::Type,
     context: &[canonical::Constraint],
     counter: &mut u32,
-) -> Option<Scheme> {
+) -> Scheme {
     let mut variables = HashMap::new();
-    let tpe = canonical_type_to_typer_type(tpe, &mut variables, counter)?;
+    let tpe = canonical_type_to_typer_type(tpe, &mut variables, counter);
     let context = context
         .iter()
         .filter_map(|constraint| {
@@ -2059,7 +2146,7 @@ fn scheme_of(
         })
         .collect();
 
-    Some(Scheme { context, tpe })
+    Scheme { context, tpe }
 }
 
 /// Declare the members of a class `module_name` declares, each under the name a
@@ -2076,9 +2163,7 @@ fn insert_members(
 
     for member in &class.members {
         let mut variables = HashMap::new();
-        let Some(tpe) = canonical_type_to_typer_type(&member.tpe, &mut variables, counter) else {
-            continue;
-        };
+        let tpe = canonical_type_to_typer_type(&member.tpe, &mut variables, counter);
 
         // Every member's signature mentions the class variable, so it is always found;
         // canonicalization rejects a class with a member that does not.
@@ -2295,12 +2380,8 @@ fn constructors_of(unions: &Unions) -> HashMap<QualName, Constructor> {
 
 /// Convert a canonical type to the typer's simplified Type representation.
 ///
-/// Every variant of [`canonical::Type`] converts, so this answers `None` for no type
-/// today. The `Option` is what a type form the typer cannot read would answer, and the
-/// callers keep their handling of it: a declaration whose annotation is `None` here is
-/// left unchecked ([`value_to_term_and_annotation`]), and a value or a constructor whose
-/// declared type is `None` is not in the environment inference reads, so a name reaching
-/// one is [`Solved::UnboundName`].
+/// Total: every variant of [`canonical::Type`] converts, a record's fields and a union's
+/// arguments included, so there is no type this declines to read.
 ///
 /// `var_map` maps named type variables (e.g. "a") to consistent TypeVariable
 /// ids, so that `a -> a` produces the same variable on both sides.
@@ -2323,56 +2404,55 @@ pub(crate) fn canonical_type_to_typer_type(
     tpe: &canonical::Type,
     var_map: &mut HashMap<String, TypeVariable>,
     counter: &mut u32,
-) -> Option<Type> {
+) -> Type {
     match tpe {
         canonical::Type::Variable(name) => {
             let tv = var_map.entry(name.as_str().to_string()).or_insert_with(|| {
                 *counter += 1;
                 TypeVariable::flexible(*counter)
             });
-            Some(Type::Variable(tv.clone()))
+            Type::Variable(tv.clone())
         }
         canonical::Type::Arrow(a, b) => {
-            let a = canonical_type_to_typer_type(a, var_map, counter)?;
-            let b = canonical_type_to_typer_type(b, var_map, counter)?;
-            Some(Type::Fun {
+            let a = canonical_type_to_typer_type(a, var_map, counter);
+            let b = canonical_type_to_typer_type(b, var_map, counter);
+            Type::Fun {
                 param_tpe: Box::new(a),
                 return_tpe: Box::new(b),
-            })
+            }
         }
-        // `Tuple::try_map` keeps the arity attached to the value instead of
+        // `Tuple::map` keeps the arity attached to the value instead of
         // re-deriving it here, the same way the parser → canonical conversions
         // in `canonical/mod.rs` do.
         canonical::Type::Tuple(tuple) => {
-            let elements = tuple
-                .try_map(|elem| canonical_type_to_typer_type(elem, var_map, counter).ok_or(()))
-                .ok()?;
-            Some(Type::Tuple(elements))
+            Type::Tuple(tuple.map(|elem| canonical_type_to_typer_type(elem, var_map, counter)))
         }
-        canonical::Type::Unit => Some(Type::Unit),
+        canonical::Type::Unit => Type::Unit,
         // Label for label: the canonical map is already the set the typer's is.
         canonical::Type::Record(fields) => {
             let fields = fields
                 .iter()
                 .map(|(label, field)| {
-                    let field = canonical_type_to_typer_type(field, var_map, counter)?;
-                    Some((label.clone(), field))
+                    (
+                        label.clone(),
+                        canonical_type_to_typer_type(field, var_map, counter),
+                    )
                 })
-                .collect::<Option<BTreeMap<_, _>>>()?;
-            Some(Type::Record(fields))
+                .collect::<BTreeMap<_, _>>();
+            Type::Record(fields)
         }
         canonical::Type::Type(name, args) => {
             if args.is_empty()
                 && let Some(literal) = scalar_literal(name)
             {
-                return Some(Type::Literal(literal));
+                return Type::Literal(literal);
             }
 
-            let converted: Option<Vec<Type>> = args
+            let converted: Vec<Type> = args
                 .iter()
                 .map(|a| canonical_type_to_typer_type(a, var_map, counter))
                 .collect();
-            Some(Type::Adt(name.clone(), converted?))
+            Type::Adt(name.clone(), converted)
         }
     }
 }
@@ -2442,19 +2522,14 @@ pub(super) fn bool_type() -> Type {
 
 /// Convert a canonical expression to a Term, keeping the position it was written at.
 ///
-/// Returns None for constructs the inference engine doesn't yet handle (a `VarKernel`
-/// reference), for a constructor of a union neither this module nor an interface in
-/// [`Translation`] declares, and for a `VarForeign` no interface in [`Translation`]
-/// publishes.
-///
-/// A `None` here is not reported: the declaration becomes `Solved::Untranslatable`, which
-/// `ir::build` marks unchecked without an error, so a check-only run passes over it and
-/// only the JavaScript emit step refuses it. That is deliberate for now and not a claim
-/// that it is right: no source reaches it (a list literal names constructors the
+/// An `Err` is [`ErrorKind::NotInReach`], and is what `type_check` reports for the
+/// declaration: a `VarKernel` reference, which nothing builds; a constructor no union in
+/// [`Translation`] has a case of; and a `VarForeign` no interface in [`Translation`]
+/// publishes. No source reaches the last two, since canonicalization resolved each name
+/// against the declarations [`Translation`] reads (a list literal names constructors the
 /// compiler chose, and canonicalization has already checked that `List` declares them,
-/// `ListConstructorMissing`) ([`TIDY-17`](../../docs/tickets/tidy-17.md)
-/// chooses between removing the variant and documenting it), and which of the two is a
-/// decision that ticket makes, not this function. The test
+/// `ListConstructorMissing`), so each is an error rather than a skip: a declaration the
+/// typer could not read is not one it checked. The test
 /// `a_foreign_name_no_interface_publishes_has_no_term` pins that a missing arity is a
 /// miss and not an arity of 0.
 ///
@@ -2478,7 +2553,7 @@ fn canonical_expr_to_term(
     expr: &canonical::Expression,
     translation: &Translation,
     counter: &mut u32,
-) -> Option<Term> {
+) -> Result<Term, ErrorKind> {
     let kind = match &expr.kind {
         // Carried at the canonical AST's own width: [`Int` is 64
         // bits](../../docs/spec/evaluation-semantics.md#numbers), and a term is what
@@ -2503,7 +2578,9 @@ fn canonical_expr_to_term(
                 kind: ReferenceKind::Foreign(
                     qname.clone(),
                     package.clone(),
-                    translation.foreign_arity(qname)?,
+                    translation
+                        .foreign_arity(qname)
+                        .ok_or_else(|| not_in_reach(Missing::Value(qname.clone()), expr.span))?,
                 ),
             })
         }
@@ -2513,7 +2590,10 @@ fn canonical_expr_to_term(
         // an imported interface did. The type the canonical node carries is not read:
         // the one `type_check` registers is built from the union's own variables.
         canonical::ExpressionKind::VarConstructor(qname, _) => {
-            let ctor = translation.constructors.get(qname)?;
+            let ctor = translation
+                .constructors
+                .get(qname)
+                .ok_or_else(|| not_in_reach(Missing::Constructor(qname.clone()), expr.span))?;
 
             TermKind::Identifier(Reference {
                 name: environment_key(qname),
@@ -2530,12 +2610,7 @@ fn canonical_expr_to_term(
 
             let mut term = canonical_expr_to_term(callee, translation, counter)?;
 
-            for (supplied, application) in applications.iter().enumerate() {
-                // `spine` collects `Apply` nodes and nothing else.
-                let canonical::ExpressionKind::Apply(_, argument) = &application.kind else {
-                    return None;
-                };
-
+            for (supplied, (application, argument)) in applications.into_iter().enumerate() {
                 let argument = canonical_expr_to_term(argument, translation, counter)?;
                 // The node that consumes the callee's last argument is the direct
                 // call; everything before it is a partial application and everything
@@ -2555,7 +2630,7 @@ fn canonical_expr_to_term(
                 };
             }
 
-            return Some(term);
+            return Ok(term);
         }
         canonical::ExpressionKind::If(cond, t, f) => {
             let cond = canonical_expr_to_term(cond, translation, counter)?;
@@ -2568,9 +2643,8 @@ fn canonical_expr_to_term(
             }
         }
         canonical::ExpressionKind::Tuple(tuple) => {
-            let elements = tuple
-                .try_map(|elem| canonical_expr_to_term(elem, translation, counter).ok_or(()))
-                .ok()?;
+            let elements =
+                tuple.try_map(|elem| canonical_expr_to_term(elem, translation, counter))?;
             TermKind::Tuple(elements)
         }
         canonical::ExpressionKind::Unit => TermKind::Unit,
@@ -2581,9 +2655,9 @@ fn canonical_expr_to_term(
                 .map(|cb| {
                     let pattern = translate_pattern(&cb.pattern, translation, counter)?;
                     let body = canonical_expr_to_term(&cb.expression, translation, counter)?;
-                    Some((pattern, Box::new(body)))
+                    Ok((pattern, Box::new(body)))
                 })
-                .collect::<Option<Vec<_>>>()?;
+                .collect::<Result<Vec<_>, ErrorKind>>()?;
             TermKind::Case {
                 scrutinee: Box::new(scrutinee),
                 branches: term_branches,
@@ -2615,14 +2689,24 @@ fn canonical_expr_to_term(
             groups: translate_let(bindings, translation, counter)?,
             body: Box::new(canonical_expr_to_term(body, translation, counter)?),
         },
-        // Not yet supported: VarKernel
-        _ => return None,
+        // Nothing builds one, and the typer reads no kernel name.
+        canonical::ExpressionKind::VarKernel(qname) => {
+            return Err(not_in_reach(
+                Missing::KernelReference(qname.clone()),
+                expr.span,
+            ));
+        }
     };
 
-    Some(Term {
+    Ok(Term {
         span: expr.span,
         kind,
     })
+}
+
+/// The error for a name the typer was handed no declaration of, written at `span`.
+fn not_in_reach(missing: Missing, span: NodeSpan) -> ErrorKind {
+    ErrorKind::NotInReach { missing, span }
 }
 
 /// The bindings of a `let`, in the groups [`canonical::let_groups`] orders them in.
@@ -2638,15 +2722,21 @@ fn translate_let(
     bindings: &[canonical::LetBinding],
     translation: &Translation,
     counter: &mut u32,
-) -> Option<Vec<Vec<LetTerm>>> {
+) -> Result<Vec<Vec<LetTerm>>, ErrorKind> {
     let mut groups = Vec::new();
 
     for group in canonical::let_groups(bindings) {
         let mut terms = Vec::new();
         let mut variables = Vec::new();
 
-        for index in group {
-            match bindings.get(index)? {
+        // A group lists its bindings in the order written, so reading `bindings` in that
+        // order and keeping the ones the group names visits them as the group does.
+        for binding in bindings
+            .iter()
+            .enumerate()
+            .filter_map(|(index, binding)| group.contains(&index).then_some(binding))
+        {
+            match binding {
                 canonical::LetBinding::Value(value) => {
                     let name = match value {
                         canonical::Value::Value { name, .. }
@@ -2700,7 +2790,7 @@ fn translate_let(
         groups.extend(variables);
     }
 
-    Some(groups)
+    Ok(groups)
 }
 
 /// The fields of a record or an update, in the order they were written, each with the
@@ -2709,11 +2799,11 @@ fn translate_fields(
     fields: &[canonical::Field],
     translation: &Translation,
     counter: &mut u32,
-) -> Option<Vec<Field<Term>>> {
+) -> Result<Vec<Field<Term>>, ErrorKind> {
     fields
         .iter()
         .map(|field| {
-            Some(Field {
+            Ok(Field {
                 label: field.label.clone(),
                 label_span: field.label_span,
                 value: canonical_expr_to_term(&field.value, translation, counter)?,
@@ -2723,18 +2813,23 @@ fn translate_fields(
 }
 
 /// An application spine: what is being applied, and the `Apply` nodes that apply it,
-/// innermost first.
+/// innermost first, each with the argument it supplies.
 ///
 /// `f a b` is `Apply(Apply(f, a), b)` in the canonical AST, and one `Apply` node on its
 /// own cannot say whether the call it is part of supplies everything `f` takes. This is
 /// what turns the nesting back into a callee and a count. `applications[i]` supplies the
 /// `i + 1`th argument, and the last of them is `expr` itself.
-fn spine(expr: &canonical::Expression) -> (&canonical::Expression, Vec<&canonical::Expression>) {
+fn spine(
+    expr: &canonical::Expression,
+) -> (
+    &canonical::Expression,
+    Vec<(&canonical::Expression, &canonical::Expression)>,
+) {
     let mut applications = Vec::new();
     let mut callee = expr;
 
-    while let canonical::ExpressionKind::Apply(fun, _) = &callee.kind {
-        applications.push(callee);
+    while let canonical::ExpressionKind::Apply(fun, argument) = &callee.kind {
+        applications.push((callee, argument.as_ref()));
         callee = fun;
     }
 
@@ -2743,9 +2838,10 @@ fn spine(expr: &canonical::Expression) -> (&canonical::Expression, Vec<&canonica
     (callee, applications)
 }
 
-/// Translate a canonical pattern into a `TermPattern`. Returns `None` for a pattern the
-/// term language does not model: a constructor that names no case of its declaration, or
-/// a sub-pattern that is itself one of those.
+/// Translate a canonical pattern into a `TermPattern`. An `Err` is
+/// [`ErrorKind::NotInReach`], for a pattern the term language cannot read because what it
+/// names is not in [`Translation`]: a constructor of a union nobody declared, or one that
+/// names no case of its declaration, or a sub-pattern that is itself one of those.
 ///
 /// The pattern keeps its own span, separate from the branch body's: a `case` branch
 /// whose pattern does not match what is being matched on is about the pattern, and
@@ -2754,7 +2850,7 @@ fn translate_pattern(
     pattern: &canonical::Pattern,
     translation: &Translation,
     counter: &mut u32,
-) -> Option<TermPattern> {
+) -> Result<TermPattern, ErrorKind> {
     let kind = match &pattern.kind {
         canonical::PatternKind::Anything => TermPatternKind::Anything,
         canonical::PatternKind::Variable(name) => {
@@ -2789,7 +2885,13 @@ fn translate_pattern(
             let value = match ctor.name.as_str() {
                 "True" => true,
                 "False" => false,
-                _ => return None,
+                // `Basics.Bool` declares no other case.
+                _ => {
+                    return Err(not_in_reach(
+                        Missing::Constructor(ctor.tpe.sibling(&ctor.name)),
+                        pattern.span,
+                    ));
+                }
             };
             TermPatternKind::Literal {
                 tpe: bool_type(),
@@ -2801,7 +2903,10 @@ fn translate_pattern(
             // the declaration the constructor builds, module included, and `unions`
             // is keyed the same way — so this finds the one declaration the
             // constructor belongs to, this module's or an imported one.
-            let union_type = translation.unions.get(&ctor.tpe)?;
+            let union_type = translation
+                .unions
+                .get(&ctor.tpe)
+                .ok_or_else(|| not_in_reach(Missing::Union(ctor.tpe.clone()), pattern.span))?;
 
             // Which case of that union this pattern matches. Unification needs only
             // the union; a decision tree and a WIT `variant` both need the case, and
@@ -2809,7 +2914,13 @@ fn translate_pattern(
             let index = union_type
                 .variants
                 .iter()
-                .position(|variant| variant.name == ctor.name)?;
+                .position(|variant| variant.name == ctor.name)
+                .ok_or_else(|| {
+                    not_in_reach(
+                        Missing::Constructor(ctor.tpe.sibling(&ctor.name)),
+                        pattern.span,
+                    )
+                })?;
 
             // Create fresh type vars for each ADT type parameter.
             let mut adt_var_map: HashMap<String, TypeVariable> = HashMap::new();
@@ -2832,11 +2943,8 @@ fn translate_pattern(
             let param_types: Vec<Type> = ctor
                 .type_parameters
                 .iter()
-                .filter_map(|t| canonical_type_to_typer_type(t, &mut adt_var_map, counter))
+                .map(|t| canonical_type_to_typer_type(t, &mut adt_var_map, counter))
                 .collect();
-            if param_types.len() != ctor.type_parameters.len() {
-                return None;
-            }
 
             // One sub-pattern per argument, so an argument's position is its place in
             // the list.
@@ -2846,7 +2954,7 @@ fn translate_pattern(
                 .map(|(arg_pattern, param_type)| {
                     translate_sub_pattern(arg_pattern, param_type, translation, counter)
                 })
-                .collect::<Option<Vec<_>>>()?;
+                .collect::<Result<Vec<_>, ErrorKind>>()?;
 
             TermPatternKind::Constructor {
                 ctor: Constructor {
@@ -2863,13 +2971,11 @@ fn translate_pattern(
         // them. An element is translated as a constructor's argument is (see
         // `translate_sub_pattern`).
         canonical::PatternKind::Tuple(elements) => {
-            let elements = elements
-                .try_map(|element| {
-                    *counter += 1;
-                    let tpe = Type::Variable(TypeVariable::flexible(*counter));
-                    translate_sub_pattern(element, tpe, translation, counter).ok_or(())
-                })
-                .ok()?;
+            let elements = elements.try_map(|element| {
+                *counter += 1;
+                let tpe = Type::Variable(TypeVariable::flexible(*counter));
+                translate_sub_pattern(element, tpe, translation, counter)
+            })?;
 
             TermPatternKind::Tuple { elements }
         }
@@ -2885,7 +2991,7 @@ fn translate_pattern(
                     let tpe = Type::Variable(TypeVariable::flexible(*counter));
                     translate_sub_pattern(arg, tpe, translation, counter)
                 })
-                .collect::<Option<Vec<_>>>()?;
+                .collect::<Result<Vec<_>, ErrorKind>>()?;
 
             TermPatternKind::Hole { args }
         }
@@ -2900,19 +3006,19 @@ fn translate_pattern(
                 .map(|entry| {
                     *counter += 1;
                     let tpe = Type::Variable(TypeVariable::flexible(*counter));
-                    Some(Field {
+                    Ok(Field {
                         label: entry.label.clone(),
                         label_span: entry.label_span,
                         value: translate_sub_pattern(&entry.pattern, tpe, translation, counter)?,
                     })
                 })
-                .collect::<Option<Vec<_>>>()?;
+                .collect::<Result<Vec<_>, ErrorKind>>()?;
 
             TermPatternKind::Record { fields }
         }
     };
 
-    Some(TermPattern {
+    Ok(TermPattern {
         span: pattern.span,
         kind,
     })
@@ -2923,7 +3029,8 @@ fn translate_pattern(
 ///
 /// It is translated by [`translate_pattern`] like a pattern anywhere else, so any
 /// pattern that translates at the top of a branch translates here too, at any depth, and
-/// one that does not — a constructor of a union nobody declared, say — answers `None` here as it does there. A
+/// one that does not — a constructor of a union nobody declared, say — answers the same
+/// `Err` here as it does there. A
 /// refutable sub-pattern needs nothing of its own: `pattern_constraints` holds it to
 /// `tpe` the way a branch's pattern is held to the scrutinee's type, and
 /// `ir::decision_tree` tests it at its occurrence.
@@ -2932,8 +3039,8 @@ fn translate_sub_pattern(
     tpe: Type,
     translation: &Translation,
     counter: &mut u32,
-) -> Option<SubPattern> {
-    Some(SubPattern {
+) -> Result<SubPattern, ErrorKind> {
+    Ok(SubPattern {
         tpe,
         pattern: translate_pattern(pattern, translation, counter)?,
     })
@@ -2976,24 +3083,21 @@ struct Annotation {
 /// Convert a canonical Value into a (Term, optional annotation) pair.
 /// The body is wrapped in nested Fun nodes for each parameter — see
 /// [`wrap_with_patterns`].
-/// Returns None if any part of the value cannot be translated, its annotation included:
-/// a body checked without the annotation it was written with would be checked against
-/// less than the source says, and pass where the annotation should have failed it. No
-/// annotation fails to translate today — [`canonical_type_to_typer_type`] reads every
-/// canonical type — so it is the body alone that can make this `None`; the annotation's
-/// `?` is kept for the type form that would not.
+/// Returns the [`ErrorKind::NotInReach`] of the first part of the body or of a
+/// parameter's pattern that cannot be translated. The annotation cannot fail:
+/// [`canonical_type_to_typer_type`] reads every canonical type.
 ///
 /// The annotation's variables come back rigid ([`make_rigid`]), and its context is on them.
 fn value_to_term_and_annotation(
     value: &canonical::Value,
     translation: &Translation,
     counter: &mut u32,
-) -> Option<(Term, Option<Annotation>)> {
+) -> Result<(Term, Option<Annotation>), ErrorKind> {
     match value {
         canonical::Value::Value { patterns, body, .. } => {
             let body_term = canonical_expr_to_term(body, translation, counter)?;
             let term = wrap_with_patterns(patterns.iter(), body_term, translation, counter)?;
-            Some((term, None))
+            Ok((term, None))
         }
         canonical::Value::TypedValue {
             patterns,
@@ -3007,7 +3111,7 @@ fn value_to_term_and_annotation(
             let pattern_iter = patterns.iter().map(|(p, _)| p);
             let term = wrap_with_patterns(pattern_iter, body_term, translation, counter)?;
             let mut var_map = HashMap::new();
-            let tpe = canonical_type_to_typer_type(tpe, &mut var_map, counter)?;
+            let tpe = canonical_type_to_typer_type(tpe, &mut var_map, counter);
             let tpe = make_rigid(tpe, &mut var_map, Binder::Annotation);
             let given = context
                 .iter()
@@ -3033,7 +3137,7 @@ fn value_to_term_and_annotation(
                 member_variables: Vec::new(),
                 written: Written::Annotation,
             };
-            Some((term, Some(annotation)))
+            Ok((term, Some(annotation)))
         }
     }
 }
@@ -3046,7 +3150,7 @@ fn value_to_term_and_annotation(
 /// [`CaseForm::Parameter`] `Case` on that name: `first (x, _) = x` is translated as
 /// `first $0 = case $0 of (x, _) -> x` would be. The pattern goes through
 /// [`translate_pattern`], the same translation a `case` branch's gets, so a parameter
-/// admits exactly the patterns a branch does. Returns `None` when it does not.
+/// admits exactly the patterns a branch does. Returns the pattern's `Err` when it does not.
 ///
 /// Every `Fun` is outside every `Case`. That keeps the first `arity` nodes of the term
 /// the declaration's parameters and nothing else, which is what `ir::build` reads them
@@ -3063,7 +3167,7 @@ fn wrap_with_patterns<'a>(
     body: Term,
     translation: &Translation,
     counter: &mut u32,
-) -> Option<Term> {
+) -> Result<Term, ErrorKind> {
     let body_span = body.span;
     let mut params: Vec<(String, NodeSpan)> = vec![];
     let mut matched: Vec<(String, TermPattern)> = vec![];
@@ -3112,7 +3216,7 @@ fn wrap_with_patterns<'a>(
             },
         });
 
-    Some(term)
+    Ok(term)
 }
 
 // The term language inference runs on is [`crate::ir`], and it is no longer
@@ -5103,7 +5207,7 @@ mod tests {
             let expression = canonical::Expression::bare(kind);
 
             match canonical_expr_to_term(&expression, &translation, &mut counter) {
-                Some(Term {
+                Ok(Term {
                     kind: TermKind::Identifier(reference),
                     ..
                 }) => reference,
@@ -5144,13 +5248,14 @@ mod tests {
     }
 
     /// A `VarForeign` no interface in the translation publishes has no term, rather than
-    /// a term with an arity of 0.
+    /// a term with an arity of 0: the translation answers [`Missing::Value`].
     ///
-    /// The miss is what `canonical_expr_to_term`'s `?` on `foreign_arity` produces; the
-    /// declaration holding it is then `Solved::Untranslatable`. A 0 would read as a real
-    /// arity, which no call is ever saturated at but which an emitter could still act on.
+    /// The miss is what `canonical_expr_to_term`'s `ok_or_else` on `foreign_arity`
+    /// produces; `type_check` reports it for the declaration holding it. A 0 would read as
+    /// a real arity, which no call is ever saturated at but which an emitter could still
+    /// act on.
     ///
-    /// Mutation-checked by replacing that `?` with `.unwrap_or(0)`, the fallback it
+    /// Mutation-checked by replacing that `ok_or_else` with `.unwrap_or(0)`, the fallback it
     /// replaced: the call returns a term and the assertion goes red.
     #[test]
     fn a_foreign_name_no_interface_publishes_has_no_term() {
@@ -5158,13 +5263,136 @@ mod tests {
         let lib = crate::PackageName::new("lib").unwrap();
         let mut counter = 0;
 
+        let size = QualName::in_module(lib.clone(), "Lib", "size");
         let expression = canonical::Expression::bare(canonical::ExpressionKind::VarForeign(
-            QualName::in_module(lib.clone(), "Lib", "size"),
+            size.clone(),
             lib,
             canonical::Type::Variable("a".into()),
         ));
 
-        assert!(canonical_expr_to_term(&expression, &translation, &mut counter).is_none());
+        match canonical_expr_to_term(&expression, &translation, &mut counter) {
+            Err(ErrorKind::NotInReach {
+                missing: Missing::Value(name),
+                ..
+            }) => assert_eq!(name, size),
+            other => panic!("expected the value to be missing, got {:?}", other),
+        }
+    }
+
+    /// The note on a [`ErrorKind::NotInReach`] does not say a kernel reference was "checked
+    /// against fewer declarations than it was resolved against": the typer reads no kernel
+    /// name, so there was no declaration to be short of.
+    ///
+    /// Mutation-checked by deleting the `Missing::KernelReference` arm of `notes`: the
+    /// kernel assertion goes red, and the one for a value stays green.
+    #[test]
+    fn the_note_on_a_missing_declaration_fits_the_kernel_reference() {
+        let error = |missing| Error {
+            kind: ErrorKind::NotInReach {
+                missing,
+                span: NodeSpan::none(),
+            },
+            span: NodeSpan::none(),
+            declaration: Name::new("main".to_string()),
+            within: Within::Value,
+            spellings: Spellings::default(),
+        };
+        let notes = |missing| error(missing).notes().join("\n");
+
+        let kernel = notes(Missing::KernelReference(qual("Kernel", "add")));
+        assert!(kernel.contains("builds a kernel reference"), "{}", kernel);
+        assert!(!kernel.contains("fewer declarations"), "{}", kernel);
+
+        let value = notes(Missing::Value(qual("Lib", "size")));
+        assert!(value.contains("fewer declarations"), "{}", value);
+    }
+
+    /// The four ways a reference or a pattern names something the translation was handed no
+    /// declaration of each come back as the [`Missing`] that says which, with the span of the
+    /// construct that named it.
+    ///
+    /// Written against hand-built canonical nodes, since canonicalization resolves every
+    /// name against what the translation reads and no source reaches any of them.
+    ///
+    /// Mutation-checked by giving each arm a skip again (`return Ok(...)` of a term that
+    /// stands for nothing, or `Anything` for the pattern): the arm's assertion goes red, and
+    /// only that one.
+    #[test]
+    fn a_name_the_translation_was_not_given_is_missing() {
+        let (name, union) = main_size();
+        let translation = Translation::of_types(HashMap::from([(name, &union)]));
+        let mut counter = 0;
+        let span = NodeSpan::none();
+
+        let missing = |result: Result<_, ErrorKind>| match result {
+            Err(ErrorKind::NotInReach { missing, .. }) => missing,
+            other => panic!("expected a missing declaration, got {:?}", other),
+        };
+        let expression = |kind| {
+            canonical_expr_to_term(&canonical::Expression::bare(kind), &translation, &mut 0)
+                .map(|_| ())
+        };
+
+        // A kernel reference, which nothing builds.
+        assert_eq!(
+            missing(expression(canonical::ExpressionKind::VarKernel(qual(
+                "Kernel", "add"
+            )))),
+            Missing::KernelReference(qual("Kernel", "add"))
+        );
+
+        // A constructor no union in reach has a case of.
+        assert_eq!(
+            missing(expression(canonical::ExpressionKind::VarConstructor(
+                qual("Main", "Small"),
+                canonical::Type::Type(qual("Main", "Size"), vec![])
+            ))),
+            Missing::Constructor(qual("Main", "Small"))
+        );
+
+        // A pattern naming a case its union does not declare.
+        assert_eq!(
+            missing(
+                translate_pattern(
+                    &constructor_pattern("Small", qual("Main", "Size")),
+                    &translation,
+                    &mut counter
+                )
+                .map(|_| ())
+            ),
+            Missing::Constructor(qual("Main", "Small"))
+        );
+
+        // `Basics.Bool` declares `True` and `False`, and a pattern naming another is tested
+        // by value like those two, so it has no case to be tested as.
+        assert_eq!(
+            missing(
+                translate_pattern(
+                    &constructor_pattern("Maybe", scalars::BOOL.qual_name()),
+                    &translation,
+                    &mut counter
+                )
+                .map(|_| ())
+            ),
+            Missing::Constructor(scalars::BOOL.qual_name().sibling(&"Maybe".into()))
+        );
+
+        // A sub-pattern fails the pattern it is in.
+        let nested = canonical::Pattern {
+            span,
+            kind: canonical::PatternKind::Constructor {
+                ctor: canonical::TypeConstructor {
+                    name: "Big".into(),
+                    type_parameters: vec![canonical::Type::Unit],
+                    tpe: qual("Main", "Size"),
+                },
+                args: vec![constructor_pattern("S", qual("A", "Size"))],
+            },
+        };
+        assert_eq!(
+            missing(translate_pattern(&nested, &translation, &mut counter).map(|_| ())),
+            Missing::Union(qual("A", "Size"))
+        );
     }
 
     /// `A.S` builds `A.Size`, and a `Main` that happens to declare its own `Size`
@@ -5185,10 +5413,13 @@ mod tests {
 
         let pattern = constructor_pattern("S", qual("A", "Size"));
 
-        assert!(
-            translate_pattern(&pattern, &translation, &mut counter).is_none(),
-            "`A.S` is not a constructor of `Main.Size`"
-        );
+        match translate_pattern(&pattern, &translation, &mut counter) {
+            Err(ErrorKind::NotInReach {
+                missing: Missing::Union(name),
+                ..
+            }) => assert_eq!(name, qual("A", "Size")),
+            other => panic!("`A.S` is not a constructor of `Main.Size`, got {:?}", other),
+        }
     }
 
     /// The other half: `Main`'s own constructor still finds `Main`'s own union, so

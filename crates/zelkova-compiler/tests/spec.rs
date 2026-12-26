@@ -19,16 +19,13 @@
 //!   and leaving it green meant a chapter's **Known gap:** about the type checker had
 //!   to be deleted by hand on the day its ticket landed instead of going red on its
 //!   own. What the tag does *not* promise is that every declaration was checked:
-//!   [`typer::type_check`] raises no error for a declaration whose function head holds
-//!   a constructor or tuple pattern, one that names a constructor of a union this
-//!   module does not declare, one whose body uses an expression form its term language
-//!   does not model, one that hits an
+//!   [`typer::type_check`] raises no error for one that hits an
 //!   `ErrorKind::UnboundVariable` — every reference to another module's value does — or
 //!   any `binding_foreign` module whole. It marks each of those in the types it returns —
 //!   an `ir::Solved` that is not `Typed` — and this harness reads only the errors, so the
 //!   distinction does not reach a verdict. Across `docs/spec/` that is about one in nine
-//!   of the declarations with a body (27 of 246, counting each `Typed`, `UnboundName` and
-//!   `Untranslatable` entry `spec_chapters_pass` returns), each of them reaching an
+//!   of the declarations with a body (27 of 246, counting each `Typed` and `UnboundName`
+//!   entry `spec_chapters_pass` returns), each of them reaching an
 //!   unannotated declaration. So a green
 //!   `expect=ok` block may still hold an annotation its body contradicts —
 //!   `docs/spec/conventions.md`'s row carries the same caveat for chapter authors.
@@ -310,9 +307,9 @@ fn judge_exhaustiveness_error(
 /// a new `ErrorKind` variant fails this file to compile rather than silently becoming a
 /// name no chapter can ever match. There is no grouping variant to flatten — a
 /// `typer::Error` carries exactly one kind, and [`typer::type_check`] hands back at most
-/// one `Error` per declaration it *rejected*. A declaration it could not check at all
-/// contributes no error — it is marked in the types the typer returns, which this file
-/// drops — so an empty list is not evidence that every declaration was looked at; see
+/// one `Error` per declaration it *rejected*. A declaration it walked past — one that
+/// names a value its environment does not hold — contributes no error: it is marked in
+/// the types the typer returns, which this file drops. So an empty list is not evidence that every declaration was looked at; see
 /// this file's module documentation.
 fn error_kind_names(errors: &[typer::Error]) -> Vec<&'static str> {
     errors
@@ -330,6 +327,7 @@ fn error_kind_names(errors: &[typer::Error]) -> Vec<&'static str> {
             typer::ErrorKind::MissingConstraint { .. } => "MissingConstraint",
             typer::ErrorKind::ConstraintNeedsAnnotation { .. } => "ConstraintNeedsAnnotation",
             typer::ErrorKind::UndeterminedConstraint { .. } => "UndeterminedConstraint",
+            typer::ErrorKind::NotInReach { .. } => "NotInReach",
         })
         .collect()
 }
