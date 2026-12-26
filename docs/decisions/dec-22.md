@@ -143,7 +143,7 @@ continueWith f k a =
 ```
 
 (Illustrative. `LANG-74` chose the names for `succeed` and `map`; `andThen`'s are
-[`LANG-78`](../tickets/lang-78.md)'s.)
+[`LANG-78`](../tickets/README.md)'s.)
 
 Bouncing on the continuation alone is not enough. Running `andThen f (andThen g t)` calls the
 outer run function, which calls the inner one, which calls `t`'s — one frame per link, before

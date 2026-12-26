@@ -328,7 +328,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-75 | task | — | closed 2026-09-29 | The manifest's `main` is read, and nothing checks what it names |
 | LANG-76 | task | — | closed 2026-09-29 | A `Test` cannot hold a `Task`, so no effectful check can be a test |
 | LANG-77 | task | — | closed 2026-09-30 | String literals are specified but not tokenized |
-| [LANG-78](lang-78.md) | task | — | open | `std/core`'s `Task` has no `andThen` |
+| LANG-78 | task | — | closed 2026-12-26 | `std/core`'s `Task` has no `andThen` |
 | [LANG-79](lang-79.md) | task | — | open | Multi-line `"""` string literals are specified but not tokenized |
 | LANG-80 | task | — | closed 2026-12-26 | The spec does not settle a string's unknown escape, surrogate escape or `\u{…}` digit count |
 | LANG-81 | task | — | closed 2026-10-06 | A `Float` or `String` literal pattern is not checked by the typer and not emitted |
