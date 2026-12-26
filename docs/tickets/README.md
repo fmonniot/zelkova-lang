@@ -345,7 +345,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-94 | task | — | closed 2026-12-15 | An alias that collides with a default import's module name is not rejected |
 | LANG-95 | task | — | closed 2026-12-13 | Two imports exposing one class are not reported as ambiguous; the last import wins |
 | LANG-96 | task | — | closed 2026-12-13 | A declared constructor, operator or class silently replaces an import's |
-| [LANG-97](lang-97.md) | task | — | open | Whether a `let … in` may be an operator's right operand is unsettled |
+| LANG-97 | task | — | closed 2026-12-26 | Whether a `let … in` may be an operator's right operand is unsettled |
 | [LANG-98](lang-98.md) | task | — | open | A type error in a multi-clause declaration speaks of a `case` and a tuple the source never wrote |
 | LANG-99 | task | — | closed 2026-12-16 | The clauses of a `let` binding may stand apart, where the chapter makes them an error |
 | [LANG-100](lang-100.md) | task | — | open | A record pattern in a multi-clause head is read after the body, so a body's misuse of its binding is blamed on the pattern |

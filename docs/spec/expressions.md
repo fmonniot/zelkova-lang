@@ -882,10 +882,7 @@ A `let` may appear wherever an `if` may: parenthesised in argument position and 
 a [prefix negation](#prefix-negation), bare elsewhere. It extends rightward as far as it can. Used as an operator's right operand it
 swallows everything after it, so `1 + let y = 2 in y + 3` is `1 + (let y = 2 in (y + 3))`.
 
-**Not implemented:** a `let` is rejected as an operator's operand unless it is parenthesised
-([`docs/tickets/lang-97.md`](../tickets/lang-97.md)).
-
-```zel expect=unimplemented
+```zel expect=ok
 module Example exposing ()
 
 infix left 6 (+) = add
@@ -895,7 +892,22 @@ add a b =
   a
 
 f =
-  1 + let y = 2 in y
+  1 + let y = 2 in y + 3
+```
+
+As the operand of a prefix negation it needs its parentheses, so this is an error:
+
+```zel expect=parse-error:UnexpectedToken
+module Example exposing ()
+
+infix left 6 (+) = add
+
+add : Int -> Int -> Int
+add a b =
+  a
+
+f =
+  1 + -let y = 2 in y
 ```
 
 A binding written without an annotation is as general as its body allows, so one function a
