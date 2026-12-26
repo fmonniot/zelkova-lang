@@ -469,7 +469,7 @@ greeting = "hello"
 quoted = "she said \"hi\"\n\u{1F600}"
 ```
 
-A backslash that is to stand for itself is written `\\`:
+A backslash that is to stand for itself is written `\\`, so `"C:\docs"` is an error:
 
 ```zel expect=parse-error:InvalidEscape
 module Example exposing ()
@@ -477,7 +477,7 @@ module Example exposing ()
 path = "C:\docs"
 ```
 
-The six-digit limit of `\u{H…}` counts leading zeroes:
+The six-digit limit of `\u{H…}` counts leading zeroes, so a seventh digit is an error here:
 
 ```zel expect=parse-error:UnicodeError
 module Example exposing ()
