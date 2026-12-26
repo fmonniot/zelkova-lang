@@ -477,8 +477,7 @@ where
     /// `IndentedDeclaration` when that token is the recorded continuation line's, the
     /// line reads as a declaration (`opens_a_declaration`) and `complete_before` holds.
     ///
-    /// For the grammar's own rejection,
-    /// Three things have to hold, and each rules out a misreading the others
+    /// For the grammar's own rejection, three things have to hold, and each rules out a misreading the others
     /// leave open:
     ///
     /// - The line's first token is one a declaration can start with: a
