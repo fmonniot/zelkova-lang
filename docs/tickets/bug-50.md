@@ -44,6 +44,13 @@ and returns, which is the behaviour the doc comment describes. Noticed while wor
 [GEN-24](README.md) (PR #321) and deliberately left unfixed there: whether the language rejects
 such a cycle, and what it counts as a mention, is the language owner's to say.
 
+**Settled (2026-12-26, by the language owner):** option 1: the cycle is an error, reported by `ir::specialise` as a `specialise::Error`. The chapter states the rule and carries a **Known gap:** paragraph with an `expect=ok` block. The spec
+harness (`tests/spec.rs`) never runs `ir::specialise`, so that block stays green when this lands: delete
+the paragraph by hand, and either retag the block `expect=fragment` with the diagnostic pinned by a
+test under `crates/`, or teach the harness the phase.
+[`DEC-32` decision 2](../decisions/dec-32.md#2--a-cycle-through-a-parameterless-instance-binding-is-an-error-found-after-specialisation) has the reasons. Where the text below says the
+choice is open, this paragraph answers it.
+
 **Fix:** undecided. The rule's text covers "a parameterless binding that depends on itself", and
 an instance member bound with no parameters is one, so the likely answer is that it is an error;
 what is open is where it is found.

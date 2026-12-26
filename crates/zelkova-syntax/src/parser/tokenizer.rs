@@ -1156,7 +1156,7 @@ where
                         (v, _) => {
                             // error: opened single quote without character following
                             let start = self.position.absolute;
-                            let char_width = v.map_or_else(|| 0, |v| v.len_utf8()) as u32;
+                            let char_width = v.map_or(0, |v| v.len_utf8()) as u32;
                             let end = start + char_width + 1; // +1 for the opening quote
                             self.next_char(); // the opening quote
                             return Err(TokenizerError::new(

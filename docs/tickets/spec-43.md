@@ -43,6 +43,11 @@ call and be unsound. The sound identity exists only after `ir::specialise`: an
 `InstanceMember` reference to the very instance (a context-free instance) or a
 `Specialised(k)` reference to the member copy's own index (an instance with a context).
 
+**Settled (2026-12-26, by the language owner):** option 1: widen the guarantee. The chapter states the rule with a **Not implemented:** paragraph, so what is left here is the mark in `ir::specialise`, its tests, and deleting that paragraph. "Itself" is the same member at the same types: a call
+from the `Pair a b` copy to the `Pair b a` one is not marked unless the two are one copy.
+[`DEC-32` decision 11](../decisions/dec-32.md#11--the-constant-stack-guarantee-covers-an-instances-binding) has the reasons. Where the text below says the
+choice is open, this paragraph answers it.
+
 **Approach:** the ticket does not pick. Decide the language question first, then do the one
 matching step.
 

@@ -131,3 +131,4 @@ holds the citations is checked too — [DEC-4](dec-4.md) decision 3.
 | [DEC-29](dec-29.md) | `let … in`: five decisions | live |
 | [DEC-30](dec-30.md) | How a list literal reaches constructors no program can name: two decisions | live |
 | [DEC-31](dec-31.md) | Prefix negation names `Basics.negate` by its declaration | live |
+| [DEC-32](dec-32.md) | Fourteen questions open tickets were waiting on | live |
