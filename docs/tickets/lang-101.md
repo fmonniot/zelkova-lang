@@ -34,8 +34,10 @@ comment between the two is accepted.
 3. In `canonicalize_let`, keep the placement of the annotation `LetName` keeps. After the
    `LetAnnotationOfPatternVariable` and `stray_clauses` checks, and before `let_value`, push
    `Error::AnnotationApart(name, annotation span, first_binding)` when
-   `annotation_directly_above` is `Some(false)`, and `continue`, as for stray clauses. The
-   existing variant is used; its note reads "no other declaration or binding".
+   `annotation_directly_above` is `Some(false)`, and `continue`, as for stray clauses. Skip a
+   name the `let` annotates twice: `LetName` has to record that, as `repeated_annotations`
+   does at the top level. The existing variant is used, and its note, which reads "no other
+   declaration, no comment and no blank line", gains "or binding".
 4. One error per mistake, as at the top level: a name annotated twice in the `let` reports
    `LetNameRepeated` and no `AnnotationApart`; clauses that stand apart report
    `ClauseStandsApart` alone. An annotation of an unbound name stays `NoBindings`, and of a
