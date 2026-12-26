@@ -11,9 +11,12 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use zelkova_compiler::dependencies::Outcome;
 use zelkova_compiler::ir::{Solved, TypedTerm, TypedTermKind};
 use zelkova_compiler::name::Name;
-use zelkova_compiler::{CompilationError, PhaseError, SpanLabel, check_module, typer};
+use zelkova_compiler::{
+    CompilationError, PhaseError, SpanLabel, check_module, check_module_recovering, typer,
+};
 
 mod support;
 
@@ -8460,6 +8463,451 @@ fn a_let_annotation_its_value_contradicts_is_an_error_at_the_annotation() {
         ranges(&error.labels()).contains(&range_of(source, "c : Char")),
         "{:?}",
         error.labels()
+    );
+}
+
+// ── A type variable in a `let` annotation ────────────────────────────────────
+
+/// A variable no enclosing annotation writes is the binding's own: the binding is used at
+/// two types.
+///
+/// Mutation-checked by leaving `own` empty in `translate_let`: the two uses then share one
+/// rigid variable and the module is rejected.
+#[test]
+fn an_annotated_let_binding_is_used_at_two_types() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : Int -> Char -> (Int, Char)
+        f n c =
+          let
+            same : a -> a
+            same x =
+              x
+          in
+          (same n, same c)
+    "#};
+
+    assert!(run(source).is_ok(), "{:?}", run(source).err());
+}
+
+/// A variable an enclosing annotation writes is that one, not the binding's own: `y` has
+/// the type of `x`, and a use of `g` cannot choose another type for it.
+///
+/// Mutation-checked by translating each annotation from an empty map in
+/// `value_to_term_and_annotation`: `y`'s `a` is then its own and `y = x` is an error.
+#[test]
+fn a_variable_of_the_enclosing_annotation_is_that_variable_in_a_let() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : a -> (a, a)
+        f x =
+          let
+            y : a
+            y = x
+
+            g : a -> a
+            g z = z
+          in
+          (y, g x)
+    "#};
+    assert!(run(source).is_ok(), "{:?}", run(source).err());
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : a -> Int
+        f x =
+          let
+            g : a -> a
+            g z = z
+          in
+          g 1
+    "#};
+    let error = one_type_error(source);
+    assert!(
+        matches!(&error.kind, typer::ErrorKind::RigidVariable { variable, .. } if variable == "a"),
+        "{:?}",
+        error
+    );
+}
+
+/// An inner annotation sees the variables of an outer `let` binding's annotation, the
+/// binding's own included, and the enclosing declaration needs no annotation for that.
+///
+/// Mutation-checked by translating a `let` binding's body with `enclosing` in place of
+/// `var_map` in `value_to_term_and_annotation`: the inner `b` is then another variable
+/// and `inner = y` is an error.
+#[test]
+fn an_inner_let_annotation_sees_an_outer_binding_s_own_variable() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        f n c =
+          let
+            outer : b -> b
+            outer y =
+              let
+                inner : b
+                inner = y
+              in
+              inner
+          in
+          (outer n, outer c)
+    "#};
+
+    assert!(run(source).is_ok(), "{:?}", run(source).err());
+}
+
+/// A variable of the binding's own cannot be the type of something around the binding: a
+/// parameter of the declaration here, annotated or not. The error names the variable as
+/// written and points at the annotation.
+///
+/// Mutation-checked by returning early from `Types::check_let_variables`, which turns
+/// the test red, and by dropping each of its calls after a whole declaration is solved,
+/// which the last two sources turn red. The fourth source alone turns red without the
+/// call in `generalise`: its error is then `RigidVariable`.
+#[test]
+fn a_let_annotation_s_own_variable_may_not_reach_the_enclosing_scope() {
+    for (annotation, source) in [
+        (
+            "g : a -> a",
+            indoc::indoc! {r#"
+            module Test exposing ()
+
+            f x =
+              let
+                g : a -> a
+                g y = x
+              in
+              g 1
+        "#},
+        ),
+        (
+            "k : a",
+            indoc::indoc! {r#"
+            module Test exposing ()
+
+            f : Int -> Int
+            f x =
+              let
+                g : a -> Int
+                g y = 1
+
+                h z =
+                  let
+                    k : a
+                    k = z
+                  in
+                  k
+              in
+              g x
+        "#},
+        ),
+        (
+            "g : a",
+            indoc::indoc! {r#"
+            module Test exposing ()
+
+            f x =
+              let
+                g : a
+                g = x
+              in
+              g
+        "#},
+        ),
+        // What escapes is a parameter of an annotated declaration. The check after the
+        // group names the escape; the declaration's own would say `a` is not `Int`.
+        (
+            "g : a -> a",
+            indoc::indoc! {r#"
+            module Test exposing ()
+
+            f : Int -> Int
+            f x =
+              let
+                g : a -> a
+                g y = x
+              in
+              g 1
+        "#},
+        ),
+        // Only the field read, after every equation, connects `a` to `r`.
+        (
+            "g : a -> a",
+            indoc::indoc! {r#"
+            module Test exposing ()
+
+            take : { v : b } -> b
+            take p = p.v
+
+            f r =
+              let
+                g : a -> a
+                g y = r.v
+              in
+              (g 1, take r)
+        "#},
+        ),
+        // The same, under a declaration that has an annotation.
+        (
+            "g : a -> a",
+            indoc::indoc! {r#"
+            module Test exposing ()
+
+            take : { v : b } -> b
+            take p = p.v
+
+            f : Int -> Int
+            f n =
+              let
+                k r =
+                  let
+                    g : a -> a
+                    g y = r.v
+                  in
+                  (g 1, take r)
+              in
+              n
+        "#},
+        ),
+    ] {
+        let errors = type_errors(source);
+        let error = &errors[0];
+        assert!(
+            matches!(&error.kind, typer::ErrorKind::LetVariableEscapes { variable, .. } if variable == "a"),
+            "{}\n{:?}",
+            source,
+            errors
+        );
+        assert!(
+            ranges(&error.labels()).contains(&range_of(source, annotation)),
+            "{}\n{:?}",
+            source,
+            error.labels()
+        );
+    }
+}
+
+/// A name that did not resolve could have resolved to a binding that works at any type,
+/// so the binding it is the value of does not make a variable escape: the missing name is
+/// the one error.
+///
+/// Mutation-checked by dropping `of_holes` from the filter in `check_let_variables`, and
+/// by not extending `Types::holes` in `generalise`: either way a type error joins the
+/// canonical one.
+#[test]
+fn a_name_that_did_not_resolve_makes_no_variable_escape() {
+    for value in ["missing", "missing x"] {
+        let source = indoc::formatdoc! {r#"
+            module Test exposing ()
+
+            f x =
+              let
+                m = {value}
+
+                g : a -> a
+                g y = m
+              in
+              x
+        "#};
+        let interfaces = HashMap::from([basics_interface(), char_interface()]);
+        let outcome = check_module_recovering(&test_package(), &interfaces, &parse_source(&source));
+        let Outcome::Module(_, errors) = outcome else {
+            panic!("expected a module");
+        };
+
+        assert!(
+            matches!(errors.as_slice(), [CompilationError::Canonical(errors, _)] if errors.len() == 1),
+            "{}\n{:?}",
+            source,
+            errors
+        );
+    }
+}
+
+/// An instance's head writes a variable a reader can see, so the note on an escape inside
+/// a binding of the instance says a head is not an annotation. It does not say what the
+/// annotation of a declaration must do, which is not what went wrong.
+///
+/// Mutation-checked by giving `Within::Binding` the empty `head`, and by dropping the
+/// `LetVariableEscapes` test ahead of the rule's note in `notes`.
+#[test]
+fn an_escape_in_an_instance_says_its_head_is_not_an_annotation() {
+    let source = with_eq(indoc::indoc! {r#"
+        type Wrap a = Wrap a
+
+        instance Eq a => Eq (Wrap a) where
+          eq (Wrap x) r =
+            let
+              z : a
+              z = x
+            in
+            True
+    "#});
+    let error = one_type_error(&source);
+    let notes = error.notes();
+
+    assert!(
+        matches!(error.kind, typer::ErrorKind::LetVariableEscapes { .. }),
+        "{:?}",
+        error
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.ends_with("an instance's head is not an annotation")),
+        "{:?}",
+        notes
+    );
+    assert!(
+        !notes
+            .iter()
+            .any(|note| note.contains("a declaration's body")),
+        "{:?}",
+        notes
+    );
+}
+
+/// An annotation more general than its body is an error at the annotation.
+///
+/// Mutation-checked by skipping `make_rigid` for a `let` binding's annotation in
+/// `value_to_term_and_annotation`: `a` is then solved to `Int`.
+#[test]
+fn a_let_annotation_more_general_than_its_body_is_rejected() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : Int
+        f =
+          let
+            g : a -> a
+            g x = 1
+          in
+          g 2
+    "#};
+    let error = one_type_error(source);
+
+    assert!(
+        matches!(&error.kind, typer::ErrorKind::RigidVariable { variable, .. } if variable == "a"),
+        "{:?}",
+        error
+    );
+    assert!(
+        ranges(&error.labels()).contains(&range_of(source, "g : a -> a")),
+        "{:?}",
+        error.labels()
+    );
+}
+
+/// An annotated binding is used at any type by its own body and by the bindings it is in a
+/// cycle with, as an annotated declaration is.
+///
+/// Mutation-checked by having `inference_order` return its group whole: `h` then takes
+/// `g`'s rigid `a`, and `g`'s variable reaches it. Neutralised also by adding an annotated
+/// binder with no quantified variable in `add_annotated_binder`.
+#[test]
+fn an_annotated_let_binding_is_polymorphic_within_its_cycle() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+
+        f : Int -> Int
+        f n =
+          let
+            g : Flag -> a -> a
+            g flag x =
+              case flag of
+                On -> x
+                Off -> h (g On x) (g On n)
+
+            h y m =
+              case g On m of
+                1 -> y
+                _ -> g Off y
+          in
+          h (g On n) n
+    "#};
+
+    assert!(run(source).is_ok(), "{:?}", run(source).err());
+}
+
+/// A class required of a variable of the binding's own has nowhere to be written.
+///
+/// Mutation-checked by dropping the `LetVariableConstrained` arm in `discharge`: the error
+/// is then `UndeterminedConstraint`.
+#[test]
+fn a_class_required_of_a_let_annotation_s_own_variable_is_an_error() {
+    let source = with_eq(indoc::indoc! {r#"
+        f : Colour -> Bool
+        f c =
+          let
+            same : a -> Bool
+            same x =
+              eq x x
+          in
+          same c
+    "#});
+    let error = one_type_error(&source);
+
+    assert!(
+        matches!(&error.kind, typer::ErrorKind::LetVariableConstrained { variable, .. } if variable == "a"),
+        "{:?}",
+        error
+    );
+}
+
+/// A constraint on the declaration's variable answers for a `let` binding annotated with
+/// that variable.
+///
+/// Mutation-checked as `a_variable_of_the_enclosing_annotation_is_that_variable_in_a_let`
+/// is: `b`'s `a` is then its own, and `eq` is required of it.
+#[test]
+fn a_declaration_s_constraint_holds_of_its_variable_inside_a_let() {
+    let source = with_eq(indoc::indoc! {r#"
+        f : Eq a => a -> Bool
+        f v =
+          let
+            same : a -> Bool
+            same x =
+              eq x v
+          in
+          same v
+    "#});
+
+    assert!(run(&source).is_ok(), "{:?}", run(&source).err());
+}
+
+/// A field read from a variable of the binding's own says so, and not that the
+/// declaration's annotation could supply the record type.
+///
+/// Mutation-checked by dropping the `is_rigid` arm in `unknown`: the supplier is `Body`.
+#[test]
+fn a_field_read_from_a_let_annotation_s_variable_names_that_annotation() {
+    let error = one_type_error(indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : Int
+        f =
+          let
+            get : a -> Int
+            get r = r.x
+          in
+          1
+    "#});
+
+    assert!(
+        matches!(
+            error.kind,
+            typer::ErrorKind::RecordTypeUnknown {
+                supplier: typer::Supplier::LetAnnotationVariable,
+                ..
+            }
+        ),
+        "{:?}",
+        error
     );
 }
 

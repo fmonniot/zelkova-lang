@@ -15174,10 +15174,10 @@ fn a_let_annotation_of_a_pattern_variable_is_rejected_as_such() {
     .expect("an annotation need not be beside its binding");
 }
 
-/// An annotation on a `let` binding is folded into its value; one naming a type variable
-/// is rejected.
+/// An annotation on a `let` binding is folded into its value, a type variable it writes
+/// kept as written; one with a context is rejected.
 ///
-/// Neutralised by dropping the `written_variables` test in `let_value`: the second source
+/// Neutralised by dropping the `context.is_some()` arm in `let_value`: the third source
 /// then canonicalizes.
 #[test]
 fn a_let_annotation_is_read_with_its_binding() {
@@ -15200,7 +15200,7 @@ fn a_let_annotation_is_read_with_its_binding() {
         bindings
     );
 
-    let errors = canonicalize_with_scalars(indoc::indoc! {"
+    canonicalize_with_scalars(indoc::indoc! {"
         module Test exposing ()
 
         f n =
@@ -15210,9 +15210,21 @@ fn a_let_annotation_is_read_with_its_binding() {
           in
           g n
     "})
-    .expect_err("a let annotation may not name a type variable");
+    .expect("a let annotation may name a type variable");
+
+    let errors = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f n =
+          let
+            g : Eq a => a -> a
+            g m = m
+          in
+          g n
+    "})
+    .expect_err("a let annotation may not have a context");
     assert!(
-        matches!(errors.as_slice(), [canonical::Error::LetAnnotationVariable(name, _)] if name.as_str() == "g"),
+        matches!(errors.as_slice(), [canonical::Error::LetAnnotationContext(name, _)] if name.as_str() == "g"),
         "{:?}",
         errors
     );

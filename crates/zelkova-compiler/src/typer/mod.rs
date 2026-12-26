@@ -39,10 +39,10 @@ use super::canonical;
 use super::canonical::Module;
 use super::scalars;
 use crate::ir::{
-    CaseForm, Constructor, Field, LetTerm, LiteralValue, Predicate, Reference, ReferenceKind,
-    Saturation, Solved, SolvedDerivation, SolvedInstance, SubPattern, Term, TermKind, TermPattern,
-    TermPatternKind, TypeBinder, TypedLetTerm, TypedTerm, TypedTermKind, Unchecked,
-    UncheckedDerivation, destructured_value, pattern_parameter,
+    CaseForm, Constructor, Field, LetAnnotation, LetTerm, LiteralValue, Predicate, Reference,
+    ReferenceKind, Saturation, Solved, SolvedDerivation, SolvedInstance, SubPattern, Term,
+    TermKind, TermPattern, TermPatternKind, TypeBinder, TypedLetTerm, TypedTerm, TypedTermKind,
+    Unchecked, UncheckedDerivation, destructured_value, pattern_parameter,
 };
 use crate::name::{Name, QualName};
 use crate::{Interface, ModuleName, PhaseError, SpanLabel};
@@ -462,6 +462,25 @@ pub enum ErrorKind {
         right: Box<Type>,
         origin: Box<Origin>,
     },
+    /// A type variable that a `let` binding's annotation has of its own is in the type of
+    /// something around the binding. The binding has to work for every choice of it, and
+    /// what is around the binding has one type.
+    LetVariableEscapes {
+        /// The variable, as the annotation wrote it.
+        variable: String,
+        /// The annotation.
+        origin: Box<Origin>,
+    },
+    /// A class is required of a type variable that a `let` binding's annotation has of its
+    /// own, which [can have no
+    /// context](../../docs/spec/expressions.md#let--in).
+    LetVariableConstrained {
+        class: QualName,
+        /// The variable, as the annotation wrote it.
+        variable: String,
+        /// The use that requires the class.
+        origin: Box<Origin>,
+    },
     /// A type variable the declaration is universally quantified over — one its annotation
     /// wrote, or one of an instance's head or of the member signature an instance's
     /// binding is held to — would have to be a type of its own, which a declaration cannot
@@ -676,6 +695,8 @@ impl ErrorKind {
         match self {
             ErrorKind::UnificationFailed { origin, .. }
             | ErrorKind::RigidVariable { origin, .. }
+            | ErrorKind::LetVariableEscapes { origin, .. }
+            | ErrorKind::LetVariableConstrained { origin, .. }
             | ErrorKind::CircularType { origin, .. }
             | ErrorKind::NoInstance { origin, .. }
             | ErrorKind::NoRecordInstance { origin, .. }
@@ -723,6 +744,17 @@ impl ErrorKind {
                     format!("cannot match `{}` with `{}`", left, right)
                 }
             }
+            ErrorKind::LetVariableEscapes { variable, .. } => format!(
+                "`{}` is a variable of this `let` binding's annotation alone, but something outside the binding would have to have that type",
+                variable
+            ),
+            ErrorKind::LetVariableConstrained {
+                class, variable, ..
+            } => format!(
+                "`{}` is required of `{}`, a variable of a `let` binding's annotation, which can have no context",
+                class.unqualified_name(),
+                variable
+            ),
             ErrorKind::RigidVariable {
                 variable,
                 binder,
@@ -1016,7 +1048,11 @@ impl PhaseError for Error {
         // have the same type" is on the branch constraint; "a body must have the
         // type its annotation declares" is on the annotation, which is normally the
         // explanation rather than the failure.
-        if let Some(origin) = self.kind.origin() {
+        // An escape's origin is the annotation of a `let` binding, and the rule
+        // `Reason::Annotation` names is about a declaration's: its own note says it all.
+        if let Some(origin) = self.kind.origin()
+            && !matches!(self.kind, ErrorKind::LetVariableEscapes { .. })
+        {
             let rule = origin
                 .reason
                 .note()
@@ -1033,6 +1069,22 @@ impl PhaseError for Error {
                     notes.push(difference);
                 }
             }
+            ErrorKind::LetVariableEscapes { variable, .. } => {
+                // An instance's head writes variables where a reader can see them, and is
+                // not an annotation.
+                let head = match &self.within {
+                    Within::Binding(_) => ", and an instance's head is not an annotation",
+                    Within::Value | Within::Instance | Within::Derivation(_) => "",
+                };
+                notes.push(format!(
+                    "a use of the binding chooses what `{}` is, so it cannot be the type of a parameter or a binding around it; a variable is an enclosing one only when an enclosing annotation writes its name{}",
+                    variable, head
+                ))
+            }
+            ErrorKind::LetVariableConstrained { .. } => notes.push(
+                "a `let` binding's annotation cannot have a context: leave the annotation off, so that the uses of the binding decide its one type, or move the binding to a declaration of its own, whose annotation has the context, passing it what it reads from around it"
+                    .to_string(),
+            ),
             ErrorKind::RigidVariable {
                 variable, binder, ..
             } => notes.push(match binder {
@@ -1063,6 +1115,10 @@ impl PhaseError for Error {
                         "the annotation on `{}` does not say which record type this is: it writes a type variable where the record type would be spelled out",
                         self.declaration
                     ),
+                    Supplier::LetAnnotationVariable => {
+                        "the annotation of the `let` binding does not say which record type this is: it writes a type variable where the record type would be spelled out"
+                            .to_string()
+                    }
                     Supplier::Body => format!(
                         "it is not part of `{}`'s type, so no annotation on `{}` could supply it",
                         self.declaration, self.declaration
@@ -1635,7 +1691,7 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
         let mut terms = Vec::new();
         for name in group {
             let value = &module.values[name];
-            match value_to_term_and_annotation(value, &translation, &mut counter) {
+            match value_to_term_and_annotation(value, &translation, &HashMap::new(), &mut counter) {
                 Ok((term, _)) => {
                     terms.push(LetTerm {
                         name: environment_key(&module.name.qualify_name(name)),
@@ -1708,14 +1764,15 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
         // that the type it failed against came from the annotation. Checking the two
         // whole types at the end could only ever say "this declaration is `Int` and
         // its body is something else", with the caret across the lot.
-        let answer = value_to_term_and_annotation(value, &translation, &mut counter)
-            .and_then(|(term, annotation)| solve(term, annotation, &global, &table))
-            // The declaration is answered for as well as reported, so the rest of the
-            // module keeps the terms it solved.
-            .unwrap_or_else(|kind| {
-                errors.push(value_error(name, value, kind));
-                Solved::Rejected
-            });
+        let answer =
+            value_to_term_and_annotation(value, &translation, &HashMap::new(), &mut counter)
+                .and_then(|(term, annotation)| solve(term, annotation, &global, &table))
+                // The declaration is answered for as well as reported, so the rest of the
+                // module keeps the terms it solved.
+                .unwrap_or_else(|kind| {
+                    errors.push(value_error(name, value, kind));
+                    Solved::Rejected
+                });
         solved.insert(name.clone(), answer);
     }
 
@@ -1910,17 +1967,13 @@ fn infer_group(
             declared: &first.value.tpe,
             annotated: false,
         };
-        solution = unifier::solve(equations, fields, &declaration).map_err(|kind| {
-            let blamed = kind.span().span().and_then(|at| {
-                spans.iter().position(|span| {
-                    span.span().is_some_and(|declaration| {
-                        declaration.start.0 <= at.start.0 && at.end.0 <= declaration.end.0
-                    })
-                })
-            });
-            GroupFailure::Rejected(vec![(blamed.unwrap_or(0), kind)])
-        })?;
+        solution = unifier::solve(equations, fields, &declaration)
+            .map_err(|kind| GroupFailure::Rejected(vec![(blamed(spans, &kind), kind)]))?;
     }
+
+    types
+        .check_let_variables(&solution)
+        .map_err(|kind| GroupFailure::Rejected(vec![(blamed(spans, &kind), kind)]))?;
 
     for (index, (member, obligations)) in typed.iter().zip(obligations).enumerate() {
         let declared = classes::Declared {
@@ -1944,6 +1997,21 @@ fn infer_group(
         .into_iter()
         .map(|member| solution.apply_term(member.value))
         .collect())
+}
+
+/// The position in `spans` of the declaration `kind` is written in, or the first when it
+/// says no place.
+fn blamed(spans: &[NodeSpan], kind: &ErrorKind) -> usize {
+    kind.span()
+        .span()
+        .and_then(|at| {
+            spans.iter().position(|span| {
+                span.span().is_some_and(|declaration| {
+                    declaration.start.0 <= at.start.0 && at.end.0 <= declaration.end.0
+                })
+            })
+        })
+        .unwrap_or(0)
 }
 
 /// `fields`, with the place each is read at moved along by the `before` equations its
@@ -2139,7 +2207,8 @@ impl InstanceCheck<'_> {
             return Ok(Solved::Rejected);
         };
 
-        let (term, _) = value_to_term_and_annotation(value, self.translation, counter)?;
+        let (term, _) =
+            value_to_term_and_annotation(value, self.translation, &HashMap::new(), counter)?;
 
         // The member's signature has the class variable free in it. It is translated like
         // any annotation, and the variable it came out as is replaced by the head: every
@@ -2303,7 +2372,8 @@ impl DerivationCheck<'_> {
         value: &canonical::Value,
         counter: &mut u32,
     ) -> Result<Solved, ErrorKind> {
-        let (term, _) = value_to_term_and_annotation(value, self.translation, counter)?;
+        let (term, _) =
+            value_to_term_and_annotation(value, self.translation, &HashMap::new(), counter)?;
 
         let mut variables: HashMap<String, TypeVariable> = HashMap::new();
         let answer = canonical_type_to_typer_type(&derivation.result, &mut variables, counter);
@@ -2813,6 +2883,7 @@ pub(super) fn bool_type() -> Type {
 fn canonical_expr_to_term(
     expr: &canonical::Expression,
     translation: &Translation,
+    variables: &AnnotationVariables,
     counter: &mut u32,
 ) -> Result<Term, ErrorKind> {
     let kind = match &expr.kind {
@@ -2869,10 +2940,10 @@ fn canonical_expr_to_term(
             let (callee, applications) = spine(expr);
             let arity = translation.callee_arity(callee);
 
-            let mut term = canonical_expr_to_term(callee, translation, counter)?;
+            let mut term = canonical_expr_to_term(callee, translation, variables, counter)?;
 
             for (supplied, (application, argument, form)) in applications.into_iter().enumerate() {
-                let argument = canonical_expr_to_term(argument, translation, counter)?;
+                let argument = canonical_expr_to_term(argument, translation, variables, counter)?;
                 // The node that consumes the callee's last argument is the direct
                 // call; everything before it is a partial application and everything
                 // after it applies whatever that call returned.
@@ -2895,9 +2966,9 @@ fn canonical_expr_to_term(
             return Ok(term);
         }
         canonical::ExpressionKind::If(cond, t, f) => {
-            let cond = canonical_expr_to_term(cond, translation, counter)?;
-            let t = canonical_expr_to_term(t, translation, counter)?;
-            let f = canonical_expr_to_term(f, translation, counter)?;
+            let cond = canonical_expr_to_term(cond, translation, variables, counter)?;
+            let t = canonical_expr_to_term(t, translation, variables, counter)?;
+            let f = canonical_expr_to_term(f, translation, variables, counter)?;
             TermKind::If {
                 cond: Box::new(cond),
                 true_branch: Box::new(t),
@@ -2905,18 +2976,20 @@ fn canonical_expr_to_term(
             }
         }
         canonical::ExpressionKind::Tuple(tuple) => {
-            let elements =
-                tuple.try_map(|elem| canonical_expr_to_term(elem, translation, counter))?;
+            let elements = tuple
+                .try_map(|elem| canonical_expr_to_term(elem, translation, variables, counter))?;
             TermKind::Tuple(elements)
         }
         canonical::ExpressionKind::Unit => TermKind::Unit,
         canonical::ExpressionKind::Case(scrutinee_expr, branches) => {
-            let scrutinee = canonical_expr_to_term(scrutinee_expr, translation, counter)?;
+            let scrutinee =
+                canonical_expr_to_term(scrutinee_expr, translation, variables, counter)?;
             let term_branches: Vec<(TermPattern, Box<Term>)> = branches
                 .iter()
                 .map(|cb| {
                     let pattern = translate_pattern(&cb.pattern, translation, counter)?;
-                    let body = canonical_expr_to_term(&cb.expression, translation, counter)?;
+                    let body =
+                        canonical_expr_to_term(&cb.expression, translation, variables, counter)?;
                     Ok((pattern, Box::new(body)))
                 })
                 .collect::<Result<Vec<_>, ErrorKind>>()?;
@@ -2932,14 +3005,24 @@ fn canonical_expr_to_term(
         // The fields stay in the order they were written: only the record's type is a
         // set, and that is built from them by `constraint::collect`.
         canonical::ExpressionKind::Record(fields) => {
-            TermKind::Record(translate_fields(fields, translation, counter)?)
+            TermKind::Record(translate_fields(fields, translation, variables, counter)?)
         }
         canonical::ExpressionKind::Update(record, fields) => TermKind::Update {
-            record: Box::new(canonical_expr_to_term(record, translation, counter)?),
-            fields: translate_fields(fields, translation, counter)?,
+            record: Box::new(canonical_expr_to_term(
+                record,
+                translation,
+                variables,
+                counter,
+            )?),
+            fields: translate_fields(fields, translation, variables, counter)?,
         },
         canonical::ExpressionKind::Access(record, label, label_span) => TermKind::Access {
-            record: Box::new(canonical_expr_to_term(record, translation, counter)?),
+            record: Box::new(canonical_expr_to_term(
+                record,
+                translation,
+                variables,
+                counter,
+            )?),
             label: label.clone(),
             label_span: *label_span,
         },
@@ -2948,12 +3031,17 @@ fn canonical_expr_to_term(
             label_span: *label_span,
         },
         canonical::ExpressionKind::Let(bindings, body) => TermKind::Let {
-            groups: translate_let(bindings, translation, counter)?,
-            body: Box::new(canonical_expr_to_term(body, translation, counter)?),
+            groups: translate_let(bindings, translation, variables, counter)?,
+            body: Box::new(canonical_expr_to_term(
+                body,
+                translation,
+                variables,
+                counter,
+            )?),
         },
         // One `Fun`, with the match the parameter becomes when it is written as a pattern.
         canonical::ExpressionKind::Lambda(parameter, body) => {
-            let body = canonical_expr_to_term(body, translation, counter)?;
+            let body = canonical_expr_to_term(body, translation, variables, counter)?;
             let lambda = wrap_with_patterns(
                 std::iter::once(parameter.as_ref()),
                 body,
@@ -2995,11 +3083,15 @@ fn not_in_reach(missing: Missing, span: NodeSpan) -> ErrorKind {
 fn translate_let(
     bindings: &[canonical::LetBinding],
     translation: &Translation,
+    annotated: &AnnotationVariables,
     counter: &mut u32,
 ) -> Result<Vec<Vec<LetTerm>>, ErrorKind> {
     let mut groups = Vec::new();
 
-    for group in canonical::let_groups(bindings) {
+    for group in canonical::let_groups(bindings)
+        .into_iter()
+        .flat_map(|group| inference_order(bindings, group))
+    {
         let mut terms = Vec::new();
         let mut variables = Vec::new();
 
@@ -3017,10 +3109,19 @@ fn translate_let(
                         | canonical::Value::TypedValue { name, .. } => name,
                     };
                     let (term, annotation) =
-                        value_to_term_and_annotation(value, translation, counter)?;
+                        value_to_term_and_annotation(value, translation, annotated, counter)?;
                     terms.push(LetTerm {
                         name: name.as_str().to_string(),
-                        annotation: annotation.map(|a| (a.tpe, a.span)),
+                        annotation: annotation.map(|a| LetAnnotation {
+                            own: a
+                                .names
+                                .iter()
+                                .filter(|(_, name)| !annotated.contains_key(name.as_str()))
+                                .map(|(variable, _)| variable.clone())
+                                .collect(),
+                            tpe: a.tpe,
+                            span: a.span,
+                        }),
                         value: term,
                     });
                 }
@@ -3030,7 +3131,7 @@ fn translate_let(
                     terms.push(LetTerm {
                         name: destructured.clone(),
                         annotation: None,
-                        value: canonical_expr_to_term(body, translation, counter)?,
+                        value: canonical_expr_to_term(body, translation, annotated, counter)?,
                     });
 
                     for variable in canonical::pattern_variables(pattern) {
@@ -3067,11 +3168,49 @@ fn translate_let(
     Ok(groups)
 }
 
+/// The groups one of [`canonical::let_groups`] is inferred as.
+///
+/// An annotated binding has its type before any body is read, so a cycle through it is no
+/// cycle to inference, as for a module's declarations ([`canonical::inference_groups`]).
+/// The unannotated bindings of `group` come first, grouped by how they mention each other,
+/// and then each annotated one alone. A group that is a cycle holds functions only, so the
+/// order of its parts does not change what is evaluated when.
+fn inference_order(bindings: &[canonical::LetBinding], group: Vec<usize>) -> Vec<Vec<usize>> {
+    let annotated = |index: &usize| {
+        matches!(
+            bindings.get(*index),
+            Some(canonical::LetBinding::Value(
+                canonical::Value::TypedValue { .. }
+            ))
+        )
+    };
+    if group.len() == 1 || !group.iter().any(annotated) {
+        return vec![group];
+    }
+
+    let (annotated, rest): (Vec<usize>, Vec<usize>) = group.into_iter().partition(annotated);
+    let subset: Vec<canonical::LetBinding> = rest
+        .iter()
+        .filter_map(|index| bindings.get(*index).cloned())
+        .collect();
+
+    canonical::let_groups(&subset)
+        .into_iter()
+        .map(|part| {
+            part.into_iter()
+                .filter_map(|position| rest.get(position).copied())
+                .collect()
+        })
+        .chain(annotated.into_iter().map(|index| vec![index]))
+        .collect()
+}
+
 /// The fields of a record or an update, in the order they were written, each with the
 /// span of its label.
 fn translate_fields(
     fields: &[canonical::Field],
     translation: &Translation,
+    variables: &AnnotationVariables,
     counter: &mut u32,
 ) -> Result<Vec<Field<Term>>, ErrorKind> {
     fields
@@ -3080,7 +3219,7 @@ fn translate_fields(
             Ok(Field {
                 label: field.label.clone(),
                 label_span: field.label_span,
-                value: canonical_expr_to_term(&field.value, translation, counter)?,
+                value: canonical_expr_to_term(&field.value, translation, variables, counter)?,
             })
         })
         .collect()
@@ -3359,6 +3498,9 @@ struct Annotation {
     written: Written,
 }
 
+/// The rigid variable each name stands for in the annotations around a piece of code.
+type AnnotationVariables = HashMap<String, TypeVariable>;
+
 /// Convert a canonical Value into a (Term, optional annotation) pair.
 /// The body is wrapped in nested Fun nodes for each parameter — see
 /// [`wrap_with_patterns`].
@@ -3367,14 +3509,18 @@ struct Annotation {
 /// [`canonical_type_to_typer_type`] reads every canonical type.
 ///
 /// The annotation's variables come back rigid ([`make_rigid`]), and its context is on them.
+/// `enclosing` holds the variables of the annotations around `value`, which are there when
+/// it is a `let` binding: a name of `value`'s annotation that is one of them is that
+/// variable, and the body is translated with both in reach.
 fn value_to_term_and_annotation(
     value: &canonical::Value,
     translation: &Translation,
+    enclosing: &AnnotationVariables,
     counter: &mut u32,
 ) -> Result<(Term, Option<Annotation>), ErrorKind> {
     match value {
         canonical::Value::Value { patterns, body, .. } => {
-            let body_term = canonical_expr_to_term(body, translation, counter)?;
+            let body_term = canonical_expr_to_term(body, translation, enclosing, counter)?;
             let term = wrap_with_patterns(
                 patterns.iter(),
                 body_term,
@@ -3392,7 +3538,11 @@ fn value_to_term_and_annotation(
             annotation_span,
             ..
         } => {
-            let body_term = canonical_expr_to_term(body, translation, counter)?;
+            let mut var_map = enclosing.clone();
+            let tpe = canonical_type_to_typer_type(tpe, &mut var_map, counter);
+            let tpe = make_rigid(tpe, &mut var_map, Binder::Annotation);
+
+            let body_term = canonical_expr_to_term(body, translation, &var_map, counter)?;
             let pattern_iter = patterns.iter().map(|(p, _)| p);
             let term = wrap_with_patterns(
                 pattern_iter,
@@ -3401,9 +3551,6 @@ fn value_to_term_and_annotation(
                 translation,
                 counter,
             )?;
-            let mut var_map = HashMap::new();
-            let tpe = canonical_type_to_typer_type(tpe, &mut var_map, counter);
-            let tpe = make_rigid(tpe, &mut var_map, Binder::Annotation);
             let given = context
                 .iter()
                 .filter_map(|constraint| {
@@ -3533,10 +3680,10 @@ pub(crate) use classes::{head_of, instance_head_type};
 /// may not.
 ///
 /// A *flexible* variable is the inference variable of an expression, and the variable of a
-/// declared type a use instantiates. A *rigid* variable is one the declaration being
-/// checked is universally quantified over: the variables its annotation wrote, or the
-/// variables of an instance's head and of the member signature its bindings are held to
-/// (`make_rigid` makes them). It stands for every type a caller may choose, so it is
+/// declared type a use instantiates. A *rigid* variable is one the code being checked is
+/// universally quantified over: the variables a declaration's annotation wrote, the ones a
+/// `let` binding's annotation has of its own, or the variables of an instance's head and of
+/// the member signature its bindings are held to (`make_rigid` makes them). It stands for every type a caller may choose, so it is
 /// equal to itself and to nothing else, and `unifier::unify` raises
 /// [`ErrorKind::RigidVariable`] where a body would need it to be anything more specific.
 ///
@@ -3560,7 +3707,8 @@ pub struct TypeVariable {
 /// What a rigid variable was written in: the three kinds of declared type a body is held to.
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub enum Binder {
-    /// A declaration's annotation, or the answer type of a derivation's binding.
+    /// A declaration's or a `let` binding's annotation, or the answer type of a
+    /// derivation's binding.
     Annotation,
     /// An instance's head.
     InstanceHead,
@@ -4137,6 +4285,9 @@ pub enum Supplier {
     /// annotation writes a type variable there — `f : a -> Int` with body `r.x` — or
     /// around it.
     AnnotationVariable,
+    /// The record type is a variable of a `let` binding's own annotation, and is not part
+    /// of the declaration's type.
+    LetAnnotationVariable,
     /// The record type is not part of the declaration's type — `.x` passed where any
     /// value is taken, as in `first n .x` — so no annotation on the declaration could
     /// supply it, and only its body can.
@@ -4822,6 +4973,23 @@ struct Types {
     counter: u32,
     env: HashMap<String, Local>,
     globals: HashMap<String, Scheme>,
+    /// One entry for each annotated `let` binding with variables of its own, whose value
+    /// has been annotated.
+    held: Vec<Held>,
+    /// The types of the holes in the `let` groups solved so far, each read through its
+    /// group's own solution (`annotate::generalise`).
+    holes: Vec<Type>,
+}
+
+/// The variables a `let` binding's annotation has of its own, and what they must not
+/// reach: they stand for every type a use of the binding chooses, so nothing outside the
+/// binding can have one in its type.
+struct Held {
+    own: Vec<TypeVariable>,
+    /// The variables of the binders that were in scope around the binding's value.
+    enclosing: HashSet<TypeVariable>,
+    /// Where the annotation was written.
+    span: NodeSpan,
 }
 
 /// What the typer's environment holds for a binder: its type, and the variables of it
@@ -4874,7 +5042,68 @@ impl Types {
             counter,
             env,
             globals,
+            held: Vec::new(),
+            holes: Vec::new(),
         }
+    }
+
+    /// Bring a `let` binding into scope at its annotation's type, quantified over the
+    /// annotation's own variables, and hand back what it shadows, as
+    /// [`add_binder`](Self::add_binder) does.
+    fn add_annotated_binder(&mut self, name: &str, annotation: &LetAnnotation) -> Option<Local> {
+        self.env.insert(
+            name.to_string(),
+            Local {
+                tpe: annotation.tpe.clone(),
+                quantified: annotation.own.clone(),
+            },
+        )
+    }
+
+    /// Record that the own variables of `annotation`, on the binding `name`, stay inside
+    /// it. Called while the binders around the binding's value are the ones in scope.
+    fn hold_in(&mut self, name: &str, annotation: &LetAnnotation) {
+        if annotation.own.is_empty() {
+            return;
+        }
+
+        let enclosing = self.shared_variables(&Substitution::empty(), &[name.to_string()]);
+        self.held.push(Held {
+            own: annotation.own.clone(),
+            enclosing,
+            span: annotation.span,
+        });
+    }
+
+    /// Reject a `substitution` under which the type of something around a `let` binding
+    /// has one of the variables of the binding's own.
+    ///
+    /// A variable that the type of a hole in a `let` group also holds is passed over: the
+    /// name that did not resolve has its error already, and could have resolved to a
+    /// binding that works at any type.
+    fn check_let_variables(&self, substitution: &Substitution) -> Result<(), ErrorKind> {
+        let of_holes: HashSet<TypeVariable> = self
+            .holes
+            .iter()
+            .flat_map(|hole| free_variables_in_order(&substitution.apply_type(hole)))
+            .collect();
+
+        for held in &self.held {
+            for variable in &held.enclosing {
+                let solved = substitution.apply_type(&Type::Variable(variable.clone()));
+                if let Some(escaped) = free_variables_in_order(&solved)
+                    .into_iter()
+                    .find(|variable| held.own.contains(variable) && !of_holes.contains(variable))
+                {
+                    return Err(ErrorKind::LetVariableEscapes {
+                        variable: escaped.spelling(),
+                        origin: Box::new(Origin::new(Reason::Annotation, held.span)),
+                    });
+                }
+            }
+        }
+
+        Ok(())
     }
 
     /// Put the declarations of an outer scope in reach, as globals.
@@ -5132,6 +5361,8 @@ fn infer_annotated(
         annotated,
     };
     let substitution = unifier::solve(constraints, fields, &declaration)?;
+    // Again, now that the field constraints have been read too.
+    env.check_let_variables(&substitution)?;
 
     // Read last, against the final substitution: see the `classes` module.
     classes::discharge(
@@ -5514,7 +5745,7 @@ mod tests {
             let mut counter = 0;
             let expression = canonical::Expression::bare(kind);
 
-            match canonical_expr_to_term(&expression, &translation, &mut counter) {
+            match canonical_expr_to_term(&expression, &translation, &HashMap::new(), &mut counter) {
                 Ok(Term {
                     kind: TermKind::Identifier(reference),
                     ..
@@ -5578,7 +5809,7 @@ mod tests {
             canonical::Type::Variable("a".into()),
         ));
 
-        match canonical_expr_to_term(&expression, &translation, &mut counter) {
+        match canonical_expr_to_term(&expression, &translation, &HashMap::new(), &mut counter) {
             Err(ErrorKind::NotInReach {
                 missing: Missing::Value(name),
                 ..
@@ -5637,8 +5868,13 @@ mod tests {
             other => panic!("expected a missing declaration, got {:?}", other),
         };
         let expression = |kind| {
-            canonical_expr_to_term(&canonical::Expression::bare(kind), &translation, &mut 0)
-                .map(|_| ())
+            canonical_expr_to_term(
+                &canonical::Expression::bare(kind),
+                &translation,
+                &HashMap::new(),
+                &mut 0,
+            )
+            .map(|_| ())
         };
 
         // A kernel reference, which nothing builds.

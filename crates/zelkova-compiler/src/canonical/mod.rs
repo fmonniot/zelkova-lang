@@ -1486,7 +1486,8 @@ fn repeated_binders<'a>(patterns: impl IntoIterator<Item = &'a Pattern>) -> Vec<
 /// among groups with no path between them the one whose first binding was written first
 /// comes first, and a group lists its bindings in the order written.
 ///
-/// The type checker generalises one group at a time in this order, and
+/// The type checker generalises one group at a time in this order, splitting a cycle that
+/// holds an annotated binding, and
 /// `Expression::from_parser` rejects a cyclic group that holds a parameterless
 /// binding (`docs/spec/evaluation-semantics.md`, *`let` follows the same rule*).
 pub fn let_groups(bindings: &[LetBinding]) -> Vec<Vec<usize>> {
@@ -1975,9 +1976,10 @@ struct LetName<'a> {
 /// ([`Error::LetAnnotationOfPatternVariable`]); `unsafe` is a facade's
 /// word ([`Error::UnsafeOutsideFacade`]); a destructuring pattern cannot fail
 /// ([`Error::RefutableLetPattern`]); and a cycle among the bindings is an error when it
-/// holds a parameterless one ([`Error::SelfDependency`]). An annotation that names a type
-/// variable or writes a context is [`Error::LetAnnotationVariable`]: what such a
-/// variable means inside the declaration around the `let` is not settled.
+/// holds a parameterless one ([`Error::SelfDependency`]). An annotation that writes a
+/// context is [`Error::LetAnnotationContext`]. A type variable in one is left as written:
+/// which variable it is depends on the annotations around the `let`, which the type
+/// checker reads.
 fn canonicalize_let(
     bindings: &[parser::LetBinding],
     body: &parser::Expression,
@@ -2170,11 +2172,8 @@ fn let_value(
                 annotation.span,
             ));
         }
-        Some(annotation)
-            if annotation.context.is_some()
-                || !classes::written_variables(&annotation.tpe).is_empty() =>
-        {
-            return Err(Error::LetAnnotationVariable(
+        Some(annotation) if annotation.context.is_some() => {
+            return Err(Error::LetAnnotationContext(
                 entry.name.clone(),
                 annotation.span,
             ));
@@ -3219,10 +3218,10 @@ pub enum Error {
     /// A lambda's parameter whose pattern can fail to match, and where the part of it that
     /// can fail was written, as in [`RefutableLetPattern`](Error::RefutableLetPattern).
     RefutableLambdaPattern(NodeSpan),
-    /// An annotation on a `let` binding that names a type variable or writes a context,
-    /// and where it was written. Whether such a variable is the enclosing declaration's
-    /// or the binding's own is not decided, so neither reading is accepted.
-    LetAnnotationVariable(Name, NodeSpan),
+    /// An annotation on a `let` binding that writes a context, which it cannot have
+    /// ([*`let … in`*](../../docs/spec/expressions.md#let--in)), and where the annotation
+    /// was written. A type variable in one is accepted.
+    LetAnnotationContext(Name, NodeSpan),
     /// An annotation on a `let` binding, of a name that a destructuring pattern of the same
     /// `let` binds and no value or function binding does, with where the annotation was
     /// written and where the pattern was. A pattern's variables are not annotated one by one.
@@ -3948,8 +3947,8 @@ impl PhaseError for Error {
             Error::RefutableLambdaPattern(_) => {
                 "the pattern of this lambda's parameter can fail to match".to_owned()
             }
-            Error::LetAnnotationVariable(name, _) => format!(
-                "the annotation of `{}` names a type variable, which a `let` binding's annotation cannot do yet",
+            Error::LetAnnotationContext(name, _) => format!(
+                "the annotation of `{}` has a context, which a `let` binding's annotation cannot have",
                 name
             ),
             Error::LetAnnotationOfPatternVariable(name, _, _) => format!(
@@ -4644,7 +4643,7 @@ impl PhaseError for Error {
                 span,
                 "this part of the pattern does not match every value of its type",
             ),
-            Error::LetAnnotationVariable(_, span) => primary(span, "annotated here"),
+            Error::LetAnnotationContext(_, span) => primary(span, "annotated here"),
             Error::LetAnnotationOfPatternVariable(name, annotation, pattern) => {
                 let mut labels = primary(annotation, "annotated here");
                 labels.extend(pattern.span().map(|s| SpanLabel {
@@ -4847,8 +4846,8 @@ impl PhaseError for Error {
                 "a lambda has one body and nowhere to go when its parameter does not match, so take a variable and match on it with `case … of` in the body"
                     .to_owned(),
             ],
-            Error::LetAnnotationVariable(..) => vec![
-                "annotate it with types that name no variable, or leave the annotation out and let its type be inferred"
+            Error::LetAnnotationContext(..) => vec![
+                "remove the context, or move the binding to a declaration of its own, whose annotation can have one"
                     .to_owned(),
             ],
             Error::LetAnnotationOfPatternVariable(..) => vec![

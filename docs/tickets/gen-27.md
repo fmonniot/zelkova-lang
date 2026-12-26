@@ -25,8 +25,10 @@ a binding without parameters.
 
 **Problem:** a module that holds a `let` checks, and `zelkova_js::emit` refuses it with
 `Error::Unsupported { construct: Construct::Let, .. }`, so no program with a local binding
-runs. The IR shape is `TypedTermKind::Let { groups, body }`: `groups` is in dependency order,
-one group per set of mutually dependent bindings, and a destructuring binding is already
+runs. The IR shape is `TypedTermKind::Let { groups, body }`: `groups` is in the order the typer
+infers them, which is dependency order except where a cycle holds an annotated binding. Such a
+cycle is several groups, its unannotated bindings first and then each annotated one alone, so a
+group may name a binding of a later one. And a destructuring binding is already
 lowered to a hidden binding named by `destructured_value` followed by one binding per variable,
 each a `case` of the hidden one marked `CaseForm::Destructure`. `abort_description` already
 has the message for a `Destructure` case that matched nothing, which canonicalization's
@@ -45,9 +47,10 @@ member "uses a `let` expression" and points at `derived`, a construct the progra
    call; hoisting the bindings into the enclosing function body is cheaper but needs a `let`
    in a branch or an operand to be lifted with care, since evaluation is strict and the order
    is observable only through non-termination.
-2. **Mutual recursion.** A group of more than one binding is only possible when every member
-   has parameters, so function declarations or `const`s of arrow functions written before any
-   call is made are enough; the order inside a group does not matter.
+2. **Mutual recursion.** A cycle is only possible when every member has parameters, so
+   function declarations or `const`s of arrow functions written before any call is made are
+   enough. A cycle may span several groups (above), so all of a `let`'s functions have to be in
+   scope before any call, and not one group at a time.
 3. **A `let`-bound function's arity.** `ir::Declaration::arity` gives a top-level function a
    plain n-ary JavaScript function ([`DEC-18`](../decisions/dec-18.md)); a `let` binding has
    no such field yet, so a call to one either goes through the runtime's curried application
