@@ -221,6 +221,7 @@ module Example exposing ()
 
 infix left 6 (+) = add
 
+add : a -> b -> a
 add a b =
   a
 
@@ -278,9 +279,11 @@ infix left 6 (+) = add
 
 infix left 7 (*) = mul
 
+add : a -> b -> a
 add a b =
   a
 
+mul : a -> b -> a
 mul a b =
   a
 
@@ -300,6 +303,7 @@ module Example exposing ((==), eq, chain)
 
 infix non 4 (==) = eq
 
+eq : a -> b -> a
 eq a b =
   a
 
@@ -321,9 +325,11 @@ infix non 4 (<) = lt
 
 infix non 4 (>) = gt
 
+lt : a -> b -> a
 lt a b =
   a
 
+gt : a -> b -> a
 gt a b =
   a
 
@@ -356,9 +362,11 @@ infix left 6 (-) = sub
 
 infix left 6 (+) = add
 
+sub : a -> b -> a
 sub a b =
   a
 
+add : a -> b -> a
 add a b =
   a
 
@@ -375,6 +383,7 @@ module Example exposing ()
 
 infix left 6 (-) = sub
 
+sub : a -> b -> a
 sub a b =
   a
 
@@ -396,9 +405,11 @@ infix left 6 (-) = sub
 
 infix left 6 (+) = add
 
+sub : a -> b -> a
 sub a b =
   a
 
+add : a -> b -> a
 add a b =
   a
 
@@ -509,6 +520,7 @@ module Example exposing ()
 
 infix left 6 (+) = add
 
+add : a -> b -> a
 add a b =
   a
 
@@ -604,6 +616,7 @@ type Flag
 
 infix left 6 (+) = add
 
+add : a -> b -> a
 add a b =
   a
 
@@ -652,6 +665,7 @@ type Flag
 
 infix left 6 (+) = add
 
+add : a -> b -> a
 add a b =
   a
 

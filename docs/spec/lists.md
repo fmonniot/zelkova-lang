@@ -123,6 +123,7 @@ module Example exposing ()
 
 infix left 9 (::) = weird
 
+weird : a -> b -> a
 weird a b =
   a
 ```
