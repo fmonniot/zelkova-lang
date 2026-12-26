@@ -96,6 +96,10 @@ pub enum Reason {
     /// The body of a declaration that wrote a parameter as a pattern has the type the
     /// declaration returns. It is the one branch of the match that parameter became,
     /// and is reported as what the source wrote: a body, not a `case` branch.
+    ///
+    /// Also carried by the equation that gives a declaration without an annotation the type
+    /// of its value, which the uses of its name in its own group are held to
+    /// (`infer_group`).
     DeclarationBody,
     /// A `let` binding has the type of the value bound to it.
     LetBinding,
@@ -681,6 +685,18 @@ impl ErrorKind {
         }
     }
 
+    /// The source text the error is about, where its primary caret goes.
+    fn span(&self) -> NodeSpan {
+        match self {
+            ErrorKind::UnboundVariable { span, .. }
+            | ErrorKind::RecordTypeUnknown { span, .. }
+            | ErrorKind::MissingField { span, .. }
+            | ErrorKind::NotARecord { span, .. }
+            | ErrorKind::NotInReach { span, .. } => *span,
+            kind => kind.origin().map_or(NodeSpan::none(), |origin| origin.span),
+        }
+    }
+
     /// The headline, naming each union the way `spellings` says the checked package
     /// reaches it when the message has to qualify one at all — see [`AdtNames`].
     fn message(&self, spellings: &Spellings) -> String {
@@ -1045,6 +1061,10 @@ impl PhaseError for Error {
                     Supplier::Body => format!(
                         "it is not part of `{}`'s type, so no annotation on `{}` could supply it",
                         self.declaration, self.declaration
+                    ),
+                    Supplier::Cycle => format!(
+                        "`{}` is in a cycle of declarations without annotations, and none of them supplies the type of a record another one reads; a type annotation takes a declaration out of the cycle",
+                        self.declaration
                     ),
                 });
             }
@@ -1413,6 +1433,12 @@ pub fn type_check(
 /// fresh instance of its declared type, so one declaration can use `Just` or
 /// `Maybe.withDefault` at two types — see `Types`.
 ///
+/// A declaration of this module written without an annotation is there too, at the type
+/// inferred for it: those are inferred first, each after the ones it mentions, and
+/// declarations that mention each other are inferred together (`infer_group`). One that
+/// does not check has no type, and a declaration that mentions it is
+/// [`Solved::UnboundName`]: not checked, and not blamed.
+///
 /// A name's entry is a context and a type (`Scheme`). A class member's is its
 /// signature with its class's constraint in front, from the module's own classes and from
 /// every imported interface's; a function's is its annotation's context and type. Each
@@ -1443,7 +1469,7 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
 
     // First pass: build global env from every declared type in reach — the values
     // each imported interface exposes, then this module's own annotated values, broken
-    // ones included.
+    // ones included. The unannotated ones join it as they are inferred, below.
     let mut global: HashMap<String, Scheme> = HashMap::new();
 
     // An imported value is keyed the way a `VarForeign` reference spells it: its name
@@ -1582,59 +1608,115 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
             })
         });
 
-    // Third pass: check each value. A value that fails is recorded and the pass
+    let spellings = Spellings::of(module, interfaces);
+    let table = classes::ClassTable::of(module, interfaces);
+    let mut errors: Vec<Error> = vec![];
+    let mut solved: HashMap<Name, Solved> = HashMap::new();
+    let value_error = |name: &Name, value: &canonical::Value, kind| Error {
+        kind,
+        span: value.span(),
+        declaration: name.clone(),
+        within: Within::Value,
+        spellings: spellings.clone(),
+    };
+
+    // Third pass, first half: infer the declarations written without an annotation, each
+    // group after the ones it mentions, and put each one's type in the environment for
+    // everything checked after it. One that fails is left out, and a declaration that
+    // mentions it is walked past ([`Solved::UnboundName`]) rather than blamed for it.
+    for group in canonical::inference_groups(&module.values) {
+        let mut names = Vec::new();
+        let mut spans = Vec::new();
+        let mut terms = Vec::new();
+        for name in group {
+            let value = &module.values[name];
+            match value_to_term_and_annotation(value, &translation, &mut counter) {
+                Ok((term, _)) => {
+                    terms.push(LetTerm {
+                        name: environment_key(&module.name.qualify_name(name)),
+                        annotation: None,
+                        value: term,
+                    });
+                    names.push(name);
+                    spans.push(value.span());
+                }
+                // Nothing was checked, and the error says why rather than the declaration
+                // going missing: see [`ErrorKind::NotInReach`]. The rest of its group
+                // mentions a name that has no type.
+                Err(kind) => {
+                    errors.push(value_error(name, value, kind));
+                    solved.insert(name.clone(), Solved::Rejected);
+                }
+            }
+        }
+
+        match infer_group(terms, &spans, &global, &table) {
+            Ok(terms) => {
+                for (name, term) in names.into_iter().zip(terms) {
+                    global.insert(
+                        environment_key(&module.name.qualify_name(name)),
+                        Scheme::unconstrained(term.tpe.clone()),
+                    );
+                    solved.insert(
+                        name.clone(),
+                        Solved::Typed {
+                            term: Box::new(term),
+                            context: Vec::new(),
+                        },
+                    );
+                }
+            }
+            Err(GroupFailure::Unbound { name, span }) => {
+                for member in names {
+                    let name = name.clone();
+                    solved.insert(member.clone(), Solved::UnboundName { name, span });
+                }
+            }
+            Err(GroupFailure::Rejected(kinds)) => {
+                for (member, kind) in kinds {
+                    if let Some(name) = names.get(member) {
+                        errors.push(value_error(name, &module.values[*name], kind));
+                    }
+                }
+                for member in names {
+                    solved.insert(member.clone(), Solved::Rejected);
+                }
+            }
+        }
+    }
+
+    // Second half: check each annotated value. A value that fails is recorded and the pass
     // moves on, so one broken declaration cannot hide the others.
     //
     // In the order of their names, because each declaration's rigid variables are numbered
     // from `counter` and stay in the types that come back: an order that depended on the
     // hash map would number the same declaration differently from one run to the next.
-    let spellings = Spellings::of(module, interfaces);
-    let table = classes::ClassTable::of(module, interfaces);
-    let mut errors: Vec<Error> = vec![];
-    let mut solved: HashMap<Name, Solved> = HashMap::new();
-    let mut values: Vec<(&Name, &canonical::Value)> = module.values.iter().collect();
-    values.sort_by(|left, right| left.0.cmp(right.0));
-    for (name, value) in values {
-        let (term, annotation) =
-            match value_to_term_and_annotation(value, &translation, &mut counter) {
-                Ok(translated) => translated,
-                // Nothing was checked, and the error says why rather than the declaration
-                // going missing: see [`ErrorKind::NotInReach`].
-                Err(kind) => {
-                    errors.push(Error {
-                        kind,
-                        span: value.span(),
-                        declaration: name.clone(),
-                        within: Within::Value,
-                        spellings: spellings.clone(),
-                    });
-                    solved.insert(name.clone(), Solved::Rejected);
-                    continue;
-                }
-            };
-
+    let mut annotated: Vec<(&Name, &canonical::Value)> = module
+        .values
+        .iter()
+        .filter(|(_, value)| matches!(value, canonical::Value::TypedValue { .. }))
+        .collect();
+    annotated.sort_by(|left, right| left.0.cmp(right.0));
+    for (name, value) in annotated {
         // The annotation is handed to inference rather than checked against its
         // result afterwards, which is what lets a mismatch *inside* the body know
         // that the type it failed against came from the annotation. Checking the two
         // whole types at the end could only ever say "this declaration is `Int` and
         // its body is something else", with the caret across the lot.
-        let answer = match solve(term, annotation, &global, &table) {
-            Ok(answer) => answer,
+        let answer = value_to_term_and_annotation(value, &translation, &mut counter)
+            .and_then(|(term, annotation)| solve(term, annotation, &global, &table))
             // The declaration is answered for as well as reported, so the rest of the
             // module keeps the terms it solved.
-            Err(kind) => {
-                errors.push(Error {
-                    kind,
-                    span: value.span(),
-                    declaration: name.clone(),
-                    within: Within::Value,
-                    spellings: spellings.clone(),
-                });
+            .unwrap_or_else(|kind| {
+                errors.push(value_error(name, value, kind));
                 Solved::Rejected
-            }
-        };
+            });
         solved.insert(name.clone(), answer);
     }
+
+    // Every error so far is a value's, and they are reported in the order of the values'
+    // names whichever half found them.
+    errors.sort_by(|left, right| left.declaration.cmp(&right.declaration));
 
     // Fourth pass: the derivations of this module's own classes. A derived instance carries
     // these bindings placed in its members, but a class that nothing derives has them
@@ -1690,7 +1772,7 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
 }
 
 /// Infer one declaration, or one binding of an instance, to the [`Solved`] it ends up as:
-/// its typed term, or the entry saying a name was out of the typer's reach. An error to
+/// its typed term, or the entry saying it names a declaration that has no type. An error to
 /// report is the `Err`.
 fn solve(
     term: Term,
@@ -1699,8 +1781,8 @@ fn solve(
     table: &classes::ClassTable,
 ) -> Result<Solved, ErrorKind> {
     match infer_annotated(term, global.clone(), annotation, table) {
-        // An unbound variable here is a hole in the typer's environment, not a
-        // mistake in the source — see [`Solved::UnboundName`].
+        // An unbound variable here is a declaration that has no type, not a mistake of
+        // this one — see [`Solved::UnboundName`].
         Err(ErrorKind::UnboundVariable { name, span }) => Ok(Solved::UnboundName { name, span }),
         Err(kind) => Err(kind),
         Ok((term, context)) => Ok(Solved::Typed {
@@ -1708,6 +1790,167 @@ fn solve(
             context,
         }),
     }
+}
+
+/// Why [`infer_group`] typed none of a group's declarations.
+enum GroupFailure {
+    /// A member mentions a name the environment does not hold, so nothing of the group
+    /// was checked.
+    Unbound { name: String, span: NodeSpan },
+    /// The errors to report, each with the position in the group of the member it was
+    /// found in.
+    Rejected(Vec<(usize, ErrorKind)>),
+}
+
+/// Infer the declarations of one group of [`canonical::inference_groups`] together, to a
+/// typed term each, in the order given. Each term's `name` is the declaration's
+/// [`environment_key`], which is what a reference to it spells.
+///
+/// A member mentions every other at one type, the way a declaration mentions itself, and
+/// the caller generalises: nothing outside the group has a use of a member yet, so every
+/// variable left in a member's type is quantified. `spans` is where each declaration was
+/// written.
+///
+/// Each member is solved on its own first, with whatever it says of the others and nothing
+/// of what they say of it. Its field constraints are read there, so no other member supplies
+/// a record type to it. For what a caller would supply that is [the
+/// rule](../../docs/spec/records.md#a-use-does-not-decide-a-records-type); for the type of a
+/// member it calls, the chapter says nothing about a cycle (`SPEC-47`). Solving alone also
+/// gives each member the error that is its own. Then the members are solved together, and what fails there is a
+/// disagreement between two of them, blamed on the member whose text the failing
+/// constraint is about.
+///
+/// The class obligations are read last, each member's own, against what the whole group
+/// solved: a type another member determines is determined. One that nothing determines is
+/// [`ErrorKind::ConstraintNeedsAnnotation`] at the member that raised it, so no scheme that
+/// leaves here has a constraint.
+fn infer_group(
+    group: Vec<LetTerm>,
+    spans: &[NodeSpan],
+    global: &HashMap<String, Scheme>,
+    table: &classes::ClassTable,
+) -> Result<Vec<TypedTerm>, GroupFailure> {
+    let mut types = Types::new();
+    types.extends_with(global.clone());
+
+    let typed = match annotate::annotate_group(group, &mut types, &mut Vec::new()) {
+        Ok(typed) => typed,
+        Err(ErrorKind::UnboundVariable { name, span }) => {
+            return Err(GroupFailure::Unbound { name, span });
+        }
+        // `annotate` raises no other today.
+        Err(kind) => return Err(GroupFailure::Rejected(vec![(0, kind)])),
+    };
+
+    // A member's own equations start with the one between its name and its value, so that a
+    // use of it inside its own body is held to what its parameters and body say. The name's
+    // type is on the left because that is the one `unify` solves: the value's keeps its own
+    // variable, so nothing but a use of the name is explained by this equation.
+    let binder_equation = |member: &TypedLetTerm| {
+        Constraint::new(
+            member.binder.tpe.clone(),
+            member.value.tpe.clone(),
+            Reason::DeclarationBody,
+            member.value.span,
+        )
+    };
+
+    let mut rejected = Vec::new();
+    let mut solution = Substitution::empty();
+    let mut equations: Vec<Constraint> = typed.iter().map(binder_equation).collect();
+    let mut fields = Vec::new();
+    let mut holes = Vec::new();
+    let mut obligations = Vec::new();
+
+    for (index, member) in typed.iter().enumerate() {
+        let own = constraint::collect(&member.value);
+
+        let mut own_equations = vec![binder_equation(member)];
+        own_equations.extend(own.equations.iter().cloned());
+        let declaration = unifier::Declaration {
+            holes: &own.holes,
+            declared: &member.value.tpe,
+            annotated: false,
+        };
+        match unifier::solve(own_equations, placed_after(1, &own.fields), &declaration) {
+            Ok(substitution) => solution = substitution,
+            Err(mut kind) => {
+                if let ErrorKind::RecordTypeUnknown { supplier, .. } = &mut kind
+                    && typed.len() > 1
+                    && *supplier == Supplier::Body
+                {
+                    *supplier = Supplier::Cycle;
+                }
+                rejected.push((index, kind));
+            }
+        }
+
+        fields.extend(placed_after(equations.len(), &own.fields));
+        equations.extend(own.equations);
+        holes.extend(own.holes);
+        obligations.push(own.obligations);
+    }
+
+    if !rejected.is_empty() {
+        return Err(GroupFailure::Rejected(rejected));
+    }
+
+    // A group of one has just been solved whole.
+    if let [first, _, ..] = typed.as_slice() {
+        // Every field constraint was decided by its own member or is explained by a hole of
+        // it, and more equations undo neither, so the type `declaration` gives is not read:
+        // it only words the error for a constraint left undecided.
+        let declaration = unifier::Declaration {
+            holes: &holes,
+            declared: &first.value.tpe,
+            annotated: false,
+        };
+        solution = unifier::solve(equations, fields, &declaration).map_err(|kind| {
+            let blamed = kind.span().span().and_then(|at| {
+                spans.iter().position(|span| {
+                    span.span().is_some_and(|declaration| {
+                        declaration.start.0 <= at.start.0 && at.end.0 <= declaration.end.0
+                    })
+                })
+            });
+            GroupFailure::Rejected(vec![(blamed.unwrap_or(0), kind)])
+        })?;
+    }
+
+    for (index, (member, obligations)) in typed.iter().zip(obligations).enumerate() {
+        let declared = classes::Declared {
+            tpe: &member.value.tpe,
+            annotated: false,
+            given: &[],
+            names: &[],
+            member_variables: &[],
+            written: Written::Annotation,
+        };
+        if let Err(kind) = classes::discharge(table, obligations, &solution, &declared) {
+            rejected.push((index, kind));
+        }
+    }
+
+    if !rejected.is_empty() {
+        return Err(GroupFailure::Rejected(rejected));
+    }
+
+    Ok(typed
+        .into_iter()
+        .map(|member| solution.apply_term(member.value))
+        .collect())
+}
+
+/// `fields`, with the place each is read at moved along by the `before` equations its
+/// declaration's own are put after.
+fn placed_after(before: usize, fields: &[FieldConstraint]) -> Vec<FieldConstraint> {
+    fields
+        .iter()
+        .map(|field| FieldConstraint {
+            read_at: field.read_at.map(|at| at + before),
+            ..field.clone()
+        })
+        .collect()
 }
 
 /// What an instance's bindings are checked under: the type the instance is for, where its
@@ -2001,9 +2244,7 @@ impl DerivationCheck<'_> {
                         continue;
                     };
                     let arity = value.arity();
-                    // A binding the typer walked past is accounted for the way a declaration
-                    // is: no error stands behind it unless its body holds a hole.
-                    let reported = match self.binding(derivation, role, value, counter) {
+                    match self.binding(derivation, role, value, counter) {
                         Ok(Solved::Typed { term, .. }) => {
                             checked.push(SolvedDerivation {
                                 class: name.clone(),
@@ -2015,7 +2256,9 @@ impl DerivationCheck<'_> {
                             });
                             continue;
                         }
-                        Ok(_) => value.holds_hole(),
+                        // Walked past, for naming a declaration of this module that did not
+                        // check. The error is that declaration's.
+                        Ok(_) => {}
                         Err(kind) => {
                             errors.push(Error {
                                 kind,
@@ -2024,9 +2267,8 @@ impl DerivationCheck<'_> {
                                 within: Within::Derivation(derivation.member.to_string()),
                                 spellings: self.spellings.clone(),
                             });
-                            true
                         }
-                    };
+                    }
                     unchecked.push(UncheckedDerivation {
                         class: name.clone(),
                         member: derivation.member.clone(),
@@ -2034,7 +2276,7 @@ impl DerivationCheck<'_> {
                             name: binding.clone(),
                             span: value.span(),
                             failed_chunks: Vec::new(),
-                            reported,
+                            reported: true,
                         },
                     });
                 }
@@ -2206,7 +2448,7 @@ fn insert_members(
 /// entry, owned by whichever was inserted last. Neither a package name nor a module name
 /// can contain a `:`, so no two declarations share a key, and no key is a bare name a
 /// local is looked up by.
-fn environment_key(qname: &QualName) -> String {
+pub(crate) fn environment_key(qname: &QualName) -> String {
     format!("{}:{}", qname.package(), qname.to_name())
 }
 
@@ -3866,6 +4108,10 @@ pub enum Supplier {
     /// value is taken, as in `first n .x` — so no annotation on the declaration could
     /// supply it, and only its body can.
     Body,
+    /// As [`Body`](Self::Body), in a declaration inferred together with others it is in a
+    /// cycle with (`infer_group`). An annotation does more there than write a type: it
+    /// takes the declaration it is on out of the cycle.
+    Cycle,
 }
 
 /// A type said to be a record holding `label`, with that field at `field`: what a field
@@ -3928,17 +4174,21 @@ pub enum Supplier {
 /// # Why there is nothing to generalise past
 ///
 /// A declaration is put in the environment other declarations are checked against by
-/// its annotation alone, and one with no annotation is not put there at all
-/// ([`Solved::UnboundName`]). So a field constraint is always read inside the one
-/// declaration that wrote it, and a use of that declaration from another one never
-/// supplies its record type — which is the rule as
+/// its annotation, or by the type inferred for it once its own field constraints have been
+/// read; a group of unannotated declarations that mention each other is no exception, since
+/// `infer_group` solves each member on its own first. So a field constraint is always read
+/// inside the one declaration that wrote it, and a use of that declaration from another one
+/// never supplies its record type — which is the rule as
 /// [Records](../../docs/spec/records.md#a-use-does-not-decide-a-records-type) states it.
+/// Within a group it also means a member gets no record type from another's body
+/// (`SPEC-47`).
 /// A type variable an annotation writes, `get : { x : a } -> a`, is a variable inside a
 /// record type and not a record type's variable, so `r.x` reads it; one written for the
 /// record itself, `f : a -> Int` with body `r.x`, supplies no record type and is
 /// [`ErrorKind::RecordTypeUnknown`].
 ///
-/// The one generalisation step, a `let` binding's (`annotate::generalise`), keeps out every
+/// The generalisation step inside a declaration, a `let` binding's (`annotate::generalise`),
+/// keeps out every
 /// variable a field constraint mentions. Generalising over one — a `let`-bound `get r =
 /// r.x` used as `get { x = 1 }` — would copy the constraint's variable at each use, and the
 /// constraint, waiting on the original, would never be decided. Kept out, the variable is
@@ -4529,9 +4779,11 @@ fn predicate_text(predicate: &Predicate, spellings: &Spellings) -> String {
 ///   with those variables replaced by fresh ones. That is what lets one declaration use
 ///   `Just` at `Maybe Int` and `Nothing` at `Maybe Char`, or `identity` at two types.
 ///
-/// Reading every variable of a global as quantified is only right because each one was
-/// translated from a declared type — an annotation or a union — on its own, so none of
-/// its variables is shared with anything else in the environment. A binder shadows a
+/// Reading every variable of a global as quantified is only right because none of its
+/// variables is shared with anything else in the environment: each global was translated
+/// from a declared type — an annotation or a union — on its own, or is the type inferred for
+/// an unannotated declaration, which `infer_group` solved with no other name in scope but
+/// globals and its own group. A binder shadows a
 /// global of the same name.
 struct Types {
     counter: u32,

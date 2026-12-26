@@ -1,5 +1,5 @@
-# `main` is exposed and refers to an unannotated declaration, so the typer leaves it unchecked.
-name = "package-main-unchecked"
+# `main` is exposed and names a declaration with no annotation.
+name = "package-main-unannotated-helper"
 version = "0.1.0"
 main = "App"
 private-modules = []

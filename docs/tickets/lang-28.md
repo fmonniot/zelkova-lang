@@ -27,13 +27,9 @@ infix left 6 (+) = zero
 
 That module canonicalizes and type checks clean.
 
-The use site is not a fallback. `On + On` in the same module also passes `check_module`,
-because canonicalization leaves the operator as `VarTopLevel(Example.+)` rather than
-rewriting it to `zero`, the typer's environment holds no `+`, and a declaration whose
-inference hits `UnboundVariable` is skipped rather than reported — the gap
-`crates/zelkova-compiler/src/typer/mod.rs`'s `type_check` doc comment describes, and the reason five
-declarations in `std/core/src` go unchecked today. So an operator of the wrong shape is
-caught nowhere, and the first thing that would notice is code generation.
+The use site is where it is caught, if there is one: `On + On` in the same module is a type
+error under the first `On`, since `zero` is not a function. An operator nobody uses is caught
+nowhere.
 
 **Settled (2026-12-26, by the language owner):** the annotation placement, in `do_infixes`, and every function an `infix` names must be annotated, exposed operator or not. An unannotated one is an error too. The chapter states both rules; the spec examples and fixtures that declare an operator over an unannotated function gain an annotation here.
 [`DEC-32` decision 5](../decisions/dec-32.md#5--the-function-an-infix-declaration-names-must-be-annotated) has the reasons. Where the text below says the

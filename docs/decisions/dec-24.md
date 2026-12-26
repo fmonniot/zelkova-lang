@@ -109,6 +109,9 @@ compiler publishes an unannotated declaration's inferred type to that declaratio
 which nothing does today, and it can be added later: every program this rule accepts keeps its
 meaning under the other.
 
+*Since then* an unannotated declaration's inferred type does reach the declarations of its own
+module that mention it. It never carries a constraint, so the rule is unchanged.
+
 ## 6 — A class name is a type name, and its members travel with it
 
 A class shares the types namespace: a module cannot declare a type and a class of one name.
