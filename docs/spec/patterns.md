@@ -309,7 +309,9 @@ pick a a =
 ```
 
 `pick` takes two arguments and its body names `a`, which could mean either of them — there is
-no rule that picks one, so the declaration is rejected.
+no rule that picks one, so the declaration is rejected. The parameters of a
+[lambda](expressions.md#lambdas) are each a binding position of their own, so `\x x -> x` is
+accepted, and its body names the second.
 
 ## Literal patterns
 

@@ -155,6 +155,28 @@ f =
   (let size = Large in size, size)
 ```
 
+A lambda's parameter shadows a top-level name in the lambda's body, and nowhere else. The
+`size` after `->` is the parameter, which the annotation makes a `Colour`, and the one outside
+the parentheses is the top-level `Size`:
+
+```zel expect=ok
+module Example exposing (f)
+
+type Size
+  = Small
+
+type Colour
+  = Red
+
+size : Size
+size =
+  Small
+
+f : (Colour -> Colour, Size)
+f =
+  ((\size -> size), size)
+```
+
 ### A qualified name cannot be shadowed
 
 `Widget.label` in that body still reaches the imported value, even though `label` alone means

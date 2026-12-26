@@ -4244,5 +4244,36 @@ fn a_record_walked_into_a_function_emits() {
     "#}]);
 
     let text = text_of(&package, "Lib");
-    assert!(text.contains("$extra) => "), "got:\n{}", text);
+    assert_eq!(
+        function_of(text, "$spec$0$hashWith"),
+        indoc! {r#"
+            function $spec$0$hashWith($value, $p1) {
+              return (() => {
+              const $scrutinee = $curry($instance$test_project$Lib$HashWith$zelkova_core$Basics$Int$hashWith, 2)($value.a);
+              {
+                const $3$x = $scrutinee;
+                return (() => {
+              const $scrutinee = $p1;
+              {
+                const $4$n = $scrutinee;
+                return $3$x((($0$extra) => (() => {
+              const $scrutinee = $curry($instance$test_project$Lib$HashWith$zelkova_core$Basics$Int$hashWith, 2)($value.b);
+              {
+                const $1$x = $scrutinee;
+                return (() => {
+              const $scrutinee = $0$extra;
+              {
+                const $2$n = $scrutinee;
+                return $1$x($instance$test_project$Lib$HashWith$zelkova_core$Basics$Int$hashWith($value.c, $2$n));
+              }
+            })();
+              }
+            })())($4$n));
+              }
+            })();
+              }
+            })();
+            }
+        "#}
+    );
 }
