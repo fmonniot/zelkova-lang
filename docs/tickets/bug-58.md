@@ -2,7 +2,7 @@
 
 **Severity:** medium (an ordinary program is refused, with a message that blames the use of the
 member and names neither the derivation nor the declaration it cannot reach; nothing is
-miscompiled).
+miscompiled when the name is not exposed, and [`BUG-63`](bug-63.md) is what happens when it is).
 
 **Location:** `crates/zelkova-compiler/src/canonical/derivation.rs`, which places a class's
 derivation bindings in a derived instance as that instance's members, whatever module declares
