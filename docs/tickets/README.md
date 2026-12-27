@@ -252,7 +252,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | SPEC-40 | task | — | closed 2026-10-06 | No chapter says how `Comparable` orders a `Char`, a `String` or a `nan` |
 | SPEC-41 | task | — | closed 2026-12-12 | No chapter says whether an exposed operator's backing function must be annotated |
 | [SPEC-42](spec-42.md) | task | — | open | The spec's tagged blocks are used as a test suite, and no convention says when a chapter needs one |
-| [SPEC-43](spec-43.md) | task | — | open | Whether the constant-stack guarantee covers an instance binding that recurses through its class member |
+| SPEC-43 | task | — | closed 2026-12-27 | Whether the constant-stack guarantee covers an instance binding that recurses through its class member |
 | [SPEC-47](spec-47.md) | task | — | open | No chapter says how general an unannotated declaration is, or what a cycle of them gets |
 | [SPEC-48](spec-48.md) | task | — | open | The chapter does not say that a build without tests accepts a collision with a test-dependency's module |
 | SPEC-44 | task | — | closed 2026-12-26 | Whether an alias spelled like an auto-imported module should shadow it, rather than collide with it |

@@ -5807,3 +5807,304 @@ fn a_cycle_of_functions_alone_is_accepted() {
 
     specialised_package(&[source]);
 }
+
+// ── Self tail calls in an instance's member ───────────────────────────────────
+
+/// The self tail calls of each specialisation of `module`, under what the copy is of and at.
+fn marks_of_copies(module: &ir::Module) -> Vec<(String, Vec<String>)> {
+    module
+        .specialisations
+        .iter()
+        .map(|specialisation| {
+            let body = body(&specialisation.declaration, "a specialisation");
+            (spec_text(specialisation), self_tail_calls(body))
+        })
+        .collect()
+}
+
+/// The self tail calls of the member `name` of the instance of `class` for `head`.
+fn marks_of_member(module: &ir::Module, class: &str, head: &str, name: &str) -> Vec<String> {
+    let instance = module
+        .instances
+        .iter()
+        .find(|instance| {
+            instance.class.unqualified_name() == Name::new(class)
+                && matches!(
+                    &instance.head_name,
+                    zelkova_compiler::canonical::HeadName::Type(name)
+                        if name.unqualified_name() == Name::new(head)
+                )
+        })
+        .unwrap_or_else(|| panic!("no instance of `{class}` for `{head}`"));
+    let member = instance
+        .members
+        .iter()
+        .find(|member| member.name == Name::new(name))
+        .unwrap_or_else(|| panic!("no member `{name}`"));
+
+    self_tail_calls(body(member, name))
+}
+
+/// A class of two members, an instance with no context, one with one and one with two.
+const MEMBERS_THAT_RECURSE: &str = indoc! {r#"
+    module Recursing exposing (..)
+
+    class Same a where
+      same : a -> a -> Bool
+      other : a -> a -> Bool
+
+    type Nat
+      = Zero
+      | Succ Nat
+
+    type Chain a
+      = End
+      | Link a (Chain a)
+
+    type Pair a b
+      = Pair a b
+
+    keep : Bool -> Bool
+    keep verdict =
+      verdict
+
+    instance Same Int where
+      same a b =
+        True
+
+      other a b =
+        True
+
+    instance Same Nat where
+      same a b =
+        case a of
+          Zero ->
+            other a b
+
+          Succ Zero ->
+            same 1 2
+
+          Succ (Succ Zero) ->
+            keep (same a b)
+
+          Succ x ->
+            case same x b of
+              True ->
+                let
+                  y = x
+                in
+                same y b
+
+              False ->
+                if same x x then same b x else same x b
+
+      other a b =
+        case a of
+          Zero ->
+            same a b
+
+          Succ x ->
+            other x b
+
+    instance Same a => Same (Chain a) where
+      same left right =
+        case (left, right) of
+          (Link x End, Link y End) ->
+            same x y
+
+          (Link _ xs, Link _ ys) ->
+            same xs ys
+
+          _ ->
+            other left right
+
+      other left right =
+        True
+
+    instance (Same a, Same b) => Same (Pair a b) where
+      same p q =
+        case p of
+          Pair x y ->
+            same (Pair y x) (Pair y x)
+
+      other p q =
+        True
+"#};
+
+/// A member of an instance with no context marks the calls resolved to that very binding:
+/// in a `case` branch, an arm of an `if` and the body of a `let`. A call to the other member
+/// of the instance, to the same member of another instance, one that is an argument, a
+/// scrutinee or a condition, and each of those the other way round, is not marked.
+///
+/// Mutation-checked twice in `specialise.rs`: deleting the `mark_self_calls` call for a
+/// member loses every mark, and `mark_self_calls` accepting any `InstanceMember` also marks
+/// `same 1 2`, `other a b` and `other`'s `same a b`.
+#[test]
+fn an_instance_members_call_to_itself_is_a_self_tail_call() {
+    let modules = specialised_package(&[MEMBERS_THAT_RECURSE]);
+    let module = &module_named(&modules, "Recursing").ir;
+
+    assert_eq!(
+        marks_of_member(module, "Same", "Nat", "same"),
+        vec![
+            "same y b".to_string(),
+            "same b x".to_string(),
+            "same x b".to_string(),
+        ]
+    );
+    assert_eq!(
+        marks_of_member(module, "Same", "Nat", "other"),
+        vec!["other x b".to_string()]
+    );
+}
+
+/// A copy of a member of an instance with a context marks the calls resolved to that very
+/// copy. The call at the element's type, another instance, is not marked; nor is the call to
+/// the instance's other member; nor `same` at `Pair b a` from the `Pair a b` copy, where the
+/// two are two copies. Where `a` and `b` are one type they are one copy, and it is marked.
+///
+/// Mutation-checked twice in `specialise.rs`: marking only the copies of a
+/// `Subject::Declaration` loses `same xs ys` and the call of the `[Int, Int]` copy, and
+/// accepting any `Specialised` reference also marks the two calls between the `Pair` copies.
+#[test]
+fn a_member_copys_call_to_itself_is_a_self_tail_call() {
+    let uses = indoc! {r#"
+        module Main exposing (..)
+
+        import Recursing exposing (..)
+
+        chains : Chain Nat -> Bool
+        chains c =
+          same c c
+
+        nested : Chain (Chain Int) -> Bool
+        nested c =
+          same c c
+
+        mixed : Pair Int Nat -> Bool
+        mixed p =
+          same p p
+
+        alike : Pair Int Int -> Bool
+        alike p =
+          same p p
+    "#};
+    let modules = specialised_package(&[MEMBERS_THAT_RECURSE, uses]);
+    let main = &module_named(&modules, "Main").ir;
+
+    // `other`'s copies, which the last branch of `Chain`'s `same` asks for, hold no call.
+    let mut marks = marks_of_copies(main);
+    assert!(
+        marks
+            .iter()
+            .all(|(of, marks)| of.contains(".same ") || marks.is_empty())
+    );
+    marks.retain(|(of, _)| of.contains(".same "));
+    marks.sort();
+    let chain = |of: &str, calls: &[&str]| {
+        (
+            format!("Same@Chain.same [{of}]"),
+            calls.iter().map(|call| call.to_string()).collect(),
+        )
+    };
+    let pair = |at: &str, calls: &[&str]| {
+        (
+            format!("Same@Pair.same [{at}]"),
+            calls.iter().map(|call| call.to_string()).collect(),
+        )
+    };
+    let mut expected: Vec<(String, Vec<String>)> = vec![
+        chain("Nat", &["same xs ys"]),
+        // At `Chain (Chain Int)`, the element's `same` is the copy at `Int`, another one.
+        chain("Chain Int", &["same xs ys"]),
+        chain("Int", &["same xs ys"]),
+        pair("Int, Nat", &[]),
+        pair("Nat, Int", &[]),
+        pair("Int, Int", &["same (Pair y x) (Pair y x)"]),
+    ];
+    expected.sort();
+
+    assert_eq!(marks, expected);
+}
+
+/// A derived member recurses where `combine` answers with the rest of the walk: a walk of
+/// one value ends at the last argument's own answer. It is marked in an instance with no
+/// context and in a copy of one with a context. The walk of a record calls the member at the
+/// types of its fields, none of them its own, and is not marked.
+///
+/// Mutation-checked by deleting the `mark_self_calls` call for a member in `specialise.rs`
+/// (the `IntChain` mark goes), and by marking only the copies of a `Subject::Declaration`
+/// (the `Chain` one does). `mark_self_calls` accepting any `Specialised` reference marks the
+/// record walk's call to the walk of its inner record.
+#[test]
+fn a_derived_members_call_to_itself_is_a_self_tail_call() {
+    let source = indoc! {r#"
+        module Derived exposing (..)
+
+        class Check a where
+          check : a -> Bool
+
+          derived check
+            atConstructor p =
+              True
+
+            combine x y =
+              case x of
+                True ->
+                  y
+
+                False ->
+                  False
+
+        instance Check Int where
+          check n =
+            True
+
+        type IntChain
+          = IntEnd
+          | IntLink Int IntChain
+
+        type Chain a
+          = End
+          | Link a (Chain a)
+
+        instance Check IntChain where
+          derived
+
+        instance Check (Chain a) where
+          derived
+
+        useChain : Chain Int -> Bool
+        useChain c =
+          check c
+
+        useRecord : { a : Int, b : { c : Int } } -> Bool
+        useRecord r =
+          check r
+    "#};
+    let modules = specialised_package(&[source]);
+    let module = &module_named(&modules, "Derived").ir;
+
+    let own = marks_of_member(module, "Check", "IntChain", "check");
+    assert_eq!(own.len(), 1, "{own:?}");
+    assert!(own[0].starts_with("check $"), "{own:?}");
+
+    let copies = marks_of_copies(module);
+    let marks = |prefix: &str| -> Vec<Vec<String>> {
+        copies
+            .iter()
+            .filter(|(of, _)| of.starts_with(prefix))
+            .map(|(_, marks)| marks.clone())
+            .collect()
+    };
+    let chain = marks("Check@Chain.check");
+    assert!(
+        matches!(chain.as_slice(), [only] if only.len() == 1 && only[0].starts_with("check $")),
+        "{copies:?}"
+    );
+    assert_eq!(
+        marks("Check@record.check"),
+        vec![Vec::<String>::new(); 2],
+        "{copies:?}"
+    );
+}

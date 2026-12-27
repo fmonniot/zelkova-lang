@@ -919,6 +919,8 @@ impl<'a> World<'a> {
             if let Some(body) =
                 self.read_body(using, location, declaration, None, &mut used, errors)
             {
+                // Its marks are `build`'s, and stay: a declaration's self reference is the
+                // same `TopLevel` name after as before.
                 found.roots.push((location.place, body));
             }
         }
@@ -938,8 +940,19 @@ impl<'a> World<'a> {
                         member: member_index,
                     },
                 };
-                if let Some(body) = self.read_body(using, location, member, None, &mut used, errors)
+                if let Some(mut body) =
+                    self.read_body(using, location, member, None, &mut used, errors)
                 {
+                    // `build` walks no member: which function a call in one reaches is
+                    // known only now.
+                    let own = ReferenceKind::InstanceMember(Box::new(InstanceMember {
+                        module: ir.name.clone(),
+                        class: instance.class.clone(),
+                        head: instance.head_name.clone(),
+                        member: member.name.clone(),
+                        arity: member.arity,
+                    }));
+                    mark_self_calls(&mut body, &own);
                     found.roots.push((location.place, body));
                 }
             }
@@ -990,15 +1003,10 @@ impl<'a> World<'a> {
                 }
             };
             // A copy's self tail calls are its calls to itself, which is this place in the
-            // module's specialisations; what the declaration it copies marked named the
-            // declaration. An instance member's copy is not walked, as no member is: see the
-            // `tail` module. Nor is a record's walk, which names no declaration of its own.
-            if let (Some(copy), Subject::Declaration(_)) =
-                (declaration.as_mut(), &used.specs[index].subject)
-            {
-                super::tail::mark(copy, |reference, _| {
-                    reference.kind == ReferenceKind::Specialised(index)
-                });
+            // module's specialisations. What the code it copies marked, if anything, named
+            // what it was copied from.
+            if let Some(body) = declaration.as_mut().and_then(|copy| copy.body.as_mut()) {
+                mark_self_calls(body, &ReferenceKind::Specialised(index));
             }
             used.specs[index].declaration = declaration;
         }
@@ -1078,6 +1086,12 @@ impl<'a> World<'a> {
             span: source.span,
         })
     }
+}
+
+/// Mark the self tail calls of `body`, the body of the function a resolved reference of kind
+/// `own` names: see the `tail` module.
+fn mark_self_calls(body: &mut Body, own: &ReferenceKind) {
+    super::tail::mark(body, |reference, _| reference.kind == *own);
 }
 
 /// The specialisations of the module being read.
@@ -1344,10 +1358,10 @@ impl Reader<'_, '_> {
                     fun: Box::new(built),
                     arg: Box::new(argument),
                     saturation,
-                    // Kept as it was: right for a root, whose self call is the same
-                    // `TopLevel` name after as before, and worked out again for a copy by
-                    // `read_module`, since a copy is a different function from what it is a
-                    // copy of.
+                    // Kept as it was: right for a declaration that is a root, whose self
+                    // call is the same `TopLevel` name after as before. `read_module` works
+                    // the marks out for an instance's member and for a copy, once every
+                    // reference in it names the function it reaches.
                     self_tail_call,
                     // Kept as it was: a copy of a function holding a list literal is
                     // still a list literal, whatever reads its terms.

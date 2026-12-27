@@ -14,6 +14,9 @@ module TailCallTests exposing
   , nonTailCallInAnArgumentStillCalls
   , callAtAnotherTypeIsNotAJump
   , caseInsideATailBranchIsNotConfusedWithItsParent
+  , instanceMemberRunsInConstantStack
+  , copiedInstanceMemberRunsInConstantStack
+  , lambdaInAnInstanceMemberKeepsItsIteration
   )
 
 import Basics exposing (..)
@@ -177,3 +180,83 @@ countNonZero acc xs =
 caseInsideATailBranchIsNotConfusedWithItsParent : Test
 caseInsideATailBranchIsNotConfusedWithItsParent =
   Test.equal (countNonZero 0 (0 :: 1 :: 0 :: 2 :: 3 :: [])) 3
+
+
+-- An instance's member that calls itself in tail position is a loop as well. `Chain`'s instance
+-- of `Length` has no context, so its member is one function; the instance of `Total` has one,
+-- so its member is copied here for `Chain Int`. `total acc x` is a call of another function.
+type Chain a
+  = End
+  | Link a (Chain a)
+
+
+class Length a where
+  length : Int -> a -> Int
+
+
+class Total a where
+  total : Int -> a -> Int
+
+
+class Latest a where
+  latest : Int -> (Int -> Int) -> a -> Int
+
+
+instance Length (Chain a) where
+  length acc chain =
+    case chain of
+      End ->
+        acc
+
+      Link _ rest ->
+        length (acc + 1) rest
+
+
+instance Total Int where
+  total acc x =
+    acc + x
+
+
+instance Total a => Total (Chain a) where
+  total acc chain =
+    case chain of
+      End ->
+        acc
+
+      Link x rest ->
+        total (total acc x) rest
+
+
+-- Each iteration's lambda answers with the `n` of that iteration, so the one made for the last
+-- link answers one less than the number of links, whatever `n` has been assigned since.
+instance Latest (Chain a) where
+  latest n f chain =
+    case chain of
+      End ->
+        f n
+
+      Link _ rest ->
+        latest (n + 1) (\_ -> n) rest
+
+
+countTo : Int -> Chain Int -> Chain Int
+countTo n acc =
+  if n == 0 then
+    acc
+  else
+    countTo (n - 1) (Link n acc)
+
+
+instanceMemberRunsInConstantStack : Test
+instanceMemberRunsInConstantStack =
+  Test.equal (length 0 (countTo 1000000 End)) 1000000
+
+
+copiedInstanceMemberRunsInConstantStack : Test
+copiedInstanceMemberRunsInConstantStack =
+  Test.equal (total 0 (countTo 1000000 End)) 500000500000
+
+
+lambdaInAnInstanceMemberKeepsItsIteration : Test
+lambdaInAnInstanceMemberKeepsItsIteration =
+  Test.equal (latest 0 identity (countTo 3 End)) 2

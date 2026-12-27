@@ -529,9 +529,6 @@ at, is a call to itself. A call to that member at any other type is not, and nei
 one of an instance's bindings to another. Mutual tail recursion between two declarations carries no
 guarantee.
 
-**Not implemented:** a self tail call in an instance's binding uses stack like any other call
-([`docs/tickets/spec-43.md`](../tickets/spec-43.md)).
-
 ## Sharing
 
 No rule above says how long an operation takes or how much memory it uses, and nothing here

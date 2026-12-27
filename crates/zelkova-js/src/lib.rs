@@ -2155,7 +2155,8 @@ impl Emitter {
     /// only ever set on a call to the function it is written in
     /// ([`ir::tail`'s account](../docs/spec/evaluation-semantics.md#recursion-and-tail-calls)
     /// carries no guarantee for it), and a call it does not mark stays a call, however it is
-    /// written. A specialisation is looped on its own marks, which name that copy.
+    /// written. An instance's member and a specialisation are looped on their own marks, which
+    /// name that binding or that copy.
     ///
     /// **A lambda in a loop.** A lambda may outlive the iteration that made it — it is returned,
     /// or is an argument of the next call — and a parameter it named would by then have been
