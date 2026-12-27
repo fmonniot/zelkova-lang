@@ -1911,6 +1911,12 @@ fn walk<'a>(term: &'a TypedTerm, into: &mut Vec<&'a TypedTerm>) {
             }
         }
         TypedTermKind::Fun { body, .. } => walk(body, into),
+        TypedTermKind::Let { groups, body } => {
+            for binding in groups.iter().flatten() {
+                walk(&binding.value, into);
+            }
+            walk(body, into);
+        }
         TypedTermKind::Tuple(tuple) => tuple.iter().for_each(|element| walk(element, into)),
         _ => {}
     }
@@ -2619,6 +2625,46 @@ fn a_use_at_the_functions_own_variable_is_resolved_in_the_copy() {
     let classes = module_named(&modules, "Classes");
     let same = declaration(&classes.ir, "same");
     assert_eq!(use_context(body(same, "same")), same.context.as_slice());
+}
+
+/// A `let` binding annotated with the declaration's constrained variable is at that
+/// variable: its use of `same` is answered by the declaration's context, and is resolved
+/// in the copy of the declaration as a use in the declaration's own body is.
+///
+/// Mutation-checked by translating each annotation from an empty map in
+/// `value_to_term_and_annotation`: `a` is then the binding's own and the module does not
+/// check.
+#[test]
+fn a_use_in_a_let_binding_at_the_functions_variable_is_resolved_in_the_copy() {
+    let main = indoc! {r#"
+        module Main exposing (..)
+
+        import Classes exposing (..)
+
+        outer : Eq a => a -> Bool
+        outer v =
+          let
+            against : a -> Bool
+            against x =
+              same x v
+          in
+          against v
+
+        use : Bool
+        use =
+          outer 1
+    "#};
+    let modules = specialised_package(&[SPECIALISED_CLASSES, main]);
+
+    assert_eq!(
+        specs(&modules, "Main"),
+        vec!["outer [Int]".to_string(), "same [Int]".to_string()]
+    );
+    let outer = &module_named(&modules, "Main").ir.specialisations[0];
+    assert_eq!(
+        resolutions(&outer.declaration.body.as_ref().unwrap().expression),
+        vec!["spec 1".to_string()]
+    );
 }
 
 /// A use through an instance with a context asks for the member at the type the instance's

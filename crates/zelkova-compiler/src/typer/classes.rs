@@ -49,9 +49,11 @@
 //!
 //! # What a variable that nothing provides is
 //!
-//! An obligation still on a variable, with no given on it, is one of three errors, told
+//! An obligation still on a variable, with no given on it, is one of four errors, told
 //! apart because the fix differs.
 //!
+//! - The variable is one a `let` binding's annotation has of its own, so no context can be
+//!   written on it ([`ErrorKind::LetVariableConstrained`]).
 //! - The variable is part of the declaration's type and the declaration has an annotation:
 //!   the annotation is missing the constraint ([`ErrorKind::MissingConstraint`]). An
 //!   instance's binding counts as annotated, by its member's signature at the head. A
@@ -295,6 +297,16 @@ pub(super) fn discharge(
     let in_type = free_variables_in_order(&signature);
     let names = names_for(declared, substitution, &in_type);
     let origin = Box::new(first.origin.clone());
+
+    // A rigid variable the declaration's type does not hold is one a `let` binding's
+    // annotation wrote: nothing can be given on it, since that annotation has no context.
+    if !in_type.contains(&first.variable) && first.variable.is_rigid() {
+        return Err(ErrorKind::LetVariableConstrained {
+            class: first.class.clone(),
+            variable: first.variable.spelling(),
+            origin,
+        });
+    }
 
     if !in_type.contains(&first.variable) {
         return Err(ErrorKind::UndeterminedConstraint {

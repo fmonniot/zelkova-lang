@@ -320,6 +320,8 @@ fn error_kind_names(errors: &[typer::Error]) -> Vec<&'static str> {
             typer::ErrorKind::ConstraintNeedsAnnotation { .. } => "ConstraintNeedsAnnotation",
             typer::ErrorKind::UndeterminedConstraint { .. } => "UndeterminedConstraint",
             typer::ErrorKind::NotInReach { .. } => "NotInReach",
+            typer::ErrorKind::LetVariableEscapes { .. } => "LetVariableEscapes",
+            typer::ErrorKind::LetVariableConstrained { .. } => "LetVariableConstrained",
         })
         .collect()
 }
@@ -520,7 +522,7 @@ fn variant_names(errors: &[canonical::Error]) -> Vec<&'static str> {
             PatternNameRepeated(..) => vec!["PatternNameRepeated"],
             RefutableLetPattern(..) => vec!["RefutableLetPattern"],
             RefutableLambdaPattern(..) => vec!["RefutableLambdaPattern"],
-            LetAnnotationVariable(..) => vec!["LetAnnotationVariable"],
+            LetAnnotationContext(..) => vec!["LetAnnotationContext"],
             LetAnnotationOfPatternVariable(..) => vec!["LetAnnotationOfPatternVariable"],
         }
     }

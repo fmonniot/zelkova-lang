@@ -126,7 +126,7 @@ use std::collections::HashMap;
 
 use super::canonical::{self, HeadName};
 use super::name::{Name, QualName};
-use super::typer::Type;
+use super::typer::{Type, TypeVariable};
 use super::{ModuleName, PackageName};
 use zelkova_syntax::position::NodeSpan;
 use zelkova_syntax::tuple::Tuple;
@@ -749,10 +749,11 @@ pub enum TermKind {
         false_branch: Box<Term>,
     },
     /// A [`let`](../../docs/spec/expressions.md#let--in): its bindings in the groups
-    /// [`canonical::let_groups`] orders them in, every
-    /// group after the ones it names, and the expression after `in`. A group is one
-    /// binding, or bindings that name each other in a cycle; inference generalises one
-    /// group at a time, in this order.
+    /// [`canonical::let_groups`] orders them in, and the expression after `in`. A group is
+    /// one binding, or unannotated bindings that name each other in a cycle; inference
+    /// generalises one group at a time, in this order. A cycle that holds an annotated
+    /// binding is broken there: its unannotated bindings' groups come first, then each
+    /// annotated one alone, so a group may name an annotated binding of a later group.
     ///
     /// Every binding binds one name. A destructuring binding is several: the value under
     /// a name `destructured_value` gives it, then each variable of the pattern as a
@@ -1024,10 +1025,21 @@ pub enum LiteralValue {
 #[derive(Debug, Clone)]
 pub struct LetTerm {
     pub name: String,
-    /// The annotation's type and where the annotation was written. The type names no
-    /// variable: canonicalization rejects one that does in a `let`.
-    pub annotation: Option<(Type, NodeSpan)>,
+    pub annotation: Option<LetAnnotation>,
     pub value: Term,
+}
+
+/// The type annotation of a `let` binding, as the type checker reads it.
+#[derive(Debug, Clone)]
+pub struct LetAnnotation {
+    /// The annotated type. Each of its variables is rigid: one an enclosing annotation
+    /// wrote by the same name, or one of this annotation's own.
+    pub tpe: Type,
+    /// Where the annotation was written.
+    pub span: NodeSpan,
+    /// The variables of [`tpe`](Self::tpe) that are the binding's own, which each use of
+    /// the binding instantiates.
+    pub own: Vec<TypeVariable>,
 }
 
 /// One binding of a [`TypedTermKind::Let`]: its binder and its value, and where its

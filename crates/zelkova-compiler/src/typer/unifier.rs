@@ -368,6 +368,9 @@ fn unknown(
                 Supplier::Annotation
             }
         }
+        // A rigid variable the declaration's type does not hold is one a `let` binding's
+        // annotation wrote.
+        Some(record) if record.is_rigid() => Supplier::LetAnnotationVariable,
         _ => Supplier::Body,
     };
 

@@ -343,7 +343,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-89 | task | — | closed 2026-12-13 | A tuple pattern's element and a record pattern's entry reject a bare applied constructor |
 | LANG-90 | task | — | closed 2026-10-06 | A context written on a `derived` instance is rejected, where the chapter makes it the instance's context |
 | LANG-91 | task | — | closed 2026-12-16 | A lone surrogate passes the `Char` and `String` boundary checks, and `Comparable` misorders it |
-| [LANG-92](lang-92.md) | task | — | open | A `let` binding's annotation may not name a type variable or a context |
+| LANG-92 | task | — | closed 2026-12-26 | A `let` binding's annotation may not name a type variable or a context |
 | [LANG-93](lang-93.md) | task | — | open | A declaration's head patterns are never checked for coverage |
 | LANG-94 | task | — | closed 2026-12-15 | An alias that collides with a default import's module name is not rejected |
 | LANG-95 | task | — | closed 2026-12-13 | Two imports exposing one class are not reported as ambiguous; the last import wins |

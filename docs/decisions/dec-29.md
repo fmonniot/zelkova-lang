@@ -124,7 +124,8 @@ some ML-family teaching languages do — was rejected because the chapter's exam
 `let`-bound function used at two types would then be an error with no annotation that could fix
 it.
 
-An annotated binding is bound at its annotation's type and not generalised. An annotation naming
-a type variable or a context is rejected today (`LetAnnotationVariable`): what such a variable
-means inside a declaration is a language question this entry does not settle, and
-[`LANG-92`](../tickets/lang-92.md) carries it.
+An annotated binding is bound at its annotation's type before any body of the `let` is read,
+quantified over the variables that are the annotation's own
+([DEC-32 decision 9](dec-32.md#9--a-type-variable-in-a-let-annotation-is-the-enclosing-annotations-when-that-names-one)),
+so a cycle through it is no cycle to inference, as for a module's annotated declarations.
+An annotation with a context is rejected (`LetAnnotationContext`).
