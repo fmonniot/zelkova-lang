@@ -299,7 +299,7 @@
 //! - **An argument** is converted ahead of the call and outside its `try`, into a `const`
 //!   `$argument0`, `$argument1`, … that the call is given in the parameter's place. An
 //!   effectful facade converts inside its `Task`'s run function, so each run hands the
-//!   companion arrays no earlier run has seen.
+//!   companion a new array for each list.
 //! - **A result** is checked whole and then converted, so a value that fails its check is
 //!   never partly converted. An effectful facade hands `$effect` the conversion as its last
 //!   argument.

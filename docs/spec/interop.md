@@ -151,7 +151,8 @@ unsafe luminance : (Int, Int, Int) -> Float
 The two mechanisms cost different things. A predicate walks the whole value, so a facade
 returning a list of a thousand tuples checks a thousand tuples on the way out, once per
 crossing; the same facade on a WebAssembly target checks nothing at the call, because the
-interface was checked when the component loaded.
+interface was checked when the component loaded. A list handed to a JavaScript companion is
+walked too, to make its array.
 
 **Not implemented:** nothing reads a WIT interface, since no WebAssembly is produced
 ([`GEN-15`](../tickets/gen-15.md)).
