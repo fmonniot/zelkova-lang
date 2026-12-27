@@ -536,7 +536,7 @@ fn an_imported_operator_is_a_direct_call_of_its_function() {
 }
 
 /// A parameterless binding whose value is another module's function of two parameters —
-/// `Basics`' `add = Js.Basics.addInt` is the shape — holds that function `$curry`'d, since a
+/// `add = Lib.addInt` is the shape — holds that function `$curry`'d, since a
 /// caller of the binding sees arity 0 and calls it one argument at a time. An imported
 /// function of one parameter already takes its argument one at a time and is not wrapped.
 ///

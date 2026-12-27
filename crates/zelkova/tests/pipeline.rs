@@ -977,6 +977,12 @@ fn zelkova_test_package_compiles() {
 /// `zelkova_js::emit` reads a module's [`CheckedModule`], which `compile_package` does
 /// not hand back.
 fn check_std_core() -> Vec<CheckedModule> {
+    specialised(std_core_before_specialisation())
+}
+
+/// Every checked module of `std/core`, before `specialise_all` has resolved its obligations,
+/// which is the state in which another module can still join the build.
+fn std_core_before_specialisation() -> Vec<CheckedModule> {
     let root = std_package_root();
     let sources = load_package_sources(&root, SourceRoot::Src)
         .unwrap_or_else(|e| panic!("failed to load sources from {:?}: {:?}", root, e));
@@ -1004,12 +1010,17 @@ fn check_std_core() -> Vec<CheckedModule> {
         errors
     );
 
-    // `Basics` writes `add`, `eq` and the rest as members of a class and `degrees` calls them,
-    // so a module emits only once the build has resolved each of those to an instance.
-    let mut checked = checked;
+    checked
+}
+
+/// `checked` with each obligation of the whole build resolved.
+///
+/// `Basics` writes `add`, `eq` and the rest as members of a class and `degrees` calls them,
+/// so a module emits only once the build has resolved each of those to an instance.
+fn specialised(mut checked: Vec<CheckedModule>) -> Vec<CheckedModule> {
     specialise_all(&mut checked).unwrap_or_else(|errors| {
         panic!(
-            "std/core must specialise, got {:?}",
+            "the build must specialise, got {:?}",
             errors
                 .iter()
                 .flat_map(|module| &module.errors)
@@ -1078,11 +1089,8 @@ fn every_stdlib_module_emits() {
 /// written qualified — `and = Js.Bitwise.and` — so every one is type checked against
 /// the facade's interface and the module emits.
 ///
-/// `and` is a parameterless binding, so an importer calls it one argument at a time, and
-/// its value is `Js.Bitwise.and`, a function of two parameters used as a value: it is
-/// `$curry`'d at its declaration. Emitting the bare import instead is mutation-checked by
-/// making `Emitter::value`'s `ReferenceKind::Foreign` arm return `local` whatever the
-/// arity.
+/// `and` is written with its two parameters, so it is a function of two parameters and its
+/// body a direct call of the facade.
 ///
 /// Mutation-checked two ways, each making `emit` refuse all seven declarations as
 /// unchecked: dropping the loop over `interfaces` from `type_check`'s first pass, and
@@ -1101,10 +1109,126 @@ fn the_stdlib_bitwise_forwards_to_its_facade() {
         .unwrap_or_else(|errors| panic!("Bitwise failed to emit: {:?}", errors));
 
     assert!(
-        text.contains("const and = $curry(zelkova_core$Js$Bitwise$and, 2);"),
+        text.contains("function and(a, b) {\n  return zelkova_core$Js$Bitwise$and(a, b);\n}"),
         "got:\n{}",
         text
     );
+}
+
+/// The text of `Main`, a module of an ordinary package, emitted in one build with the real
+/// `std/core`.
+fn emitted_against_std_core(main: &str) -> String {
+    let mut build = std_core_before_specialisation();
+    let interfaces: HashMap<Name, Interface> = build
+        .iter()
+        .map(|module| {
+            (
+                module.canonical.name.name().clone(),
+                module.to_interface(None),
+            )
+        })
+        .collect();
+    let main = check_module(&test_package(), &interfaces, &parse_source(main))
+        .unwrap_or_else(|error| panic!("`Main` must check clean, got {:?}", error));
+    build.push(main);
+
+    let build = specialised(build);
+    let main = build.last().expect("`Main` was pushed onto the build");
+    zelkova_js::emit(main, false, &zelkova_js::Unions::of(&build))
+        .unwrap_or_else(|errors| panic!("`Main` failed to emit: {:?}", errors))
+}
+
+/// A use of an operator that supplies both arguments is one direct call, whichever way
+/// `Basics` declares what the operator names: a class's member at an instance (`+`, `==`,
+/// `++`), a derived member (`==` at `Colour`), a constrained function (`<`) and a plain
+/// function forwarding to a facade (`/`, `&&`). `Bitwise`'s named functions are the last kind.
+///
+/// Mutation-checked by writing each of these without its parameters in `std/core`, one at a
+/// time (`fdiv = Js.Basics.fdiv`, and so for `and`, `Bitwise.xor`, the `Int` instance's `add`
+/// and `eq`, and the `String` instance's `append`): the call then supplies one argument at a
+/// time and it is the one reported missing. `<` and the derived `==` have no such spelling: their
+/// calls go missing, with every other, when `Emitter::application` finds no call saturated.
+#[test]
+fn an_operator_given_both_arguments_is_a_direct_call() {
+    let text = emitted_against_std_core(indoc::indoc! {r#"
+        module Main exposing (..)
+
+        import Bitwise
+
+        type Colour = Red | Green
+
+        instance Eq Colour where
+          derived
+
+        double : Int -> Int
+        double n =
+          n + n
+
+        half : Float -> Float
+        half x =
+          x / 2.0
+
+        both : Bool -> Bool -> Bool
+        both p q =
+          p && q
+
+        same : Int -> Int -> Bool
+        same a b =
+          a == b
+
+        sameColour : Colour -> Colour -> Bool
+        sameColour a b =
+          a == b
+
+        less : Int -> Int -> Bool
+        less a b =
+          a < b
+
+        join : String -> String -> String
+        join a b =
+          a ++ b
+
+        mix : Int -> Int -> Int
+        mix a b =
+          Bitwise.xor a b
+    "#});
+
+    let missing: Vec<&str> = [
+        "return $instance$zelkova_core$Basics$Number$zelkova_core$Basics$Int$add(n, n);",
+        "return zelkova_core$Basics$fdiv(x, 2.0);",
+        "return zelkova_core$Basics$and(p, q);",
+        "return $instance$zelkova_core$Basics$Eq$zelkova_core$Basics$Int$eq(a, b);",
+        "return $instance$zelkova_core$Basics$Eq$test_project$Main$Colour$eq(a, b);",
+        "return $spec$0$lt(a, b);",
+        "return $instance$zelkova_core$Basics$Appendable$zelkova_core$String$String$append(a, b);",
+        "return zelkova_core$Bitwise$xor(a, b);",
+    ]
+    .into_iter()
+    .filter(|call| !text.contains(call))
+    .collect();
+    assert!(missing.is_empty(), "no {:#?} in:\n{}", missing, text);
+}
+
+/// No declaration of `Basics` or `Bitwise` uses a function of two or more parameters as a
+/// value, so neither module needs the runtime's `$curry`. A forwarding declaration written
+/// without its parameters is what would: `modBy = Js.Basics.modBy` holds
+/// `$curry(zelkova_core$Js$Basics$modBy, 2)`, and every call of it goes through that.
+///
+/// Mutation-checked by writing `modBy` that way, and `shiftLeftBy` in `Bitwise`.
+#[test]
+fn basics_and_bitwise_hold_no_curried_function() {
+    let checked = check_std_core();
+
+    for name in ["Basics", "Bitwise"] {
+        let module = checked
+            .iter()
+            .find(|m| m.canonical.name.name().as_str() == name)
+            .unwrap_or_else(|| panic!("{} did not check", name));
+        let text = zelkova_js::emit(module, false, &zelkova_js::Unions::of(&checked))
+            .unwrap_or_else(|errors| panic!("{} failed to emit: {:?}", name, errors));
+
+        assert!(!text.contains("$curry"), "{} emits:\n{}", name, text);
+    }
 }
 
 // ── What `std/core`'s classes reject ─────────────────────────────────────────

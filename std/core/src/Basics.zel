@@ -195,7 +195,10 @@ design that makes all conversions explicit.
 -- A facade signature may not name a type variable or carry a constraint, so
 -- `Js.Basics` declares each operation once per type, and each instance below
 -- forwards to the facade at its own type. Every binding is written with its
--- parameters, so a use is a direct call.
+-- parameters, so a use is a direct call. The functions of this module that forward
+-- to `Js.Basics` and take two arguments are written that way too: `fdiv = Js.Basics.fdiv`
+-- would be called one argument at a time. One of a single argument, such as `sqrt`,
+-- is one direct call either way.
 class Number a where
   add : a -> a -> a
   sub : a -> a -> a
@@ -258,8 +261,8 @@ instance Number Float where
 
 -}
 fdiv : Float -> Float -> Float
-fdiv =
-  Js.Basics.fdiv
+fdiv a b =
+  Js.Basics.fdiv a b
 
 
 {-| Integer division:
@@ -280,8 +283,8 @@ It may sometimes be useful to pair this with the [`remainderBy`](#remainderBy)
 function.
 -}
 idiv : Int -> Int -> Int
-idiv =
-  Js.Basics.idiv
+idiv a b =
+  Js.Basics.idiv a b
 
 
 
@@ -694,8 +697,8 @@ entered. To skip `right`, write an `if`. See *Nothing short-circuits* in
 `docs/spec/evaluation-semantics.md`.
 -}
 and : Bool -> Bool -> Bool
-and =
-  Js.Basics.and
+and a b =
+  Js.Basics.and a b
 
 
 {-| The logical OR operator. `True` if one or both inputs are `True`.
@@ -711,8 +714,8 @@ entered. To skip `right`, write an `if`. See *Nothing short-circuits* in
 `docs/spec/evaluation-semantics.md`.
 -}
 or : Bool -> Bool -> Bool
-or =
-  Js.Basics.or
+or a b =
+  Js.Basics.or a b
 
 
 {-| The exclusive-or operator. `True` if exactly one input is `True`.
@@ -723,8 +726,8 @@ or =
     xor False False == False
 -}
 xor : Bool -> Bool -> Bool
-xor =
-  Js.Basics.xor
+xor a b =
+  Js.Basics.xor a b
 
 
 
@@ -774,8 +777,8 @@ information.
 [dm]: https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/divmodnote-letter.pdf
 -}
 modBy : Int -> Int -> Int
-modBy =
-  Js.Basics.modBy
+modBy modulus a =
+  Js.Basics.modBy modulus a
 
 
 {-| Get the remainder after division. Here are bunch of examples of dividing by four:
@@ -790,8 +793,8 @@ information.
 [dm]: https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/divmodnote-letter.pdf
 -}
 remainderBy : Int -> Int -> Int
-remainderBy =
-  Js.Basics.remainderBy
+remainderBy divisor a =
+  Js.Basics.remainderBy divisor a
 
 
 {-| Clamps a number within a given range. With the expression
@@ -976,8 +979,8 @@ range of angles:
 
 -}
 atan2 : Float -> Float -> Float
-atan2 =
-  Js.Basics.atan2
+atan2 y x =
+  Js.Basics.atan2 y x
 
 
 

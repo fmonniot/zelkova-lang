@@ -17,26 +17,29 @@ import Basics exposing (Int)
 import Js.Bitwise
 
 
+-- A function of two arguments is written with its parameters, so that a use supplying
+-- both is a direct call: `and = Js.Bitwise.and` would be called one argument at a time.
+
 
 {-| Bitwise AND
 -}
 and : Int -> Int -> Int
-and =
-  Js.Bitwise.and
+and a b =
+  Js.Bitwise.and a b
 
 
 {-| Bitwise OR
 -}
 or : Int -> Int -> Int
-or =
-  Js.Bitwise.or
+or a b =
+  Js.Bitwise.or a b
 
 
 {-| Bitwise XOR
 -}
 xor : Int -> Int -> Int
-xor =
-  Js.Bitwise.xor
+xor a b =
+  Js.Bitwise.xor a b
 
 
 {-| Flip each bit individually, often called bitwise NOT
@@ -57,8 +60,8 @@ A negative offset is not a negative number of positions — there is no such
 thing — so it reads as 0, the identity.
 -}
 shiftLeftBy : Int -> Int -> Int
-shiftLeftBy =
-  Js.Bitwise.shiftLeftBy
+shiftLeftBy offset a =
+  Js.Bitwise.shiftLeftBy offset a
 
 
 {-| Shift bits to the right by a given offset, filling new bits with
@@ -79,8 +82,8 @@ with copies of the highest bit.
 [ars]: https://en.wikipedia.org/wiki/Bitwise_operation#Arithmetic_shift
 -}
 shiftRightBy : Int -> Int -> Int
-shiftRightBy =
-  Js.Bitwise.shiftRightBy
+shiftRightBy offset a =
+  Js.Bitwise.shiftRightBy offset a
 
 
 {-| Shift bits to the right by a given offset, filling new bits with zeros.
@@ -100,6 +103,6 @@ zeros.
 [lrs]: https://en.wikipedia.org/wiki/Bitwise_operation#Logical_shift
 -}
 shiftRightZfBy : Int -> Int -> Int
-shiftRightZfBy =
-  Js.Bitwise.shiftRightZfBy
+shiftRightZfBy offset a =
+  Js.Bitwise.shiftRightZfBy offset a
 

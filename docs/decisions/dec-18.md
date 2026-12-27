@@ -140,15 +140,21 @@ partial application, since every operator a program writes is one: `+` and `==` 
 `Basics`. Extending the fast path to cross-module calls, rather than treating every
 cross-module callee as unknown-arity, was a deliberate choice, ratified by the language owner on
 2026-09-28: it weighs the residual `$curry` this leaves on a parameterless binding whose value
-is a function of two or more parameters, such as `Basics`' `add = Js.Basics.addInt`
-([`PERF-2`](../tickets/perf-2.md) tracks that cost), against keeping the fast path decision 3
-already established.
+is a function of two or more parameters, such as `add = Lib.addInt`, against keeping the fast
+path decision 3 already established.
 
 A parameterless binding has arity 0 wherever it is called from, so a call to `add` goes through
-`$curry` regardless of which module calls it. This entry does not settle whether `Basics`
-should write such declarations with parameters instead, or whether a binding like that should
-take the arity of what it names, which is eta-expansion and a language rule: `PERF-2` holds
-both.
+`$curry` regardless of which module calls it.
+
+**`std/core` writes its forwarding declarations with their parameters.** Added on 2026-12-27.
+`fdiv a b = Js.Basics.fdiv a b` has arity 2 in its interface, so `x / y` is a direct call. The
+alternative was to give a parameterless binding the arity of the function it names. That is
+eta-expansion, and a program could tell the difference through [when a binding is
+evaluated](../spec/evaluation-semantics.md#a-binding-with-no-parameters-is-evaluated-once), so
+it would be a rule of the language; the library needs no such rule to get the direct call. A
+program's own `add = Lib.addInt` keeps the residual `$curry`. So does a call supplying one of
+two arguments, `modBy 7`, which now wraps the function where it is used and not once where it is
+declared.
 
 Lands at: `runtime/js/zelkova.mjs` for the helper, `crates/zelkova-js/src/lib.rs` for the
 call-site rule, and `canonical::Module::emitted_arity` for the arity an interface records.
