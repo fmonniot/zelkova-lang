@@ -299,6 +299,9 @@
 //! `$scrutinee`: `.$ === "Ctor"` for a constructor, an equality check for a literal;
 //! the value it reads is `.a` for a constructor's argument, `[0]` for a tuple's element and
 //! `.label` for a record's field, and a record pattern is no test of its own. A
+//! [`Decision::Shared`] — a branch of several tests, and the one tree they all fall back
+//! to — is the branch's `if`s with no `else`, followed by the fallback: a test that fails
+//! runs on to it, and the text grows with the branches and not with their product. A
 //! [`Decision::Leaf`] declares its bindings as `const`s ahead of a `return`, all of it
 //! inside its own block — a binding may repeat a name the scrutinee expression reads
 //! ([Variable patterns](../docs/spec/patterns.md#variable-patterns)), and without
@@ -2449,8 +2452,10 @@ impl Emitter {
 
         let declaration = self.declaration.clone().unwrap_or_else(|| Name::new(""));
         let mut tree = &decision_tree(&scrutinee.tpe, branches, &declaration);
-        while let Decision::Test { matched, .. } = tree {
-            tree = matched;
+        while let Decision::Test { matched: next, .. } | Decision::Shared { branch: next, .. } =
+            tree
+        {
+            tree = next;
         }
         let Decision::Leaf { bindings, body } = tree else {
             return None;
@@ -3081,7 +3086,7 @@ impl Emitter {
         let declaration = self.declaration.clone().unwrap_or_else(|| Name::new(""));
         let tree = decision_tree(&scrutinee.tpe, branches, &declaration);
         let scrutinee_expr = self.expression(scrutinee);
-        let body = self.decision(&tree, "$scrutinee", 1, form, false);
+        let body = self.decision(&tree, None, "$scrutinee", 1, form, false);
 
         format!(
             "(() => {{\n  const $scrutinee = {};\n{}\n}})()",
@@ -3117,7 +3122,7 @@ impl Emitter {
         let declaration = self.declaration.clone().unwrap_or_else(|| Name::new(""));
         let tree = decision_tree(&scrutinee.tpe, branches, &declaration);
         let scrutinee_expr = self.expression(scrutinee);
-        let body = self.decision(&tree, "$scrutinee", depth + 1, form, true);
+        let body = self.decision(&tree, None, "$scrutinee", depth + 1, form, true);
 
         format!(
             "{pad}{{\n{pad}  const $scrutinee = {};\n{}\n{pad}}}",
@@ -3135,6 +3140,9 @@ impl Emitter {
     /// statements of a declaration's loop ([`Emitter::case_statements`]): a leaf's body is then
     /// emitted by [`Emitter::tail`], which is what [`Emitter::returned`] makes of a body that
     /// holds no marked call, the text this emits with `tail` false.
+    ///
+    /// Whatever tree this is first called with, every path through the statements ends in a
+    /// `return`, or in a marked call's `continue`, and none runs off their end.
     ///
     /// A [`Decision::Test`] nests: its `matched` and `default` are each a full
     /// [`Decision`] emitted one level deeper, so a chain of tests on the scrutinee comes
@@ -3154,13 +3162,18 @@ impl Emitter {
     /// [`Decision::Fail`] returns the runtime's `$abort`, importing it the way `$curry`
     /// is imported; it carries no binding, so it needs no block of its own.
     ///
-    /// Each `Test`'s `default` is emitted where it stands, and [`Decision`] copies the tree
-    /// for the later branches into the `default` of every test an earlier branch holds, so
-    /// the text grows with the product of the branches' refutable parts, and a leaf's
-    /// body is written once per copy of its leaf. `GEN-26` tracks it.
+    /// A [`Decision::Shared`] is its `branch` and, after it, its `fallback`: a
+    /// [`Decision::Fallback`] is no `else` at all, so a failed test runs off the end of the
+    /// `if`s to the statement that follows them, which nothing else reaches, since the
+    /// branch's leaf does not run off its own. The fallback is therefore written once, with
+    /// no function to call and no label to name, and a `continue` in either half still
+    /// reaches the declaration's loop. The exception is a fallback of one name or literal
+    /// ([`is_atomic`]), short enough to repeat: that one is written in each
+    /// `else`, and `atom` carries it down from the `Shared` to its `Fallback`s.
     fn decision(
         &mut self,
         tree: &Decision,
+        atom: Option<&Decision>,
         root: &str,
         depth: usize,
         form: CaseForm,
@@ -3176,16 +3189,26 @@ impl Emitter {
                 default,
             } => {
                 let condition = test_condition(root, scrutinee, outcome);
-                let matched = self.decision(matched, root, depth + 1, form, tail);
-                let default = self.decision(default, root, depth + 1, form, tail);
-                format!(
-                    "{pad}if ({condition}) {{\n{matched}\n{pad}}} else {{\n{default}\n{pad}}}",
-                    pad = pad,
-                    condition = condition,
-                    matched = matched,
-                    default = default,
-                )
+                let matched = self.decision(matched, atom, root, depth + 1, form, tail);
+                let test = format!("{pad}if ({condition}) {{\n{matched}\n{pad}}}");
+                let default = match (&**default, atom) {
+                    (Decision::Fallback, None) => return test,
+                    (Decision::Fallback, Some(atom)) => atom,
+                    (default, _) => default,
+                };
+                let default = self.decision(default, None, root, depth + 1, form, tail);
+                format!("{test} else {{\n{default}\n{pad}}}")
             }
+            Decision::Shared { branch, fallback } if is_atomic(fallback) => {
+                self.decision(branch, Some(fallback), root, depth, form, tail)
+            }
+            Decision::Shared { branch, fallback } => {
+                let branch = self.decision(branch, None, root, depth, form, tail);
+                let fallback = self.decision(fallback, None, root, depth, form, tail);
+                format!("{branch}\n{fallback}")
+            }
+            // The `default` of a `Test`, which reads it above, and nothing else is one.
+            Decision::Fallback => String::new(),
             Decision::Leaf { bindings, body } => {
                 let inner_pad = "  ".repeat(depth + 1);
                 let mut lines: Vec<String> = bindings
@@ -3222,6 +3245,25 @@ impl Emitter {
             }
         }
     }
+}
+
+/// Whether `tree` is one leaf that binds nothing and whose body is one name or literal: a
+/// fallback that adds next to nothing when it is repeated, since it holds no `case` whose own
+/// text a copy would repeat.
+fn is_atomic(tree: &Decision) -> bool {
+    let Decision::Leaf { bindings, body } = tree else {
+        return false;
+    };
+    bindings.is_empty()
+        && matches!(
+            body.kind,
+            TypedTermKind::Int(_)
+                | TypedTermKind::Float(_)
+                | TypedTermKind::Char(_)
+                | TypedTermKind::String(_)
+                | TypedTermKind::Unit
+                | TypedTermKind::Identifier { .. }
+        )
 }
 
 /// The name of the temporary the `position`th new argument of a marked call is evaluated

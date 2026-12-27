@@ -166,6 +166,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [BUG-59](bug-59.md) | bug | low | open | A `case` branch one column right of its siblings is accepted |
 | [BUG-60](bug-60.md) | bug | high | open | An operator emits a call to a local name when one hides the function it stands for |
 | [BUG-61](bug-61.md) | bug | low | open | A `let` pattern that binds no variable is never compared with its value's type |
+| [BUG-62](bug-62.md) | bug | medium | open | A declaration with many type constraints overflows the compiler's stack |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |
@@ -389,7 +390,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | GEN-23 | task | — | closed 2026-12-13 | An `unsafe` facade's forwarding code does not catch what its companion throws |
 | GEN-24 | task | — | closed 2026-10-04 | A class member, an instance and a constrained function are not emitted |
 | GEN-25 | task | — | closed 2026-10-02 | A record, a field access, an update, an accessor and a record pattern are not emitted |
-| [GEN-26](gen-26.md) | task | — | open | A `case` over a tuple of constructors emits code exponential in its number of branches |
+| GEN-26 | task | — | closed 2026-12-27 | A `case` over a tuple of constructors emits code exponential in its number of branches |
 | GEN-27 | task | — | closed 2026-12-27 | A `let` expression is not emitted |
 | GEN-28 | task | — | closed 2026-12-26 | A companion module that throws as it loads does not abort naming its export |
 | [GEN-29](gen-29.md) | task | — | open | A list crosses the JavaScript facade boundary as a `Cons` chain, not as an array |

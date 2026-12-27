@@ -839,6 +839,13 @@ fn test_root<'a>(outcome: Outcome, matched: Decision<'a>, default: Decision<'a>)
     }
 }
 
+fn shared<'a>(branch: Decision<'a>, fallback: Decision<'a>) -> Decision<'a> {
+    Decision::Shared {
+        branch: Box::new(branch),
+        fallback: Box::new(fallback),
+    }
+}
+
 fn fail<'a>(declaration: &str) -> Decision<'a> {
     Decision::Fail {
         declaration: Name::new(declaration),
@@ -1199,7 +1206,7 @@ fn two_branches_on_the_same_constructor_keep_source_order() {
 /// A constructor nested inside another is a `Test` of its own, one step below
 /// [`Occurrence::Root`]: `Wrapper (Circle n)` tests the scrutinee for `Wrapper`, then
 /// `Wrapper`'s argument for `Circle`, and binds `n` two steps down, at the type `Circle`
-/// declares for it. Each of the two `Test`s falls back to the wildcard branch's leaf.
+/// declares for it. The two `Test`s share one fallback, the wildcard branch's leaf.
 ///
 /// Mutation-checked two ways, each red on its own: having `decision::lower`'s
 /// `Constructor` arm push each argument at `occurrence` itself rather than at
@@ -1238,22 +1245,93 @@ fn a_nested_constructor_is_a_test_below_the_root() {
     let argument = Occurrence::Root.field(Step::ConstructorArgument(0));
     assert_eq!(
         tree,
-        test_root(
-            test_constructor("Wrapper", "Wrapper", 0, 1),
-            Decision::Test {
-                scrutinee: argument.clone(),
-                outcome: test_constructor("Shape", "Circle", 1, 1),
-                matched: Box::new(leaf(
-                    vec![binding(
-                        "n",
-                        argument.field(Step::ConstructorArgument(0)),
-                        count
-                    )],
-                    bodies[0],
-                )),
-                default: Box::new(leaf(vec![], bodies[1])),
-            },
-            leaf(vec![], bodies[1]),
+        shared(
+            test_root(
+                test_constructor("Wrapper", "Wrapper", 0, 1),
+                Decision::Test {
+                    scrutinee: argument.clone(),
+                    outcome: test_constructor("Shape", "Circle", 1, 1),
+                    matched: Box::new(leaf(
+                        vec![binding(
+                            "n",
+                            argument.field(Step::ConstructorArgument(0)),
+                            count
+                        )],
+                        bodies[0],
+                    )),
+                    default: Box::new(Decision::Fallback),
+                },
+                Decision::Fallback,
+            ),
+            leaf(vec![], bodies[1])
+        )
+    );
+}
+
+/// The tree is the size of the branches and not of their product: a branch of two tests
+/// stands beside one tree for the branches after it, a branch of one test holds that tree
+/// as its `default`, and the last fallback, `Fail`, is there once.
+///
+/// Mutation-checked by having `decision::build` treat every branch as one that makes a
+/// single test, whose tests each hold a clone of the later branches' tree: the `Off, _` branch is
+/// then there twice, and the assertion goes red.
+#[test]
+fn a_fallback_of_several_tests_is_shared() {
+    let module = ir_of(indoc! {r#"
+        module Test exposing (Flag, both)
+
+        type Flag
+          = On
+          | Off
+
+        both : ( Flag, Flag ) -> Int
+        both flags =
+          case flags of
+            ( On, On ) ->
+              1
+
+            ( Off, _ ) ->
+              2
+
+            ( On, Off ) ->
+              3
+    "#});
+
+    let (tree, bodies) = case_tree(declaration(&module, "both"), "both");
+
+    let test = |position, name, index, matched, default| Decision::Test {
+        scrutinee: Occurrence::Root.field(Step::TupleElement(position)),
+        outcome: test_constructor("Flag", name, index, 0),
+        matched: Box::new(matched),
+        default: Box::new(default),
+    };
+    let next = || Decision::Fallback;
+    assert_eq!(
+        tree,
+        shared(
+            test(
+                0,
+                "On",
+                0,
+                test(1, "On", 0, leaf(vec![], bodies[0]), next()),
+                next()
+            ),
+            test(
+                0,
+                "Off",
+                1,
+                leaf(vec![], bodies[1]),
+                shared(
+                    test(
+                        0,
+                        "On",
+                        0,
+                        test(1, "Off", 1, leaf(vec![], bodies[2]), next()),
+                        next()
+                    ),
+                    fail("both"),
+                ),
+            ),
         )
     );
 }

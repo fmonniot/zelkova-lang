@@ -16,7 +16,7 @@
 //! tries a `case`'s branches in the order written and commits to the first that
 //! matches, never another. [`build`] follows that literally. A [`Decision::Test`] checks
 //! one value against one [`Outcome`]: `matched` is the rest of the same branch, and
-//! `default` is the tree for every branch after it — a chain, not a table grouping every
+//! `default` goes on to the branches after it — a chain, not a table grouping every
 //! branch that tests the same value into one node. A backend that wants a `switch` can
 //! flatten a run of `Test`s on the same occurrence itself.
 //!
@@ -40,17 +40,23 @@
 //! tree for the branches after this one: a pattern that fails part-way through fails as
 //! a whole.
 //!
-//! That fallback tree is copied into each such `default` rather than shared, since a
-//! [`Decision`] is a tree and not a graph. A branch with `k` refutable parts (each
-//! constructor or literal anywhere in its pattern) holds `k` copies of the tree for the
-//! branches after it, and those branches were built the same way, so the tree's size is
-//! the *product* over the branches of each one's `k`, not the sum. A pattern that tests
-//! at most one value, as every branch did while a sub-pattern below the top could only
-//! be irrefutable, keeps that linear. A `case` over a tuple of constructors does not:
-//! eight branches over `(Flag, Flag, Flag)` come to 3^8 copies of the final `Fail` and
-//! 2.2 MB of JavaScript, and sixteen over a `(Msg, State)` pair to 2^16 copies and about
-//! 40 MB. Nothing bounds it or reports it. `GEN-26` tracks the fix; this pass does not
-//! do it.
+//! # A fallback is written once
+//!
+//! A branch that makes two or more tests has that many places to fall back from and one
+//! tree to fall back to. The tree stands once, in a [`Decision::Shared`] around the
+//! branch, and each of the branch's tests has [`Decision::Fallback`] as its `default`: go
+//! on to that tree. A branch that makes one test holds the tree as that test's `default`,
+//! and one that makes none has no use for it. So every branch's body and tests are in the
+//! tree at most once, and its size is the *sum* over the branches of their tests. Were the
+//! tree for the later branches copied into each `default` instead, the size would be the
+//! *product*: sixteen branches over a pair of constructors would come to 2^16 copies of
+//! the last fallback.
+//!
+//! The sharing is a node and not a pointer two parents hold, so whatever walks, compares
+//! or prints a [`Decision`] by recursion visits each node once and does not have to know
+//! which it has seen. It also has the shape a structured target wants: `branch` is a block
+//! and a `Fallback` leaves it, which is a `br` in WebAssembly and in JavaScript is falling
+//! off the end of an `if`.
 //!
 //! A sub-pattern may be any pattern, so a constructor or a literal nested inside another
 //! pattern is a `Test` below [`Occurrence::Root`], and a binding may sit any number of
@@ -124,9 +130,8 @@ pub struct Binding {
 ///
 /// `'a` is the lifetime of the [`TypedTerm`] the branches were built from: a leaf
 /// borrows its branch's body rather than cloning it, since [`TypedTerm`] carries no
-/// `Clone` impl. A body can appear in more than one leaf once a fallback tree is copied
-/// (see this module's doc comment), which a borrow makes free in the IR; a backend that
-/// writes each leaf out writes the body once per leaf (`GEN-26`).
+/// `Clone` impl. A body appears in at most one leaf (*A fallback is written once*, in this
+/// module's doc comment).
 ///
 /// Two trees are equal when they have the same shape and each pair of leaves borrows
 /// the *same* body — compared by address, since [`TypedTerm`] has no `PartialEq`. That
@@ -134,13 +139,27 @@ pub struct Binding {
 #[derive(Debug, Clone)]
 pub enum Decision<'a> {
     /// Check the value at `scrutinee` against `outcome`: `matched` if it is that value,
-    /// `default` if it is not.
+    /// `default` if it is not. `default` is [`Decision::Fallback`] when the branch this
+    /// test belongs to makes another, and the tree for the later branches when it does not.
     Test {
         scrutinee: Occurrence,
         outcome: Outcome,
         matched: Box<Decision<'a>>,
         default: Box<Decision<'a>>,
     },
+    /// One branch that makes two or more tests, and the tree for the branches after it,
+    /// which each of those tests falls back to: go through `branch`, and on to `fallback`
+    /// on reaching a [`Decision::Fallback`] there.
+    ///
+    /// `branch` is that branch alone: [`Decision::Test`]s down to one [`Decision::Leaf`],
+    /// with every `default` a `Fallback` and no `Shared` among them. So a `Fallback`
+    /// belongs to the one `Shared` whose `branch` it is in, and needs no name to say so.
+    Shared {
+        branch: Box<Decision<'a>>,
+        fallback: Box<Decision<'a>>,
+    },
+    /// A test of a [`Decision::Shared`]'s `branch` failed: go on to its `fallback`.
+    Fallback,
     /// A branch matched: its bindings, each already named and given the occurrence to
     /// read it from, and its body.
     Leaf {
@@ -195,6 +214,14 @@ impl PartialEq for Decision<'_> {
                     && default == other_default
             }
             (
+                Decision::Shared { branch, fallback },
+                Decision::Shared {
+                    branch: other_branch,
+                    fallback: other_fallback,
+                },
+            ) => branch == other_branch && fallback == other_fallback,
+            (Decision::Fallback, Decision::Fallback) => true,
+            (
                 Decision::Leaf { bindings, body },
                 Decision::Leaf {
                     bindings: other_bindings,
@@ -224,96 +251,95 @@ pub fn build<'a>(
     branches: &'a [(TermPattern, Box<TypedTerm>)],
     declaration: &Name,
 ) -> Decision<'a> {
-    let Some(((pattern, body), rest)) = branches.split_first() else {
-        return Decision::Fail {
-            declaration: declaration.clone(),
-        };
+    let fail = Decision::Fail {
+        declaration: declaration.clone(),
     };
 
-    let on_fail = build(scrutinee, rest, declaration);
-    lower(
-        vec![(Occurrence::Root, scrutinee.clone(), pattern)],
-        Vec::new(),
-        body,
-        &on_fail,
-    )
+    branches.iter().rev().fold(fail, |rest, (pattern, body)| {
+        let (mut tests, bindings) = lower(scrutinee, pattern);
+        let leaf = Decision::Leaf { bindings, body };
+        let test = |(scrutinee, outcome), matched, default| Decision::Test {
+            scrutinee,
+            outcome,
+            matched: Box::new(matched),
+            default: Box::new(default),
+        };
+
+        if tests.len() > 1 {
+            let branch = tests.into_iter().rev().fold(leaf, |matched, checked| {
+                test(checked, matched, Decision::Fallback)
+            });
+            Decision::Shared {
+                branch: Box::new(branch),
+                fallback: Box::new(rest),
+            }
+        } else {
+            match tests.pop() {
+                Some(only) => test(only, leaf, rest),
+                None => leaf,
+            }
+        }
+    })
 }
 
-/// One branch's pattern, still to be lowered: the sub-patterns not yet walked, each at
-/// its occurrence and with the type of the value there, as a stack whose next entry is
-/// its last; the bindings gathered so far; the branch's body; and the tree for the
-/// branches after it, which every `Test` falls back to.
-fn lower<'a>(
-    mut pending: Vec<(Occurrence, Type, &'a TermPattern)>,
-    mut bindings: Vec<Binding>,
-    body: &'a TypedTerm,
-    on_fail: &Decision<'a>,
-) -> Decision<'a> {
-    let Some((occurrence, tpe, pattern)) = pending.pop() else {
-        return Decision::Leaf { bindings, body };
-    };
+/// What one branch's `pattern` asks of a value of type `scrutinee`, and what it binds: its
+/// tests in the order they are made, and its bindings in the order they are written.
+fn lower(scrutinee: &Type, pattern: &TermPattern) -> (Vec<(Occurrence, Outcome)>, Vec<Binding>) {
+    let mut tests = Vec::new();
+    let mut bindings = Vec::new();
+    // The sub-patterns not yet walked, each at its occurrence and with the type of the
+    // value there, as a stack whose next entry is its last. So the parts of a pattern are
+    // pushed in reverse: the next one walked is the first written.
+    let mut pending = vec![(Occurrence::Root, scrutinee.clone(), pattern)];
 
-    match &pattern.kind {
-        // The unit type has one value, so a value of it always matches `()`: no test,
-        // and nothing to bind. A constructor pattern that cannot be read as one (a hole)
-        // has no case to test for; no backend emits a tree built from one, since an error
-        // stands behind it.
-        TermPatternKind::Anything | TermPatternKind::Unit | TermPatternKind::Hole { .. } => {
-            lower(pending, bindings, body, on_fail)
-        }
-        TermPatternKind::Bind(name) => {
-            bindings.push(Binding {
+    while let Some((occurrence, tpe, pattern)) = pending.pop() {
+        match &pattern.kind {
+            // The unit type has one value, so a value of it always matches `()`: no test,
+            // and nothing to bind. A constructor pattern that cannot be read as one (a hole)
+            // has no case to test for; no backend emits a tree built from one, since an error
+            // stands behind it.
+            TermPatternKind::Anything | TermPatternKind::Unit | TermPatternKind::Hole { .. } => {}
+            TermPatternKind::Bind(name) => bindings.push(Binding {
                 name: name.clone(),
                 occurrence,
                 tpe,
-            });
-            lower(pending, bindings, body, on_fail)
-        }
-        TermPatternKind::Tuple { elements } => {
-            let elements: Vec<_> = elements.iter().enumerate().collect();
-            for (position, element) in elements.into_iter().rev() {
-                pending.push((
-                    occurrence.field(Step::TupleElement(position)),
-                    element.tpe.clone(),
-                    &element.pattern,
-                ));
+            }),
+            TermPatternKind::Tuple { elements } => {
+                let elements: Vec<_> = elements.iter().enumerate().collect();
+                for (position, element) in elements.into_iter().rev() {
+                    pending.push((
+                        occurrence.field(Step::TupleElement(position)),
+                        element.tpe.clone(),
+                        &element.pattern,
+                    ));
+                }
             }
-            lower(pending, bindings, body, on_fail)
-        }
-        // Reversed for the reason a tuple's elements are: the next entry walked is the
-        // first written.
-        TermPatternKind::Record { fields } => {
-            for field in fields.iter().rev() {
-                pending.push((
-                    occurrence.field(Step::Field(field.label.clone())),
-                    field.value.tpe.clone(),
-                    &field.value.pattern,
-                ));
+            TermPatternKind::Record { fields } => {
+                for field in fields.iter().rev() {
+                    pending.push((
+                        occurrence.field(Step::Field(field.label.clone())),
+                        field.value.tpe.clone(),
+                        &field.value.pattern,
+                    ));
+                }
             }
-            lower(pending, bindings, body, on_fail)
-        }
-        TermPatternKind::Literal { value, .. } => Decision::Test {
-            matched: Box::new(lower(pending, bindings, body, on_fail)),
-            default: Box::new(on_fail.clone()),
-            outcome: Outcome::Literal(value.clone()),
-            scrutinee: occurrence,
-        },
-        TermPatternKind::Constructor { ctor, args, .. } => {
-            for (position, arg) in args.iter().enumerate().rev() {
-                pending.push((
-                    occurrence.field(Step::ConstructorArgument(position)),
-                    arg.tpe.clone(),
-                    &arg.pattern,
-                ));
+            TermPatternKind::Literal { value, .. } => {
+                tests.push((occurrence, Outcome::Literal(value.clone())));
             }
-            Decision::Test {
-                matched: Box::new(lower(pending, bindings, body, on_fail)),
-                default: Box::new(on_fail.clone()),
-                outcome: Outcome::Constructor(ctor.clone()),
-                scrutinee: occurrence,
+            TermPatternKind::Constructor { ctor, args, .. } => {
+                for (position, arg) in args.iter().enumerate().rev() {
+                    pending.push((
+                        occurrence.field(Step::ConstructorArgument(position)),
+                        arg.tpe.clone(),
+                        &arg.pattern,
+                    ));
+                }
+                tests.push((occurrence, Outcome::Constructor(ctor.clone())));
             }
         }
     }
+
+    (tests, bindings)
 }
 
 #[cfg(test)]
@@ -380,10 +406,17 @@ mod tests {
         })
     }
 
+    fn shared<'a>(branch: Decision<'a>, fallback: Decision<'a>) -> Decision<'a> {
+        Decision::Shared {
+            branch: Box::new(branch),
+            fallback: Box::new(fallback),
+        }
+    }
+
     /// `Just (Just x) -> 1 ; _ -> 0` on a `Maybe (Maybe Int)`: the inner `Just` is a
-    /// `Test` of its own, one step below the root, whose `default` is the wildcard
-    /// branch's leaf — the same tree the outer `Test` falls back to — and `x` is bound
-    /// two steps down, at the inner argument's type.
+    /// `Test` of its own, one step below the root, and `x` is bound two steps down, at the
+    /// inner argument's type. Both `Test`s fall back to the wildcard branch's leaf, which
+    /// stands once.
     ///
     /// Mutation-checked by having `lower`'s `Constructor` arm bind each argument's
     /// sub-pattern at `occurrence` rather than at `occurrence.field(..)`: the inner
@@ -408,31 +441,34 @@ mod tests {
         let argument = Occurrence::Root.field(Step::ConstructorArgument(0));
         assert_eq!(
             tree,
-            Decision::Test {
-                scrutinee: Occurrence::Root,
-                outcome: Outcome::Constructor(just()),
-                matched: Box::new(Decision::Test {
-                    scrutinee: argument.clone(),
+            shared(
+                Decision::Test {
+                    scrutinee: Occurrence::Root,
                     outcome: Outcome::Constructor(just()),
-                    matched: Box::new(Decision::Leaf {
-                        bindings: vec![Binding {
-                            name: "x".to_string(),
-                            occurrence: argument.field(Step::ConstructorArgument(0)),
-                            tpe: int(),
-                        }],
-                        body: &branches[0].1,
+                    matched: Box::new(Decision::Test {
+                        scrutinee: argument.clone(),
+                        outcome: Outcome::Constructor(just()),
+                        matched: Box::new(Decision::Leaf {
+                            bindings: vec![Binding {
+                                name: "x".to_string(),
+                                occurrence: argument.field(Step::ConstructorArgument(0)),
+                                tpe: int(),
+                            }],
+                            body: &branches[0].1,
+                        }),
+                        default: Box::new(Decision::Fallback),
                     }),
-                    default: Box::new(fallback.clone()),
-                }),
-                default: Box::new(fallback),
-            }
+                    default: Box::new(Decision::Fallback),
+                },
+                fallback
+            )
         );
     }
 
     /// `(1, y, 2) -> 1 ; _ -> 0` on an `(Int, Int, Int)`: the tuple itself is not
     /// tested, its first and third elements are, in that order, and `y` is bound only
-    /// once both tests have passed. Each of the two `Test`s falls back to the wildcard
-    /// branch's leaf, its own copy of it.
+    /// once both tests have passed. The two `Test`s fall back to the wildcard branch's one
+    /// leaf.
     ///
     /// Mutation-checked by pushing a tuple's elements onto `lower`'s stack in source
     /// order rather than reversed, so they are walked right to left: the third
@@ -473,24 +509,27 @@ mod tests {
         let element = |position| Occurrence::Root.field(Step::TupleElement(position));
         assert_eq!(
             tree,
-            Decision::Test {
-                scrutinee: element(0),
-                outcome: Outcome::Literal(LiteralValue::Int(1)),
-                matched: Box::new(Decision::Test {
-                    scrutinee: element(2),
-                    outcome: Outcome::Literal(LiteralValue::Int(2)),
-                    matched: Box::new(Decision::Leaf {
-                        bindings: vec![Binding {
-                            name: "y".to_string(),
-                            occurrence: element(1),
-                            tpe: int(),
-                        }],
-                        body: &branches[0].1,
+            shared(
+                Decision::Test {
+                    scrutinee: element(0),
+                    outcome: Outcome::Literal(LiteralValue::Int(1)),
+                    matched: Box::new(Decision::Test {
+                        scrutinee: element(2),
+                        outcome: Outcome::Literal(LiteralValue::Int(2)),
+                        matched: Box::new(Decision::Leaf {
+                            bindings: vec![Binding {
+                                name: "y".to_string(),
+                                occurrence: element(1),
+                                tpe: int(),
+                            }],
+                            body: &branches[0].1,
+                        }),
+                        default: Box::new(Decision::Fallback),
                     }),
-                    default: Box::new(fallback.clone()),
-                }),
-                default: Box::new(fallback),
-            }
+                    default: Box::new(Decision::Fallback),
+                },
+                fallback
+            )
         );
     }
 }
