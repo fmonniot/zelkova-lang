@@ -3,7 +3,8 @@
 //! The server is one loop. A message that could change what a check finds — a document
 //! opened, changed, saved or closed, or a file changed on disk — asks for a check. The check
 //! runs once no other message has come for [`SETTLE`], so of several changes waiting only
-//! the newest is checked, and the loop reads nothing while it runs.
+//! the newest is checked. The loop reads nothing while a check runs, so a client that asks the
+//! server to end, or is gone, in the middle of one is noticed when the check is done.
 //!
 //! # What is checked
 //!

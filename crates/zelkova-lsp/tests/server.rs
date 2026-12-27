@@ -22,6 +22,8 @@ struct Client {
     stdin: Option<ChildStdin>,
     messages: Receiver<Value>,
     version: i32,
+    /// What [`together`](Self::together) has gathered, while it runs.
+    held: Option<String>,
 }
 
 impl Client {
@@ -82,14 +84,31 @@ impl Client {
             stdin,
             messages,
             version: 0,
+            held: None,
         }
     }
 
     fn write(&mut self, message: Value) {
         let body = message.to_string();
+        let framed = format!("Content-Length: {}\r\n\r\n{body}", body.len());
+        match &mut self.held {
+            Some(held) => held.push_str(&framed),
+            None => self.write_bytes(&framed),
+        }
+    }
+
+    fn write_bytes(&mut self, bytes: &str) {
         let stdin = self.stdin.as_mut().unwrap();
-        write!(stdin, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        stdin.write_all(bytes.as_bytes()).unwrap();
         stdin.flush().unwrap();
+    }
+
+    /// Send every message `send` writes in one write.
+    fn together(&mut self, send: impl FnOnce(&mut Client)) {
+        self.held = Some(String::new());
+        send(self);
+        let held = self.held.take().unwrap();
+        self.write_bytes(&held);
     }
 
     fn request(&mut self, id: i32, method: &str, params: Value) {
@@ -256,8 +275,13 @@ fn a_type_error_is_published_where_it_is_and_cleared_when_it_is_fixed() {
     let diagnostic = client.diagnostic(&main);
     assert_eq!(diagnostic["range"], range(7, 6, 7));
     assert_eq!(diagnostic["severity"], 1);
-    let message = diagnostic["message"].as_str().unwrap();
-    assert!(message.starts_with("[Main] "), "{message}");
+    assert_eq!(
+        diagnostic["message"],
+        "[Main] cannot match `T` with `U`\n\
+         this value\n\
+         in the declaration of `one`\n\
+         a declaration's body must have the type its annotation declares"
+    );
     // What the annotation's own label says is beside it, not in the message.
     let related = &diagnostic["relatedInformation"][0]["location"];
     assert_eq!(related["uri"], main.as_str());
@@ -554,6 +578,70 @@ fn a_closed_document_is_read_from_disk_again() {
     client.cleared(&main);
 }
 
+/// A package whose manifest is gone is one no more: its diagnostics are cleared, and nothing
+/// is said of the missing manifest.
+#[test]
+fn a_package_without_a_manifest_any_more_is_not_checked() {
+    let package = directory(
+        "manifest_gone",
+        &[("zelkova.toml", MANIFEST), ("src/Main.zel", GOOD)],
+    );
+    let main = uri(&package, "src/Main.zel");
+    let mut client = Client::start(json!(null));
+    client.open(&main, &bad());
+    client.diagnostic(&main);
+
+    std::fs::remove_file(package.join("zelkova.toml")).unwrap();
+    client.notify("workspace/didChangeWatchedFiles", json!({ "changes": [] }));
+    // `Main` is published before `zelkova.toml` would be, and all of it before the answer.
+    client.cleared(&main);
+    client.request(2, "textDocument/hover", json!({}));
+    client.wait("the answer", |message| {
+        assert_ne!(
+            message["method"], "textDocument/publishDiagnostics",
+            "{message}"
+        );
+        (message["id"] == 2).then_some(())
+    });
+}
+
+/// One file open under two spellings of its URI is published under both.
+#[test]
+fn a_file_is_published_under_every_uri_it_is_open_under() {
+    let package = directory(
+        "two_uris",
+        &[("zelkova.toml", MANIFEST), ("src/Main.zel", &bad())],
+    );
+    let plain = uri(&package, "src/Main.zel");
+    let escaped = uri(&package, "src/%4Dain.zel");
+    let mut client = Client::start(json!(null));
+
+    client.together(|client| {
+        client.open(&plain, &bad());
+        client.open(&escaped, &bad());
+    });
+    // Published in the order of the URIs, `%` before `M`.
+    client.diagnostic(&escaped);
+    client.diagnostic(&plain);
+}
+
+/// A source opened through a symbolic link that leads into a package, from a directory that is
+/// in none.
+#[cfg(unix)]
+#[test]
+fn a_source_reached_through_a_link_is_checked() {
+    let root = directory(
+        "linked",
+        &[("app/zelkova.toml", MANIFEST), ("app/src/Main.zel", GOOD)],
+    );
+    std::os::unix::fs::symlink(root.join("app/src"), root.join("elsewhere")).unwrap();
+    let main = uri(&root, "elsewhere/Main.zel");
+    let mut client = Client::start(json!(null));
+
+    client.open(&main, &bad());
+    assert_eq!(client.diagnostic(&main)["range"], range(7, 6, 7));
+}
+
 /// A module of `tests/`, which only a check that includes the tests reads.
 #[test]
 fn a_test_module_is_checked_with_its_package() {
@@ -671,8 +759,12 @@ fn a_document_of_no_package_is_left_alone() {
     });
 }
 
-/// The newest of the changes is the one whose diagnostics stand. Each publication says which
-/// version of the document it is about.
+/// The newest of the changes is the one whose diagnostics stand, and most of the others are
+/// not checked at all. Each publication says which version of the document it is about.
+///
+/// The changes are written together, so that how many are waiting at once does not hang on
+/// how fast this test runs. Mutation-checked by checking after every message, which publishes
+/// all 402 versions.
 #[test]
 fn the_newest_change_is_checked() {
     let package = directory(
@@ -683,17 +775,23 @@ fn the_newest_change_is_checked() {
     let mut client = Client::start(json!(null));
 
     client.open(&main, GOOD);
-    for _ in 0..200 {
+    client.together(|client| {
+        for _ in 0..200 {
+            client.change(&main, &bad());
+            client.change(&main, GOOD);
+        }
         client.change(&main, &bad());
-        client.change(&main, GOOD);
-    }
-    client.change(&main, &bad());
+    });
     let last = client.version;
+    let versions = std::cell::RefCell::new(std::collections::BTreeSet::new());
     let list = client.wait("the last version", |message| {
         let params = &message["params"];
+        versions.borrow_mut().extend(params["version"].as_i64());
         (params["version"] == last).then(|| params["diagnostics"].clone())
     });
     assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    let checked = versions.borrow().len();
+    assert!(checked < 100, "{checked} versions of {last} were checked");
 }
 
 /// Requests and notifications the server does not know, parameters that are not what the
@@ -768,7 +866,7 @@ fn exit_alone_ends_the_server_badly() {
     assert_eq!(client.ended().code(), Some(1));
 }
 
-/// An editor that crashed leaves no server behind.
+/// An editor that crashed leaves no server behind, here between two checks.
 #[test]
 fn the_server_ends_when_its_input_closes() {
     let mut client = Client::start(json!(null));

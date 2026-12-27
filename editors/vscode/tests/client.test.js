@@ -53,7 +53,7 @@ test("the server is started from the PATH, for files of this language", async ()
   const { extension, seen } = load();
   await extension.activate();
   assert.strictEqual(seen.clients.length, 1);
-  assert.deepStrictEqual(seen.clients[0].server, { command: "zelkova-lsp" });
+  assert.strictEqual(seen.clients[0].server.command, "zelkova-lsp");
   assert.deepStrictEqual(seen.clients[0].options.documentSelector, [
     { scheme: "file", language: "zelkova" },
   ]);
@@ -64,10 +64,17 @@ test("the server is started from the PATH, for files of this language", async ()
 test("the setting names another server", async () => {
   const { extension, seen } = load({ settings: { "zelkova.server.path": "/opt/lsp" } });
   await extension.activate();
-  assert.deepStrictEqual(seen.clients[0].server, { command: "/opt/lsp" });
+  assert.strictEqual(seen.clients[0].server.command, "/opt/lsp");
 });
 
-test("a server that does not start is said once", async () => {
+// The client library starts a server with no directory given in the workspace's.
+test("the server is not started in the workspace", async () => {
+  const { extension, seen } = load();
+  await extension.activate();
+  assert.deepStrictEqual(seen.clients[0].server.options, { cwd: path.dirname(__dirname) });
+});
+
+test("a server that does not start is explained", async () => {
   const { extension, seen } = load({ startError: new Error("spawn ENOENT") });
   await extension.activate();
   assert.strictEqual(seen.warnings.length, 1);

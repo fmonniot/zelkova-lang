@@ -40,7 +40,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "The zelkova-lsp program to run. Left empty, it is looked up on the PATH."
+          "description": "The full path of the zelkova-lsp program to run. Left empty, it is looked up on the PATH."
         }
       }
     }

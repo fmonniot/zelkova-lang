@@ -42,9 +42,9 @@ Neither install route has been run against a VS Code build yet.
 
 Opening a `.zel` file under the `src/` or `tests/` of a package checks that package, its tests
 included, and lists what is found under *Problems*, in every file of the build. The text checked
-is the editor's, saved or not. An error with no place in a source, such as one about a
-dependency, is listed on the package's `zelkova.toml`, which is itself read from disk. A file
-outside every package is highlighted and not checked.
+is the editor's, saved or not. An error that is about no one source, such as one about a
+dependency or two modules of one name, is listed on the package's `zelkova.toml`, which is
+itself read from disk. A file outside every package is highlighted and not checked.
 
 To try it: open the repository, open `std/core/src/Maybe.zel`, and see that *Problems* stays
 empty. Change the last branch of `withDefault` from `default` to `maybe` without saving, and the

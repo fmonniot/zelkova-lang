@@ -189,3 +189,69 @@ impl Converter<'_> {
         path.map_or_else(|| self.manifest.clone(), normalise)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where an error is shown when it has no primary label. Few errors the compiler reports
+    /// today have none, so the reports here are written out.
+    ///
+    /// Mutation-checked by answering `Place::Build` for either error's place in
+    /// `CompilationError::reports`, by looking for no label but the primary one, and by
+    /// showing every report with no label on the manifest.
+    #[test]
+    fn an_error_with_no_primary_label_is_shown_in_its_module() {
+        let package =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/package_lets");
+        let source = package.join("src/Loops.zel");
+        let open = OpenUris::default();
+
+        for text in [
+            // One a phase finds, and one the parser does.
+            "module Loops exposing (x)\n\nx = nope\n",
+            "module Loops exposing (x)\n\nx = )\n",
+        ] {
+            let mut overlay = Overlay::new();
+            overlay.insert(&source, text.to_string());
+            let check = check_package_with_tests(&package, &overlay).unwrap();
+            let place = check
+                .errors
+                .iter()
+                .flat_map(CompilationError::reports)
+                .map(|report| report.place)
+                .find(|place| matches!(place, Place::Module(_)))
+                .unwrap();
+            let Place::Module(id) = place else {
+                unreachable!()
+            };
+            assert_eq!(
+                normalise(check.sources.path(id).unwrap()),
+                normalise(&source)
+            );
+
+            let shown = |place: &Place, labels: Vec<Label<SourceFileId>>| {
+                let mut converter = Converter {
+                    manifest: normalise(&package.join(MANIFEST_FILE_NAME)),
+                    sources: &check.sources,
+                    encoding: Encoding::Utf16,
+                    open: &open,
+                    found: ByFile::new(),
+                };
+                converter.add(Report {
+                    diagnostic: Diagnostic::error().with_labels(labels),
+                    place: place.clone(),
+                });
+                let (path, list) = converter.found.pop_first().unwrap();
+                (path, list[0].range.start.line)
+            };
+            let start = text.find("x =").unwrap();
+            let label = Label::secondary(id, start..start + 1);
+
+            assert_eq!(shown(&place, vec![]), (normalise(&source), 0));
+            assert_eq!(shown(&place, vec![label]), (normalise(&source), 2));
+            let manifest = normalise(&package.join(MANIFEST_FILE_NAME));
+            assert_eq!(shown(&Place::Build, vec![]), (manifest, 0));
+        }
+    }
+}

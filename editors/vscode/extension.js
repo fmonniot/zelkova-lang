@@ -15,7 +15,9 @@ async function activate() {
   client = new LanguageClient(
     "zelkova",
     "Zelkova",
-    { command },
+    // Without a directory of its own the server is started in the workspace, where Windows
+    // looks for a bare name before the PATH: a workspace could then supply the program.
+    { command, options: { cwd: __dirname } },
     { documentSelector: [{ scheme: "file", language: "zelkova" }] },
   );
 
@@ -23,7 +25,8 @@ async function activate() {
     await client.start();
   } catch (error) {
     client = undefined;
-    // Highlighting works without the server, so this is said once and nothing else stops.
+    // Highlighting works without the server, so nothing else stops. The client library has
+    // shown an error of its own by now; this one says what to do about it.
     vscode.window.showWarningMessage(
       `The Zelkova language server did not start: ${error.message}. ` +
         `"${command}" has to be on the PATH, or set in "zelkova.server.path".`,
