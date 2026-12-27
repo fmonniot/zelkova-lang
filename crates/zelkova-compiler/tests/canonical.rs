@@ -3600,8 +3600,8 @@ fn tuple_type_of_four_is_a_parse_error() {
 /// it or the argument of its arrow, is reported as a tuple that is too long, at the `,`
 /// before its fourth element and with no mention of `=>`.
 ///
-/// Verified by making `UnfollowedList` in `grammar.lalrpop` require its `->`, which turns
-/// the first case red, and by removing its `"->"?`, which turns the second red.
+/// Verified by making `UnfollowedList`'s `AfterList` in `grammar.lalrpop` required, which
+/// turns the first case red, and by removing its `"->"`, which turns the second red.
 #[test]
 fn tuple_type_of_four_leading_an_annotation_is_a_parse_error() {
     for annotation in [

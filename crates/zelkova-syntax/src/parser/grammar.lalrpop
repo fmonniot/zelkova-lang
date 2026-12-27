@@ -790,7 +790,7 @@ ConstrainedType: (Option<Context>, Type) = {
     <Type> => (None, <>),
     <ctx:Type> "=>" <t:Type> => (Some(Context::from_type(ctx)), t),
     <list:LongList> "=>" <t:Type> => (Some(list.0), t),
-    <UnfollowedList> Type?,
+    <UnfollowedList> AfterList?,
 }
 
 // Four or more types in parentheses, and where the `,` before the fourth is.
@@ -803,14 +803,24 @@ LongList: (Context, Span<BytePos>) = {
     },
 }
 
-// A `LongList` where the annotation ends, or goes on with `->` or with a type, instead of
-// `=>`. It is a nonterminal of its own, with the rest of the annotation outside it, so that
-// it is reduced, and fails, before that rest is read.
+// A `LongList` with no `=>` after it. It is a nonterminal of its own, with what follows
+// outside it, so that it is reduced, and fails, before that is read.
 UnfollowedList: (Option<Context>, Type) = {
-    <list:LongList> "->"? =>? Err(ParseError::User {
+    <list:LongList> =>? Err(ParseError::User {
         error: Error::long_type_list(&list.0, list.1),
     }),
 }
+
+// What may be written after a `LongList` for `UnfollowedList` to be what fails, beside the
+// end of the annotation. It is never read: it is only what the reduction may look ahead to.
+AfterList: () = {
+    Type => (),
+    "->" => (),
+    "=" => (),
+    "|" => (),
+    "," => (),
+    ")" => (),
+};
 
 // `@L`/`@R` are captured *inside* each declaration production, never around the
 // `Decl` wrapper. `Decl`'s alternatives are `"open block" <X> "close block"` and the

@@ -636,8 +636,9 @@ fn assert_rejection(body: &str, message: &str, at: &str) {
 /// is read first.
 ///
 /// Mutation-checked by deleting `ConstrainedType`'s `UnfollowedList` alternative: each is
-/// then an unexpected token after the `)`. Moving the `Type?` beside
-/// `UnfollowedList` to the end of it turns the case with a second long tuple red.
+/// then an unexpected token after the `)`. Moving the `AfterList?` beside
+/// `UnfollowedList` to the end of it turns the case with a second long tuple red, and
+/// deleting an alternative of `AfterList` the case where that token follows.
 #[test]
 fn a_long_tuple_type_where_a_context_could_stand_is_one_error_on_its_fourth_comma() {
     let four = "a tuple has two or three elements, this one has 4";
@@ -651,6 +652,11 @@ fn a_long_tuple_type_where_a_context_could_stand_is_one_error_on_its_fourth_comm
             "f : (Int, Int, Int, Int) -> (Int, Int, Int, Char)\n",
             ", Int) -> (Int, Int, Int, Char)",
         ),
+        ("f : (Int, Int, Int, Int) -> 3\n", ", Int) -> 3"),
+        ("f : (Int, Int, Int, Int) = 1\n", ", Int) = 1"),
+        ("f : (Int, Int, Int, Int), Int\n", ", Int), Int"),
+        ("f : (Int, Int, Int, Int)) -> Int\n", ", Int)) -> Int"),
+        ("f : (Int, Int, Int, Int) | Int\n", ", Int) | Int"),
         (
             "f =\n  let\n    k : (Int, Int, Int, Int)\n    k = 1\n  in\n  k\n",
             ", Int)",
@@ -677,9 +683,9 @@ fn a_long_tuple_type_where_a_context_could_stand_is_one_error_on_its_fourth_comm
 /// `ERR-21`: where no context can stand, a tuple type is rejected at the fourth element's
 /// `,` as an unexpected token.
 ///
-/// Mutation-checked by adding one four-element argument, a
-/// `Type` alternative `QualTypeIdent "(" Type "," Type "," Type "," Type ")"` makes the
-/// constructor's argument parse.
+/// Mutation-checked by adding the `Type` alternative
+/// `QualTypeIdent "(" Type "," Type "," Type "," Type ")"`, with which the constructor's
+/// argument parses.
 #[test]
 fn a_long_tuple_type_where_no_context_can_stand_is_an_unexpected_comma() {
     for body in [
