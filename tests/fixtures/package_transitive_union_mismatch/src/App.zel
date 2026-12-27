@@ -1,0 +1,10 @@
+-- `Size.Size` is this package's union and `AcmeMid.Lib.size` is of `acme-widgets`'
+-- one, which this package cannot name.
+module App exposing (f)
+
+import AcmeMid.Lib
+import Size
+
+
+f : Size.Size
+f = AcmeMid.Lib.size

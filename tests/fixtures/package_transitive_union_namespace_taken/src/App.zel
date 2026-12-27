@@ -1,0 +1,8 @@
+module App exposing (f)
+
+import AcmeMid.Lib
+import AcmeWidgets.Size
+
+
+f : AcmeWidgets.Size.Size
+f = AcmeMid.Lib.size

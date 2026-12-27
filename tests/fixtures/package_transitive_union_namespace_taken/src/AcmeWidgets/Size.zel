@@ -1,0 +1,4 @@
+module AcmeWidgets.Size exposing (Size(..))
+
+
+type Size = Mine

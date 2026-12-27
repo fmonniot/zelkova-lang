@@ -5583,6 +5583,71 @@ fn a_local_module_and_a_dependencys_of_one_name_declare_two_types() {
     );
 }
 
+/// The message of the one unification failure compiling `fixture` reports.
+fn one_mismatch(fixture: &str) -> String {
+    let error = compile_package(&fixture_package(fixture)).expect_err("two types are one");
+
+    let errors = type_errors(&error);
+    let [(_, error)] = errors.as_slice() else {
+        panic!("expected one type error, got {:?}", error);
+    };
+    assert!(
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "expected a unification failure, got {:?}",
+        error.kind
+    );
+    error.message()
+}
+
+/// Assert that `message` is a mismatch between `one` and `other`, in either order.
+fn assert_mismatch(message: &str, one: &str, other: &str) {
+    assert!(
+        message == format!("cannot match `{}` with `{}`", one, other)
+            || message == format!("cannot match `{}` with `{}`", other, one),
+        "expected `{}` against `{}`, got {:?}",
+        one,
+        other,
+        message
+    );
+}
+
+/// A union the package cannot import is written under its declaring package's
+/// namespace, which tells it from a local union of the same module and type name.
+///
+/// Mutation-checked by writing a module with no spelling by `name.to_name()` in
+/// `Spellings::spell`: the message reads `Size.Size` twice.
+#[test]
+fn a_union_reached_only_transitively_is_written_under_its_packages_namespace() {
+    let message = one_mismatch("package_transitive_union_mismatch");
+
+    assert_mismatch(&message, "AcmeWidgets.Size.Size", "Size.Size");
+}
+
+/// Two packages neither of which can be imported, holding a module and a type of one
+/// name each, are told apart by their namespaces.
+///
+/// Mutation-checked by writing a module with no spelling by `name.to_name()` in
+/// `Spellings::spell`: the message reads `Size.Size` twice.
+#[test]
+fn two_transitive_unions_of_one_name_are_told_apart() {
+    let message = one_mismatch("package_two_transitive_unions");
+
+    assert_mismatch(&message, "AcmeGadgets.Size.Size", "AcmeWidgets.Size.Size");
+}
+
+/// A package may name a module of its own `AcmeWidgets.Size` when it does not depend on
+/// `acme-widgets`. The words are then that module's, and the union of `acme-widgets`
+/// reached transitively is written with its package's name.
+///
+/// Mutation-checked by dropping the `self.0.values().any(..)` branch of
+/// `Spellings::spell`: the message reads `AcmeWidgets.Size.Size` twice.
+#[test]
+fn a_namespace_spelling_the_package_already_uses_is_not_given_to_another_union() {
+    let message = one_mismatch("package_transitive_union_namespace_taken");
+
+    assert_mismatch(&message, "acme-widgets:Size.Size", "AcmeWidgets.Size.Size");
+}
+
 /// The same clash, but with no shared *module* name: a local module named `Widget`
 /// (not `Size`) declares its own `type Size`, and the only thing it shares with the
 /// wrapped dependency's `AcmeWidgets.Size.Size` is the bare type name `Size`.

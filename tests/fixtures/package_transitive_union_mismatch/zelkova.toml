@@ -1,0 +1,10 @@
+# Depends on `acme-mid` only, so `acme-widgets`' `Size.Size` arrives through
+# `AcmeMid.Lib.size` and this package cannot import the module that declares it.
+name = "package-transitive-union-mismatch"
+version = "0.1.0"
+private-modules = []
+
+[dependencies.acme-mid]
+path = "../dep_mid"
+
+[test-dependencies]

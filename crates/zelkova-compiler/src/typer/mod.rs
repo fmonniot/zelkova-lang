@@ -3924,7 +3924,8 @@ enum AdtNames<'a> {
     /// `Size`.
     Unqualified,
     /// `Widget.Size`, or `AcmeWidgets.Size.Size`: the union's module as the checked
-    /// package spells it, then its own name — see [`Spellings`].
+    /// package spells it, then its own name. [`Spellings`] also says how one it cannot
+    /// import is written.
     Qualified(&'a Spellings),
 }
 
@@ -3968,6 +3969,12 @@ impl AdtNames<'_> {
 /// `AcmeWidgets.Size.Size` against `Size.Size` tells the two unions apart, and is what
 /// the checked package's own source writes; `Size.Size` against `Size.Size` would not,
 /// and the package name — `acme-widgets` — is a spelling no Zelkova source contains.
+///
+/// A module the checked package cannot import has no spelling in its source. One of its
+/// unions is written with the declaring package's namespace, then the module and the
+/// type, as a package that wraps that dependency would write it
+/// ([`DEC-32` decision
+/// 1](../../../../docs/decisions/dec-32.md#1--a-type-reachable-only-through-another-package-is-written-with-its-declaring-packages-namespace)).
 #[derive(Debug, Clone, Default)]
 struct Spellings(HashMap<ModuleName, Name>);
 
@@ -3996,15 +4003,33 @@ impl Spellings {
     }
 
     /// `name` as the checked package writes it: its module's spelling, then its own
-    /// name. A module with no spelling here — one the checked package cannot import,
-    /// whose union reached it through another module's signature — is written by its
-    /// own name.
+    /// name.
+    ///
+    /// A module with no spelling here — one the checked package cannot import, whose
+    /// union reached it through another module's signature — is written under its
+    /// package's [namespace](PackageName::namespace): `AcmeWidgets.Size.Size`.
+    /// `zelkova-core` is never wrapped, so one of its modules is written by its own name.
+    /// When the checked package already spells another module with those words, they are
+    /// that module's, and the union is written with its package's name instead,
+    /// `acme-widgets:Size.Size`, the form a diagnostic names a package's file in.
     fn spell(&self, name: &QualName) -> String {
         let module = ModuleName::new(name.package().clone(), name.module_name());
 
-        match self.0.get(&module) {
-            Some(spelling) => format!("{}.{}", spelling, name.unqualified_name()),
-            None => name.to_name().to_string(),
+        if let Some(spelling) = self.0.get(&module) {
+            return format!("{}.{}", spelling, name.unqualified_name());
+        }
+
+        let unimported = if name.package().is_core() {
+            name.module_name()
+        } else {
+            name.module_name()
+                .qualify_with(name.package().namespace().to_string())
+        };
+
+        if self.0.values().any(|spelling| *spelling == unimported) {
+            format!("{}:{}", name.package(), name.to_name())
+        } else {
+            format!("{}.{}", unimported, name.unqualified_name())
         }
     }
 }
@@ -6112,6 +6137,23 @@ mod tests {
         }
     }
 
+    /// The spellings of a package that imports the module of each of `names` under its
+    /// own name.
+    fn spellings_for(names: &[QualName]) -> Spellings {
+        Spellings(
+            names
+                .iter()
+                .map(|name| {
+                    let module = name.module_name();
+                    (
+                        ModuleName::new(name.package().clone(), module.clone()),
+                        module,
+                    )
+                })
+                .collect(),
+        )
+    }
+
     /// `ErrorKind::CircularType` names one type, but the solution a variable would
     /// have had to contain itself in is built out of everything it was unified
     /// against — so one type is enough to hold two same-named declarations.
@@ -6136,8 +6178,10 @@ mod tests {
             origin: Box::new(Origin::new(Reason::Annotation, NodeSpan::none())),
         };
 
+        let spellings = spellings_for(&[qual("Lib", "Box"), qual("A", "Size"), qual("B", "Size")]);
+
         assert_eq!(
-            kind.message(&Spellings::default()),
+            kind.message(&spellings),
             "circular type: a type variable would have to contain itself in \
              `Lib.Box A.Size B.Size`"
         );
@@ -6166,8 +6210,10 @@ mod tests {
             origin: Box::new(Origin::new(Reason::Annotation, NodeSpan::none())),
         };
 
+        let spellings = spellings_for(&[qual("Test", "Int")]);
+
         assert_eq!(
-            kind.message(&Spellings::default()),
+            kind.message(&spellings),
             "cannot match `Test.Int -> Basics.Float` with `Basics.Int -> Basics.Float`"
         );
     }
