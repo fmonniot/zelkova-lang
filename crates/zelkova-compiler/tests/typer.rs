@@ -10566,6 +10566,17 @@ fn a_literal_that_disagrees_with_its_context_gets_no_list_element_note() {
     }
 }
 
+/// The type the context wants is named first, and the literal's second (`ERR-42`).
+///
+/// Mutation-checked by swapping the two sides of the equation in `constraint::list_literal`.
+#[test]
+fn a_list_literal_that_disagrees_is_named_after_what_is_wanted() {
+    let source = "module Test exposing ()\n\nflag : Bool\nflag = True\n\nbad : Int\nbad = [flag]\n";
+    let errors = check_with_list(source).expect_err("expected a type error");
+    assert_eq!(errors.len(), 1, "{:?}", errors);
+    assert_eq!(errors[0].message(), "cannot match `Int` with `List Bool`");
+}
+
 /// The labels of the one type error of `declarations`, each as its text, its message and
 /// whether it is primary. The module it is checked in has `std/core`'s `Basics` and `List`
 /// in reach, and declares `flag : Bool`, `f : Int -> Int` and `cs : List Char -> Int`.
@@ -10749,7 +10760,9 @@ fn a_list_literal_of_the_wrong_elements_is_blamed_on_the_element() {
 /// Mutation-checked by building the outermost application out of `literal.tpe` in
 /// `constraint::list_literal`: the first is explained by the whole literal, and the
 /// second by the branch the literal is. With the literal's own equation dropped as well, the
-/// last is explained by `==`.
+/// `==` one is explained by `==`. Without the `rewritten` in `Constraint::component`, the
+/// `push` and `hd` ones are explained by the element, as one of a list the blamed text is
+/// not in.
 #[test]
 fn a_list_literal_explains_its_elements_by_an_element_and_the_rest_whole() {
     let siblings = "expected because of the other elements of this list";
@@ -10768,6 +10781,21 @@ fn a_list_literal_explains_its_elements_by_an_element_and_the_rest_whole() {
             "bad = [1] == 1",
             ("1", "this literal"),
             Some(("[1]", "expected because of this literal")),
+        ),
+        (
+            "push : List a -> a -> List a\npush xs x = xs\n\nbad = push [flag] 1",
+            ("1", "this literal"),
+            Some(("[flag]", "expected because of this literal")),
+        ),
+        (
+            "push : List a -> a -> List a\npush xs x = xs\n\nbad = push [[1]] [flag]",
+            ("flag", "this element"),
+            Some(("[[1]]", "expected because of this literal")),
+        ),
+        (
+            "hd : List a -> a\nhd xs = hd xs\n\nr : { x : Int }\nr = { x = 1 }\n\nbad = (hd [r]).z",
+            ("z", "the record has no field `z`"),
+            Some(("[r]", "expected because of this literal")),
         ),
     ]);
 }

@@ -4286,9 +4286,14 @@ impl Constraint {
     /// an arrow is credited with the parameter half too — but it errs towards naming
     /// a constraint that did carry a type in, which is the direction that keeps a
     /// caret on the source rather than on the compiler's working.
+    ///
+    /// The narrower text is what a component that *fails* is about. A type the right side
+    /// *supplies*, the literal's own for a list literal, is still credited to the whole:
+    /// `push [flag] 1` wants a `Bool` because of `[flag]`, not of an element beside the `1`.
     fn component(&self, left: Type, right: Type) -> Constraint {
         let mut origin = self.origin.clone();
         if let Some(Cause { reason, span }) = origin.component.take() {
+            origin.rewritten(Side::Right, self.origin.own_cause());
             origin.reason = reason;
             origin.span = span;
         }
