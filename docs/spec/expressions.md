@@ -412,6 +412,35 @@ There is likewise no negative literal: `-1` is negation applied to the literal `
 [pattern](patterns.md#literal-patterns) carries its sign on the literal instead, because
 pattern syntax is closed and never looks an operator up.
 
+`-e` is `negate e`, with the `negate` that `Basics` declares as a member of
+[`Number`](type-classes.md#what-the-standard-library-declares), whatever the module has in scope. A
+declaration, a parameter or a `let` binding named `negate` does not capture it:
+
+```zel expect=ok
+module Example exposing (opposite)
+
+negate : Bool -> Bool
+negate b =
+  b
+
+opposite : Int -> Int
+opposite n =
+  -n
+```
+
+An import of `Basics` under an alias, or one that exposes no `negate`, leaves `-e` with the
+same meaning:
+
+```zel expect=ok
+module Example exposing (opposite)
+
+import Basics as B
+
+opposite : B.Int -> B.Int
+opposite n =
+  -n
+```
+
 ## `if … then … else`
 
 `if c then a else b` evaluates `c`, which must be a `Bool`, and has the value of `a` or of

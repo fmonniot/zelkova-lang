@@ -2,10 +2,9 @@
 
 **Settled:** 2026-12-20, in `LANG-4`.
 **Status:** live.
-**Where the rule lives:** [Expressions](../spec/expressions.md#prefix-negation) and [Lexical
-structure](../spec/lexical-structure.md#prefix-negation) say where a `-` negates and that `-e`
-is the negation of `e`; neither says which `negate` that is, which [SPEC-46](../tickets/spec-46.md)
-adds. The code carries it until then: `negation` in
+**Where the rule lives:** [Expressions](../spec/expressions.md#prefix-negation) says which
+`negate` `-e` applies; [Modules](../spec/modules.md#the-default-imports) says that a module of
+`zelkova-core` imports `Basics` to negate. The code is `negation` in
 [`canonical/mod.rs`](../../crates/zelkova-compiler/src/canonical/mod.rs) and `scalars::NEGATE`
 ([`scalars.rs`](../../crates/zelkova-compiler/src/scalars.rs)).
 
