@@ -329,7 +329,7 @@ pub(super) fn annotate_group(
 /// the declaration is even annotated: a variable can only be generalised once the
 /// group's own equations have said all they will about it. The equations are collected
 /// from the group's values as `constraint::collect` collects them, with each binder's own
-/// equation, and solved alone. They are collected again with the whole declaration's
+/// equations, and solved alone. They are collected again with the whole declaration's
 /// later, so the solution here decides nothing the declaration's would not.
 ///
 /// A variable is kept, not generalised, when
@@ -358,7 +358,7 @@ fn generalise(group: &[TypedLetTerm], types: &mut Types) -> Result<(), ErrorKind
     let mut hole_types = Vec::new();
 
     for binding in group {
-        equations.push(constraint::let_binding_equation(binding));
+        equations.extend(constraint::let_binding_equations(binding));
 
         let constraint::Constraints {
             equations: own,

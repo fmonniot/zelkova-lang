@@ -179,7 +179,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-14 | task | — | closed 2026-12-12 | A qualified name whose module is not imported is reported as a missing value |
 | ERR-15 | task | — | closed 2026-12-12 | `TypeNotFound` carries no "did you mean …?" suggestion |
 | ERR-16 | task | — | closed 2026-12-12 | `ModuleNameCollision` and `ReservedModuleName` have a file to point at and don't |
-| [ERR-17](err-17.md) | task | — | open | A mistyped bare identifier or constructor body gets no caret of its own |
+| ERR-17 | task | — | closed 2026-12-27 | A mistyped bare identifier or constructor body gets no caret of its own |
 | ERR-18 | task | — | closed 2026-12-13 | An unexpected-token error names the token by its Rust variant, not as the user wrote it |
 | ERR-19 | task | — | closed 2026-12-14 | A module name used as a constructor is reported as a missing constructor of the current module |
 | ERR-20 | task | — | closed 2026-12-20 | A body using a name a record pattern binds at the wrong type is reported at the pattern |
@@ -206,6 +206,8 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-41](err-41.md) | task | — | open | The soft-keyword fold hides the keyword role of `derived` and `unsafe` |
 | [ERR-42](err-42.md) | task | — | open | A list literal that disagrees with its context as a whole is blamed under its first element, as "this element" |
 | [ERR-43](err-43.md) | task | — | open | An exhaustiveness error suggests a constructor by a name the module cannot use |
+| [ERR-44](err-44.md) | task | — | open | A mistyped bare accessor body gets no caret of its own |
+| [ERR-45](err-45.md) | task | — | open | A mistyped `let` body is blamed across the whole `let` |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |

@@ -183,7 +183,10 @@ fn an_annotation_variable_cannot_be_solved_to_a_type() {
     // The caret is where the body disagrees, and the annotation is named beside it.
     assert_eq!(
         ranges(&error.labels()),
-        vec![range_of(source, "x =\n  C"), range_of(source, "f : a -> a"),]
+        vec![
+            range_within(source, "x =\n  C", "C"),
+            range_of(source, "f : a -> a"),
+        ]
     );
     assert_eq!(
         error.labels()[1].message,
@@ -343,18 +346,14 @@ fn type_mismatch_annotation_vs_body() {
     );
 }
 
-/// A body that is a bare constructor gets no caret of its own: only the annotation is
-/// labelled.
+/// A body that is a bare constructor is blamed at the constructor, with the annotation
+/// behind it, as a literal body is: `constraint::collect` writes no equation for a name, so
+/// the annotation's own is what carries the name's span.
 ///
-/// This pins what the checker does today, not what it should do. `constraint::collect`'s
-/// `Identifier` arm adds no constraint, so nothing is blamed on `True` and the mismatch
-/// surfaces only through the annotation's constraint. `ERR-17` is the ticket that would
-/// give the body a label; when it lands this test is meant to go red and be rewritten.
-///
-/// Mutation-checked by giving the body of `answer` a literal (`'a'`) instead: the primary
-/// label moves onto it and the single-label assertion fails.
+/// Mutation-checked by having `constraint::annotation_equations` always answer the one
+/// equation blamed on the annotation: only `answer : Int` is labelled.
 #[test]
-fn a_mistyped_bare_constructor_body_is_blamed_only_through_the_annotation() {
+fn a_mistyped_bare_constructor_body_is_blamed_on_the_constructor() {
     let source = indoc::indoc! {r#"
         module Test exposing (..)
         answer : Int
@@ -364,8 +363,289 @@ fn a_mistyped_bare_constructor_body_is_blamed_only_through_the_annotation() {
 
     assert_eq!(
         ranges(&error.labels()),
-        vec![range_of(source, "answer : Int")],
-        "expected only the annotation to be labelled"
+        vec![range_of(source, "True"), range_of(source, "answer : Int")],
+        "expected a caret under the constructor and the annotation behind it"
+    );
+}
+
+/// What a module of the tests below declares beside the declaration under test.
+const BARE_BODY_PRELUDE: &str = indoc::indoc! {r#"
+    module Test exposing ()
+    import Maybe
+    type Color = Red | Blue
+    type Box a = Empty | Full a
+    class Named a where
+      named : a -> Int
+      thing : a
+    infix left 6 (+++) = plus
+    plus : Int -> Int -> Int
+    plus a b = 1
+    other : Int
+    other = 1
+    inferred = Red
+"#};
+
+/// The one type error of `declaration` after [`BARE_BODY_PRELUDE`], and its labels as
+/// whether each is primary, its message, and the text it is under.
+fn bare_body_error(declaration: &str) -> (typer::Error, Vec<(bool, String, String)>) {
+    let source = format!("{}{}\n", BARE_BODY_PRELUDE, declaration);
+    let interfaces = HashMap::from([basics_interface(), char_interface(), maybe_interface()]);
+    match check_module(&test_package(), &interfaces, &parse_source(&source)) {
+        Err(CompilationError::Type(mut errors, _)) => {
+            assert_eq!(errors.len(), 1, "{}: {:?}", declaration, errors);
+            let error = errors.remove(0);
+            let labels = error
+                .labels()
+                .into_iter()
+                .map(|l| (l.primary, l.message, source[l.span.to_range()].to_string()))
+                .collect();
+            (error, labels)
+        }
+        Ok(_) => panic!("expected a type error, but `{}` checked", declaration),
+        Err(other) => panic!(
+            "expected a type error of `{}`, got {:?}",
+            declaration, other
+        ),
+    }
+}
+
+/// Every kind of bare name a body can be, under every kind of binding that declares its
+/// body's type, is blamed at the name, and what declared the type is behind it. The note
+/// still states the rule the declared type stands for.
+///
+/// Mutation-checked, each red on its own: having `constraint::annotation_equations` always
+/// answer the one equation blamed on the annotation (every row); having it take no parameter
+/// off (the rows with a parameter); not calling `rewritten` in it (no secondary label);
+/// answering the annotation's one equation in `constraint::let_binding_equations` (the `let`
+/// rows).
+#[test]
+fn a_mistyped_bare_name_body_is_blamed_on_the_name() {
+    let annotation = "a declaration's body must have the type its annotation declares";
+    let instance = "an instance's binding must have the type its class gives the member, at the type the instance is for";
+    let derivation = "a derivation's binding has the type its role gives it over the type the member answers with";
+
+    // The declaration, the name, what is behind it, the message and the rule.
+    let cases = [
+        (
+            "m : Int\nm = Empty",
+            "Empty",
+            "m : Int",
+            "cannot match `Int` with `Box t",
+            annotation,
+        ),
+        (
+            "m : Color\nm = other",
+            "other",
+            "m : Color",
+            "cannot match `Color` with `Int`",
+            annotation,
+        ),
+        // A name whose own declaration has no annotation.
+        (
+            "m : Int\nm = inferred",
+            "inferred",
+            "m : Int",
+            "cannot match `Int` with `Color`",
+            annotation,
+        ),
+        (
+            "m : Color\nm = Maybe.Nothing",
+            "Maybe.Nothing",
+            "m : Color",
+            "cannot match `Color` with `Maybe t",
+            annotation,
+        ),
+        (
+            "m : Color\nm = Maybe.withDefault",
+            "Maybe.withDefault",
+            "m : Color",
+            "cannot match `Color` with `t",
+            annotation,
+        ),
+        (
+            "m : Color\nm = (+++)",
+            "(+++)",
+            "m : Color",
+            "cannot match `Color` with `Int -> Int -> Int`",
+            annotation,
+        ),
+        // Parentheses are not part of what the caret is under, nor in its way.
+        (
+            "m : Int\nm = ((Red))",
+            "Red",
+            "m : Int",
+            "cannot match `Int` with `Color`",
+            annotation,
+        ),
+        // A member's use also requires an instance, which `Color` has none of: the
+        // mismatch is the one error.
+        (
+            "m : Color -> Color\nm = named",
+            "named",
+            "m : Color -> Color",
+            "cannot match `Color` with `Int`",
+            annotation,
+        ),
+        // A parameter, and a name under parameters.
+        (
+            "f : Int -> Char\nf x = x",
+            "x",
+            "f : Int -> Char",
+            "cannot match `Char` with `Int`",
+            annotation,
+        ),
+        (
+            "f : Int -> Color -> Int\nf x y = y",
+            "y",
+            "f : Int -> Color -> Int",
+            "cannot match `Int` with `Color`",
+            annotation,
+        ),
+        (
+            "f : Int -> Int -> Int\nf x = x",
+            "x",
+            "f : Int -> Int -> Int",
+            "cannot match `Int -> Int` with `Int`",
+            annotation,
+        ),
+        (
+            "f : Int -> Char\nf = \\x -> x",
+            "x",
+            "f : Int -> Char",
+            "cannot match `Char` with `Int`",
+            annotation,
+        ),
+        // A rigid variable, against another and against a type.
+        (
+            "f : a -> b\nf x = x",
+            "x",
+            "f : a -> b",
+            "`b` stands for any type, but here it would have to be `a`",
+            annotation,
+        ),
+        (
+            "m : a\nm = Red",
+            "Red",
+            "m : a",
+            "`a` stands for any type, but here it would have to be `Color`",
+            annotation,
+        ),
+        // An annotated `let` binding.
+        (
+            "m =\n  let\n    g : Int\n    g = Red\n  in\n    g",
+            "Red",
+            "g : Int",
+            "cannot match `Int` with `Color`",
+            annotation,
+        ),
+        (
+            "m =\n  let\n    g : Int -> Color\n    g x = x\n  in\n    g",
+            "x",
+            "g : Int -> Color",
+            "cannot match `Color` with `Int`",
+            annotation,
+        ),
+        // An instance's binding.
+        (
+            "instance Named Color where\n  named c = 1\n  thing = other",
+            "other",
+            "instance Named Color where",
+            "cannot match `Color` with `Int`",
+            instance,
+        ),
+        (
+            "instance Named Color where\n  named c = c\n  thing = Red",
+            "c",
+            "instance Named Color where",
+            "cannot match `Int` with `Color`",
+            instance,
+        ),
+        // A derivation's binding.
+        (
+            "class Same a where\n  same : a -> a -> Int\n\n  derived same\n    matched = Red\n    differed _ _ = 0\n    combine first rest = rest",
+            "Red",
+            "derived same",
+            "cannot match `Int` with `Color`",
+            derivation,
+        ),
+    ];
+
+    for (declaration, name, declared, message, rule) in cases {
+        let (error, labels) = bare_body_error(declaration);
+
+        let explains = if rule == annotation {
+            "expected because of this type annotation"
+        } else if rule == instance {
+            "expected because this instance gives the member this type"
+        } else {
+            "expected because this derivation gives the binding this type"
+        };
+        assert_eq!(
+            labels,
+            vec![
+                (true, "this name".to_string(), name.to_string()),
+                (false, explains.to_string(), declared.to_string()),
+            ],
+            "{}",
+            declaration
+        );
+        assert!(
+            error.message().starts_with(message),
+            "{}: {}",
+            declaration,
+            error.message()
+        );
+        assert!(
+            error.notes().contains(&rule.to_string()),
+            "{}: {:?}",
+            declaration,
+            error.notes()
+        );
+    }
+}
+
+/// A bare name that is a branch or a clause's body is blamed as that, by the construct
+/// around it, and an unannotated declaration's bare body is not blamed for the uses of it.
+///
+/// Mutation-checked by having `constraint::walk` give an `if` and a `case` branch the
+/// span of the whole expression: the branch rows go red.
+#[test]
+fn a_mistyped_bare_name_in_a_branch_is_blamed_as_the_branch() {
+    for (declaration, message) in [
+        (
+            "m : Int\nm = if True then 1 else Red",
+            "this branch of the `if`",
+        ),
+        (
+            "f : Int -> Int\nf x =\n  case x of\n    1 -> Red\n    _ -> 2",
+            "this branch of the `case`",
+        ),
+        (
+            "f : Int -> Int\nf 1 = Red\nf _ = 2",
+            "the body of this clause",
+        ),
+    ] {
+        let (_, labels) = bare_body_error(declaration);
+        let annotation = declaration.lines().next().unwrap_or_default();
+        assert_eq!(
+            labels,
+            vec![
+                (true, message.to_string(), "Red".to_string()),
+                (
+                    false,
+                    "expected because of this type annotation".to_string(),
+                    annotation.to_string()
+                ),
+            ],
+            "{}",
+            declaration
+        );
+    }
+
+    let (_, labels) = bare_body_error("m = if inferred then 1 else 2");
+    assert_eq!(
+        labels,
+        vec![(true, "this condition".to_string(), "inferred".to_string())]
     );
 }
 
