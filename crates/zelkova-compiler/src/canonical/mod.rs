@@ -2655,6 +2655,17 @@ pub enum Error {
     EnvironmentErrors(Vec<EnvError>),
     /// (infix, function), and where the `infix` declaration was written
     InfixReferenceInvalidValue(Name, Name, NodeSpan),
+    /// The function an `infix` declaration names has no type annotation
+    /// ([`docs/spec/declarations.md`'s *The function is declared in the same
+    /// module*](../../docs/spec/declarations.md#the-function-is-declared-in-the-same-module)):
+    /// the operator, the function, the `infix` declaration's span and the function's. Not
+    /// raised for a function the `exposing` header reaches, which is
+    /// [`ExportedValueNotAnnotated`](Error::ExportedValueNotAnnotated).
+    InfixFunctionNotAnnotated(Name, Name, NodeSpan, NodeSpan),
+    /// The declared type of the function an `infix` declaration names takes fewer than
+    /// two arguments: the operator, the function, the arguments it does take, the `infix`
+    /// declaration's span and the annotation's (a class member's signature).
+    InfixFunctionNotBinary(Name, Name, usize, NodeSpan, NodeSpan),
     /// A second `infix` declaration of one operator in a module
     /// ([`docs/spec/declarations.md`'s *An operator has one `infix`
     /// declaration*](../../docs/spec/declarations.md#an-operator-has-one-infix-declaration)):
@@ -3376,6 +3387,16 @@ impl PhaseError for Error {
                 "the infix operator `{}` is declared as `{}`, which is not a value declared in this module",
                 infix, function
             ),
+            Error::InfixFunctionNotAnnotated(operator, function, _, _) => format!(
+                "`{}` is declared as the function of the infix operator `{}` but has no type annotation",
+                function, operator
+            ),
+            Error::InfixFunctionNotBinary(operator, function, arguments, _, _) => format!(
+                "the infix operator `{}` needs a function of two arguments, but the type of `{}` takes {}",
+                operator,
+                function,
+                if *arguments == 0 { "none" } else { "one" }
+            ),
             Error::InfixDeclaredTwice(operator, _, _) => {
                 format!("the infix operator `{}` is declared twice in this module", operator)
             }
@@ -3985,6 +4006,28 @@ impl PhaseError for Error {
                 labels
             }
             Error::InfixReferenceInvalidValue(_, _, span) => primary(span, "declared here"),
+            Error::InfixFunctionNotAnnotated(operator, function, infix_span, declared_span) => {
+                let mut labels = primary(
+                    declared_span,
+                    &format!("`{}` needs a type annotation", function),
+                );
+                labels.extend(secondary(
+                    infix_span,
+                    format!("`{}` is declared as `{}` here", operator, function),
+                ));
+                labels
+            }
+            Error::InfixFunctionNotBinary(operator, function, _, infix_span, annotation_span) => {
+                let mut labels = primary(
+                    annotation_span,
+                    &format!("this type of `{}` takes fewer than two arguments", function),
+                );
+                labels.extend(secondary(
+                    infix_span,
+                    format!("`{}` is declared as `{}` here", operator, function),
+                ));
+                labels
+            }
             Error::InfixDeclaredTwice(operator, span, first) => {
                 let mut labels = primary(
                     span,
@@ -4593,6 +4636,9 @@ impl PhaseError for Error {
                 name,
                 imported_from(imports)
             )],
+            Error::InfixFunctionNotBinary(..) => vec![
+                "an operator's function has a type of the shape `a -> b -> c`".to_owned(),
+            ],
             Error::VariantNotFound(name, _, _, true) => vec![format!(
                 "`{}` is an imported module, not a constructor; a name a module declares is written `{}.name`",
                 name.last_segment(),
@@ -5554,13 +5600,8 @@ pub fn canonicalize_recovering(
             .collect();
 
         let incomplete = env.is_incomplete();
-        let (infixes, infix_errors) = do_infixes(
-            &source.infixes,
-            &mut env,
-            &source.functions,
-            &members,
-            &unparsed,
-        );
+        let (infixes, infix_errors, unannotated) =
+            do_infixes(source, &mut env, &members, &unparsed);
         if infix_errors
             .iter()
             .any(|error| !matches!(error, Error::InfixDeclaredTwice(..)))
@@ -5571,6 +5612,7 @@ pub fn canonicalize_recovering(
             env.set_incomplete();
         }
         errors.extend(without_restated(infix_errors, incomplete));
+        errors.extend(unannotated);
 
         // Every `type` declaration of this module is in scope for every one of
         // them, its own body included, so all of their names are registered
@@ -7198,20 +7240,27 @@ fn do_types(
 }
 
 /// Canonicalize every `infix` declaration of a module, registering each one that names a
-/// function this module declares, beside the errors of those that do not. A function
-/// `unparsed` names is declared, though nothing of it parsed, and so is a member of one of
-/// the module's classes, `members`.
+/// function this module declares, or a member of one of its classes, `members`, whose
+/// declared type takes two arguments or more. A function `unparsed` names is declared,
+/// though nothing of it parsed. Beside them come the errors of the declarations that are
+/// not registered, and then those of the registered ones whose function has no
+/// annotation.
+///
+/// An unannotated function's operator is registered, since the operator works with the
+/// type inferred for it. An operator over a function of fewer than two arguments is not,
+/// so its uses are not reported a second time. A function the `exposing` header reaches is
+/// left to `do_exports`, which reports the missing annotation itself.
 fn do_infixes(
-    infixes: &[parser::Infix],
+    source: &parser::Module,
     env: &mut RootEnvironment,
-    functions: &[parser::Function],
     members: &[(&Name, &Name, NodeSpan)],
     unparsed: &HashMap<Name, Vec<NodeSpan>>,
-) -> (HashMap<Name, Infix>, Vec<Error>) {
+) -> (HashMap<Name, Infix>, Vec<Error>, Vec<Error>) {
     // Each operator's first declaration, so a second one can say where the first was.
     let mut declared: HashMap<Name, NodeSpan> = HashMap::new();
+    let mut unannotated = Vec::new();
 
-    let iter = infixes.iter().map(|infix| {
+    let iter = source.infixes.iter().map(|infix| {
         let op_name = infix.operator.clone();
         let function_name = infix.function_name.clone();
 
@@ -7223,33 +7272,106 @@ fn do_infixes(
         }
         declared.insert(op_name.clone(), infix.span);
 
-        let function_exist = functions.iter().any(|f| f.name == infix.function_name)
-            || unparsed.contains_key(&infix.function_name)
-            || members
-                .iter()
-                .any(|(member, _, _)| **member == infix.function_name);
+        // A member's type is its class's signature, whatever else is declared under
+        // its name.
+        let member = members.iter().any(|(name, _, _)| **name == function_name);
+        let function = source.functions.iter().find(|f| f.name == function_name);
 
-        if function_exist {
-            let infix = Infix {
-                associativity: infix.associativity,
-                precedence: infix.precedence,
-                function_name,
-                span: infix.span,
-            };
-
-            env.insert_local_infix(op_name.clone(), infix.clone());
-
-            Ok((op_name, infix))
-        } else {
-            Err(Error::InfixReferenceInvalidValue(
+        if !member && function.is_none() && !unparsed.contains_key(&function_name) {
+            return Err(Error::InfixReferenceInvalidValue(
                 op_name,
                 function_name,
                 infix.span,
-            ))
+            ));
         }
+
+        let annotation = if member {
+            member_signature(&source.classes, &function_name)
+                .map(|signature| (&signature.tpe, signature.span))
+        } else {
+            function.and_then(|f| f.tpe.as_ref().map(|tpe| (tpe, f.annotation_span)))
+        };
+
+        match annotation {
+            Some((tpe, annotation_span)) => {
+                let arguments = argument_count(tpe);
+                if arguments < 2 {
+                    return Err(Error::InfixFunctionNotBinary(
+                        op_name,
+                        function_name,
+                        arguments,
+                        infix.span,
+                        annotation_span,
+                    ));
+                }
+            }
+            // The annotation of a function a failed chunk names may be that chunk.
+            None => {
+                if let Some(function) = function
+                    && !unparsed.contains_key(&function_name)
+                    && !exposing_reaches(&source.exposing, &op_name, &function_name)
+                {
+                    unannotated.push(Error::InfixFunctionNotAnnotated(
+                        op_name.clone(),
+                        function_name.clone(),
+                        infix.span,
+                        function.span,
+                    ));
+                }
+            }
+        }
+
+        let infix = Infix {
+            associativity: infix.associativity,
+            precedence: infix.precedence,
+            function_name,
+            span: infix.span,
+        };
+
+        env.insert_local_infix(op_name.clone(), infix.clone());
+
+        Ok((op_name, infix))
     });
 
-    collect_partial(iter)
+    let (infixes, errors) = collect_partial(iter);
+    (infixes, errors, unannotated)
+}
+
+/// The signature the first class of `classes` to declare the member `name` gives it.
+fn member_signature<'a>(
+    classes: &'a [parser::ClassDecl],
+    name: &Name,
+) -> Option<&'a parser::FunType> {
+    classes
+        .iter()
+        .flat_map(|class| class.members.iter())
+        .find_map(|member| match member {
+            parser::ClassMember::Signature(signature) if signature.name == *name => Some(signature),
+            _ => None,
+        })
+}
+
+/// How many arguments the type `tpe`, as written, takes.
+fn argument_count(tpe: &parser::Type) -> usize {
+    let mut tpe = tpe;
+    let mut count = 0;
+    while let parser::TypeKind::Arrow(_, result) = &tpe.kind {
+        count += 1;
+        tpe = result;
+    }
+    count
+}
+
+/// Whether the module header exposes `function`, by its own name or through `operator`.
+fn exposing_reaches(exposing: &parser::Exposing, operator: &Name, function: &Name) -> bool {
+    match exposing {
+        parser::Exposing::Open => true,
+        parser::Exposing::Explicit(entries) => entries.iter().any(|entry| match &entry.kind {
+            parser::ExposedKind::Lower(name) => name == function,
+            parser::ExposedKind::Operator(name) => name == operator,
+            parser::ExposedKind::Upper(..) => false,
+        }),
+    }
 }
 
 // The `Lower`, `Upper` and `Operator` arms below check that the name they name is one this

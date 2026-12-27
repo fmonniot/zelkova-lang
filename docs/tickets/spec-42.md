@@ -25,7 +25,7 @@ lives.
 
 Two pressures push the same way, and the ticket does not assume the first is the only one:
 
-- Tickets and a skill ask for blocks. SPEC-41's and [LANG-28](lang-28.md)'s *Acceptance* lines
+- Tickets and a skill ask for blocks. SPEC-41's and LANG-28's *Acceptance* lines
   both require "a tagged block … which goes red if …", and `write-spec-chapter`'s rule for
   filing a `LANG-` ticket says it must name "the tagged block that goes red when it lands".
   Read together, that is an instruction to add a block per behaviour.
