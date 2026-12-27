@@ -175,7 +175,9 @@ fn assert_left_to_the_grammar(source: &str, rejected: Token, description: &str) 
     let file = SimpleFile::new("test".to_owned(), source.to_owned());
 
     match parser::parse(&file) {
-        Err(Error::UnexpectedToken { token, expected }) => {
+        Err(Error::UnexpectedToken {
+            token, expected, ..
+        }) => {
             assert_eq!(token.value, rejected, "{}", description);
             expected
         }

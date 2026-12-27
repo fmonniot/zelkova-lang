@@ -508,7 +508,9 @@ fn unexpected_token(
         .range
         .clone();
     match err {
-        Error::UnexpectedToken { token, expected } => (token.value, expected, range),
+        Error::UnexpectedToken {
+            token, expected, ..
+        } => (token.value, expected, range),
         other => panic!("expected `UnexpectedToken`, got {:?}", other),
     }
 }

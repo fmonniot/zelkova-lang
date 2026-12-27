@@ -51,9 +51,9 @@ fn rejected_at(source: &str) -> (Token, u32, Vec<String>) {
     let file = SimpleFile::new("Main.zel".to_owned(), source.to_owned());
     match parse(&file) {
         Ok(module) => panic!("expected a syntax error, got {:?}", module),
-        Err(Error::UnexpectedToken { token, expected }) => {
-            (token.value, token.span.start.0, expected)
-        }
+        Err(Error::UnexpectedToken {
+            token, expected, ..
+        }) => (token.value, token.span.start.0, expected),
         Err(other) => panic!("expected an unexpected token, got {:?}", other),
     }
 }
