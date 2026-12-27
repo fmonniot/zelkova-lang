@@ -127,6 +127,21 @@
 //! about 2^32 of them, and a build that has failed has no use for any. A declaration is
 //! reported once, however many modules reach its limit.
 //!
+//! # A binding that depends on itself
+//!
+//! [A parameterless binding that depends on itself is an
+//! error](../../../docs/spec/evaluation-semantics.md#a-binding-may-not-depend-on-itself).
+//! Canonicalization reports the cycles among declarations. One through an instance's binding
+//! is [`Error::SelfDependency`], found here once every reference names its target, over what
+//! each module's items mention ([`initialisation_items`] reads the same edges). The driver
+//! hands this pass no module with an error, so a cycle canonicalization has reported is not
+//! reported again. The cycles are looked for only in a build whose specialisations were all
+//! found.
+//!
+//! Each module is read alone, which is enough: a reference in a module's item names an item
+//! of that module or of one it imports, directly or through others, and imports make no
+//! cycle. A copy of another module's code is an item of the module that uses it.
+//!
 //! # Order
 //!
 //! Specialisations are numbered in the order they were found, which is fixed by the order of
@@ -141,10 +156,13 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use petgraph::algo::tarjan_scc;
+use petgraph::graph::{DiGraph, NodeIndex};
+
 use super::{
-    Body, ClassDerivation, Declaration, Field, InstanceMember, Module, Predicate, Reference,
-    ReferenceKind, Saturation, SubPattern, Subject, TermPattern, TermPatternKind, TypeBinder,
-    TypedLetTerm, TypedTerm, TypedTermKind, walk,
+    Body, ClassDerivation, Declaration, Field, Instance, InstanceMember, Module, Predicate,
+    Reference, ReferenceKind, Saturation, SubPattern, Subject, TermPattern, TermPatternKind,
+    TypeBinder, TypedLetTerm, TypedTerm, TypedTermKind, walk,
 };
 use crate::canonical::HeadName;
 use crate::name::{Name, QualName};
@@ -164,11 +182,26 @@ pub const SPECIALISATION_LIMIT: usize = 32;
 
 // ── Errors ────────────────────────────────────────────────────────────────────
 
+/// One binding of a cycle [`Error::SelfDependency`] reports.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CycleMember {
+    /// The declaration, or the member an instance binds, as the source names it.
+    pub name: Name,
+    /// What a message calls it: the name quoted, followed for an instance's member by the
+    /// instance.
+    pub described: String,
+    /// Whether it takes a parameter. A cycle holds at least one member that does not.
+    pub function: bool,
+    /// Where it was written, when that is in the file the error's labels point into.
+    pub span: Option<NodeSpan>,
+}
+
 /// Why the specialisations of a build could not be found.
 ///
-/// [`Unbounded`](Self::Unbounded) is a mistake in a program the type checker cannot see.
+/// [`Unbounded`](Self::Unbounded) and [`SelfDependency`](Self::SelfDependency) are mistakes
+/// in a program the type checker cannot see.
 /// [`NotGround`](Self::NotGround) is a program it accepted whose use asks for a constrained
-/// function at a type that is still a variable, one that has no copy to make. The other three
+/// function at a type that is still a variable, one that has no copy to make. The others
 /// are what is left if a module reaches this pass that the type checker did not accept, or
 /// that it accepted and this pass reads differently, which nothing does today: a build with
 /// an error never gets here. They are errors and not panics so that a caller holding one is
@@ -187,6 +220,15 @@ pub enum Error {
         /// Where the declaration was written.
         span: NodeSpan,
         /// The module whose use began the chain.
+        used_in: Name,
+    },
+    /// A parameterless binding that depends on itself through an instance's binding.
+    SelfDependency {
+        /// Every binding of the cycle, the parameterless ones first, then those written in
+        /// the module the cycle was found in, then by name. The first is what the message
+        /// is about, and is always parameterless.
+        members: Vec<CycleMember>,
+        /// The module whose bindings make the cycle.
         used_in: Name,
     },
     /// A use that asks for an instance of `class` at `tpe` and no instance of it is part of
@@ -251,6 +293,30 @@ impl PhaseError for Error {
                 "`{}` needs itself at ever larger types, so it has no finite set of specialisations to compile",
                 declaration.as_str()
             ),
+            Error::SelfDependency { members, .. } => {
+                // Two copies of one function are one name to a reader.
+                let mut named: Vec<String> = Vec::new();
+                for member in members {
+                    let described = if member.function {
+                        format!("the function {}", member.described)
+                    } else {
+                        member.described.clone()
+                    };
+                    if !named.contains(&described) {
+                        named.push(described);
+                    }
+                }
+                let last = named.pop().unwrap_or_default();
+                match members.first() {
+                    Some(first) if !named.is_empty() => format!(
+                        "{} needs its own value before it has one: {} and {} depend on each other",
+                        first.described,
+                        named.join(", "),
+                        last
+                    ),
+                    _ => format!("{last} is a parameterless binding whose value depends on itself"),
+                }
+            }
             Error::NoInstance {
                 class, tpe, within, ..
             } => format!(
@@ -313,6 +379,9 @@ impl PhaseError for Error {
                 ),
                 "a constrained function is compiled once for each type it is used at, so the types it is used at have to be finite".to_string(),
             ],
+            Error::SelfDependency { used_in, .. } => {
+                vec![format!("while compiling `{}`", used_in.as_str())]
+            }
             Error::NoInstance { tpe, used_in, .. } => {
                 let mut notes = vec![format!("while compiling `{}`", used_in.as_str())];
                 if matches!(tpe, Type::Record(_)) {
@@ -337,6 +406,7 @@ impl PhaseError for Error {
 
     fn labels(&self) -> Vec<SpanLabel> {
         let (span, message) = match self {
+            Error::SelfDependency { members, .. } => return cycle_labels(members),
             Error::Unbounded { span, .. } => (span, "this declaration"),
             Error::NoInstance { span, .. }
             | Error::NotGround { span, .. }
@@ -355,6 +425,39 @@ impl PhaseError for Error {
             None => Vec::new(),
         }
     }
+}
+
+/// A label on each binding of a cycle that was written in the file the error is about, the
+/// first of them primary.
+fn cycle_labels(members: &[CycleMember]) -> Vec<SpanLabel> {
+    members
+        .iter()
+        .enumerate()
+        .filter_map(|(at, member)| {
+            let message = if members.len() == 1 {
+                format!("{} refers to its own value here", member.described)
+            } else if at == 0 {
+                format!(
+                    "{} depends on itself through what it mentions",
+                    member.described
+                )
+            } else if member.function {
+                format!(
+                    "the function {} is also part of the cycle",
+                    member.described
+                )
+            } else {
+                format!("{} is also part of the cycle", member.described)
+            };
+
+            member.span?.span().map(|span| SpanLabel {
+                span,
+                message,
+                primary: at == 0,
+                file: None,
+            })
+        })
+        .collect()
 }
 
 /// Types as a message writes a list of them: `Box Colour, Int`.
@@ -392,12 +495,21 @@ pub struct ModuleErrors {
 /// directly, or to a specialisation of the module the body is in, which is read in its turn
 /// if its key is new. See the module's documentation for what a key is and for the limit.
 ///
+/// Once every reference is resolved, a parameterless binding that depends on itself through
+/// an instance's binding is [`Error::SelfDependency`].
+///
 /// On `Err` nothing has been changed, and each error is in the bucket of the module its
 /// labels point into, in the order the modules were handed in.
 pub fn specialise(modules: &mut [&mut CheckedModule]) -> Result<(), Vec<ModuleErrors>> {
     let outcome = {
         let world = World::of(modules.iter().map(|module| &**module).collect());
-        world.read()
+        let mut outcome = world.read();
+        // A reference that was not resolved says nothing of what it reaches, and a chain
+        // that was stopped has left specialisations out.
+        if outcome.errors.iter().all(Vec::is_empty) {
+            world.cycles(&outcome.found, &mut outcome.errors);
+        }
+        outcome
     };
 
     if outcome.errors.iter().any(|errors| !errors.is_empty()) {
@@ -585,6 +697,183 @@ impl<'a> World<'a> {
         }
 
         Outcome { found, errors }
+    }
+
+    /// [`Error::SelfDependency`] for each cycle of each module's items that holds a
+    /// parameterless one, in the bucket of the module that wrote the binding the message is
+    /// about. `found` is what [`read`](Self::read) found with no error.
+    fn cycles(&self, found: &[Found], errors: &mut [Vec<Error>]) {
+        for (using, found) in found.iter().enumerate() {
+            let ir = &self.modules[using].ir;
+
+            let mut items: Vec<(Item, &Declaration, &Body)> = Vec::new();
+            for (place, body) in &found.roots {
+                let item = match *place {
+                    Place::Declaration(index) => Item::Declaration(index),
+                    Place::Member { instance, member } => Item::InstanceMember { instance, member },
+                };
+                let location = Location {
+                    module: using,
+                    place: *place,
+                };
+                if let Some(declaration) = self.declaration(location) {
+                    items.push((item, declaration, body));
+                }
+            }
+            for (index, specialisation) in found.specialisations.iter().enumerate() {
+                let declaration = &specialisation.declaration;
+                if let Some(body) = &declaration.body {
+                    items.push((Item::Specialisation(index), declaration, body));
+                }
+            }
+
+            let mentions = mentions(&ir.name, &ir.instances, &items);
+
+            let places: HashMap<Item, usize> = items
+                .iter()
+                .enumerate()
+                .map(|(at, (item, _, _))| (*item, at))
+                .collect();
+            let mut graph: DiGraph<(), ()> = DiGraph::new();
+            for _ in &items {
+                graph.add_node(());
+            }
+            for (from, (item, _, _)) in items.iter().enumerate() {
+                for to in mentions.get(item).into_iter().flatten() {
+                    if let Some(&to) = places.get(to) {
+                        graph.update_edge(NodeIndex::new(from), NodeIndex::new(to), ());
+                    }
+                }
+            }
+
+            for component in tarjan_scc(&graph) {
+                let cyclic = match component.as_slice() {
+                    [only] => graph.contains_edge(*only, *only),
+                    _ => true,
+                };
+                let holds_binding = component
+                    .iter()
+                    .any(|at| items[at.index()].2.parameters.is_empty());
+                if !(cyclic && holds_binding) {
+                    continue;
+                }
+
+                let mut members: Vec<(usize, CycleMember)> = component
+                    .into_iter()
+                    .map(|at| {
+                        let (item, declaration, body) = items[at.index()];
+                        let (origin, described) = self.describe(using, item, declaration, found);
+                        let member = CycleMember {
+                            name: declaration.name.clone(),
+                            described,
+                            function: !body.parameters.is_empty(),
+                            span: Some(declaration.span),
+                        };
+                        (origin, member)
+                    })
+                    .collect();
+                members.sort_by(|(l_origin, l), (r_origin, r)| {
+                    (
+                        l.function,
+                        *l_origin != using,
+                        l.name.as_str(),
+                        &l.described,
+                    )
+                        .cmp(&(
+                            r.function,
+                            *r_origin != using,
+                            r.name.as_str(),
+                            &r.described,
+                        ))
+                });
+
+                let Some(&(file, _)) = members.first() else {
+                    continue;
+                };
+                let error = Error::SelfDependency {
+                    members: members
+                        .into_iter()
+                        .map(|(origin, mut member)| {
+                            if origin != file {
+                                member.span = None;
+                            }
+                            member
+                        })
+                        .collect(),
+                    used_in: ir.name.name().clone(),
+                };
+                // A cycle of copies alone is made again in each module that uses them.
+                let repeated = errors[file].iter().any(|seen| {
+                    matches!(
+                        (seen, &error),
+                        (
+                            Error::SelfDependency { members: a, .. },
+                            Error::SelfDependency { members: b, .. },
+                        ) if a.len() == b.len()
+                            && a.iter().zip(b).all(|(a, b)| a.described == b.described)
+                    )
+                });
+                if !repeated {
+                    errors[file].push(error);
+                }
+            }
+        }
+    }
+
+    /// The module `item` of module `using` was written in, and what a message calls it.
+    fn describe(
+        &self,
+        using: usize,
+        item: Item,
+        declaration: &Declaration,
+        found: &Found,
+    ) -> (usize, String) {
+        let name = declaration.name.as_str();
+        let of_instance = |module: usize, instance: usize| match self.modules[module]
+            .ir
+            .instances
+            .get(instance)
+        {
+            Some(instance) => {
+                let head = instance.head.written_with_letters();
+                let head = match &instance.head {
+                    Type::Adt(_, arguments) if !arguments.is_empty() => format!("({head})"),
+                    _ => head,
+                };
+                format!(
+                    "`{name}` of the instance `{} {head}`",
+                    instance.class.unqualified_name().as_str()
+                )
+            }
+            None => format!("`{name}`"),
+        };
+
+        match item {
+            Item::Declaration(_) => (using, format!("`{name}`")),
+            Item::InstanceMember { instance, .. } => (using, of_instance(using, instance)),
+            Item::Specialisation(index) => {
+                let specialisation = &found.specialisations[index];
+                let origin = self
+                    .index
+                    .get(&specialisation.origin)
+                    .copied()
+                    .unwrap_or(using);
+                let described = match &specialisation.of {
+                    Subject::Declaration(_) => format!("`{name}`"),
+                    Subject::InstanceMember { class, head, .. } => {
+                        match self.instances.get(&(class.clone(), head.clone())) {
+                            Some(&(module, instance)) => of_instance(module, instance),
+                            None => format!("`{name}`"),
+                        }
+                    }
+                    Subject::RecordMember { class, .. } => format!(
+                        "`{name}` of `{}` at a record",
+                        class.unqualified_name().as_str()
+                    ),
+                };
+                (origin, described)
+            }
+        }
     }
 
     /// The roots of module `using`, and every specialisation they lead to.
@@ -1833,6 +2122,61 @@ pub enum Item {
     Specialisation(usize),
 }
 
+/// What each of `items`, the items of the module `name`, mentions that is another of them,
+/// in the order a reader meets it. `items` holds each item beside its declaration and the
+/// body it is emitted with, whose references have been resolved.
+fn mentions(
+    name: &ModuleName,
+    instances: &[Instance],
+    items: &[(Item, &Declaration, &Body)],
+) -> HashMap<Item, Vec<Item>> {
+    let mut declarations: HashMap<&Name, Item> = HashMap::new();
+    let mut members: HashMap<(&QualName, &HeadName, &Name), Item> = HashMap::new();
+    let mut specialisations: HashSet<usize> = HashSet::new();
+    for (item, declaration, _) in items {
+        match *item {
+            Item::Declaration(_) => {
+                declarations.insert(&declaration.name, *item);
+            }
+            Item::InstanceMember { instance, .. } => {
+                if let Some(instance) = instances.get(instance) {
+                    members.insert(
+                        (&instance.class, &instance.head_name, &declaration.name),
+                        *item,
+                    );
+                }
+            }
+            Item::Specialisation(index) => {
+                specialisations.insert(index);
+            }
+        }
+    }
+
+    items
+        .iter()
+        .map(|(item, _, body)| {
+            let mut found = Vec::new();
+            references(&body.expression, &mut found);
+            let reached = found
+                .into_iter()
+                .filter_map(|reference| match &reference.kind {
+                    ReferenceKind::TopLevel(name) => {
+                        declarations.get(&name.unqualified_name()).copied()
+                    }
+                    ReferenceKind::Specialised(index) => specialisations
+                        .contains(index)
+                        .then_some(Item::Specialisation(*index)),
+                    ReferenceKind::InstanceMember(member) if &member.module == name => members
+                        .get(&(&member.class, &member.head, &member.member))
+                        .copied(),
+                    _ => None,
+                })
+                .collect();
+            (*item, reached)
+        })
+        .collect()
+}
+
 /// The items of `module` that take no parameter, in the order they must be initialised: each
 /// only after every parameterless item it depends on, directly or through a function it
 /// mentions.
@@ -1844,82 +2188,51 @@ pub enum Item {
 /// about types; and a specialisation was not there to be found. So this reads what each item
 /// mentions in the IR, now that every mention names its target, and puts what a parameterless
 /// item reaches ahead of it. An item in a cycle is placed once and the cycle is left as it
-/// is, in name order: canonicalization rejects a cycle of declarations, and one through an
-/// instance is a language question and not this function's.
+/// is, in name order: canonicalization rejects a cycle of declarations and [`specialise`] one
+/// through an instance's binding, so a module that has one is not emitted.
 ///
 /// A module that holds no instance member and no specialisation gets exactly
 /// [`Module::initialisation_order`], as [`Item::Declaration`]s.
 pub fn initialisation_items(module: &Module) -> Vec<Item> {
-    let mut items: Vec<(Item, &Declaration)> = Vec::new();
+    let mut items: Vec<(Item, &Declaration, &Body)> = Vec::new();
     let mut declarations: HashMap<Name, Item> = HashMap::new();
 
     for (index, declaration) in module.declarations.iter().enumerate() {
-        if declaration.context.is_empty() && declaration.body.is_some() {
+        if let (true, Some(body)) = (declaration.context.is_empty(), &declaration.body) {
             let item = Item::Declaration(index);
             declarations.insert(declaration.name.clone(), item);
-            items.push((item, declaration));
+            items.push((item, declaration, body));
         }
     }
 
-    let mut members: HashMap<(QualName, HeadName, Name), Item> = HashMap::new();
     for (instance_index, instance) in module.instances.iter().enumerate() {
         if instance.rejected || !instance.context.is_empty() {
             continue;
         }
-        let head = &instance.head_name;
         for (member_index, member) in instance.members.iter().enumerate() {
-            if member.context.is_empty() && member.body.is_some() {
+            if let (true, Some(body)) = (member.context.is_empty(), &member.body) {
                 let item = Item::InstanceMember {
                     instance: instance_index,
                     member: member_index,
                 };
-                members.insert(
-                    (instance.class.clone(), head.clone(), member.name.clone()),
-                    item,
-                );
-                items.push((item, member));
+                items.push((item, member, body));
             }
         }
     }
 
     for (index, specialisation) in module.specialisations.iter().enumerate() {
-        items.push((Item::Specialisation(index), &specialisation.declaration));
-    }
-
-    // What each item mentions that this module emits, in the order a reader meets it.
-    let mut mentions: HashMap<Item, Vec<Item>> = HashMap::new();
-    let mut constants: HashSet<Item> = HashSet::new();
-    for (item, declaration) in &items {
-        let Some(body) = &declaration.body else {
-            continue;
-        };
-        if body.parameters.is_empty() {
-            constants.insert(*item);
+        let declaration = &specialisation.declaration;
+        if let Some(body) = &declaration.body {
+            items.push((Item::Specialisation(index), declaration, body));
         }
-
-        let mut found = Vec::new();
-        references(&body.expression, &mut found);
-        let reached: Vec<Item> = found
-            .into_iter()
-            .filter_map(|reference| match &reference.kind {
-                ReferenceKind::TopLevel(name) => {
-                    declarations.get(&name.unqualified_name()).copied()
-                }
-                ReferenceKind::Specialised(index) => {
-                    (*index < module.specialisations.len()).then_some(Item::Specialisation(*index))
-                }
-                ReferenceKind::InstanceMember(member) if member.module == module.name => members
-                    .get(&(
-                        member.class.clone(),
-                        member.head.clone(),
-                        member.member.clone(),
-                    ))
-                    .copied(),
-                _ => None,
-            })
-            .collect();
-        mentions.insert(*item, reached);
     }
+
+    let mentions = mentions(&module.name, &module.instances, &items);
+    let constants: HashSet<Item> = items
+        .iter()
+        .filter(|(_, _, body)| body.parameters.is_empty())
+        .map(|(item, _, _)| *item)
+        .collect();
 
     // The parameterless items an item reaches, through functions and not through another
     // parameterless item, whose own dependencies are placed when it is.
@@ -1954,7 +2267,7 @@ pub fn initialisation_items(module: &Module) -> Vec<Item> {
     sequence.extend(
         items
             .iter()
-            .map(|(item, _)| *item)
+            .map(|(item, _, _)| *item)
             .filter(|item| constants.contains(item) && !placed.contains(item)),
     );
 

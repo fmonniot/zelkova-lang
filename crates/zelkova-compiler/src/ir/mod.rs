@@ -138,8 +138,8 @@ mod specialise;
 mod tail;
 mod walk;
 pub use specialise::{
-    Error as SpecialiseError, Item, ModuleErrors, SPECIALISATION_LIMIT, initialisation_items,
-    mentioned_by_copies, specialise,
+    CycleMember, Error as SpecialiseError, Item, ModuleErrors, SPECIALISATION_LIMIT,
+    initialisation_items, mentioned_by_copies, specialise,
 };
 
 // ── A module ──────────────────────────────────────────────────────────────────

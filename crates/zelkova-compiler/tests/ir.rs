@@ -5307,3 +5307,407 @@ fn a_class_is_resolved_inside_a_lambda() {
         vec!["spec 1".to_string()]
     );
 }
+
+// ── A binding that depends on itself through an instance ─────────────────────
+
+/// The message of each [`ir::SpecialiseError`] specialising `sources` reports, with the name
+/// of the module whose file it points into and the text each of its labels is on, the
+/// primary one first. `sources[n]` is the file of the module named by the returned name.
+fn cycle_errors(sources: &[&str]) -> Vec<(String, String, Vec<String>)> {
+    use zelkova_compiler::PhaseError;
+
+    let mut modules = check_package_modules(sources);
+    let Err(failures) = specialise_all(&mut modules) else {
+        panic!("expected a cycle to be reported");
+    };
+
+    // Nothing was changed.
+    assert!(
+        modules
+            .iter()
+            .all(|module| module.ir.specialisations.is_empty())
+    );
+
+    failures
+        .iter()
+        .flat_map(|failure| {
+            let module = failure.module.name().as_str().to_string();
+            let source = sources
+                .iter()
+                .find(|source| source.contains(&format!("module {} ", module)))
+                .expect("the module is one of the sources");
+            failure.errors.iter().map(move |error| {
+                assert!(
+                    matches!(error, ir::SpecialiseError::SelfDependency { .. }),
+                    "{:?}",
+                    error
+                );
+                let mut labels = error.labels();
+                labels.sort_by_key(|label| !label.primary);
+                let text = labels
+                    .iter()
+                    .map(|label| {
+                        source[label.span.to_range()]
+                            .lines()
+                            .next()
+                            .unwrap_or_default()
+                            .to_string()
+                    })
+                    .collect();
+                (module.clone(), error.message(), text)
+            })
+        })
+        .collect()
+}
+
+fn cycle_messages(sources: &[&str]) -> Vec<String> {
+    cycle_errors(sources)
+        .into_iter()
+        .map(|(_, message, _)| message)
+        .collect()
+}
+
+/// The chapter's example: `other` mentions `pick`, which is `Pick Int`'s,
+/// which is `other`. The error names both as written and has a caret on each binding.
+///
+/// Mutation-checked by removing the call of `World::cycles` in `specialise`, which this and
+/// every test below that expects an error fails without.
+#[test]
+fn a_cycle_through_an_instance_binding_is_reported() {
+    let source = indoc! {r#"
+        module Example exposing ()
+
+        class Pick a where
+          pick : a
+
+        instance Pick Int where
+          pick =
+            other
+
+        other : Int
+        other =
+          pick
+    "#};
+
+    assert_eq!(
+        cycle_errors(&[source]),
+        vec![(
+            "Example".to_string(),
+            "`other` needs its own value before it has one: `other` and `pick` of the instance `Pick Int` depend on each other".to_string(),
+            vec!["other : Int".to_string(), "pick =".to_string()],
+        )]
+    );
+}
+
+/// An instance's binding that mentions its own member at its own type is a cycle of one.
+#[test]
+fn a_member_that_mentions_itself_is_reported() {
+    let source = indoc! {r#"
+        module Example exposing ()
+
+        class Pick a where
+          pick : a
+
+        instance Pick Int where
+          pick =
+            pick
+    "#};
+
+    assert_eq!(
+        cycle_errors(&[source]),
+        vec![(
+            "Example".to_string(),
+            "`pick` of the instance `Pick Int` is a parameterless binding whose value depends on itself".to_string(),
+            vec!["pick =".to_string()],
+        )]
+    );
+}
+
+/// Two instances of one class, and two classes, each in a cycle with the other; a function
+/// on the way is named as one.
+#[test]
+fn a_cycle_through_two_instances_is_reported() {
+    let two_instances = indoc! {r#"
+        module Example exposing ()
+
+        type Colour
+          = Red
+
+        class Pick a where
+          pick : a
+
+        instance Pick Int where
+          pick =
+            fromColour pick
+
+        instance Pick Colour where
+          pick =
+            fromInt pick
+
+        fromColour : Colour -> Int
+        fromColour c =
+          1
+
+        fromInt : Int -> Colour
+        fromInt n =
+          Red
+    "#};
+    assert_eq!(
+        cycle_messages(&[two_instances]),
+        vec![
+            "`pick` of the instance `Pick Colour` needs its own value before it has one: `pick` of the instance `Pick Colour` and `pick` of the instance `Pick Int` depend on each other"
+        ]
+    );
+
+    let two_classes = indoc! {r#"
+        module Example exposing ()
+
+        class Pick a where
+          pick : a
+
+        class Take a where
+          take : a
+
+        instance Pick Int where
+          pick =
+            through 1
+
+        instance Take Int where
+          take =
+            pick
+
+        through : Int -> Int
+        through n =
+          take
+    "#};
+    assert_eq!(
+        cycle_messages(&[two_classes]),
+        vec![
+            "`pick` of the instance `Pick Int` needs its own value before it has one: `pick` of the instance `Pick Int`, `take` of the instance `Take Int` and the function `through` depend on each other"
+        ]
+    );
+}
+
+/// A constrained binding is read at the type it is used at, so the cycle runs through its
+/// copy, and through the member of an instance with a context.
+#[test]
+fn a_cycle_through_a_specialisation_is_reported() {
+    let constrained = indoc! {r#"
+        module Example exposing ()
+
+        class Pick a where
+          pick : a
+
+        again : Pick a => a
+        again =
+          pick
+
+        instance Pick Int where
+          pick =
+            again
+    "#};
+    assert_eq!(
+        cycle_messages(&[constrained]),
+        vec![
+            "`again` needs its own value before it has one: `again` and `pick` of the instance `Pick Int` depend on each other"
+        ]
+    );
+
+    let context = indoc! {r#"
+        module Example exposing ()
+
+        type Box a
+          = Box a
+
+        class Pick a where
+          pick : a
+
+        instance Pick Int where
+          pick =
+            1
+
+        instance Pick a => Pick (Box a) where
+          pick =
+            pick
+
+        use : Box Int
+        use =
+          pick
+    "#};
+    assert_eq!(
+        cycle_messages(&[context]),
+        vec![
+            "`pick` of the instance `Pick (Box a)` is a parameterless binding whose value depends on itself"
+        ]
+    );
+}
+
+/// A derived instance's member holds the derivation's bindings, so what they mention is what
+/// it mentions.
+#[test]
+fn a_cycle_through_a_derived_instance_is_reported() {
+    let source = indoc! {r#"
+        module Example exposing ()
+
+        type Colour
+          = Red
+
+        class Same a where
+          same : a -> a -> Bool
+
+          derived same
+            matched = answer
+            differed _ _ = False
+            combine x y =
+              y
+
+        instance Same Colour where
+          derived
+
+        answer : Bool
+        answer =
+          same Red Red
+    "#};
+
+    assert_eq!(
+        cycle_errors(&[source]),
+        vec![(
+            "Example".to_string(),
+            "`answer` needs its own value before it has one: `answer` and the function `same` of the instance `Same Colour` depend on each other".to_string(),
+            vec!["answer : Bool".to_string(), "derived".to_string()],
+        )]
+    );
+}
+
+/// A cycle made of copies of another module's code is reported on that module's file, once,
+/// however many modules make the copies.
+///
+/// Mutation-checked by dropping the `repeated` guard in `World::cycles`: two errors.
+#[test]
+fn a_cycle_of_copies_is_reported_once_on_the_module_that_wrote_them() {
+    let classes = indoc! {r#"
+        module Classes exposing (..)
+
+        type Box a
+          = Box a
+
+        class Pick a where
+          pick : a
+
+        instance Pick Int where
+          pick =
+            1
+
+        again : Pick a => a
+        again =
+          pick
+
+        instance Pick a => Pick (Box a) where
+          pick =
+            again
+    "#};
+    let one = indoc! {r#"
+        module One exposing (..)
+
+        import Classes exposing (..)
+
+        use : Box Int
+        use =
+          again
+    "#};
+    let two = one.replace("module One ", "module Two ");
+
+    let errors = cycle_errors(&[classes, one, &two]);
+    assert_eq!(
+        errors,
+        vec![(
+            "Classes".to_string(),
+            "`again` needs its own value before it has one: `again` and `pick` of the instance `Pick (Box a)` depend on each other".to_string(),
+            vec!["again : Pick a => a".to_string(), "pick =".to_string()],
+        )]
+    );
+}
+
+/// Each cycle of a build is its own error.
+#[test]
+fn each_cycle_is_one_error() {
+    let source = indoc! {r#"
+        module Example exposing ()
+
+        class Pick a where
+          pick : a
+
+        class Take a where
+          take : a
+
+        instance Pick Int where
+          pick =
+            pick
+
+        instance Take Int where
+          take =
+            take
+    "#};
+
+    let messages = cycle_messages(&[source]);
+    assert_eq!(messages.len(), 2, "{:?}", messages);
+    assert_eq!(messages, cycle_messages(&[source]));
+}
+
+/// A cycle of functions alone is recursion, an instance's members included, and a binding
+/// with no parameters that mentions a function which never reaches it back is no cycle.
+///
+/// Mutation-checked by dropping the filter in `World::cycles` that asks a component for a
+/// parameterless item: the functions are reported.
+#[test]
+fn a_cycle_of_functions_alone_is_accepted() {
+    let source = indoc! {r#"
+        module Example exposing ()
+
+        type Nat
+          = Zero
+          | Succ Nat
+
+        class Even a where
+          even : a -> Bool
+
+        instance Even Nat where
+          even n =
+            case n of
+              Zero ->
+                True
+
+              Succ m ->
+                odd m
+
+        odd : Nat -> Bool
+        odd n =
+          case n of
+            Zero ->
+              False
+
+            Succ m ->
+              even m
+
+        class Pick a where
+          pick : a
+
+        instance Pick Int where
+          pick =
+            first 1
+
+        first : Int -> Int
+        first n =
+          second n
+
+        second : Int -> Int
+        second n =
+          first n
+
+        start : Int
+        start =
+          pick
+    "#};
+
+    specialised_package(&[source]);
+}
