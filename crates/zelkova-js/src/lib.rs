@@ -327,7 +327,9 @@
 //! immediately invoked arrow function, `(() => { … })()`. The bindings are never lifted into
 //! the enclosing scope, so a name one binds shadows what the source says it shadows: a
 //! JavaScript block's `const`s and functions are in scope through the whole of it, as a
-//! `let`'s bindings are.
+//! `let`'s bindings are. The exception is a name that is also the function an operator of this
+//! module stands for: it hides that function from the operator too, which is wrong of any
+//! local, a parameter included ([`BUG-60`](../../../docs/tickets/bug-60.md)).
 //!
 //! - **Functions first.** A binding whose value is a function, written with parameters or as
 //!   a lambda, is a `function` of the block. All of them stand ahead of every other binding,

@@ -165,6 +165,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [BUG-58](bug-58.md) | bug | medium | open | A derived instance in another module cannot reach a declaration its class's derivation names and the class's module does not expose |
 | [BUG-59](bug-59.md) | bug | low | open | A `case` branch one column right of its siblings is accepted |
 | [BUG-60](bug-60.md) | bug | high | open | An operator emits a call to a local name when one hides the function it stands for |
+| [BUG-61](bug-61.md) | bug | low | open | A `let` pattern that binds no variable is never compared with its value's type |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |

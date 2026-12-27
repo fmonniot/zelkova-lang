@@ -38,7 +38,25 @@ function f(plus) {
 ```
 
 and `f(1n)` throws `plus is not a function`. A lambda's parameter, a pattern's variable and a
-`let` binding capture it the same way. An operator another module declares is imported under a
+`let` binding capture it the same way. With the declarations above, both ends of the severity
+show in a `let`:
+
+```zel
+q n =
+  let
+    plus = n <+> 1
+  in
+  plus
+
+r n =
+  let
+    plus a b = a - b + 0 * n
+  in
+  1 <+> n
+```
+
+`q 5` throws a `ReferenceError`, since the `const` reads itself, and `r 5` answers `-4` where the
+operator's answer is `6`. An operator another module declares is imported under a
 name holding a `$`, which no local has, so only the module that declares the operator is affected.
 
 Found while working [`GEN-27`](README.md) (closed), which added `let` to the binders that can do
