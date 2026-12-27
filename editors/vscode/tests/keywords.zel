@@ -95,6 +95,15 @@ unsafe idiv : Int -> Int -> Int
 unsafe (+) : Int -> Int -> Int
 -- <- keyword.other.soft.zelkova
 
+type alias Size = Int
+-- <- keyword.control.zelkova
+--   ^^^^^ keyword.other.soft.zelkova
+--         ^^^^ - keyword.other.soft.zelkova
+
+alias = 7
+-- <- variable.other.zelkova
+-- <- - keyword.other.soft.zelkova
+
 h = foreign
 --  ^^^^^^^ variable.other.zelkova
 --  ^^^^^^^ - keyword.other.soft.zelkova

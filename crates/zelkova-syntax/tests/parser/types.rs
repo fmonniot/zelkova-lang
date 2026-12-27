@@ -11,6 +11,7 @@ fn module_custom_type(tpe: UnionType) -> Module {
         imports: vec![],
         infixes: vec![],
         types: vec![tpe],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![],
@@ -35,6 +36,7 @@ fn module_constrained_function_type(
         imports: vec![],
         infixes: vec![],
         types: vec![],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![Function {

@@ -247,9 +247,6 @@ alias = 7
 where = 8
 ```
 
-**Not implemented:** `alias` is an ordinary identifier in every position today: nothing reads it
-after `type` ([`LANG-86`](../tickets/lang-86.md)).
-
 `unsafe` does not get the plain-name fallback the other seven soft keywords get. `left`,
 `right`, `non` and `foreign` are ordinary identifiers anywhere outside their one keyword
 position, with no dedicated rejection for using them elsewhere — a stray one just misparses.

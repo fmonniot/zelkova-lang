@@ -312,8 +312,10 @@ pub struct Interface {
     /// [`canonical::Module::to_interface`] fills it. A hand-built interface that leaves
     /// it empty declares an opaque union with no constructors to every phase.
     pub opaque_declarations: HashMap<Name, canonical::UnionType>,
-    // TODO type aliases
-    //aliases: HashMap<Name, >
+    /// Every type alias the module exposes, each with the type it names. That type is
+    /// canonical, so every name in it means in an importer what it means in the declaring
+    /// module, a type that module does not expose included.
+    pub aliases: HashMap<Name, canonical::TypeAlias>,
     /// infixes is a map from the operator symbol to its information
     pub infixes: HashMap<Name, canonical::Infix>,
     /// The signature of an exposed infix's own backing function, keyed by that
@@ -410,6 +412,7 @@ impl Interface {
             unions: HashMap::new(),
             opaque_unions: HashSet::new(),
             opaque_declarations: HashMap::new(),
+            aliases: HashMap::new(),
             infixes: HashMap::new(),
             infix_functions: HashMap::new(),
             classes: HashMap::new(),

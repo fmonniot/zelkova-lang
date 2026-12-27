@@ -69,6 +69,14 @@
           }
         },
         {
+          "comment": "alias: after type, opening a type alias.",
+          "match": "^(type)(\\s+)(alias)(?![\\p{L}\\p{N}_])",
+          "captures": {
+            "1": { "name": "keyword.control.zelkova" },
+            "3": { "name": "keyword.other.soft.zelkova" }
+          }
+        },
+        {
           "comment": "foreign: the header of a facade module.",
           "match": "^(module)(\\s+)(foreign)\\b",
           "captures": {
