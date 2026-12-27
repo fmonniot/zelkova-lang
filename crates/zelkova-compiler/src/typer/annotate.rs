@@ -234,32 +234,47 @@ fn annotate_let(
     let mut typed_groups = Vec::new();
 
     for group in groups {
-        let mut binders = Vec::new();
-        for binding in &group {
-            // An annotation names no variable, so the binder is its type.
-            let tpe = match &binding.annotation {
-                Some((tpe, _)) => tpe.clone(),
-                None => types.fresh_var(),
-            };
-            let binder = TypeBinder::new(binding.name.clone(), tpe);
-            shadowed.push((binding.name.clone(), types.add_binder(binder.clone())));
-            binders.push(binder);
-        }
-
-        let mut typed = Vec::new();
-        for (binding, binder) in group.into_iter().zip(binders) {
-            typed.push(TypedLetTerm {
-                binder,
-                annotation: binding.annotation.map(|(_, span)| span),
-                value: annotate(binding.value, types)?,
-            });
-        }
-
+        let typed = annotate_group(group, types, shadowed)?;
         generalise(&typed, types)?;
         typed_groups.push(typed);
     }
 
     Ok((typed_groups, annotate(body, types)?))
+}
+
+/// The bindings of one group, annotated with every binder of the group in scope in every
+/// value, each at one type. Every binder added is pushed onto `shadowed`, as
+/// [`annotate_let`] says.
+///
+/// A group is one of a `let`, or a module's unannotated declarations that mention each
+/// other (`infer_group`).
+pub(super) fn annotate_group(
+    group: Vec<LetTerm>,
+    types: &mut Types,
+    shadowed: &mut Vec<(String, Option<Local>)>,
+) -> Result<Vec<TypedLetTerm>, ErrorKind> {
+    let mut binders = Vec::new();
+    for binding in &group {
+        // An annotation names no variable, so the binder is its type.
+        let tpe = match &binding.annotation {
+            Some((tpe, _)) => tpe.clone(),
+            None => types.fresh_var(),
+        };
+        let binder = TypeBinder::new(binding.name.clone(), tpe);
+        shadowed.push((binding.name.clone(), types.add_binder(binder.clone())));
+        binders.push(binder);
+    }
+
+    let mut typed = Vec::new();
+    for (binding, binder) in group.into_iter().zip(binders) {
+        typed.push(TypedLetTerm {
+            binder,
+            annotation: binding.annotation.map(|(_, span)| span),
+            value: annotate(binding.value, types)?,
+        });
+    }
+
+    Ok(typed)
 }
 
 /// Solve one group of a `let` on its own and bind each of its names to its type,

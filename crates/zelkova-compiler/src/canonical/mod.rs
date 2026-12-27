@@ -6190,9 +6190,10 @@ fn collect_top_level_refs(expr: &Expression, out: &mut Vec<Name>) {
 /// A body that mentions `v` twice gives one edge.
 ///
 /// Shared by [`check_self_dependency`], which asks which strongly-connected components hold
-/// a parameterless binding and a cycle, and [`initialisation_order`] (`GEN-7`), which
-/// orders the components — one edge set read by two passes, rather than two graphs built
-/// from the same rule.
+/// a parameterless binding and a cycle, [`initialisation_order`] (`GEN-7`), which orders
+/// the components, and [`inference_groups`], which asks for the components of the
+/// unannotated declarations alone — one edge set read by three passes, rather than three
+/// graphs built from the same rule.
 ///
 /// Nodes are added in name-sorted order, not `values`' raw `HashMap` iteration order, so
 /// node indices — and everything `petgraph` derives from them, such as the order
@@ -6230,6 +6231,33 @@ fn dependency_graph(values: &HashMap<Name, Value>) -> DiGraph<(&Name, &Value), (
     }
 
     graph
+}
+
+/// The declarations of `values` written without an annotation, grouped and ordered the way
+/// their types are inferred: one group per strongly-connected component of
+/// [`dependency_graph`] with the annotated declarations taken out, every group after the
+/// groups it mentions. A group is one declaration unless declarations name each other in
+/// a cycle, and lists its members by name.
+///
+/// An annotated declaration is no part of it because a reference to one reads its
+/// annotation: it has a type before any body is read, so a cycle through it is no cycle
+/// here. This is [`let_groups`]' question asked of a module.
+pub(crate) fn inference_groups(values: &HashMap<Name, Value>) -> Vec<Vec<&Name>> {
+    let graph = dependency_graph(values).filter_map(
+        |_, &(name, value)| matches!(value, Value::Value { .. }).then_some(name),
+        |_, _| Some(()),
+    );
+
+    // `tarjan_scc` returns a component after every component it has an edge to, and an
+    // edge goes from a declaration to one it mentions.
+    petgraph::algo::tarjan_scc(&graph)
+        .into_iter()
+        .map(|component| {
+            let mut names: Vec<&Name> = component.into_iter().map(|idx| graph[idx]).collect();
+            names.sort();
+            names
+        })
+        .collect()
 }
 
 /// `LANG-35`: a strict, parameterless binding is evaluated once, before the program runs,

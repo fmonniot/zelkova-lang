@@ -13,8 +13,11 @@ use std::collections::HashMap;
 
 use indoc::indoc;
 use zelkova_compiler::canonical::Value;
+use zelkova_compiler::dependencies::Outcome;
 use zelkova_compiler::name::Name;
-use zelkova_compiler::{CheckedModule, Interface, PackageName, PhaseError, check_module};
+use zelkova_compiler::{
+    CheckedModule, Interface, PackageName, PhaseError, check_module, check_module_recovering,
+};
 use zelkova_js::{Construct, Error, Unions, Unpredicated};
 use zelkova_syntax::position::NodeSpan;
 
@@ -55,6 +58,25 @@ fn emitted(source: &str) -> String {
 /// The errors `source` fails to emit with, insisting that it fails.
 fn refused(source: &str) -> Vec<Error> {
     let module = checked(source);
+    match zelkova_js::emit(&module, true, &unions_of(&module)) {
+        Ok(text) => panic!("expected the module to be refused, got:\n{}", text),
+        Err(errors) => errors,
+    }
+}
+
+/// The errors the module of `source`, which does not check, is refused with. The driver
+/// emits no such module; `emit` holds the line on its own
+/// ([`DEC-23` decision 5](../../../docs/decisions/dec-23.md)).
+fn refused_with_errors(source: &str) -> Vec<Error> {
+    let interfaces = HashMap::from([basics_interface(), char_interface(), maybe_interface()]);
+    let module = match check_module_recovering(&test_package(), &interfaces, &parse_source(source))
+    {
+        Outcome::Module(module, errors) => {
+            assert!(!errors.is_empty(), "expected the module not to check");
+            module
+        }
+        Outcome::Failed(error) => panic!("expected a module beside its errors, got {:?}", error),
+    };
     match zelkova_js::emit(&module, true, &unions_of(&module)) {
         Ok(text) => panic!("expected the module to be refused, got:\n{}", text),
         Err(errors) => errors,
@@ -1384,15 +1406,16 @@ fn a_failing_parameter_pattern_describes_itself_as_a_parameter_not_a_case() {
 }
 
 /// A module holding a declaration the typer could not check is refused rather than
-/// emitted without it. `helper` calls `lift`, which has no annotation, so the typer's
-/// environment holds no type for it and nothing about `helper` is checked
-/// ([`Solved::UnboundName`](zelkova_compiler::typer::Solved::UnboundName)).
+/// emitted without it, whether the typer rejected the declaration or walked past it
+/// because it names one that was
+/// ([`Solved::UnboundName`](zelkova_compiler::typer::Solved::UnboundName)): `lift` does not
+/// check, and `helper` calls it.
 ///
 /// Mutation-checked by starting `emit`'s errors empty instead of from `ir.unchecked`:
 /// the module is then emitted with `helper` missing.
 #[test]
 fn a_declaration_with_no_ir_is_refused() {
-    let errors = refused(indoc! {r#"
+    let errors = refused_with_errors(indoc! {r#"
         module Test exposing (answer)
 
         answer : Int
@@ -1400,7 +1423,7 @@ fn a_declaration_with_no_ir_is_refused() {
           1
 
         lift x =
-          x
+          if 1 then x else x
 
         helper : Int
         helper =
@@ -1410,25 +1433,27 @@ fn a_declaration_with_no_ir_is_refused() {
     // `NodeSpan`'s equality ignores the span, so this compares the variant and the name.
     assert_eq!(
         errors,
-        vec![Error::Unchecked {
-            name: Name::new("helper"),
-            span: NodeSpan::none(),
-        }]
+        ["helper", "lift"]
+            .map(|name| Error::Unchecked {
+                name: Name::new(name),
+                span: NodeSpan::none(),
+            })
+            .to_vec()
     );
 }
 
 /// A module whose class has a derivation binding the typer could not check is refused, though
-/// nothing derives the class and a class emits no code. `combine` names `helper`, which has no
-/// annotation, so nothing about `combine` is checked.
+/// nothing derives the class and a class emits no code. `combine` names `helper`, which does
+/// not check, so nothing about `combine` is checked.
 ///
 /// Mutation-checked by not extending `emit`'s errors from `ir.unchecked_derivations`: the
-/// module is then emitted and `refused` panics.
+/// refusal then names `helper` alone.
 #[test]
 fn a_derivation_binding_the_typer_could_not_check_is_refused() {
     let source = indoc! {r#"
         module Test exposing ()
 
-        helper = 1
+        helper = if 1 then 2 else 3
 
         class Eq a where
           eq : a -> a -> Bool
@@ -1439,7 +1464,10 @@ fn a_derivation_binding_the_typer_could_not_check_is_refused() {
             combine x y =
               helper
     "#};
-    let errors = refused(source);
+    let errors: Vec<Error> = refused_with_errors(source)
+        .into_iter()
+        .filter(|error| !matches!(error, Error::Unchecked { .. }))
+        .collect();
 
     match errors.as_slice() {
         [

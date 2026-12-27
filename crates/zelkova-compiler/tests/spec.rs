@@ -18,17 +18,9 @@
 //!   contradicts its own annotation is not an example of anything the language allows,
 //!   and leaving it green meant a chapter's **Known gap:** about the type checker had
 //!   to be deleted by hand on the day its ticket landed instead of going red on its
-//!   own. What the tag does *not* promise is that every declaration was checked:
-//!   [`typer::type_check`] raises no error for one that hits an
-//!   `ErrorKind::UnboundVariable` — every reference to another module's value does — or
-//!   any `binding_foreign` module whole. It marks each of those in the types it returns —
-//!   an `ir::Solved` that is not `Typed` — and this harness reads only the errors, so the
-//!   distinction does not reach a verdict. Across `docs/spec/` that is about one in nine
-//!   of the declarations with a body (27 of 246, counting each `Typed` and `UnboundName`
-//!   entry `spec_chapters_pass` returns), each of them reaching an
-//!   unannotated declaration. So a green
-//!   `expect=ok` block may still hold an annotation its body contradicts —
-//!   `docs/spec/conventions.md`'s row carries the same caveat for chapter authors.
+//!   own. [`typer::type_check`] checks every declaration that has a body, annotated or
+//!   not. A `binding_foreign` module has none: each of its signatures comes back an
+//!   `ir::Solved::NoBody`, and this harness reads only the errors.
 //!   [`exhaustiveness::check`] is run, on a block the typer accepted, so an `expect=ok`
 //!   block cannot hold a `case` that does not cover its type; `expect=exhaustiveness-error`
 //!   is the tag for one that does.

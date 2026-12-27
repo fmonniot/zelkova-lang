@@ -159,9 +159,10 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-52 | bug | low | closed 2026-12-16 | A class derivation binding the typer answers `UnboundName` for is accepted unchecked, with nothing recorded |
 | BUG-53 | bug | low | closed 2026-12-13 | A repeated `type` declaration marks the module incomplete and hides an unrelated not-found error |
 | BUG-54 | bug | low | closed 2026-12-16 | A module's functions are canonicalized in `HashMap` order, so independent diagnostics come out in a different order on each run |
-| [BUG-55](bug-55.md) | bug | medium | open | A declaration that refers to an unannotated declaration of its own module is never type checked |
+| BUG-55 | bug | medium | closed 2026-12-26 | A declaration that refers to an unannotated declaration of its own module is never type checked |
 | [BUG-56](bug-56.md) | bug | low | open | A trailing space after an annotation is reported as an annotation standing apart |
 | [BUG-57](bug-57.md) | bug | medium | open | A diagnostic in a file with `\r\n` line endings underlines the wrong text |
+| [BUG-58](bug-58.md) | bug | medium | open | A derived instance in another module cannot reach a declaration its class's derivation names and the class's module does not expose |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |
@@ -246,6 +247,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | SPEC-41 | task | — | closed 2026-12-12 | No chapter says whether an exposed operator's backing function must be annotated |
 | [SPEC-42](spec-42.md) | task | — | open | The spec's tagged blocks are used as a test suite, and no convention says when a chapter needs one |
 | [SPEC-43](spec-43.md) | task | — | open | Whether the constant-stack guarantee covers an instance binding that recurses through its class member |
+| [SPEC-47](spec-47.md) | task | — | open | No chapter says how general an unannotated declaration is, or what a cycle of them gets |
 | SPEC-44 | task | — | closed 2026-12-26 | Whether an alias spelled like an auto-imported module should shadow it, rather than collide with it |
 | SPEC-45 | task | — | closed 2026-12-26 | Whether a `let` binding's annotation must stand directly above it, as a declaration's must |
 | SPEC-46 | task | — | closed 2026-12-26 | The spec does not say which `negate` a prefix negation applies |

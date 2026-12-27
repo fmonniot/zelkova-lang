@@ -8,10 +8,9 @@
 //! The other two are about the module, and are this module's [`Error`].
 //!
 //! [`check`] reads a module that already checked. The type it compares is the one
-//! inference solved for `main` — [`ir::Declaration::tpe`](super::ir::Declaration::tpe) —
-//! or, for a `main` the typer left unchecked, the one its annotation declares. `Task` is
-//! recognised by the qualified name of its declaration in `zelkova-core`,
-//! never by spelling, so a union some other module calls `Task` is not it.
+//! inference solved for `main`, [`ir::Declaration::tpe`](super::ir::Declaration::tpe).
+//! `Task` is recognised by the qualified name of its declaration in `zelkova-core`, never by
+//! spelling, so a union some other module calls `Task` is not it.
 //!
 //! # Which packages are checked
 //!
@@ -23,11 +22,9 @@
 //! names nothing, and would fail the moment it was compiled on its own. Checking it only
 //! as the root would make one package valid in one build and invalid in another.
 
-use std::collections::HashMap;
-
 use super::canonical::ExportType;
 use super::name::{Name, QualName};
-use super::typer::{Type, canonical_type_to_typer_type};
+use super::typer::Type;
 use super::{CheckedModule, PhaseError, SpanLabel};
 use zelkova_syntax::position::NodeSpan;
 
@@ -50,10 +47,8 @@ pub enum Error {
     },
     /// The module exposes `main`, and its type is not `Task ()`.
     MainNotTask {
-        /// The type `main` was judged to have: the one inference solved, or, when the typer
-        /// marked `main` unchecked rather than failing it, the one its annotation
-        /// declares. `None` only when `main` has no annotation to read, which
-        /// canonicalization rejects for an exposed value.
+        /// The type inference solved for `main`. `None` only when it solved none, which a
+        /// module that checked without an error does not hold.
         found: Option<Type>,
         /// `main`'s annotation, which every exposed value has
         /// ([*An exposed declaration must be
@@ -79,23 +74,12 @@ pub fn check(module: &CheckedModule) -> Result<(), Error> {
         });
     };
 
-    // An exposed `main` that the typer could not check is in `unchecked` rather than
-    // `declarations`, and has no solved type. Its annotation is judged instead: every
-    // exposed value has one, and canonicalization has already validated it. Emission
-    // reports the unchecked declaration itself.
-    let found =
-        module
-            .ir
-            .declarations
-            .iter()
-            .find(|declaration| declaration.name == main)
-            .map(|declaration| declaration.tpe.clone())
-            .or_else(|| match value {
-                super::canonical::Value::TypedValue { tpe, .. } => Some(
-                    canonical_type_to_typer_type(tpe, &mut HashMap::new(), &mut 0),
-                ),
-                _ => None,
-            });
+    let found = module
+        .ir
+        .declarations
+        .iter()
+        .find(|declaration| declaration.name == main)
+        .map(|declaration| declaration.tpe.clone());
 
     match found {
         Some(tpe) if is_task_of_unit(&tpe) => Ok(()),

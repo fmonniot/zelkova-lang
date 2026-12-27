@@ -362,6 +362,7 @@ sub a b =
 add a b =
   a
 
+f : Int -> Int -> Int
 f a b =
   a - -b
 ```
@@ -401,6 +402,7 @@ sub a b =
 add a b =
   a
 
+f : Int -> Int -> Int
 f a b =
   -a + b
 ```

@@ -383,14 +383,13 @@ pub struct Body {
 /// Why is decided in [`build`]. Canonicalization recorded it as broken
 /// ([`canonical::Module::broken`]), or inference reported an error for it
 /// ([`Solved::Rejected`]) or could not read it ([`ErrorKind::NotInReach`](crate::typer::ErrorKind::NotInReach)),
-/// and that error is reported; or the typer walked past
-/// it: a name the typer's environment does not hold
-/// ([`Solved::UnboundName`]), or a facade declaration with no signature to read. The
-/// second kind is not a mistake in the user's source and not an error, but a gap in
-/// today's typer — unless the declaration also holds a hole, whose error stands behind
-/// it. [`reported`](Self::reported) is the one distinction carried this far,
-/// so that `ERR-8`'s warning about a gap is not also given to a declaration the user has
-/// already been shown an error for.
+/// and that error is reported; or the typer walked past it, because it names a declaration
+/// that has no type ([`Solved::UnboundName`]), whose error is reported when it is one of
+/// this module's; or it is a facade declaration with no signature to read. What no error
+/// stands behind is a gap in today's compiler and not a mistake in the user's source.
+/// [`reported`](Self::reported) is the one distinction carried this far, so that `ERR-8`'s
+/// warning about a gap is not also given to a declaration the user has already been shown
+/// an error for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unchecked {
     pub name: Name,
@@ -406,9 +405,9 @@ pub struct Unchecked {
     pub failed_chunks: Vec<NodeSpan>,
     /// Whether an error stands behind this entry: `true` for a declaration
     /// canonicalization recorded as broken or inference rejected, and for one the typer
-    /// walked past whose body holds a hole (a name that did not resolve, with its error
-    /// reported or standing in the failure that made the scope incomplete); `false` for
-    /// one the typer walked past with no hole in it.
+    /// walked past for naming a declaration of this module, whose error it is, or whose body
+    /// holds a hole (a name that did not resolve, with its error reported or standing in the
+    /// failure that made the scope incomplete); `false` for any other the typer walked past.
     pub reported: bool,
 }
 
@@ -416,8 +415,8 @@ pub struct Unchecked {
 /// class, which member the derivation is for, and the binding as an [`Unchecked`] entry.
 ///
 /// The typer decides the entry where it checks the binding, by the rule [`build`] applies
-/// to a declaration: [`reported`](Unchecked::reported) for a binding whose check reported
-/// an error, and for one the typer walked past whose body holds a hole.
+/// to a declaration: it is [`reported`](Unchecked::reported), whether its own check
+/// reported an error or the typer walked past it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UncheckedDerivation {
     /// The class, as the module declares it.
@@ -1202,13 +1201,20 @@ pub enum Solved {
     /// Inference reached a name the typer's environment does not hold, and nothing
     /// about the declaration was checked.
     ///
-    /// That environment holds a declared type for every value in reach that has one: the
-    /// values and constructors every imported interface exposes, and this module's own
-    /// constructors and annotated declarations. A declaration of this module
-    /// written without an annotation has no declared type, and a name reaching one
-    /// lands here. That is not a mistake in the source, which is why this is not an
-    /// [`Error`](crate::typer::Error) either. A name that genuinely does not
-    /// exist is caught earlier, by canonicalization, as
+    /// That environment holds a type for every value in reach: the values and constructors
+    /// every imported interface exposes, this module's own constructors and annotated
+    /// declarations, and the unannotated ones that checked. Two kinds of name it does not
+    /// hold are left:
+    ///
+    /// - An unannotated declaration of this module that has no type, because inference
+    ///   rejected it, or walked past it in turn, or canonicalization recorded it as broken.
+    ///   The error is that declaration's and is reported there, which is why this is not an
+    ///   [`Error`](crate::typer::Error) too.
+    /// - In a member generated for a `derived` instance, a declaration the class's module
+    ///   does not expose, which the class's derivation names. No error stands behind this one
+    ///   ([`BUG-58`](../../../docs/tickets/bug-58.md)).
+    ///
+    /// A name that does not exist is caught earlier, by canonicalization, as
     /// `canonical::Error::VariableNotFound`, with a caret under the name.
     UnboundName {
         /// The name as inference looked it up.
@@ -1230,7 +1236,8 @@ pub enum Solved {
     /// canonicalization reported for the class or the instance. So is a binding of a
     /// derived instance whose class's derivations were rejected: the error is the
     /// class's, and when the class is imported it is in the `TypeCheck` of the module
-    /// that declares it.
+    /// that declares it. So is an unannotated declaration that was inferred together with
+    /// one that was rejected, each naming the other.
     Rejected,
 }
 
@@ -1429,6 +1436,15 @@ fn class_derivations(
         .collect()
 }
 
+/// Whether `key`, a name the typer's environment did not hold, spells a value of `module`.
+fn declares(module: &canonical::Module, key: &str) -> bool {
+    module
+        .values
+        .keys()
+        .chain(module.broken.iter().map(|broken| &broken.name))
+        .any(|name| crate::typer::environment_key(&module.name.qualify_name(name)) == key)
+}
+
 /// One value of `module`, as the declaration a backend emits or the entry saying why it
 /// has none. `entry` is what the typer answered for it.
 fn declare(
@@ -1480,11 +1496,13 @@ fn declare(
         },
         // The error inference reported for it is the caller's to report.
         Some(Solved::Rejected) => Err(unchecked(true)),
-        // The typer walked past it. A name that did not resolve is a hole in the body,
-        // and its error stands behind the declaration whatever else kept the typer from
-        // typing it, so the entry is `reported` all the same
+        // The typer walked past it. When the name is one of this module's, or the body holds
+        // a hole, the error of that declaration or of that hole stands behind this one, so
+        // the entry is `reported` all the same
         // ([`DEC-23` decision 5](../../../docs/decisions/dec-23.md)).
-        Some(Solved::UnboundName { .. }) => Err(unchecked(value.holds_hole())),
+        Some(Solved::UnboundName { name, .. }) => {
+            Err(unchecked(value.holds_hole() || declares(module, &name)))
+        }
         // Impossible today, since the typer answers for every value it was given.
         None => Err(unchecked(false)),
     }

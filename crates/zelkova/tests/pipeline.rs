@@ -7073,51 +7073,17 @@ fn a_dependencys_main_is_checked_too() {
     );
 }
 
-/// `main : Task ()` refers to an unannotated `helper`, so the typer leaves `main`
-/// unchecked and inference solves nothing for it. The annotation is what is judged, it is
-/// right, and the build fails with the emitter's own refusal instead of a claim that
-/// `main` is not a `Task ()`.
+/// `main : Task ()` names an unannotated `helper`, whose type is inferred before `main` is
+/// checked: the package is a program.
 ///
-/// Mutation-checked by deleting the `.or_else(..)` fallback in `program::check`: the
-/// diagnostic becomes "the type of `main` could not be determined".
+/// Mutation-checked by not inserting an inferred declaration's type in the typer's
+/// environment: `main` has no solved type and the check reports a Program error.
 #[test]
-fn an_unchecked_main_is_judged_by_its_annotation() {
-    let root = fixture_package("package_main_unchecked");
+fn a_main_naming_an_unannotated_helper_is_a_program() {
+    let root = fixture_package("package_main_unannotated_helper");
 
-    let error = only_error(
-        &root,
-        compile_package(&root).expect_err("the typer cannot check `main`, so it cannot be emitted"),
-    );
-
-    let message = error.as_diagnostic().message;
-    assert!(
-        message.contains("the type checker could not check it"),
-        "the emitter's refusal, got {}",
-        message
-    );
-    assert!(!message.contains("must have type"), "got {}", message);
-}
-
-/// The same shape with `main : Int`: the annotation is wrong, and that is what the
-/// diagnostic says even though inference never reached `main`.
-///
-/// Mutation-checked with the same deletion: the headline loses `Int`.
-#[test]
-fn an_unchecked_main_with_the_wrong_annotation_is_still_rejected() {
-    let root = fixture_package("package_main_unchecked_wrong");
-
-    let error = only_error(
-        &root,
-        compile_package(&root).expect_err("`main : Int` is not a `Task ()`"),
-    );
-
-    let message = error.as_diagnostic().message;
-    assert!(message.contains("`Int`"), "got {}", message);
-    assert!(
-        message.contains("must have type `Task ()`"),
-        "got {}",
-        message
-    );
+    let check = check_package(&root, &Overlay::new()).expect("the manifest and the build resolve");
+    assert!(check.errors.is_empty(), "got {:?}", check.errors);
 }
 
 // ── Checking a package without building it ───────────────────────────────────
@@ -8302,50 +8268,64 @@ fn a_pattern_hole_with_a_unit_argument_is_held_to_unit() {
     assert_eq!(args[0].tpe.to_string(), "()");
 }
 
-/// A declaration that holds a hole but that the typer cannot type is `reported`: the
-/// hole's error stands behind it, though the typer walked past it rather than rejecting
-/// it. Here that is `Solved::UnboundName` (`u` has no annotation, so the typer's
-/// environment does not hold it). A declaration the typer walks past with no hole in it
-/// stays unreported (`a_declaration_with_no_ir_is_named_rather_than_dropped`'s `helper`,
-/// in `ir.rs`).
+/// A declaration naming one that canonicalization recorded as broken and that has no
+/// annotation is an unchecked one with `reported: true`: the broken declaration's error
+/// stands behind it, and it adds none of its own, wrong as its `'c'` is.
 ///
-/// Mutation-checked by setting `reported` to `false` for the `UnboundName` arm in
-/// `ir::build`: the assertion on `reported: true` goes red.
+/// Mutation-checked by leaving `module.broken` out of `ir::declares`: `reported` is `false`.
 #[test]
-fn a_hole_the_typer_cannot_type_is_a_reported_unchecked_declaration() {
+fn a_declaration_naming_a_broken_unannotated_one_is_reported_unchecked() {
     let source = indoc::indoc! {r#"
         module Test exposing (g)
 
-        u x = x
+        u x = x <+> 1
 
         g : Int
-        g = u nope
+        g = if True then u 1 else 'c'
     "#};
 
     let (module, errors) = recovering(source);
 
     assert!(
-        errors
-            .iter()
-            .all(|error| matches!(error, CompilationError::Canonical(..))),
+        matches!(
+            errors.as_slice(),
+            [CompilationError::Canonical(errors, _)]
+                if matches!(errors.as_slice(), [canonical::Error::VariableNotFound(..)])
+        ),
         "got {:?}",
         errors
     );
-    let reported = |name: &str| {
-        module
-            .ir
-            .unchecked
-            .iter()
-            .find(|unchecked| unchecked.name == Name::from(name))
-            .unwrap_or_else(|| {
-                panic!(
-                    "`{}` should be unchecked, got {:?}",
-                    name, module.ir.unchecked
-                )
-            })
-            .reported
-    };
-    assert!(reported("g"), "an unbound-name declaration holding a hole");
+    let g = module
+        .ir
+        .unchecked
+        .iter()
+        .find(|unchecked| unchecked.name == Name::from("g"))
+        .unwrap_or_else(|| panic!("`g` should be unchecked, got {:?}", module.ir.unchecked));
+    assert!(g.reported);
+}
+
+/// A hole in an unannotated declaration leaves its type open, so a declaration that uses it
+/// is checked like any other and the one error is the name's.
+///
+/// Mutation-checked by not inserting an inferred declaration's type in the typer's
+/// environment: `g` has no IR.
+#[test]
+fn a_user_of_an_unannotated_declaration_holding_a_hole_is_checked() {
+    let (module, errors) = recovering(indoc::indoc! {r#"
+        module Test exposing (g)
+
+        u x = nope x
+
+        g : Int
+        g = u 1
+    "#});
+
+    assert!(
+        matches!(errors.as_slice(), [CompilationError::Canonical(errors, _)] if errors.len() == 1),
+        "got {:?}",
+        errors
+    );
+    assert_eq!(declaration(&module, "g").tpe.to_string(), "Int");
 }
 
 /// An instance's binding of a class that did not canonicalize has no member to be held to,

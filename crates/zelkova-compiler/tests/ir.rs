@@ -664,14 +664,17 @@ fn independent_parameterless_bindings_come_back_in_name_sorted_order() {
 ///
 /// A backend handed only the declarations that worked cannot tell a module it may emit
 /// whole from one that quietly lost a declaration, which is the mistake `DEC-18`'s first
-/// decision is about. `helper` below calls `lift`, which has no annotation, so the typer
-/// holds no type for it and checks nothing of `helper`: it is exactly such a declaration.
+/// decision is about. `helper` below calls `lift`, whose body does not check, so `lift` has
+/// no type and nothing of `helper` is checked: it is exactly such a declaration. The error
+/// is `lift`'s, and it stands behind both entries.
 ///
 /// Mutation-checked by dropping the `unchecked.push` in `ir::build`'s catch-all arm:
-/// `helper` then goes missing from both lists and the count assertion goes red.
+/// `helper` then goes missing from both lists and the count assertion goes red; and by
+/// answering `false` from `declares`: `helper` is no longer `reported`.
 #[test]
 fn a_declaration_with_no_ir_is_named_rather_than_dropped() {
-    let module = ir_of(indoc! {r#"
+    let interfaces = HashMap::from([basics_interface(), char_interface()]);
+    let source = parse_source(indoc! {r#"
         module Test exposing (answer)
 
         answer : Int
@@ -679,20 +682,26 @@ fn a_declaration_with_no_ir_is_named_rather_than_dropped() {
           1
 
         lift x =
-          x
+          if 1 then x else x
 
         helper : Int
         helper =
           lift 1
     "#});
+    let module = match check_module_recovering(&test_package(), &interfaces, &source) {
+        zelkova_compiler::dependencies::Outcome::Module(module, _) => module.ir,
+        zelkova_compiler::dependencies::Outcome::Failed(error) => {
+            panic!("expected a module beside its errors, got {:?}", error)
+        }
+    };
 
     assert_eq!(
         module
             .unchecked
             .iter()
-            .map(|entry| entry.name.as_str().to_string())
+            .map(|entry| (entry.name.as_str().to_string(), entry.reported))
             .collect::<Vec<_>>(),
-        vec!["helper".to_string()],
+        vec![("helper".to_string(), true), ("lift".to_string(), true)],
     );
     assert_eq!(
         module
@@ -700,7 +709,7 @@ fn a_declaration_with_no_ir_is_named_rather_than_dropped() {
             .iter()
             .map(|entry| entry.name.as_str().to_string())
             .collect::<Vec<_>>(),
-        vec!["answer".to_string(), "lift".to_string()],
+        vec!["answer".to_string()],
     );
 }
 
