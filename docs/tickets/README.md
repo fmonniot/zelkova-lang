@@ -164,6 +164,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [BUG-57](bug-57.md) | bug | medium | open | A diagnostic in a file with `\r\n` line endings underlines the wrong text |
 | [BUG-58](bug-58.md) | bug | medium | open | A derived instance in another module cannot reach a declaration its class's derivation names and the class's module does not expose |
 | [BUG-59](bug-59.md) | bug | low | open | A `case` branch one column right of its siblings is accepted |
+| [BUG-60](bug-60.md) | bug | high | open | An operator emits a call to a local name when one hides the function it stands for |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |
@@ -388,10 +389,11 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | GEN-24 | task | — | closed 2026-10-04 | A class member, an instance and a constrained function are not emitted |
 | GEN-25 | task | — | closed 2026-10-02 | A record, a field access, an update, an accessor and a record pattern are not emitted |
 | [GEN-26](gen-26.md) | task | — | open | A `case` over a tuple of constructors emits code exponential in its number of branches |
-| [GEN-27](gen-27.md) | task | — | open | A `let` expression is not emitted |
+| GEN-27 | task | — | closed 2026-12-27 | A `let` expression is not emitted |
 | GEN-28 | task | — | closed 2026-12-26 | A companion module that throws as it loads does not abort naming its export |
 | [GEN-29](gen-29.md) | task | — | open | A list crosses the JavaScript facade boundary as a `Cons` chain, not as an array |
 | GEN-30 | task | — | closed 2026-12-26 | A record walked by a function-answering derivation is an anonymous function the backend refuses |
+| [GEN-31](gen-31.md) | task | — | open | A `let`-bound function's self tail call uses stack |
 | AST-1 | task | — | closed 2026-08-25 | Remove `Box<Vec<_>>` from the parser AST |
 | AST-2 | task | — | closed 2026-08-26 | Unify the tuple representation across the parser and canonical ASTs |
 | AST-3 | task | — | closed 2026-08-26 | Unify the typer's tuple representation with `Tuple<T>` |

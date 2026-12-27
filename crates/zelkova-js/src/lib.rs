@@ -150,7 +150,8 @@
 //! module's or another's — and a constructor of two or more arguments, is `$curry(f, n)`
 //! wherever it is used as a value rather than called, so a partial application such as
 //! `pick 1` is `$curry(pick, 2)(1n)`; a one-parameter function already takes its
-//! argument one at a time.
+//! argument one at a time. A function a `let` binds follows the same rule ([*A
+//! `let`*](#a-let)).
 //!
 //! A lambda is an arrow function of one parameter, `(x) => x`, so it accepts exactly that,
 //! and one written with several parameters is one arrow function for each, `(x) => (y) => x`,
@@ -316,6 +317,37 @@
 //! `continue`. `Emitter::binding`'s doc comment, under *A declaration that calls itself in
 //! tail position*, is the account of the loop.
 //!
+//! # A `let`
+//!
+//! A `let` is a scope of its own: a block, `{ … }`, whose last statement returns the
+//! expression after `in`. Where the emitter is already writing statements that end in a
+//! `return` — the body of a function, the body of a `case` branch, a path through a loop —
+//! the block is one of those statements (`Emitter::returned`, `Emitter::tail`). Anywhere
+//! else, a `let` is an operand of some expression, and the block is the body of an
+//! immediately invoked arrow function, `(() => { … })()`. The bindings are never lifted into
+//! the enclosing scope, so a name one binds shadows what the source says it shadows: a
+//! JavaScript block's `const`s and functions are in scope through the whole of it, as a
+//! `let`'s bindings are.
+//!
+//! - **Functions first.** A binding whose value is a function, written with parameters or as
+//!   a lambda, is a `function` of the block. All of them stand ahead of every other binding,
+//!   whichever group of [`ir::TypedTermKind::Let`] holds them, since the groups of one cycle
+//!   name each other in both directions. Making a function evaluates nothing, so this moves no
+//!   evaluation.
+//! - **Then the values**, one `const` each, in the order of the groups, which is dependency
+//!   order for them: a value is in no cycle. A value that reaches another through a function
+//!   stands after it, so no function reads a `const` before it is initialised. Each is
+//!   evaluated there whether or not anything uses it
+//!   ([*`let` follows the same
+//!   rule*](../docs/spec/evaluation-semantics.md#let-follows-the-same-rule)).
+//! - **A destructuring binding** is the `const` of the value it takes apart, `$let1`, and
+//!   then one `const` per variable that reads its part, `const x = $let1[0];`. Nothing is
+//!   tested, because canonicalization has rejected a pattern that can fail.
+//!
+//! A `let`-bound function is n-ary like a declaration, and a call that supplies all of its
+//! arguments is a direct call; the IR records no arity for a local name, so the emitter keeps
+//! the ones in scope itself (`Emitter::local_arities`).
+//!
 //! # What is refused
 //!
 //! [`emit`] answers an [`Error`] rather than a module missing a part: for a declaration
@@ -325,8 +357,8 @@
 //! for a facade with no companion for the target being built, for a facade result no
 //! predicate can decide, for an instance the type checker rejected ([`Error::RejectedInstance`]),
 //! for a reference that still asks for an instance because [`ir::specialise`] did not
-//! resolve it ([`Error::Unspecialised`]), and for a construct it does not emit
-//! ([`Construct`]), a name that did not resolve among them. A class is not refused for having
+//! resolve it ([`Error::Unspecialised`]), and for a name that did not resolve
+//! ([`Construct::Hole`]). A class is not refused for having
 //! no code, only for a derivation binding the type checker could not check. Neither is a
 //! constrained declaration, which is emitted where it is specialised.
 
@@ -336,7 +368,7 @@ use std::path::PathBuf;
 use zelkova_compiler::canonical::{self, ExportType, Exports, HeadName, Value};
 use zelkova_compiler::ir::{
     self, CaseForm, Decision, Item, LiteralValue, Occurrence, Outcome, ReferenceKind, Saturation,
-    Step, TypedTerm, TypedTermKind, decision_tree,
+    Step, TypedLetTerm, TypedTerm, TypedTermKind, decision_tree,
 };
 use zelkova_compiler::name::{Name, QualName};
 use zelkova_compiler::source::files::SourceFileId;
@@ -436,8 +468,7 @@ pub enum Error {
         name: Name,
         span: NodeSpan,
     },
-    /// A construct this backend does not emit: one the front end does not accept yet,
-    /// or a name that did not resolve.
+    /// A construct this backend does not emit: a name that did not resolve.
     Unsupported {
         construct: Construct,
         /// The declaration it was written in.
@@ -485,10 +516,6 @@ impl Error {
 /// The expression forms [`Error::Unsupported`] names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Construct {
-    /// A `let` expression, an [`ir::TypedTermKind::Let`]. The front end checks one and
-    /// the IR holds it, but this backend does not emit it yet, so a module holding one is
-    /// refused rather than emitted without it.
-    Let,
     /// A name that did not resolve, or a constructor pattern that cannot be read as one:
     /// an [`ir::TypedTermKind::Hole`], or a pattern of a `case` or a parameter holding an
     /// [`ir::TermPatternKind::Hole`] at any depth. The error saying so stands behind it, so a module holding one
@@ -501,7 +528,6 @@ pub enum Construct {
 impl Construct {
     fn describe(self) -> &'static str {
         match self {
-            Construct::Let => "a `let` expression",
             Construct::Hole => {
                 "a name that did not resolve, or a constructor pattern that cannot be read"
             }
@@ -768,7 +794,7 @@ const RESERVED: &[&str] = &[
 ];
 
 /// The JavaScript name of a name the Zelkova source wrote: a declaration of this module,
-/// a parameter, or a name a pattern bound.
+/// a parameter, a name a `let` binds, or a name a pattern bound.
 ///
 /// **The scheme.** A name in [`RESERVED`] gets a `$` prefix — `class` is `$class` — and
 /// every other name is left as it is: `classy` is `classy`. A Zelkova identifier is
@@ -811,6 +837,8 @@ const RESERVED: &[&str] = &[
 ///   [`RESERVED`];
 /// - a parameter written as a pattern, [`ir::pattern_parameter`]: `$` and a number,
 ///   which this function leaves as it is, since nothing in [`RESERVED`] holds a `$`;
+/// - the value a destructuring `let` binding takes apart, `$let1`, `$let2`, …: `$let` and a
+///   number, which this function leaves as it is;
 /// - a parameter of a declaration written as several clauses, which canonicalization names
 ///   `$clause$0`, `$clause$1`, …: `$clause$` and the parameter's position. It is a `$`, a
 ///   word that is not in [`RESERVED`] and exactly one more `$`, as the companion alias is, so
@@ -835,6 +863,15 @@ fn mangle(name: &str) -> String {
 /// share a name, and `f _ _` has two. See [`mangle`] for why it cannot meet another name.
 fn wildcard(position: usize) -> String {
     format!("$_{}", position)
+}
+
+/// The JavaScript name of the `position`th parameter of a function, which the source calls
+/// `name`: [`wildcard`]'s for a `_`, [`mangle`]'s for any other.
+fn parameter_name(position: usize, name: &str) -> String {
+    match name {
+        "_" => wildcard(position),
+        name => mangle(name),
+    }
 }
 
 /// A package's name as the first segment of a local name: each `-` replaced by `_` —
@@ -1472,6 +1509,7 @@ pub fn emit(
         errors,
         declaration: None,
         loop_parameters: 0,
+        local_arities: HashMap::new(),
     };
 
     let mut functions = Vec::new();
@@ -2068,6 +2106,11 @@ struct Emitter {
     /// many arguments a marked call has to supply to be a `continue` (see
     /// [`Emitter::binding`]). Nought outside a declaration that loops.
     loop_parameters: usize,
+    /// How many parameters each `let`-bound function in scope is emitted with, by the name
+    /// the source gives it. A name that is not here is a value called one argument at a time,
+    /// which is what a parameter, a pattern's variable and any other `let` binding are, so
+    /// each of those takes the name out while it is in scope ([`Emitter::scoped`]).
+    local_arities: HashMap<String, usize>,
 }
 
 impl Emitter {
@@ -2142,8 +2185,8 @@ impl Emitter {
     /// **Where the loop is, relative to a `case`.** [`Emitter::case_expression`] emits a
     /// `case` as an immediately invoked arrow function, and `continue` does not cross a
     /// function boundary, so a `case` holding a marked call is not emitted that way: the
-    /// loop is the outermost thing in the function and [`Emitter::tail`] emits the `if`s and
-    /// `case`s on the path to a marked call as *statements*, down to the call, in the
+    /// loop is the outermost thing in the function and [`Emitter::tail`] emits the `if`s,
+    /// `case`s and `let`s on the path to a marked call as *statements*, down to the call, in the
     /// positions the chapter calls tail position and no others. Everything off that
     /// path — an argument, a scrutinee, a condition, an arm holding no marked call — is
     /// emitted exactly as it is in a declaration with no loop, a `case` among them, and
@@ -2178,7 +2221,8 @@ impl Emitter {
     /// nothing. The other functions the emitter writes into a body capture no parameter past
     /// the iteration: the immediately invoked one of a `case` runs before it ends, an
     /// accessor captures nothing, and a constructor used as a value takes arguments of its
-    /// own. A `let` whose binding is a function will have to be counted with the lambdas.
+    /// own. A function a `let` binds is counted with the lambdas, since the IR holds it as
+    /// one, and the immediately invoked function of a `let` runs before the iteration ends.
     fn binding(
         &mut self,
         item: Item,
@@ -2197,19 +2241,16 @@ impl Emitter {
             .parameters
             .iter()
             .enumerate()
-            .map(|(position, parameter)| match parameter.name.as_str() {
-                "_" => wildcard(position),
-                other => mangle(other),
-            })
+            .map(|(position, parameter)| parameter_name(position, &parameter.name))
             .collect();
 
         if !has_tail_call(&body.expression) {
-            let expression = self.expression(&body.expression);
+            let statements = self.returned(&body.expression, 1);
             functions.push(format!(
-                "function {}({}) {{\n  return {};\n}}",
+                "function {}({}) {{\n{}\n}}",
                 name,
                 parameters.join(", "),
-                expression
+                statements
             ));
             return;
         }
@@ -2250,17 +2291,19 @@ impl Emitter {
     /// the loop body at `depth` levels of two spaces: each path through them ends in a
     /// `return` of the declaration's value or in a marked call's `continue`.
     ///
-    /// A term with no marked call in it is `return <expression>;`, however it is built, so an
-    /// arm that never calls the declaration is emitted as it would be with no loop at all.
+    /// A term with no marked call in it is what [`Emitter::returned`] makes of it, however it
+    /// is built, so an arm that never calls the declaration is emitted as it would be with no
+    /// loop at all.
     /// One with a marked call is taken apart along the positions the mark passes through:
     /// an `if` becomes an `if` statement, a `case` becomes the statements of its decision
-    /// tree ([`Emitter::case_statements`]), and a marked call becomes [`Emitter::tail_call`].
-    /// [`has_tail_call`] reads the same three, which is what keeps the two in step.
+    /// tree ([`Emitter::case_statements`]), a `let` becomes a block whose last statements are
+    /// those of the expression after `in`, and a marked call becomes [`Emitter::tail_call`].
+    /// [`has_tail_call`] reads the same four, which is what keeps the two in step.
     fn tail(&mut self, term: &TypedTerm, depth: usize) -> String {
         let pad = "  ".repeat(depth);
 
         if !has_tail_call(term) {
-            return format!("{}return {};", pad, self.expression(term));
+            return self.returned(term, depth);
         }
 
         match &term.kind {
@@ -2286,7 +2329,169 @@ impl Emitter {
                 branches,
                 form,
             } => self.case_statements(scrutinee, branches, *form, depth),
-            _ => format!("{}return {};", pad, self.expression(term)),
+            TypedTermKind::Let { groups, body } => self.let_block(groups, body, depth, true),
+            _ => self.returned(term, depth),
+        }
+    }
+
+    /// `term` as statements that return its value, at `depth` levels of two spaces: a block
+    /// for a `let`, and `return <expression>;` for anything else.
+    fn returned(&mut self, term: &TypedTerm, depth: usize) -> String {
+        match &term.kind {
+            TypedTermKind::Let { groups, body } => self.let_block(groups, body, depth, false),
+            _ => format!("{}return {};", "  ".repeat(depth), self.expression(term)),
+        }
+    }
+
+    /// A `let` as a block standing among statements at `depth` levels of two spaces. The
+    /// block is its scope: the names it binds may be ones the statements around it bind or
+    /// read, a parameter of the function included.
+    fn let_block(
+        &mut self,
+        groups: &[Vec<TypedLetTerm>],
+        body: &TypedTerm,
+        depth: usize,
+        tail: bool,
+    ) -> String {
+        let pad = "  ".repeat(depth);
+        let statements = self.let_statements(groups, body, depth + 1, tail);
+        format!("{pad}{{\n{statements}\n{pad}}}")
+    }
+
+    /// The statements of a `let`: its functions, then its other bindings in the order of
+    /// `groups`, then the expression after `in`, returned — or, where `tail` says that it is
+    /// on the path to a marked call, the statements [`Emitter::tail`] makes of it. The caller
+    /// gives them a scope. This module's *A `let`* section is the account.
+    fn let_statements(
+        &mut self,
+        groups: &[Vec<TypedLetTerm>],
+        body: &TypedTerm,
+        depth: usize,
+        tail: bool,
+    ) -> String {
+        let bindings: Vec<&TypedLetTerm> = groups.iter().flatten().collect();
+        let names = bindings
+            .iter()
+            .map(|binding| {
+                let (parameters, _) = local_function(&binding.value);
+                let arity = (!parameters.is_empty()).then_some(parameters.len());
+                (binding.binder.name.clone(), arity)
+            })
+            .collect();
+
+        self.scoped(names, |emitter| {
+            let pad = "  ".repeat(depth);
+            let mut functions = Vec::new();
+            let mut values = Vec::new();
+
+            for binding in bindings {
+                let name = mangle(&binding.binder.name);
+                let (parameters, value) = local_function(&binding.value);
+                if parameters.is_empty() {
+                    let value = emitter
+                        .destructured(value)
+                        .unwrap_or_else(|| emitter.expression(value));
+                    values.push(format!("{pad}const {name} = {value};"));
+                    continue;
+                }
+
+                let shadowed = parameters
+                    .iter()
+                    .map(|parameter| (parameter.to_string(), None))
+                    .collect();
+                let body = emitter.scoped(shadowed, |emitter| emitter.returned(value, depth + 1));
+                let parameters: Vec<String> = parameters
+                    .iter()
+                    .enumerate()
+                    .map(|(position, parameter)| parameter_name(position, parameter))
+                    .collect();
+                functions.push(format!(
+                    "{pad}function {name}({}) {{\n{body}\n{pad}}}",
+                    parameters.join(", ")
+                ));
+            }
+
+            let mut statements = functions;
+            statements.extend(values);
+            statements.push(if tail {
+                emitter.tail(body, depth)
+            } else {
+                emitter.returned(body, depth)
+            });
+            statements.join("\n")
+        })
+    }
+
+    /// What one variable of a destructuring `let` binding is: the read of its part of the
+    /// value, `$let1[0]`, for a `value` that is the [`CaseForm::Destructure`] match the
+    /// variable is bound to. `None` for any other `value`, and for a match whose pattern holds
+    /// a hole, which emitting it as a `case` refuses.
+    ///
+    /// The tests of the decision tree are passed over: canonicalization has rejected a
+    /// pattern that can fail, so each could only succeed.
+    fn destructured(&mut self, value: &TypedTerm) -> Option<String> {
+        let TypedTermKind::Case {
+            scrutinee,
+            branches,
+            form: CaseForm::Destructure,
+        } = &value.kind
+        else {
+            return None;
+        };
+        if branches
+            .iter()
+            .any(|(pattern, _)| pattern_hole(pattern).is_some())
+        {
+            return None;
+        }
+
+        let declaration = self.declaration.clone().unwrap_or_else(|| Name::new(""));
+        let mut tree = &decision_tree(&scrutinee.tpe, branches, &declaration);
+        while let Decision::Test { matched, .. } = tree {
+            tree = matched;
+        }
+        let Decision::Leaf { bindings, body } = tree else {
+            return None;
+        };
+        let TypedTermKind::Identifier { reference, .. } = &body.kind else {
+            return None;
+        };
+        let binding = bindings
+            .iter()
+            .find(|binding| binding.name == reference.name)?;
+        let root = self.expression(scrutinee);
+        Some(occurrence_expr(&root, &binding.occurrence))
+    }
+
+    /// What `emit` answers with `names` in scope: each a name the source binds, with the
+    /// arity of the `let`-bound function it is, or `None` for anything else. What each name
+    /// was outside is put back afterwards.
+    fn scoped<T>(
+        &mut self,
+        names: Vec<(String, Option<usize>)>,
+        emit: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let outer: Vec<(String, Option<usize>)> = names
+            .into_iter()
+            .map(|(name, arity)| {
+                let outer = self.bind_local(&name, arity);
+                (name, outer)
+            })
+            .collect();
+        let emitted = emit(self);
+        // Backwards, so that a name bound twice ends at what it was before the first.
+        for (name, arity) in outer.into_iter().rev() {
+            self.bind_local(&name, arity);
+        }
+        emitted
+    }
+
+    /// Make `name` a `let`-bound function of `arity` parameters, or no function at all, and
+    /// answer what it was.
+    fn bind_local(&mut self, name: &str, arity: Option<usize>) -> Option<usize> {
+        match arity {
+            Some(arity) => self.local_arities.insert(name.to_string(), arity),
+            None => self.local_arities.remove(name),
         }
     }
 
@@ -2528,13 +2733,15 @@ impl Emitter {
                 form,
             } => self.case_expression(scrutinee, branches, *form),
             TypedTermKind::Unit => "undefined".to_string(),
-            TypedTermKind::Let { .. } => self.unsupported(Construct::Let, term.span),
+            TypedTermKind::Let { groups, body } => format!(
+                "(() => {{\n{}\n}})()",
+                self.let_statements(groups, body, 1, false)
+            ),
             TypedTermKind::Fun { param, body } => {
-                let parameter = match param.name.as_str() {
-                    "_" => wildcard(0),
-                    name => mangle(name),
-                };
-                let body = self.expression(body);
+                let parameter = parameter_name(0, &param.name);
+                let body = self.scoped(vec![(param.name.clone(), None)], |emitter| {
+                    emitter.expression(body)
+                });
                 // Read off the text and not the term: a field access of a record literal
                 // begins with the literal's `{` too.
                 if body.starts_with('{') {
@@ -2596,7 +2803,10 @@ impl Emitter {
     /// A name used as a value rather than called.
     fn value(&mut self, name: &str, kind: &ReferenceKind, span: NodeSpan) -> String {
         match kind {
-            ReferenceKind::Local => mangle(name),
+            ReferenceKind::Local => match self.local_arities.get(name).copied() {
+                Some(arity) if arity >= 2 => self.curry(&mangle(name), arity),
+                _ => mangle(name),
+            },
             ReferenceKind::Specialised(index) => match self.specialisation(*index) {
                 Some((local, arity)) if arity >= 2 => self.curry(&local, arity),
                 Some((local, _)) => local,
@@ -2717,8 +2927,9 @@ impl Emitter {
         String::new()
     }
 
-    /// An application spine: a direct call up to the node the IR marks saturated, if
-    /// there is one, then one call per remaining argument.
+    /// An application spine: a direct call up to the node the IR marks saturated, or up to
+    /// the last parameter of a `let`-bound function, which the IR does not mark, if there is
+    /// one, then one call per remaining argument.
     fn application(&mut self, term: &TypedTerm) -> String {
         let mut arguments = Vec::new();
         let mut head = term;
@@ -2736,7 +2947,11 @@ impl Emitter {
 
         let saturated = arguments
             .iter()
-            .position(|(_, saturation)| *saturation == Saturation::Saturated);
+            .position(|(_, saturation)| *saturation == Saturation::Saturated)
+            .or_else(|| {
+                let arity = self.local_arity(head)?;
+                (arity <= arguments.len()).then_some(arity - 1)
+            });
 
         // Evaluated in the order written: the function, then each argument.
         let (mut callee, rest) = match (&head.kind, saturated) {
@@ -2775,6 +2990,13 @@ impl Emitter {
                             &arguments[last + 1..],
                         )
                     }
+                    ReferenceKind::Local => {
+                        let supplied = self.arguments(&arguments[..=last]);
+                        (
+                            format!("{}({})", mangle(&reference.name), supplied.join(", ")),
+                            &arguments[last + 1..],
+                        )
+                    }
                     ReferenceKind::Foreign(qname, package, _) => {
                         let local = self.import(qname, package);
                         let supplied = self.arguments(&arguments[..=last]);
@@ -2788,7 +3010,6 @@ impl Emitter {
                         let fields: Vec<String> = supplied;
                         (tagged(&ctor.name, fields), &arguments[last + 1..])
                     }
-                    _ => (self.operand(head), &arguments[..]),
                 }
             }
             _ => (self.operand(head), &arguments[..]),
@@ -2800,6 +3021,19 @@ impl Emitter {
         }
 
         callee
+    }
+
+    /// How many parameters the `let`-bound function `term` names takes, when it names one.
+    /// Never nought.
+    fn local_arity(&self, term: &TypedTerm) -> Option<usize> {
+        match &term.kind {
+            TypedTermKind::Identifier { reference, .. }
+                if reference.kind == ReferenceKind::Local =>
+            {
+                self.local_arities.get(&reference.name).copied()
+            }
+            _ => None,
+        }
     }
 
     fn arguments(&mut self, arguments: &[(&TypedTerm, Saturation)]) -> Vec<String> {
@@ -2897,8 +3131,8 @@ impl Emitter {
     /// which [`occurrence_expr`] reads a test's or a binding's value off; `form` is
     /// passed through unchanged to [`abort_description`]. `tail` says that the tree is the
     /// statements of a declaration's loop ([`Emitter::case_statements`]): a leaf's body is then
-    /// emitted by [`Emitter::tail`], which is `return <expression>;` for a body that holds no
-    /// marked call, the text this emits with `tail` false.
+    /// emitted by [`Emitter::tail`], which is what [`Emitter::returned`] makes of a body that
+    /// holds no marked call, the text this emits with `tail` false.
     ///
     /// A [`Decision::Test`] nests: its `matched` and `default` are each a full
     /// [`Decision`] emitted one level deeper, so a chain of tests on the scrutinee comes
@@ -2963,11 +3197,17 @@ impl Emitter {
                         )
                     })
                     .collect();
-                lines.push(if tail {
-                    self.tail(body, depth + 1)
-                } else {
-                    format!("{}return {};", inner_pad, self.expression(body))
-                });
+                let names = bindings
+                    .iter()
+                    .map(|binding| (binding.name.clone(), None))
+                    .collect();
+                lines.push(self.scoped(names, |emitter| {
+                    if tail {
+                        emitter.tail(body, depth + 1)
+                    } else {
+                        emitter.returned(body, depth + 1)
+                    }
+                }));
                 format!("{pad}{{\n{}\n{pad}}}", lines.join("\n"), pad = pad)
             }
             Decision::Fail { declaration } => {
@@ -2993,6 +3233,28 @@ fn next_argument(position: usize) -> String {
 /// for why it cannot meet another name.
 fn loop_parameter(position: usize) -> String {
     format!("$loop{}", position)
+}
+
+/// The parameters and the body a `let` binding's `value` is emitted as a function of, and no
+/// parameters for a value that is not a function: the source names of the [`Fun`]s the value
+/// begins with, whether the binding wrote them as parameters or as a lambda's.
+///
+/// [`Fun`]: ir::TypedTermKind::Fun
+///
+/// It stops ahead of a name that is already a parameter, since a JavaScript function's may not
+/// repeat: `f x = \x -> x` is a function of one parameter that answers with a lambda.
+fn local_function(value: &TypedTerm) -> (Vec<&str>, &TypedTerm) {
+    let mut parameters: Vec<&str> = Vec::new();
+    let mut rest = value;
+    while let TypedTermKind::Fun { param, body } = &rest.kind {
+        let name = param.name.as_str();
+        if name != "_" && parameters.contains(&name) {
+            break;
+        }
+        parameters.push(name);
+        rest = body;
+    }
+    (parameters, rest)
 }
 
 /// Whether `term` holds a function value written as one, an [`ir::TypedTermKind::Fun`], at
@@ -3037,10 +3299,9 @@ fn holds_lambda(term: &TypedTerm) -> bool {
 }
 
 /// Whether `term`, in tail position, holds a call the IR marks `self_tail_call`. The mark is
-/// only ever set in tail position, which is reached from the body through an `if`'s arms and a
-/// `case`'s branch bodies — a `let`'s body too, which is not emitted yet — so those are the
-/// positions read here. A marked call under a `let` is not found: the `let` is refused when it
-/// is emitted.
+/// only ever set in tail position, which is reached from the body through an `if`'s arms, a
+/// `case`'s branch bodies and the expression after `in` of a `let`, so those are the positions
+/// read here.
 fn has_tail_call(term: &TypedTerm) -> bool {
     match &term.kind {
         TypedTermKind::Apply { self_tail_call, .. } => *self_tail_call,
@@ -3052,6 +3313,7 @@ fn has_tail_call(term: &TypedTerm) -> bool {
         TypedTermKind::Case { branches, .. } => {
             branches.iter().any(|(_, body)| has_tail_call(body))
         }
+        TypedTermKind::Let { body, .. } => has_tail_call(body),
         _ => false,
     }
 }
@@ -3157,7 +3419,8 @@ fn abort_description(declaration: &Name, form: CaseForm) -> String {
             "\"a lambda's parameter pattern in `{}` matched no value\"",
             declaration.as_str()
         ),
-        // Only a `let` builds one, and a `let` is refused before its body is emitted.
+        // `Emitter::destructured` reads a variable's part without a test, so no tree of a
+        // destructuring binding is emitted and nothing asks for this one.
         CaseForm::Destructure => format!(
             "\"`{}`'s `let` pattern matched no value\"",
             declaration.as_str()

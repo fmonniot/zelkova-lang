@@ -55,15 +55,6 @@ fn emitted(source: &str) -> String {
     emit(&checked(source))
 }
 
-/// The errors `source` fails to emit with, insisting that it fails.
-fn refused(source: &str) -> Vec<Error> {
-    let module = checked(source);
-    match zelkova_js::emit(&module, true, &unions_of(&module)) {
-        Ok(text) => panic!("expected the module to be refused, got:\n{}", text),
-        Err(errors) => errors,
-    }
-}
-
 /// The errors the module of `source`, which does not check, is refused with. The driver
 /// emits no such module; `emit` holds the line on its own
 /// ([`DEC-23` decision 5](../../../docs/decisions/dec-23.md)).
@@ -2431,35 +2422,398 @@ fn a_case_matching_a_pattern_hole_is_refused() {
     }
 }
 
-/// A `let` checks and reaches the IR, and this backend refuses it by name, with a caret
-/// under the whole `let`, rather than emitting the declaration without it.
+// ── `let` ─────────────────────────────────────────────────────────────────────
+
+/// A `let` that is the body of a function is a block of it: the functions first, whichever
+/// group holds them, then the values in dependency order, then the `return`. `odd` is
+/// annotated, so the cycle of `even` and `odd` is two groups; `start` calls into it; and `m`,
+/// written last, is what `even` reads, so its group is ahead of theirs. `unused` is evaluated
+/// all the same.
 ///
-/// Mutation-checked by emitting a `let`'s body in place of the `let` in
-/// `Emitter::expression`: the module is then emitted.
+/// Mutation-checked by pushing functions and values onto one list in the order of the groups in
+/// `Emitter::let_statements`: `const m` stands ahead of the functions and the text no longer
+/// matches; and by emitting the `let`'s statements without the block in `Emitter::let_block`.
 #[test]
-fn a_let_is_refused_by_name() {
+fn a_let_is_a_block_of_functions_then_values() {
+    let text = emitted(indoc! {r#"
+        module Test exposing ()
+
+        type Nat
+          = Zero
+          | Succ Nat
+
+        f : Nat -> Nat
+        f n =
+          let
+            start =
+              even m
+
+            unused =
+              odd m
+
+            even x =
+              odd m
+
+            odd : Nat -> Nat
+            odd x =
+              even x
+
+            m =
+              Succ n
+          in
+          start
+    "#});
+
+    assert!(
+        text.contains(indoc! {r#"
+            function f(n) {
+              {
+                function even(x) {
+                  return odd(m);
+                }
+                function odd(x) {
+                  return even(x);
+                }
+                const m = {$: "Succ", a: n};
+                const start = even(m);
+                const unused = odd(m);
+                return start;
+              }
+            }
+        "#}),
+        "got:\n{}",
+        text
+    );
+}
+
+/// A `let` that is an operand is the body of an immediately invoked arrow function, and so is
+/// one that is a parameterless binding's whole value; one nested in the expression after `in`
+/// is a block of the outer one's statements, so that its `n` is not the `n` its value names.
+///
+/// Mutation-checked by emitting a nested `let`'s statements without a block of its own in
+/// `Emitter::let_block`: the text no longer matches, and `n` is declared twice in one scope.
+#[test]
+fn a_let_in_an_expression_is_invoked_where_it_stands() {
+    let text = emitted(indoc! {r#"
+        module Test exposing ()
+
+        pair : (Int, Int)
+        pair =
+          (let n = 1 in let m = n in let n = 2 in m, 3)
+
+        whole : Int
+        whole =
+          let n = 1 in n
+    "#});
+
+    assert!(
+        text.contains(indoc! {r#"
+            const pair = [(() => {
+              const n = 1n;
+              {
+                const m = n;
+                {
+                  const n = 2n;
+                  return m;
+                }
+              }
+            })(), 3n];
+            const whole = (() => {
+              const n = 1n;
+              return n;
+            })();
+        "#}),
+        "got:\n{}",
+        text
+    );
+}
+
+/// A destructuring binding is one `const` for the value it takes apart, evaluated once, and one
+/// per variable, read straight off it: a tuple's element, a constructor's argument and a
+/// record's field, at any depth, and with no test, since the pattern cannot fail. One that binds
+/// nothing is still evaluated.
+///
+/// Mutation-checked by having `Emitter::destructured` answer `None`: each variable is then an
+/// immediately invoked `case`, with an `$abort` for the constructor.
+#[test]
+fn a_destructuring_let_reads_each_variable_off_one_value() {
     let source = indoc! {r#"
-        module Test exposing (f)
+        module Test exposing ()
+
+        type Box a
+          = Box a
+
+        g : Int -> (Int, Box { x : Int, y : Int })
+        g n =
+          (n, Box { x = n, y = n })
 
         f : Int -> Int
         f n =
-          let y = n in y
+          let
+            (a, Box { x, y = b }) = g n
+            _ = g a
+          in
+          b
     "#};
+    let text = emitted(source);
 
-    match refused(source).as_slice() {
-        [
-            Error::Unsupported {
-                construct: Construct::Let,
-                declaration,
-                span,
-            },
-        ] => {
-            assert_eq!(declaration, &Name::new("f"));
-            let start = position(source, "let y");
-            assert_eq!(span.to_range(), Some(start..start + "let y = n in y".len()));
-        }
-        other => panic!("expected one refused `let`, got {:?}", other),
+    // The number in `$let…` is the type checker's, and only says which value is which.
+    let first = position(&text, "$let");
+    let first = &text[first..first + text[first..].find(' ').unwrap()];
+    let last = text.rfind("$let").unwrap();
+    let last = &text[last..last + text[last..].find(' ').unwrap()];
+    assert_ne!(first, last);
+    let text = text.replace(first, "$let1").replace(last, "$let2");
+
+    assert!(
+        text.contains(indoc! {r#"
+            function f(n) {
+              {
+                const $let1 = g(n);
+                const a = $let1[0];
+                const x = $let1[1].a.x;
+                const b = $let1[1].a.y;
+                const $let2 = g(a);
+                return b;
+              }
+            }
+        "#}),
+        "got:\n{}",
+        text
+    );
+}
+
+/// A `let`-bound function has as many parameters as its binding and the lambdas straight under
+/// it take, a call with all of them is direct, and any other use is `$curry`'d. A name bound
+/// inside that hides it, a lambda's parameter here, is called one argument at a time.
+///
+/// Mutation-checked by leaving `$curry` out of `Emitter::value`'s `Local` arm; by dropping the
+/// `scoped` call from `Emitter::expression`'s `Fun` arm, after which the lambda's is
+/// `pick(1n, 2n)`; and by having `Emitter::local_arity` answer `None`, after which every call is
+/// one argument at a time.
+#[test]
+fn a_let_bound_function_is_called_directly_when_every_argument_is_there() {
+    let text = emitted(indoc! {r#"
+        module Test exposing ()
+
+        f : (((Int -> Int -> Int) -> Int) -> Int) -> (Int, Int -> Int, Int)
+        f k =
+          let
+            pick a =
+              \b -> a
+          in
+          (pick 1 2, pick 1, k (\pick -> pick 1 2))
+    "#});
+
+    assert!(
+        text.contains(indoc! {r#"
+            function f(k) {
+              {
+                function pick(a, b) {
+                  return a;
+                }
+                return [pick(1n, 2n), $curry(pick, 2)(1n), k((pick) => pick(1n)(2n))];
+              }
+            }
+        "#}),
+        "got:\n{}",
+        text
+    );
+}
+
+/// Each name that hides a two-parameter `let`-bound function is a value again: a parameter of
+/// another `let`-bound function, a `case` branch's variable, a destructuring one's and an
+/// inner `let`'s. Outside each, the function is itself.
+///
+/// Mutation-checked by dropping each of the other three `scoped` uses in turn — the parameters'
+/// and the bindings' in `Emitter::let_statements`, and the leaf's in `Emitter::decision`.
+#[test]
+fn a_name_that_hides_a_let_bound_function_is_a_value() {
+    let text = emitted(indoc! {r#"
+        module Test exposing ()
+
+        f : (Int -> Int -> Int) -> Int
+        f g =
+          let
+            h a b = a
+            parameter h = h 1 2
+            branch p = case p of h -> h 3 4
+            inner = let h = g in h 5 6
+            pattern = let (h, _) = (g, 0) in h 7 8
+          in
+          h 9 0
+    "#});
+
+    for call in [
+        "h(1n)(2n)",
+        "h(3n)(4n)",
+        "h(5n)(6n)",
+        "h(7n)(8n)",
+        "h(9n, 0n)",
+    ] {
+        position(&text, call);
     }
+}
+
+/// A lambda whose parameter repeats its function's name for one is not merged into the
+/// function, since a JavaScript function's parameters may not repeat; two `_` are two names.
+///
+/// Mutation-checked by dropping the `break` in `local_function`: `f` is then `f(x, x)`.
+#[test]
+fn a_let_bound_functions_parameters_never_repeat() {
+    let text = emitted(indoc! {r#"
+        module Test exposing ()
+
+        g : Int -> Int
+        g n =
+          let
+            f x = \x -> x
+            second _ _ y = y
+          in
+          second 1 2 (f 1 n)
+    "#});
+
+    assert!(
+        text.contains(indoc! {r#"
+            function g(n) {
+              {
+                function f(x) {
+                  return (x) => x;
+                }
+                function second($_0, $_1, y) {
+                  return y;
+                }
+                return second(1n, 2n, f(1n)(n));
+              }
+            }
+        "#}),
+        "got:\n{}",
+        text
+    );
+}
+
+/// A `let` on the path to a self tail call is a block of the loop, whose last statements are
+/// the call's; a binding's value is not on that path. The loop holds a function, so each
+/// iteration has parameters of its own for it to keep.
+///
+/// Mutation-checked by dropping `has_tail_call`'s `Let` arm: the declaration is not a loop; and
+/// by passing `false` for `tail` in `Emitter::tail`'s `Let` arm: the call is a `return`.
+#[test]
+fn a_let_on_the_path_to_a_self_tail_call_is_statements_of_the_loop() {
+    let text = emitted(indoc! {r#"
+        module Test exposing ()
+
+        type Nat
+          = Zero
+          | Succ Nat
+
+        count : (Nat -> Nat) -> Nat -> Nat
+        count k n =
+          case n of
+            Zero ->
+              let last = k n in last
+
+            Succ m ->
+              let
+                next x =
+                  k (Succ x)
+              in
+              count next m
+    "#});
+
+    assert!(
+        text.contains(indoc! {r#"
+            function count($loop0, $loop1) {
+              let $next0, $next1;
+              for (;; $loop0 = $next0, $loop1 = $next1) {
+                const k = $loop0, n = $loop1;
+                {
+                  const $scrutinee = n;
+                  if ($scrutinee.$ === "Zero") {
+                    {
+                      {
+                        const last = k(n);
+                        return last;
+                      }
+                    }
+                  } else {
+                    if ($scrutinee.$ === "Succ") {
+                      {
+                        const m = $scrutinee.a;
+                        {
+                          function next(x) {
+                            return k({$: "Succ", a: x});
+                          }
+                          $next0 = next;
+                          $next1 = m;
+                          continue;
+                        }
+                      }
+                    } else {
+                      return $abort("`count`'s case matched no branch");
+                    }
+                  }
+                }
+              }
+            }
+        "#}),
+        "got:\n{}",
+        text
+    );
+}
+
+/// A destructuring `let` whose constructor did not resolve is refused, with a caret under the
+/// pattern, rather than read as if the constructor were one.
+///
+/// Mutation-checked by dropping the check for a hole in `Emitter::destructured`: the module is
+/// emitted.
+#[test]
+fn a_let_pattern_that_did_not_resolve_is_refused() {
+    let source = indoc! {r#"
+        module Test exposing ()
+
+        h : (Int, Int) -> Int
+        h p =
+          let (x, Nope) = p in x
+    "#};
+    let module = checked_with_a_hole(source);
+
+    let errors = zelkova_js::emit(&module, true, &unions_of(&module))
+        .expect_err("expected the pattern hole to be refused");
+    let start = position(source, "Nope");
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            Error::Unsupported { construct: Construct::Hole, span, .. }
+                if span.to_range() == Some(start..start + "Nope".len())
+        )),
+        "got {:?}",
+        errors
+    );
+}
+
+/// Every `let` more, nested in a value, in a function and after `in`, costs the same text as
+/// the one before it, indentation aside: nothing is written twice.
+///
+/// Mutation-checked by emitting a binding's value twice in `Emitter::let_statements`, one of
+/// them in a comment.
+#[test]
+fn a_nested_let_costs_the_text_of_one_let() {
+    let size = |depth: usize| {
+        let nested = (0..depth).fold("n".to_string(), |inner, _| {
+            format!("(let a = {inner} in let f x = a in let (b, c) = (f a, a) in b)")
+        });
+        let text = emitted(&format!(
+            "module Test exposing ()\n\ng : Int -> Int\ng n =\n  {nested}\n"
+        ));
+        // The number in `$let…` has as many digits as the module has types.
+        text.chars()
+            .filter(|c| !c.is_whitespace() && !c.is_ascii_digit())
+            .count()
+    };
+
+    assert_eq!(size(4) - size(2), size(6) - size(4));
+    assert_eq!(size(4) - size(2), size(12) - size(10));
 }
 
 // ── Records ───────────────────────────────────────────────────────────────────

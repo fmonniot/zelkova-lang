@@ -103,8 +103,6 @@
 //! written as a `let` of one function and that function's name
 //! ([`Generated::lambda`]). A binding written without them, or with the walk's alone, is
 //! placed as it always was, and a class whose `R` is not a function generates what it did.
-//! The JavaScript backend does not emit a `let` yet (`GEN-27`), so a member that holds one is
-//! refused there by name; the member is otherwise checked and in the IR like any other.
 //!
 //! # What the code costs
 //!

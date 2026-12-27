@@ -1,0 +1,251 @@
+-- A `let` in every place one may stand, and each form a binding takes.
+module Lets exposing (..)
+
+import Basics exposing (..)
+import List exposing (List)
+import Maybe exposing (Maybe(..))
+
+
+type Box a
+  = Box a
+
+
+type Pair
+  = Pair Int (Int, Int)
+
+
+-- Bindings written in the other order than they are evaluated in.
+quadrupled : Int -> Int
+quadrupled n =
+  let
+    twice =
+      once + once
+
+    once =
+      n + n
+  in
+  twice
+
+
+-- `a` names `b` only through `g`, and `g` is written between them.
+throughAFunction : Int -> Int
+throughAFunction n =
+  let
+    a = g 1
+    g x = x * 10 + b
+    b = n + 1
+  in
+  a
+
+
+-- A function that captures a value two functions away, and one that captures a later function.
+throughTwoFunctions : Int -> Int
+throughTwoFunctions n =
+  let
+    a = outer 2
+    outer x = inner x + 1
+    inner x = x * b
+    b = c * 2
+    c = n
+  in
+  a
+
+
+isEven : Int -> Bool
+isEven n =
+  let
+    even x =
+      if x == 0 then True else odd (x - 1)
+
+    odd x =
+      if x == 0 then False else even (x - 1)
+  in
+  even n
+
+
+-- The annotation makes the cycle two groups, the unannotated `even` ahead of `odd`; `start` is
+-- a value that calls into the cycle.
+isOdd : Int -> Bool
+isOdd n =
+  let
+    start =
+      odd n
+
+    even x =
+      if x == 0 then True else odd (x - 1)
+
+    odd : Int -> Bool
+    odd x =
+      if x == 0 then False else even (x - 1)
+  in
+  start
+
+
+-- Three groups in one cycle, all functions, which call each other in both directions.
+countdown : Int -> Int
+countdown n =
+  let
+    a : Int -> Int
+    a x = if x == 0 then 1 else b (x - 1) x
+
+    b : Int -> Int -> Int
+    b x y = if x == 0 then y * 10 + 2 else c (x - 1)
+
+    c x = if x == 0 then 3 else a (x - 1)
+  in
+  a n
+
+
+-- A tuple, a constructor of one shape, a record and a wildcard, inside each other.
+destructured : (Int, Pair) -> { p : (Int, Int), q : Box Int } -> Int
+destructured pair record =
+  let
+    (a, Pair b (c, d)) = pair
+    { p = (e, _), q = Box f } = record
+    _ = a
+  in
+  a * 100000 + b * 10000 + c * 1000 + d * 100 + e * 10 + f
+
+
+-- A pattern's variable used by the value another pattern takes apart.
+destructuredInOrder : Int -> Int
+destructuredInOrder n =
+  let
+    (c, d) = (b, a)
+    (a, b) = (n, n + 1)
+  in
+  c * 10 + d
+
+
+-- Functions: called with every argument, with fewer, with more, and used as values.
+applied : Int -> Int
+applied n =
+  let
+    three a b c = a * 100 + b * 10 + c
+    lambda = \a b -> a * 10 + b
+    answersOne a = \b -> a * 10 + b
+    choose b = if b then three 0 else \x y -> x - y
+    partial = three n 2
+  in
+  three n 2 3 + partial 4 + lambda n 5 + answersOne n 6 + choose True 1 2 + choose False 9 4
+
+
+-- A parameter written as a pattern, a wildcard, and clauses.
+parameters : Int -> Int
+parameters n =
+  let
+    sum (a, b) (Box c) = a * 100 + b * 10 + c
+    second _ _ x = x
+    pick 0 _ = 7
+    pick _ x = x
+    lambda = \(a, _) -> a
+  in
+  sum (n, 2) (Box 3) + second 1 2 1000 + pick 0 1 * 10000 + pick 1 2 * 100000 + lambda (n, 0)
+
+
+-- Used at two types, with an annotation and without.
+general : Int -> Bool -> (Int, Bool)
+general n b =
+  let
+    same x = x
+
+    pair : a -> b -> (a, b)
+    pair x y = (x, y)
+
+    first (x, _) = x
+  in
+  (same (first (pair n b)), same (first (pair b n)))
+
+
+-- In an operand, a condition, a scrutinee, an argument, a tuple, a field, an update, the record
+-- an access reads and the function of a call.
+everywhere : Int -> Int
+everywhere n =
+  1 + (let a = n in a * 2) * 3
+    + (if (let b = n in b == n) then 10 else 20)
+    + (case (let c = n in (c, c)) of (d, e) -> d + e)
+    + negate (let f = n in f)
+    + (let g = { x = n } in g).x
+    + (let h y = y * 1000 in h) n
+    + { value = let i = 5 in i }.value
+
+
+list : Int -> List Int
+list n =
+  [let a = n in a + 1, let a = n in a + 2]
+
+
+-- Inside a branch, an arm and a lambda.
+branch : Maybe Int -> Int
+branch m =
+  case m of
+    Just n ->
+      let
+        (a, b) = (n, n + 1)
+      in
+      a * b
+
+    Nothing ->
+      if (let a = 1 in a) == 1 then let b = 2 in b else let b = 3 in b
+
+
+lambda : Int -> Int -> Int
+lambda n =
+  \x -> let y = x + n in y * x
+
+
+-- In a value, in a function and after `in`.
+nested : Int -> Int
+nested n =
+  let
+    a =
+      let
+        b = n + 1
+        c = let d = b * 2 in d + 1
+      in
+      b + c
+
+    f x =
+      let
+        b = x * a
+      in
+      let
+        c = b + 1
+      in
+      c * b
+  in
+  let
+    b = f 2
+  in
+  b + a
+
+
+-- Parameterless, so evaluated as the module loads: each names the one after it through a `let`.
+early : Int
+early =
+  let
+    f x = x + later
+  in
+  f 1
+
+
+later : Int
+later =
+  let
+    (a, b) = latest
+  in
+  a * 10 + b
+
+
+latest : (Int, Int)
+latest =
+  (4, 2)
+
+
+compose : Int -> Int
+compose =
+  let
+    f x = x + 1
+    g x = x * 2
+  in
+  \x -> f (g x)

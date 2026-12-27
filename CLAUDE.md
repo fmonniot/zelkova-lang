@@ -232,8 +232,8 @@ companion `.mjs` files, single-line string literals, `--` and `{- -}` comments, 
 list patterns, `[]`, `[a, b]` and `first :: rest` (canonicalized into `std/core` `List`'s `Cons`
 chain and `Nil`, [`DEC-30`](docs/decisions/dec-30.md)), records (types, literals, update, field
 access, the accessor and record patterns, and a derivation walking a record's fields;
-[`docs/spec/records.md`](docs/spec/records.md)), type aliases (resolved away in canonicalization), lambdas, and `let … in` (checked, not emitted: the JavaScript backend
-refuses it, `GEN-27`).
+[`docs/spec/records.md`](docs/spec/records.md)), type aliases (resolved away in
+canonicalization), lambdas, and `let … in`.
 
 Not implemented: multi-line `"""` string literals,
 negative literals, a `List` API beyond `cons` and `::` (`std/core`'s `List.zel`

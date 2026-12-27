@@ -1,0 +1,72 @@
+-- `let`s whose bindings call `mark`, which records what is evaluated and in which order.
+module Order exposing (..)
+
+import Basics exposing (..)
+import Trace exposing (mark)
+
+
+-- Dependency order, through a function: `c`, `b`, then `a`.
+dependencies : Int -> Int
+dependencies n =
+  let
+    a = mark (f 1)
+    f x = x + b
+    b = mark (c + 1)
+    c = mark n
+  in
+  a
+
+
+-- Once each, however often it is used, and once when nothing uses it.
+onceEach : Int -> Int
+onceEach n =
+  let
+    used = mark 1
+    unused = mark 2
+    _ = mark 3
+    (x, y) = (mark 4, mark 5)
+    never z = mark 6
+  in
+  used + used + n + x + x
+
+
+-- When the `let` is reached, and not when the declaration is entered.
+whenReached : Int -> Int
+whenReached n =
+  mark 1 + (let a = mark 2 in mark 3 + a) + mark 4
+
+
+-- Only in the arm that is taken.
+taken : Bool -> Int
+taken b =
+  if b then let a = mark 1 in a else let a = mark 2 in a
+
+
+-- A function's body, each time it is called.
+called : Int -> Int
+called n =
+  let
+    f x y = mark (x + y)
+    g = f 10
+  in
+  f 1 2 + g 3 + g 4
+
+
+-- The bindings of a declaration's own tail call, before its new arguments.
+looped : Int -> Int -> Int
+looped acc n =
+  if n == 0 then
+    acc
+  else
+    let m = mark (n * 10) in looped (mark (n * 10 + 1)) (n - 1)
+
+
+-- As the module loads: `second` before `first`, which names it inside a `let`.
+first : Int
+first =
+  let f x = mark (x + second) in f 1
+
+
+second : Int
+second =
+  mark 90

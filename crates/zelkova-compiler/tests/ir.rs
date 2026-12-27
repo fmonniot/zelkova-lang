@@ -5112,8 +5112,7 @@ fn a_member_whose_answer_is_a_function_takes_the_parameters_of_its_arrows() {
 
 /// A binding written without the parameters `R`'s arrows would allow is placed as before, for
 /// an `R` that is a function: `atConstructor p = step` and `combine x y = y` are handed the
-/// member's `$p1` where the walk ends and no more, so the member holds no `let`, which the
-/// JavaScript backend does not emit (`GEN-27`).
+/// member's `$p1` where the walk ends and no more, so the member holds no `let`.
 ///
 /// Mutation-checked by eta-expanding a placed answer to one more parameter than its binding
 /// is written with (`missing` as `(binding.arity() + 1).saturating_sub(arguments.len())` in

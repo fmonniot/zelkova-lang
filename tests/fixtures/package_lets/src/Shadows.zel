@@ -1,0 +1,109 @@
+-- A `let` that binds a name something around it already has.
+module Shadows exposing (..)
+
+import Basics exposing (..)
+import Maybe exposing (Maybe(..), withDefault)
+
+
+top : Int -> Int
+top n =
+  n + 1000
+
+
+-- A parameter, in a value, in a function and in a pattern.
+parameter : Int -> Int
+parameter n =
+  let n = 5 in n
+
+
+functionNamedAsAParameter : Int -> Int
+functionNamedAsAParameter n =
+  let n x = x + 1 in n 5
+
+
+patternNamedAsAParameter : Int -> Int -> Int
+patternNamedAsAParameter a b =
+  let (b, a) = (1, 2) in a * 10 + b
+
+
+-- A declaration of this module and one of another.
+declaration : Int -> Int
+declaration n =
+  let top = n * 2 in top
+
+
+imported : Int -> Int
+imported n =
+  withDefault 1 Nothing + (let withDefault x = x * 3 in withDefault n)
+
+
+-- What a `case` branch binds, and the scrutinee that reads the outer name.
+patternVariable : Maybe Int -> Int
+patternVariable m =
+  case m of
+    Just n -> let m = n + 1 in let n = m * 2 in n
+    Nothing -> 0
+
+
+-- An outer `let`'s, from the inner one's value: `outer` is read before the inner `a` exists.
+outerLet : Int -> Int
+outerLet n =
+  let a = n + 1 in
+  let outer = a * 10 in
+  let a = outer + 1 in
+  a
+
+
+-- The inner `x` is a function's argument in the outer one's value.
+innerValue : Int -> Int
+innerValue n =
+  let x = (let x = n + 1 in x * 2) in x + 1
+
+
+-- A function of two parameters, hidden by a parameter, a lambda's parameter, a pattern's
+-- variable, a value and a function of one: each is a value called one argument at a time.
+hiddenFunction : (Int -> Int -> Int) -> Int
+hiddenFunction other =
+  let
+    f a b = a + b
+    byParameter f = f 7 2
+    byLambda = (\f -> f 7 2) other
+    byPattern m = case m of (f, _) -> f 7 2
+    byDestructured = let (f, _) = (other, 0) in f 7 2
+    byValue = let f = other in f 7 2
+    byFunction = let f a = other a in f 7 2
+    again = f 7 2
+  in
+  if byParameter other == 5 && byLambda == 5 && byPattern (other, 0) == 5
+      && byDestructured == 5 && byValue == 5 && byFunction == 5
+    then again
+    else 0
+
+
+-- A function whose lambda takes the name its own parameter has.
+repeated : Int -> Int
+repeated n =
+  let f x = \x -> x * 2 in f 1 n
+
+
+ownName : Int -> Int
+ownName n =
+  let f f = f + 1 in f n
+
+
+-- Two `let`s of one branch, and one name in each.
+siblings : Int -> (Int, Int)
+siblings n =
+  (let a = n in a, let a = n + 1 in a + 1)
+
+
+reserved : Int -> Int
+reserved delete =
+  let
+    new = delete + 1
+    function x arguments = x * new + arguments
+    (var, undefined) = (function 2 1, ())
+    await _ = undefined
+  in
+  case await 1 of
+    () -> function var 3

@@ -334,10 +334,6 @@ f n =
   a
 ```
 
-**Not implemented:** the JavaScript backend refuses a module that holds a `let`, with an error
-naming the construct, so nothing yet evaluates one.
-[`GEN-27`](../tickets/gen-27.md) is the ticket.
-
 ## Function values
 
 A function is a value like any other. It can be an argument, a result, an element of a tuple,
