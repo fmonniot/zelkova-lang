@@ -379,7 +379,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | GEN-25 | task | — | closed 2026-10-02 | A record, a field access, an update, an accessor and a record pattern are not emitted |
 | [GEN-26](gen-26.md) | task | — | open | A `case` over a tuple of constructors emits code exponential in its number of branches |
 | [GEN-27](gen-27.md) | task | — | open | A `let` expression is not emitted |
-| [GEN-28](gen-28.md) | task | — | open | A companion module that throws as it loads does not abort naming its export |
+| GEN-28 | task | — | closed 2026-12-26 | A companion module that throws as it loads does not abort naming its export |
 | [GEN-29](gen-29.md) | task | — | open | A list crosses the JavaScript facade boundary as a `Cons` chain, not as an array |
 | [GEN-30](gen-30.md) | task | — | open | A record walked by a function-answering derivation is an anonymous function the backend refuses |
 | AST-1 | task | — | closed 2026-08-25 | Remove `Box<Vec<_>>` from the parser AST |
