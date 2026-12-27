@@ -3000,6 +3000,141 @@ fn a_let_on_the_path_to_a_self_tail_call_is_statements_of_the_loop() {
     );
 }
 
+/// A function of no arguments whose body calls the declaration in tail position is not a function
+/// where the only calls of it are in tail position too: they break out of a labelled block, and
+/// the body stands after it, in the loop. An operand that calls it needs the function as well.
+///
+/// Mutation-checked by dropping the test for a `Local` head in `Emitter::tail_call`: each `break`
+/// is an assignment to `$next0`; and by leaving `reference.name` out of `Emitter::read` in
+/// `Emitter::application`: `both` has no function `go`.
+#[test]
+fn a_tail_call_of_a_function_that_takes_nothing_is_a_jump_to_its_body() {
+    let text = emitted(indoc! {r#"
+        module Test exposing (jump, both)
+
+        type Nat
+          = Zero
+          | Succ Nat
+
+        jump : Bool -> Nat -> Nat
+        jump b n =
+          let
+            go _ =
+              jump True n
+          in
+          if b then n else go ()
+
+        both : Bool -> Nat -> Nat
+        both b n =
+          let
+            go _ =
+              both True n
+          in
+          if b then Succ (go ()) else go ()
+    "#});
+
+    assert_eq!(
+        function_of(&text, "jump"),
+        indoc! {r#"
+            function jump($loop0, $loop1) {
+              let $next0, $next1;
+              for (;; $loop0 = $next0, $loop1 = $next1) {
+                const b = $loop0, n = $loop1;
+                {
+                  $jump0: {
+                    if (b) {
+                      return n;
+                    } else {
+                      break $jump0;
+                    }
+                  }
+                  $next0 = true;
+                  $next1 = n;
+                  continue;
+                }
+              }
+            }
+        "#}
+    );
+    assert_eq!(
+        function_of(&text, "both"),
+        indoc! {r#"
+            function both($loop0, $loop1) {
+              let $next0, $next1;
+              for (;; $loop0 = $next0, $loop1 = $next1) {
+                const b = $loop0, n = $loop1;
+                {
+                  function go($_0) {
+                    return both(true, n);
+                  }
+                  $jump0: {
+                    if (b) {
+                      return {$: "Succ", a: go(undefined)};
+                    } else {
+                      break $jump0;
+                    }
+                  }
+                  $next0 = true;
+                  $next1 = n;
+                  continue;
+                }
+              }
+            }
+        "#}
+    );
+}
+
+/// A function of no arguments that no tail call reaches is a function, whatever its body holds,
+/// beside another path that calls the declaration.
+///
+/// Mutation-checked by keeping the label whether or not a call reached it in
+/// `Emitter::jumping_let` (the `filter` dropped): the body stands after a block nothing breaks
+/// out of.
+#[test]
+fn a_function_that_takes_nothing_and_that_no_tail_call_reaches_is_a_function() {
+    let text = emitted(indoc! {r#"
+        module Test exposing (operand)
+
+        type Nat
+          = Zero
+          | Succ Nat
+
+        operand : Bool -> Nat -> Nat
+        operand b n =
+          let
+            go _ =
+              operand True n
+          in
+          if b then Succ (go ()) else operand True (Succ n)
+    "#});
+
+    assert_eq!(
+        function_of(&text, "operand"),
+        indoc! {r#"
+            function operand($loop0, $loop1) {
+              let $next0, $next1;
+              for (;; $loop0 = $next0, $loop1 = $next1) {
+                const b = $loop0, n = $loop1;
+                {
+                  function go($_0) {
+                    return operand(true, n);
+                  }
+                  {
+                    if (b) {
+                      return {$: "Succ", a: go(undefined)};
+                    } else {
+                      $next0 = true;
+                      $next1 = {$: "Succ", a: n};
+                      continue;
+                    }
+                  }
+                }
+              }
+            }
+        "#}
+    );
+}
+
 /// A destructuring `let` whose constructor did not resolve is refused, with a caret under the
 /// pattern, rather than read as if the constructor were one.
 ///
@@ -5064,6 +5199,72 @@ fn a_loop_holding_a_lambda_binds_its_parameters_in_each_iteration() {
             }
         "#}
     );
+}
+
+/// What a derived member whose `combine` names the rest of the walk twice is emitted as grows with
+/// its constructor's arity and not faster, whether the walk ends in a call of the member itself,
+/// which is a loop, or not.
+///
+/// The first types are small enough that a copy at each mention is a failed assertion.
+///
+/// Mutation-checked by copying the rest at every mention in `Generated::place_combine`
+/// (`canonical/derivation.rs`, the guard of its `Rest::Folded` arm made `false`): the third
+/// argument is asked for in four places.
+#[test]
+fn a_derived_member_that_names_the_rest_twice_is_emitted_in_proportion_to_its_arity() {
+    let measured = |arity: usize, last: &str| {
+        let source = format!(
+            "{}type Wide\n  = End\n  | Wide{} {last}\n\ninstance Check Wide where\n  derived\n",
+            indoc! {r#"
+                module Test exposing (Check, Wide)
+
+                class Check a where
+                  check : a -> Bool
+
+                  derived check
+                    atConstructor p =
+                      True
+
+                    combine x y =
+                      case x of
+                        True ->
+                          y
+
+                        False ->
+                          y
+
+                instance Check Int where
+                  check n =
+                    True
+
+            "#},
+            " Int".repeat(arity - 1),
+        );
+        let package = emitted_package(&[&source]);
+        let text = function_of(
+            text_of(&package, "Test"),
+            "$instance$test_project$Test$Check$test_project$Test$Wide$check",
+        );
+        assert_eq!(text.contains("for (;;"), last == "Wide", "{}", text);
+        for argument in 1..arity {
+            let call = format!("$check($a{argument})");
+            assert_eq!(text.matches(&call).count(), 1, "{} in:\n{}", call, text);
+        }
+        text.chars().filter(|c| !c.is_whitespace()).count()
+    };
+
+    for last in ["Int", "Wide"] {
+        let four = measured(4, last);
+        let step = measured(5, last) - four;
+        // The names of the later arguments and functions are a digit longer.
+        assert!(
+            measured(12, last) <= four + 8 * (step + 20),
+            "{} and {} a step, then {}",
+            four,
+            step,
+            measured(12, last)
+        );
+    }
 }
 
 /// A record walked by a class whose member answers with a function, and whose `combine` is

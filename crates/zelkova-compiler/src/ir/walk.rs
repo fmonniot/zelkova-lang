@@ -41,6 +41,9 @@
 //! scrutinee is the answer for one part, and its second is replaced by the rest of the walk at
 //! each place the body names it
 //! ([`DEC-24` decision 8](../../../docs/decisions/dec-24.md#8--combines-first-parameter-is-a-value-and-its-second-is-the-rest-of-the-walk)).
+//! Named more than once, a rest that holds another `combine` is a function a `let` binds, and
+//! each mention a call of it, for the reason `canonical/derivation.rs` gives under *What the
+//! code costs*.
 //! The names a placed body binds are replaced by names of its own, `$3$x`, a serial and the
 //! name the class wrote: no source file can write a `$`, so no placed binder is ever in the
 //! scope of another binding of the same name, and what the rest of the walk names, `$left`,
@@ -114,6 +117,7 @@ pub(super) fn build(
     let mut walk = Walker {
         span: derivation.span,
         serial: 0,
+        replaced: 0,
     };
 
     let result = derivation.result.clone();
@@ -268,7 +272,8 @@ enum Part<'a> {
 #[derive(Clone, Default)]
 struct Scope {
     renames: HashMap<String, String>,
-    /// The second parameter of `combine`, and the rest of the walk it stands for.
+    /// The second parameter of `combine`, and what is written for it: the rest of the walk,
+    /// or a call of the function that holds it.
     replaced: Option<(String, TypedTerm)>,
 }
 
@@ -283,11 +288,30 @@ impl Scope {
     }
 }
 
+/// What `combine`'s second parameter stands for at one step of the fold.
+enum Rest {
+    /// The last part, which ends the walk and holds no other `combine`.
+    Last(TypedTerm),
+    /// The `combine` of every later part.
+    Folded(TypedTerm),
+}
+
+impl Rest {
+    fn into_term(self) -> TypedTerm {
+        match self {
+            Rest::Last(term) | Rest::Folded(term) => term,
+        }
+    }
+}
+
 struct Walker {
     /// Where `derived member` was written: the span of every node this builds.
     span: NodeSpan,
     /// How many fresh names the walk has used.
     serial: usize,
+    /// How many mentions of the local a [`Scope`] replaces [`Walker::rewrite`] has met, which
+    /// [`Walker::mentions`] reads.
+    replaced: usize,
 }
 
 impl Walker {
@@ -409,7 +433,9 @@ impl Walker {
     ///
     /// The walk ends in the outermost `combine`, so that one is saturated with `extras`, the
     /// parameters the member takes beyond its values. Every other part is an `R` that
-    /// something else consumes, and is placed as the value it is.
+    /// something else consumes, and is placed as the value it is. The rests that are functions
+    /// ([`Walker::place_combine`]) are each bound by a `let` around the whole of it, the last of
+    /// the walk outermost, since each calls the one after it.
     fn fold(&mut self, combine: &Body, mut parts: Vec<Part>, extras: Vec<TypedTerm>) -> TypedTerm {
         // A record has a field, and the caller refused one that has none.
         let last = match parts.pop() {
@@ -420,20 +446,31 @@ impl Walker {
             return self.saturated(last, extras);
         }
 
-        let mut rest = self.value_of(last);
+        let mut functions = Vec::new();
+        let mut rest = Rest::Last(self.value_of(last));
         while parts.len() > 1 {
             if let Some(part) = parts.pop() {
                 let answer = self.value_of(part);
-                rest = self.combine_value(combine, answer, rest);
+                rest = Rest::Folded(self.combine_value(combine, answer, rest, &mut functions));
             }
         }
-        match parts.pop() {
+        let walk = match parts.pop() {
             Some(first) => {
                 let answer = self.value_of(first);
-                self.place_combine(combine, answer, rest, extras)
+                self.place_combine(combine, answer, rest, extras, &mut functions)
             }
-            None => rest,
-        }
+            None => rest.into_term(),
+        };
+
+        functions.into_iter().rev().fold(walk, |walk, function| {
+            self.term(
+                walk.tpe.clone(),
+                TypedTermKind::Let {
+                    groups: vec![vec![function]],
+                    body: Box::new(walk),
+                },
+            )
+        })
     }
 
     /// `part` as an `R`: a function when `R` is one, however many parameters its binding was
@@ -461,7 +498,13 @@ impl Walker {
     }
 
     /// `combine` placed as an `R`, for the answer and rest it is given.
-    fn combine_value(&mut self, combine: &Body, answer: TypedTerm, rest: TypedTerm) -> TypedTerm {
+    fn combine_value(
+        &mut self,
+        combine: &Body,
+        answer: TypedTerm,
+        rest: Rest,
+        functions: &mut Vec<TypedLetTerm>,
+    ) -> TypedTerm {
         let missing: Vec<Type> = combine
             .parameters
             .iter()
@@ -469,7 +512,7 @@ impl Walker {
             .map(|parameter| parameter.tpe.clone())
             .collect();
         self.lambda(missing, |walk, parameters| {
-            walk.place_combine(combine, answer, rest, parameters)
+            walk.place_combine(combine, answer, rest, parameters, functions)
         })
     }
 
@@ -507,25 +550,31 @@ impl Walker {
     /// extra beyond the parameters is applied to the body. A binding written with fewer
     /// parameters than the answer and the rest is applied to what it did not bind, which
     /// makes the rest an argument as a call would.
+    ///
+    /// Where the body names its second parameter more than once and the rest is itself a
+    /// `combine`, the rest is written once, as the body of a function of no arguments that is
+    /// added to `functions` for [`Walker::fold`] to bind, and each mention is a call of it, as
+    /// `Generated::place_combine` has it.
     fn place_combine(
         &mut self,
         combine: &Body,
         answer: TypedTerm,
-        rest: TypedTerm,
+        rest: Rest,
         extras: Vec<TypedTerm>,
+        functions: &mut Vec<TypedLetTerm>,
     ) -> TypedTerm {
         let mut scope = Scope::default();
 
         match combine.parameters.as_slice() {
             [] => {
                 let placed = self.rewrite(&combine.expression, &scope);
-                self.apply_all(placed, [vec![answer, rest], extras].concat())
+                self.apply_all(placed, [vec![answer, rest.into_term()], extras].concat())
             }
             [first] => {
                 let fresh = self.fresh(&first.name);
                 scope.rename(&first.name, fresh.clone());
                 let placed = self.rewrite(&combine.expression, &scope);
-                let applied = self.apply_all(placed, [vec![rest], extras].concat());
+                let applied = self.apply_all(placed, [vec![rest.into_term()], extras].concat());
                 self.bind(vec![(fresh, first.tpe.clone(), answer)], applied)
             }
             [first, second, after @ ..] => {
@@ -535,7 +584,34 @@ impl Walker {
 
                 // The second parameter names nothing in scope: where the body names it, the
                 // rest of the walk is there.
-                scope.replaced = Some((second.name.clone(), rest));
+                let written = match rest {
+                    Rest::Folded(rest) if self.mentions(&combine.expression, &second.name) > 1 => {
+                        let function = Type::Fun {
+                            param_tpe: Box::new(Type::Unit),
+                            return_tpe: Box::new(rest.tpe.clone()),
+                        };
+                        let binder = TypeBinder::new(self.fresh("rest"), function.clone());
+                        let call = self.apply(
+                            self.local(&binder.name, function.clone()),
+                            self.term(Type::Unit, TypedTermKind::Unit),
+                        );
+                        let value = self.term(
+                            function,
+                            TypedTermKind::Fun {
+                                param: TypeBinder::new("_".to_owned(), Type::Unit),
+                                body: Box::new(rest),
+                            },
+                        );
+                        functions.push(TypedLetTerm {
+                            binder,
+                            annotation: None,
+                            value,
+                        });
+                        call
+                    }
+                    rest => rest.into_term(),
+                };
+                scope.replaced = Some((second.name.clone(), written));
 
                 let mut extras = extras.into_iter();
                 for parameter in after {
@@ -556,6 +632,20 @@ impl Walker {
 
     // ── Rewriting a placed body ──────────────────────────────────────────────
 
+    /// How many times `body` names the local `name`, a mention of another local that shadows
+    /// it left out: `body` is rewritten to count them, and the names that took are given back.
+    fn mentions(&mut self, body: &TypedTerm, name: &str) -> usize {
+        let (serial, before) = (self.serial, self.replaced);
+        let scope = Scope {
+            replaced: Some((name.to_owned(), self.term(Type::Unit, TypedTermKind::Unit))),
+            ..Scope::default()
+        };
+        self.rewrite(body, &scope);
+        self.serial = serial;
+
+        self.replaced - before
+    }
+
     /// `term` as it is placed here: every name it binds is a fresh one, a local `scope` renames
     /// is the name it is renamed to, and a reference to the local `scope` replaces is the term
     /// it replaces it with. Every node keeps the span and type it was checked with.
@@ -566,6 +656,7 @@ impl Walker {
                     if let Some((replaced, with)) = &scope.replaced
                         && replaced == &reference.name
                     {
+                        self.replaced += 1;
                         return with.clone();
                     }
                     let name = scope

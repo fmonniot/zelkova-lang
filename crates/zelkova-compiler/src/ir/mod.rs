@@ -1117,6 +1117,10 @@ pub enum TypedTermKind {
         /// whose body it is in, with every parameter that function takes. A backend may
         /// emit it as a jump back to the top of that function with new arguments.
         ///
+        /// A call of a function a `let` binds is marked too, where that function takes nothing,
+        /// the call is in tail position and the function's body holds a marked call in turn. Its
+        /// head is a [`Local`](ReferenceKind::Local) name, and a backend jumps to that body.
+        ///
         /// Only the outermost node of a spine is ever marked. The typer builds every node
         /// unmarked; [`build`] marks a declaration's calls to itself, and [`specialise`]
         /// marks a copy's calls to the same copy. Neither marks anything in an instance's

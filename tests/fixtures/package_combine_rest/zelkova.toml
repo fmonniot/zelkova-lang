@@ -1,0 +1,13 @@
+# The fixture `tests/js/CombineRestChecks.mjs` compiles and loads. `src/Classes.zel` declares
+# classes whose derivations name `combine`'s second parameter, the rest of the walk, more than
+# once; `src/Walks.zel` derives them, in another module, for constructors of several arguments;
+# and `src/Trace.zel` is a facade that records each call. `cargo test` never loads it;
+# `node --test 'tests/js/**/*.mjs'` does.
+name = "package-combine-rest"
+version = "0.1.0"
+private-modules = []
+
+[dependencies.zelkova-core]
+path = "../../../std/core"
+
+[test-dependencies]

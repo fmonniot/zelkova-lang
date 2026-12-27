@@ -53,6 +53,8 @@
 //! the answer for one part, and its second is replaced by the rest of the walk, so that
 //! the rest is evaluated where the body reaches it and nowhere else
 //! ([`DEC-24` decision 8](../../../docs/decisions/dec-24.md#8--combines-first-parameter-is-a-value-and-its-second-is-the-rest-of-the-walk)).
+//! Where the body names its second parameter more than once, what stands at each mention is a
+//! call of a function whose body is the rest ([*What the code costs*](#what-the-code-costs)).
 //! `matched`, `differed` and `atConstructor` are placed the same way, their parameters
 //! bound to the values the walk hands them.
 //!
@@ -66,7 +68,7 @@
 //!   a class can bind one of these. What that makes true is that no generated binder is ever
 //!   in the scope of another binding of the same name, however many copies of a body nest in
 //!   each other. A name is still bound in more than one place: each alternative of a walk
-//!   binds `$a1`, `$b1` and so on in its own branch, and the rest of the walk is copied at
+//!   binds `$a1`, `$b1` and so on in its own branch, and the last part of the walk is copied at
 //!   every mention of `combine`'s second parameter, carrying the names it binds with it. Those
 //!   are sibling scopes, in which nothing is captured. The JavaScript emitter leaves a name
 //!   that is not a reserved word as it is, so each is an identifier there, and none is a name
@@ -106,13 +108,25 @@
 //!
 //! # What the code costs
 //!
-//! The rest of the walk is copied at every place `combine`'s body names its second
-//! parameter. A body that names it `k` times, in a constructor of `n` arguments, makes
-//! `k^n` copies of the rest, so the size of a derived member is exponential in a
-//! constructor's arity whenever `k` is more than one, and nothing here bounds it. At run
-//! time each path evaluates the rest at most once, which is what the rule asks; it is the
-//! generated code that is large. `LANG-88` tracks it. A function of its own around the rest
-//! of the walk is a constant added to each copy, and does not change that.
+//! A constructor's arguments add code in proportion to their number, however often `combine`
+//! names its second parameter, and three rules make that so ([`Generated::place_combine`]).
+//!
+//! - **Named once, the rest is written where it is named.** There is one copy.
+//! - **Named more than once, the rest is a function.** A copy at each of `k` mentions would hold
+//!   `k` copies of what follows it in turn, `k^n` for `n` arguments. The rest is written once
+//!   instead, in a `let` ahead of the walk, `let $3$rest _ = … in …`, and each mention is
+//!   `$3$rest ()`. A call is evaluated where the body reaches it, as a copy would be, and a path
+//!   that reaches two mentions evaluates the rest twice, as it would two copies.
+//! - **The last part is always written where it is named.** It is `matched`, or the last
+//!   argument's own answer, and holds no `combine`, so its copies hold no others.
+//!
+//! The functions are bound one around the other and not each inside the one before, since
+//! [`crate::typer`] solves a `let`'s bindings on their own and again with what encloses them.
+//!
+//! **A self tail call survives this.** A walk over one value that ends in the last argument's
+//! own answer calls the member in tail position when that argument is of the type being derived,
+//! which a function around the call would hide. [`crate::ir`]'s `tail` module reads through a
+//! function that takes nothing, so the member is a loop there as it is with one mention.
 
 use super::classes::mentions;
 use super::environment::{Environment, RootEnvironment};
@@ -1067,6 +1081,22 @@ enum Part<'v> {
     Placed(&'v Value, Vec<Expression>),
 }
 
+/// What `combine`'s second parameter stands for at one step of the fold.
+enum Rest {
+    /// The last part, which ends the walk and holds no other `combine`.
+    Last(Expression),
+    /// The `combine` of every later part.
+    Folded(Expression),
+}
+
+impl Rest {
+    fn into_expression(self) -> Expression {
+        match self {
+            Rest::Last(expression) | Rest::Folded(expression) => expression,
+        }
+    }
+}
+
 /// The members of one derived instance, written out as canonical code.
 struct Generated<'a> {
     /// Where the word `derived` was written: the span of every node generated.
@@ -1079,6 +1109,9 @@ struct Generated<'a> {
     class_here: bool,
     /// How many fresh names the instance's members have used: see [`Generated::fresh`].
     serial: Cell<usize>,
+    /// How many mentions of the local a [`Scope`] replaces [`Generated::rewrite`] has met,
+    /// which [`Generated::mentions`] reads.
+    replaced: Cell<usize>,
 }
 
 /// What a placed body's names stand for: the fresh name each local the body bound has, and
@@ -1086,7 +1119,8 @@ struct Generated<'a> {
 #[derive(Clone, Default)]
 struct Scope<'a> {
     renames: HashMap<Name, Name>,
-    /// The second parameter of `combine`, and the rest of the walk it stands for.
+    /// The second parameter of `combine`, and what is written for it: the rest of the walk,
+    /// or a call of the function that holds it.
     replaced: Option<(&'a Name, &'a Expression)>,
 }
 
@@ -1123,6 +1157,7 @@ impl<'a> Generated<'a> {
             signature,
             class_here: super::classes::declaring_module(candidate.class) == *env.module_name(),
             serial: Cell::new(0),
+            replaced: Cell::new(0),
         }
     }
 
@@ -1296,6 +1331,11 @@ impl<'a> Generated<'a> {
     /// The walk ends in the outermost `combine`, so that one is saturated with `extras`, the
     /// parameters the member takes beyond its values. Every other part is an `R` that
     /// something else consumes, and is placed as the value it is ([`Generated::lambda`]).
+    ///
+    /// The rests that are functions ([`Generated::place_combine`]) are each bound by a `let` of
+    /// its own around the whole of it, the last of the walk outermost, since each calls the one
+    /// after it. A rest names the arguments the walk took apart and nothing a `combine` binds,
+    /// so it means the same there.
     fn fold(&self, combine: &Value, mut parts: Vec<Part>, extras: &[Expression]) -> Expression {
         let Some(last) = parts.pop() else {
             return self.expression(ExpressionKind::Unit);
@@ -1304,20 +1344,28 @@ impl<'a> Generated<'a> {
             return self.saturated(last, extras);
         }
 
-        let mut rest = self.value_of(last);
+        let mut functions = Vec::new();
+        let mut rest = Rest::Last(self.value_of(last));
         while parts.len() > 1 {
             if let Some(part) = parts.pop() {
                 let answer = self.value_of(part);
-                rest = self.combine_value(combine, answer, rest);
+                rest = Rest::Folded(self.combine_value(combine, answer, rest, &mut functions));
             }
         }
-        match parts.pop() {
+        let walk = match parts.pop() {
             Some(first) => {
                 let answer = self.value_of(first);
-                self.place_combine(combine, answer, rest, extras.to_vec())
+                self.place_combine(combine, answer, rest, extras.to_vec(), &mut functions)
             }
-            None => rest,
-        }
+            None => rest.into_expression(),
+        };
+
+        functions
+            .into_iter()
+            .rev()
+            .fold(walk, |walk, (name, rest)| {
+                self.let_function(name, vec![self.pattern(PatternKind::Anything)], rest, walk)
+            })
     }
 
     /// `part` as an `R`: a function when `R` is one, however many parameters its binding
@@ -1347,10 +1395,16 @@ impl<'a> Generated<'a> {
     }
 
     /// `combine` placed as an `R`, for the answer and rest it is given.
-    fn combine_value(&self, combine: &Value, answer: Expression, rest: Expression) -> Expression {
+    fn combine_value(
+        &self,
+        combine: &Value,
+        answer: Expression,
+        rest: Rest,
+        functions: &mut Vec<(Name, Expression)>,
+    ) -> Expression {
         let missing = combine.arity().saturating_sub(2);
         self.lambda(missing, |parameters| {
-            self.place_combine(combine, answer, rest, parameters)
+            self.place_combine(combine, answer, rest, parameters, functions)
         })
     }
 
@@ -1373,19 +1427,32 @@ impl<'a> Generated<'a> {
         let function = self.fresh(&Name::new("lambda"));
         let body = build(names.iter().map(|name| self.local(name)).collect());
 
+        let named = self.local(&function);
+        let patterns = names
+            .into_iter()
+            .map(|name| self.pattern(PatternKind::Variable(name)))
+            .collect();
+        self.let_function(function, patterns, body, named)
+    }
+
+    /// `result` under a `let` of the one function `name`, of `patterns` and `body`.
+    fn let_function(
+        &self,
+        name: Name,
+        patterns: Vec<Pattern>,
+        body: Expression,
+        result: Expression,
+    ) -> Expression {
         let binding = Value::Value {
-            name: function.clone(),
-            patterns: names
-                .into_iter()
-                .map(|name| self.pattern(PatternKind::Variable(name)))
-                .collect(),
+            name,
+            patterns,
             body,
             span: self.span,
         };
 
         self.expression(ExpressionKind::Let(
             vec![LetBinding::Value(binding)],
-            Box::new(self.local(&function)),
+            Box::new(result),
         ))
     }
 
@@ -1424,12 +1491,18 @@ impl<'a> Generated<'a> {
     /// and an extra beyond the parameters is applied to the body. A binding written with
     /// fewer parameters than the answer and the rest is applied to what it did not bind,
     /// which makes the rest an argument as a call would.
+    ///
+    /// Where the body names its second parameter more than once and the rest is itself a
+    /// `combine`, the rest is written once, as the body of a function of no arguments that is
+    /// added to `functions` for [`Generated::fold`] to bind, and each mention is a call of it,
+    /// `$3$rest ()`. This module's *What the code costs* is why.
     fn place_combine(
         &self,
         combine: &Value,
         answer: Expression,
-        rest: Expression,
+        rest: Rest,
         extras: Vec<Expression>,
+        functions: &mut Vec<(Name, Expression)>,
     ) -> Expression {
         let (patterns, body) = value_parts(combine);
         let mut scope = Scope::default();
@@ -1442,28 +1515,44 @@ impl<'a> Generated<'a> {
         match patterns.as_slice() {
             [] => {
                 let placed = self.rewrite(body, &scope);
-                apply_all(placed, [vec![answer, rest], extras].concat())
+                apply_all(
+                    placed,
+                    [vec![answer, rest.into_expression()], extras].concat(),
+                )
             }
             [first] => {
                 let first = self.bind_pattern(first, &mut scope);
                 let placed = self.rewrite(body, &scope);
-                let applied = apply_all(placed, [vec![rest], extras].concat());
+                let applied = apply_all(placed, [vec![rest.into_expression()], extras].concat());
                 self.bind(vec![(first, answer)], applied)
             }
             [first, second, after @ ..] => {
                 let first = self.bind_pattern(first, &mut scope);
                 let mut bound = vec![(first, answer)];
 
+                let written;
                 match &second.kind {
                     PatternKind::Variable(name) => {
-                        scope.replaced = Some((name, &rest));
+                        written = match rest {
+                            Rest::Folded(rest) if self.mentions(body, name) > 1 => {
+                                let function = self.fresh(&Name::new("rest"));
+                                let call = self.apply(
+                                    self.local(&function),
+                                    self.expression(ExpressionKind::Unit),
+                                );
+                                functions.push((function, rest));
+                                call
+                            }
+                            rest => rest.into_expression(),
+                        };
+                        scope.replaced = Some((name, &written));
                     }
                     // The rest is never named, so it is never evaluated.
                     PatternKind::Anything => {}
                     // A pattern that takes the rest apart has to have it to do so.
                     _ => {
                         let second = self.bind_pattern(second, &mut scope);
-                        bound.push((second, rest));
+                        bound.push((second, rest.into_expression()));
                     }
                 }
 
@@ -1494,6 +1583,22 @@ impl<'a> Generated<'a> {
 
     // ── Rewriting a placed body ──────────────────────────────────────────────
 
+    /// How many times `body` names the local `name`, a mention of another local that shadows
+    /// it left out. [`Generated::rewrite`] is what knows which those are, so `body` is
+    /// rewritten to count them, and the names that took are given back.
+    fn mentions(&self, body: &Expression, name: &Name) -> usize {
+        let (serial, before) = (self.serial.get(), self.replaced.get());
+        let unit = self.expression(ExpressionKind::Unit);
+        let scope = Scope {
+            replaced: Some((name, &unit)),
+            ..Scope::default()
+        };
+        self.rewrite(body, &scope);
+        self.serial.set(serial);
+
+        self.replaced.get() - before
+    }
+
     /// A name for one variable a placed body binds, which no other binder of the instance
     /// shares: `$` and a serial, then the name the class wrote — `$3$x`.
     ///
@@ -1501,7 +1606,7 @@ impl<'a> Generated<'a> {
     /// inside the one before it, so copies of one body would each bind the same spelling
     /// inside the others' scope. A name of its own for every binder means no generated binder
     /// is ever in the scope of another binding of the same name. The same name is bound in more
-    /// than one place all the same, since the rest of the walk is copied at each mention of
+    /// than one place all the same, since the last part of the walk is copied at each mention of
     /// `combine`'s second parameter; those are sibling scopes.
     fn fresh(&self, original: &Name) -> Name {
         let serial = self.serial.get();
@@ -1563,7 +1668,10 @@ impl<'a> Generated<'a> {
 
         let kind = match &expression.kind {
             ExpressionKind::VarLocal(name) => match scope.replaced {
-                Some((replaced, with)) if replaced == name => return with.clone(),
+                Some((replaced, with)) if replaced == name => {
+                    self.replaced.set(self.replaced.get() + 1);
+                    return with.clone();
+                }
                 _ => ExpressionKind::VarLocal(scope.renamed(name)),
             },
             ExpressionKind::Apply(function, argument, form) => {

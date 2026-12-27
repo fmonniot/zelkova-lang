@@ -1,0 +1,103 @@
+module Walks exposing (..)
+
+import Basics exposing (..)
+import Classes exposing (Checked, Counted, Ranked, Settled, Weighed)
+
+
+type Ten
+  = Ten Int Int Int Int Int Int Int Int Int Int
+
+
+instance Ranked Ten where
+  derived
+
+
+rankTens : Int -> Int -> Order
+rankTens first second =
+  rank
+    (Ten 1 2 first 4 5 6 7 8 9 10)
+    (Ten 1 2 3 4 5 second 7 8 9 10)
+
+
+rankRecords : Int -> Int -> Order
+rankRecords first second =
+  rank
+    { a = 1, b = 2, c = first, d = 4, e = 5, f = 6, g = 7, h = 8 }
+    { a = 1, b = 2, c = 3, d = 4, e = second, f = 6, g = 7, h = 8 }
+
+
+type Three
+  = Three Int Int Int
+
+
+instance Weighed Three where
+  derived
+
+
+weighThree : Int -> Int
+weighThree n =
+  weigh (Three n 2 3)
+
+
+weighRecord : Int -> Int
+weighRecord n =
+  weigh { a = n, b = 2, c = 3 }
+
+
+instance Settled Three where
+  derived
+
+
+settledThree : Int -> Int -> Int -> Bool
+settledThree a b c =
+  settled (Three a b c) True
+
+
+-- A type that recurses through its last argument, with the two before it.
+type Links
+  = End
+  | Link Int Int Links
+
+
+instance Checked Links where
+  derived
+
+
+instance Counted Links where
+  derived
+
+
+links : Int -> Int -> Links -> Links
+links each n acc =
+  if n == 0 then acc else links each (n - 1) (Link each 0 acc)
+
+
+checkedLinks : Int -> Bool
+checkedLinks n =
+  checked (links 0 n End)
+
+
+-- `each` is 0 for the mention that ends the walk and 1 for the operand.
+countedLinks : Int -> Int -> Int
+countedLinks each n =
+  counted (links each n End)
+
+
+-- The same with a type parameter, so the member is a copy at each type it is used at.
+type Chain a
+  = Stop
+  | Next a a (Chain a)
+
+
+instance Checked (Chain a) where
+  derived
+
+
+chain : Int -> Chain Int -> Chain Int
+chain n acc =
+  if n == 0 then acc else chain (n - 1) (Next 0 1 acc)
+
+
+checkedChain : Int -> Bool
+checkedChain n =
+  checked (chain n Stop)

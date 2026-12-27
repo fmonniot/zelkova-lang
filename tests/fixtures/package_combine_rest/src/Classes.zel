@@ -1,0 +1,99 @@
+-- Classes whose `combine` names its second parameter more than once.
+module Classes exposing (..)
+
+import Basics exposing (..)
+import Trace exposing (mark)
+
+
+-- An ordering, with a branch for each answer: two of them reach the rest.
+class Ranked a where
+  rank : a -> a -> Order
+
+  derived rank
+    matched = EQ
+    differed i j =
+      compare i j
+
+    combine x y =
+      case x of
+        EQ ->
+          y
+
+        LT ->
+          y
+
+        GT ->
+          x
+
+
+-- One path that reaches the rest twice.
+class Weighed a where
+  weigh : a -> Int
+
+  derived weigh
+    atConstructor p = 0
+    combine x y =
+      x + y + y
+
+
+-- Two branches that end in the rest, so a type that recurses through its last argument is walked
+-- in constant stack.
+class Settled a where
+  settled : a -> Bool -> Bool
+
+  derived settled
+    atConstructor p b =
+      b
+
+    combine x y b =
+      if x b then y b else y (not b)
+
+
+class Checked a where
+  checked : a -> Bool
+
+  derived checked
+    atConstructor p = True
+    combine x y =
+      case x of
+        True ->
+          y
+
+        False ->
+          y
+
+
+-- One mention that is the answer and one that is an operand.
+class Counted a where
+  counted : a -> Int
+
+  derived counted
+    atConstructor p = 0
+    combine x y =
+      if x == 1 then 1 + y else y
+
+
+-- `Ranked` and `Weighed` record each part they answer for.
+instance Ranked Int where
+  rank a b =
+    compare (mark a) b
+
+
+instance Weighed Int where
+  weigh n =
+    mark n
+
+
+instance Checked Int where
+  checked n =
+    n == 0
+
+
+instance Counted Int where
+  counted n =
+    n
+
+
+instance Settled Int where
+  settled n b =
+    if n == 0 then b else not b
