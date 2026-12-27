@@ -21,8 +21,8 @@
 //!    direct dependency's public modules under that package's namespace or, unwrapped,
 //!    under their own names — and a name two modules both answer to stops that package
 //!    there. When the root's tests are compiled its map holds its `test-dependencies`'
-//!    modules too, which is why steps 2 and 3 run for each of those before any module of
-//!    the root is checked.
+//!    modules too, which is why the files of each of those are read and parsed before any
+//!    module of the root is checked.
 //! 2. Collect all `*.zelkova` files with their path name relatives to the root.
 //! 3. Create a `SourceFiles` mapping from `ModuleName` to `parser::Module`.
 //!     1. module names are deduced from file name
@@ -1137,7 +1137,8 @@ fn check(
     // `src/` left here.
     let mut root_tests: Option<(&resolve::ResolvedPackage, TestsEnvironment)> = None;
 
-    // The root's direct `test-dependencies` that nothing else reaches, read and parsed
+    // The root's direct `test-dependencies` that none of its `dependencies` reaches, and so
+    // that are not compiled by the time the root is, read and parsed
     // ahead of their own turn: `compile_in_build` needs the names they expose before it
     // checks the root's `src/`. Each is taken back out when it is compiled, so no package
     // is read twice.
