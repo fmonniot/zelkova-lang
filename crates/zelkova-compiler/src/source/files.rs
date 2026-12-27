@@ -5,7 +5,8 @@ use codespan_reporting::files::{Error as FilesError, Files, SimpleFile};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+/// A file of a [`SourceFiles`]. Ids are ordered by when each file was added.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SourceFileId(usize);
 
 #[cfg(test)]

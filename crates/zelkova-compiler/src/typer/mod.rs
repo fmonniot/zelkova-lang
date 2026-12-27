@@ -562,7 +562,7 @@ pub enum ErrorKind {
     /// variant renders it as-is, which would print the package if this variant were
     /// ever surfaced as a rendered [`Error`]; today `type_check` never does that (see
     /// above), so the leak has no path to a user yet. Whoever gives this variant a
-    /// live path — `ERR-8`'s planned warning is the likely first one — has to carry a
+    /// live path — a warning about the declaration it skips, say — has to carry a
     /// displayable name (the bare local name, or a `QualName` rendered the way
     /// `Spellings` would) alongside this key rather than rendering it directly.
     UnboundVariable {

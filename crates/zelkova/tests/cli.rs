@@ -546,3 +546,51 @@ fn run_without_node_on_path_fails_naming_node() {
         stderr
     );
 }
+
+/// A package with only a warning exits 0 whichever subcommand builds it, having printed the
+/// warning, and one with an error beside it exits 1 having printed both.
+///
+/// `package_run_says` is given a module with an unused import, and then one with an error.
+/// `node` is a stub that ends with 0, so the exit code is the build's.
+///
+/// Neutralised by dropping `warnings` from what `compile` renders (the first `contains` went
+/// red), and by returning `Err` from it when there is a warning (the exit code did).
+#[cfg(unix)]
+#[test]
+fn a_warning_is_shown_and_leaves_the_exit_code_alone() {
+    let package_dir = scratch_package("package_run_says", "warnings");
+    let stub = stub_node_dir("warnings", "exit 0");
+    let warning = "[Extra] the import of `App` is never used";
+    std::fs::write(
+        package_dir.join("src/Extra.zel"),
+        "module Extra exposing ()\n\nimport App\n\nx = 1\n",
+    )
+    .expect("failed to write the module");
+
+    for command in ["compile", "test", "run"] {
+        let output = run_with_path(&package_dir, &stub, &[command]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{}: {}", command, stderr);
+        assert_eq!(
+            stderr.matches(warning).count(),
+            1,
+            "{}: {}",
+            command,
+            stderr
+        );
+        assert!(package_dir.join("build/out/js").exists());
+    }
+
+    std::fs::write(
+        package_dir.join("src/Wrong.zel"),
+        "module Wrong exposing ()\n\nx = missing\n",
+    )
+    .expect("failed to write the module");
+    for command in ["compile", "test", "run"] {
+        let output = run_with_path(&package_dir, &stub, &[command]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{}: {}", command, stderr);
+        assert!(stderr.contains(warning), "{}: {}", command, stderr);
+        assert!(stderr.contains("missing"), "{}: {}", command, stderr);
+    }
+}

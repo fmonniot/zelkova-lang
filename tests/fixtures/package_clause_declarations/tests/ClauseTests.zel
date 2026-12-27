@@ -1,7 +1,6 @@
 -- A declaration of several clauses, judged by the value it computes.
 module ClauseTests exposing (..)
 
-import Basics exposing (..)
 import Clauses exposing (..)
 import Test exposing (Test)
 

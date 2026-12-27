@@ -183,6 +183,32 @@ impl DefaultImport {
         }
     }
 
+    /// Whether `written`, an `import` of this entry's module, leaves out of scope something
+    /// this entry would have brought in: the module's own name as a qualifier, which an
+    /// alias replaces, or a bare name. Writing such a line has an effect though nothing
+    /// uses it, and deleting it brings the names back.
+    pub(crate) fn is_narrowed_by(&self, written: &parser::Import) -> bool {
+        let exposes = |public: bool| match &written.exposing {
+            parser::Exposing::Open => true,
+            parser::Exposing::Explicit(entries) => entries.iter().any(|entry| {
+                matches!(
+                    &entry.kind,
+                    parser::ExposedKind::Upper(name, privacy)
+                        if *name == self.name()
+                            && (!public || *privacy == parser::Privacy::Public)
+                )
+            }),
+        };
+
+        written.alias.is_some()
+            || !match self.unqualified {
+                Unqualified::Everything => matches!(written.exposing, parser::Exposing::Open),
+                Unqualified::Type => exposes(false),
+                Unqualified::TypeAndVariants => exposes(true),
+                Unqualified::Nothing => true,
+            }
+    }
+
     /// Whether `interface` provides what this entry asks of it.
     ///
     /// An `exposing (Maybe(..))` entry against a module that declares no `Maybe`

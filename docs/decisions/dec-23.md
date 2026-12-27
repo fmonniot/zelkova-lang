@@ -133,8 +133,8 @@ Two things keep that from ever reaching a backend, and the second does not depen
 - **The IR says so itself.** Every declaration with no typed form — rejected by the typer,
   broken, or skipped — is in `ir::Module::unchecked`, and `zelkova_js::emit` already refuses a
   module that lists one. `ir::Unchecked` records whether an error stands behind the entry, so
-  that the warning [`ERR-8`](../tickets/README.md) will give a declaration the typer merely
-  could not reach is not also given to one the user has already been told about.
+  that a warning about a declaration the typer merely could not reach, if one is ever given, is
+  not also given to one the user has already been told about.
 
 [DEC-18 decision 1](dec-18.md#1--the-backend-reads-a-typed-ir-and-the-typer-is-what-produces-it)
 requires that no declaration be merely absent from what the typer answers with, and this keeps
