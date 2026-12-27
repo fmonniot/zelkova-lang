@@ -1687,7 +1687,7 @@ fn decision_cross_references_resolve() {
 /// A `//`, `///` or `//!` line counts, and so does a `/** */` or `/*! */` block, where
 /// only a line that starts with the marker is seen. A comment that follows code on its
 /// line is not read. The marker and one space after it are removed, which leaves the
-/// text rustdoc parses.
+/// text rustdoc parses. A `#[doc = "…"]` attribute is not read.
 fn comment_blocks(source: &str) -> Vec<(usize, String)> {
     let mut blocks: Vec<(usize, String)> = Vec::new();
     // The marker of the block being collected, and whether a `/** */` is still open.
@@ -1737,7 +1737,7 @@ fn comment_blocks(source: &str) -> Vec<(usize, String)> {
 
 /// Every link destination the comments of `source` write: inline links, autolinks, and
 /// reference definitions whether or not anything uses them. A code span or a code block
-/// holds none. Read by the parser rustdoc uses, so a link wrapped over two lines is one.
+/// holds none, and neither a bare URL nor an HTML `<a>` is collected. Read by the parser rustdoc uses, so a link wrapped over two lines is one.
 fn comment_links(source: &str, file_label: &str) -> Vec<Link> {
     let mut links = Vec::new();
     for (first_line, content) in comment_blocks(source) {
@@ -1775,8 +1775,10 @@ fn comment_links(source: &str, file_label: &str) -> Vec<Link> {
 /// The repository file a link into the published spec or into GitHub names, or why it
 /// names none. `None` is a link this check has no opinion on.
 ///
-/// A relative link to a markdown file or into `docs/` is refused: rustdoc leaves it as
-/// written, so it resolves to nothing on the rendered page.
+/// A relative link to a markdown file, to a rendered page or into `docs/` is refused:
+/// rustdoc leaves it as written, so it resolves to nothing on the rendered page. So is any
+/// other address on the site's host, and any other `blob/` or `tree/` address of this
+/// repository: each is one of the two bases mistyped.
 fn comment_link_target(root: &Path, url: &str) -> Option<Result<String, String>> {
     if let Some(rest) = url.strip_prefix(SITE_BASE) {
         let page = rest
@@ -1804,8 +1806,32 @@ fn comment_link_target(root: &Path, url: &str) -> Option<Result<String, String>>
         return Some(Ok(file.to_string()));
     }
 
+    let address = |url: &str| {
+        url.split_once("://")
+            .map_or(url, |(_, rest)| rest)
+            .to_ascii_lowercase()
+    };
+    let site = address(SITE_BASE);
+    let host = site.split('/').next().unwrap_or(&site);
+    let blob = address(GITHUB_BLOB_BASE);
+    let repository = blob.trim_end_matches("blob/main/");
+    let address = address(url);
+    let mistyped = address.split('/').next() == Some(host)
+        || address
+            .strip_prefix(repository)
+            .is_some_and(|rest| rest.starts_with("blob/") || rest.starts_with("tree/"));
+    if mistyped {
+        return Some(Err(format!(
+            "neither under `{SITE_BASE}` nor under `{GITHUB_BLOB_BASE}`"
+        )));
+    }
+
     let relative = !spec_doc::is_external_target(url) && !url.starts_with('#');
-    if relative && (url.ends_with(".md") || url.split('/').any(|part| part == "docs")) {
+    if relative
+        && (url.ends_with(".md")
+            || url.ends_with(".html")
+            || url.split('/').any(|part| part == "docs"))
+    {
         return Some(Err(format!(
             "a relative link resolves nowhere in rustdoc: link a chapter under \
              `{SITE_BASE}spec/` and any other file under `{GITHUB_BLOB_BASE}`"
@@ -1873,6 +1899,41 @@ fn rust_sources(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
             found.push(path);
         }
     }
+}
+
+/// A mistyped base and a relative link to a rendered page are refused, not read as links to
+/// somewhere else.
+///
+/// Pins: each of the first five lines is one failure, and the last two are left alone.
+/// Neutralised by removing, in turn, the host comparison, the repository comparison and the
+/// `.html` test in `comment_link_target`.
+#[test]
+fn a_mistyped_comment_link_base_is_refused() {
+    let source = [
+        "/// [a](https://francois.monniot.eu/zelkova/spec/packages.html#programs)",
+        "/// [b](http://francois.monniot.eu/zelkova-lang/spec/packages.html#programs)",
+        "/// [c](https://github.com/fmonniot/zelkova-lang/tree/main/docs/tickets/README.md)",
+        "/// [d](https://github.com/fmonniot/zelkova-lang/blob/master/docs/tickets/README.md)",
+        "/// [e](../spec/packages.html#programs)",
+        "/// [f](https://github.com/fmonniot/zelkova-lang/pulls)",
+        "/// [g](https://example.com/blob/main/x.md)",
+    ]
+    .join("\n");
+    let (root, _) = spec_chapters();
+
+    let (checked, failures) = comment_link_failures(&root, &source, "x.rs");
+
+    assert_eq!(checked, 5);
+    let found: Vec<&str> = failures
+        .iter()
+        .map(|f| f.split_once(" links to ").map_or("", |(at, _)| at))
+        .collect();
+    assert_eq!(
+        found,
+        ["x.rs:1", "x.rs:2", "x.rs:3", "x.rs:4", "x.rs:5"],
+        "{:#?}",
+        failures
+    );
 }
 
 /// `cargo test --test spec`: every link a comment under `crates/` or `tools/` writes to

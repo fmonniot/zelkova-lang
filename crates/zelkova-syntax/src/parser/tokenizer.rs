@@ -576,7 +576,7 @@ pub enum TokenizerErrorType {
 /// Represent a standard `Result` scoped to a `TokenizerError`
 pub type Result<T> = std::result::Result<T, TokenizerError>;
 
-/// Take a source code and return an iterator of [`Spanned`](type.Spanned.html)
+/// Take a source code and return an iterator of [`Spanned`]
 ///
 /// This is the access point of this module, and the only way to create the underlying
 /// `Tokenizer` (although it isn't exposed to public consumption)
