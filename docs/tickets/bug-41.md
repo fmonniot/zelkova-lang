@@ -50,6 +50,10 @@ name, e.g. `acme-widgets` — is explicitly ruled out by the same ticket's own t
 package name itself: `acme-widgets` is a spelling no Zelkova source contains." A fallback has
 to be something else, and this ticket does not pick one; see **Fix** below.
 
+**Settled (2026-12-26, by the language owner):** the second candidate: the declaring package's namespace, then the module and the type, `AcmeWidgets.Size.Size`.
+[`DEC-32` decision 1](../decisions/dec-32.md#1--a-type-reachable-only-through-another-package-is-written-with-its-declaring-packages-namespace) has the reasons. Where the text below says the
+choice is open, this paragraph answers it.
+
 **Fix:** undecided — this is the decision the ticket exists to make. Candidates, none chosen:
 
 - Write the union by the **path it was reached through** — e.g. `AcmeMid.Lib.Size.Size` or

@@ -2,9 +2,8 @@ on:
   push:
     branches:
     - main
+  # Every pull request, whatever its base, so one stacked on another branch is checked too.
   pull_request:
-    branches:
-    - main
 
 name: Continuous integration
 

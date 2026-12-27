@@ -34,6 +34,10 @@ negative `Int` exponent as a type error the compiler could in principle check fo
 exponent (it cannot check a non-literal one, since nothing in the language restricts `pow`'s
 second argument to being non-negative).
 
+**Settled (2026-12-26, by the language owner):** option 1: `0`, for every negative `Int` exponent whatever the base. The reasoning is in DEC-32, so `dec-16.md` needs only a pointer if anything.
+[`DEC-32` decision 7](../decisions/dec-32.md#7--an-int-raised-to-a-negative-exponent-is-0) has the reasons. Where the text below says the
+choice is open, this paragraph answers it.
+
 **Options, none picked:**
 
 1. **`0` as the stand-in**, matching `//`'s "no answer" reading and requiring no new rule beyond

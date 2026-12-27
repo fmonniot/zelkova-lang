@@ -248,6 +248,28 @@ flip c =
 rule reads mentions, not applications: a binding depends on a function it mentions whether or not
 evaluating the binding applies it.
 
+An instance's binding written with no parameters is a parameterless binding too, and a mention of
+a class's member is a mention of the binding that the instance it resolves to gives it. `other`
+below depends on itself, through `Pick Int`'s `pick`.
+
+**Known gap:** a cycle that runs through an instance's binding is accepted, and the program fails
+as it loads ([`docs/tickets/bug-50.md`](../tickets/bug-50.md)):
+
+```zel expect=ok
+module Example exposing ()
+
+class Pick a where
+  pick : a
+
+instance Pick Int where
+  pick =
+    other
+
+other : Int
+other =
+  pick
+```
+
 A cycle of functions only is not an error. A function may call itself, and two functions may
 call each other, because neither body runs until the function is applied:
 
@@ -506,8 +528,14 @@ Nothing else is — not an argument, not an operand, not a scrutinee, not an `if
 `count (Succ acc) m` above is in tail position; `Succ (count acc m)` would not be, and would
 use stack proportional to `n`.
 
-The guarantee covers a call to the declaration the call is written in. Mutual tail recursion
-between two declarations carries no guarantee.
+The guarantee covers a call to the declaration the call is written in. An instance's binding is
+such a declaration: a call it makes to the member it defines, at the type the binding is running
+at, is a call to itself. A call to that member at any other type is not, and neither is a call from
+one of an instance's bindings to another. Mutual tail recursion between two declarations carries no
+guarantee.
+
+**Not implemented:** a self tail call in an instance's binding uses stack like any other call
+([`docs/tickets/spec-43.md`](../tickets/spec-43.md)).
 
 ## Sharing
 
@@ -597,6 +625,12 @@ half n =
 keep those three operations total. Nothing marks such a zero as invented, so a caller for whom a
 zero divisor is a real case tests the divisor beforehand, where a `Float` caller can test the
 result afterwards.
+
+**An `Int` raised to a negative exponent is `0`**, whatever the base. A `Float` one has an answer
+and gives it: `2.0 ^ -1.0` is `0.5`.
+
+**Known gap:** an `Int` raised to a negative exponent aborts
+([`docs/tickets/lang-66.md`](../tickets/lang-66.md)).
 
 ### Converting a `Float` to an `Int`
 

@@ -30,6 +30,10 @@ and a constant's exported *value* that does not fit its type does abort naming t
 the last sentence of *When a program aborts* overstates: a throw while the companion module
 loads is a cause "caused by a facade", and it names no export.
 
+**Settled (2026-12-26, by the language owner):** approach 2: narrow the spec. No compiler change.
+[`DEC-32` decision 4](../decisions/dec-32.md#4--a-companion-that-throws-while-it-loads-is-the-hosts-failure) has the reasons. Where the text below says the
+choice is open, this paragraph answers it.
+
 **Approach:** the ticket does not choose; it is a decision for whoever takes it.
 
 1. **A guarded or dynamic import.** Importing the companion as a namespace inside a `try` is

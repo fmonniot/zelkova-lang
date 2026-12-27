@@ -35,6 +35,10 @@ unchanged into `target/doc/zelkova_compiler/program/index.html`. Three things ar
   link silently. `RUSTDOCFLAGS="-D warnings"` does not help: rustdoc checks intra-doc links and
   passes a relative URL through.
 
+**Settled (2026-12-26, by the language owner):** absolute URLs.
+[`DEC-32` decision 14](../decisions/dec-32.md#14--a-doc-comment-links-to-the-published-spec-by-absolute-url) has the reasons. Where the text below says the
+choice is open, this paragraph answers it.
+
 **Approach:** two parts. The check is settled; where the links point is not.
 
 1. **Check them.** A test in `crates/zelkova-compiler/tests/spec.rs` beside `spec_cross_references_resolve` collects

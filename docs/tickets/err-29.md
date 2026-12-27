@@ -47,6 +47,10 @@ float at a second `.`; the chapter says only that a literal "may contain at most
 that a second ends it in an error. That is why this is an `ERR-` ticket and not a `LANG-` one:
 no rule has been decided that the compiler fails to follow.
 
+**Settled (2026-12-26, by the language owner):** approach 2: after a fraction, a `.` continues the literal only when a digit follows. The chapter states the rule and carries a **Known gap:** block for `1.5.name`.
+[`DEC-32` decision 3](../decisions/dec-32.md#3--a--after-a-numbers-fraction-continues-the-literal-only-when-a-digit-follows) has the reasons. Where the text below says the
+choice is open, this paragraph answers it.
+
 **Approach:** the ticket does not pick between these.
 
 1. Leave the tokenizer alone and say so in the chapter: a sentence in *Numeric literals that

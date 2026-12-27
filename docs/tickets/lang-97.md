@@ -37,6 +37,10 @@ Two readings, and the ticket does not pick between them:
 Neither reading changes what already parses. Both leave `-let …` rejected, as `-if …` is,
 since a negation takes one application.
 
+**Settled (2026-12-26, by the language owner):** reading 1: a `let` may be the last right operand. The chapter states the rule with an `expect=unimplemented` block.
+[`DEC-32` decision 10](../decisions/dec-32.md#10--a-let-may-be-an-operators-right-operand) has the reasons. Where the text below says the
+choice is open, this paragraph answers it.
+
 **Approach:**
 
 1. Decide between the two readings with the language owner, and record the reason in

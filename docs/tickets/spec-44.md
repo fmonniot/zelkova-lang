@@ -48,6 +48,10 @@ to prevent. The cost sits on the other side, and the chapter does not weigh it:
   implicit one" is a rule the language has. Whether it extends to an alias spelled like a
   *different* default's module name is the question.
 
+**Settled (2026-12-26, by the language owner):** option 1: keep the error, and make the rule explicit.
+[`DEC-32` decision 12](../decisions/dec-32.md#12--an-alias-spelled-like-a-default-imports-module-stays-an-error) has the reasons. Where the text below says the
+choice is open, this paragraph answers it.
+
 **Approach:** the ticket does not pick. Options, with what each costs:
 
 1. **Keep the error**, and make the rule explicit. *One module, one import* names the default

@@ -50,6 +50,10 @@ second one: a constrained local binding is a constrained function that `ir::spec
 have to copy per instantiation inside a declaration, which it does only for top-level names
 today.
 
+**Settled (2026-12-26, by the language owner):** reading 2, Elm's: the enclosing annotation's variable when one names it, the binding's own otherwise. A context on a `let` annotation stays an error, so `LetAnnotationVariable` is narrowed to that case and renamed to say so. The chapter states the rule.
+[`DEC-32` decision 9](../decisions/dec-32.md#9--a-type-variable-in-a-let-annotation-is-the-enclosing-annotations-when-that-names-one) has the reasons. Where the text below says the
+choice is open, this paragraph answers it.
+
 **Approach:** the language owner answers the question in
 [`docs/spec/types.md`](../spec/types.md)'s *Type variables* and the reasoning goes in a
 `docs/decisions/` entry. Then `let_value` stops rejecting the annotation, the typer binds the
