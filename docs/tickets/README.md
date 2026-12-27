@@ -450,3 +450,6 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | TOOL-13 | task | — | closed 2026-12-14 | A facade that declares a type is still reported for the type it declared |
 | TOOL-14 | task | — | closed 2026-12-20 | A declaration a failed chunk shares a name with is spanned over everything between them |
 | TOOL-15 | task | — | closed 2026-12-27 | A declaration's span is its annotation and bindings merged, and covers whatever stands between them |
+| [TOOL-16](tool-16.md) | task | — | open | Hovering over a name does not show its type |
+| [TOOL-17](tool-17.md) | task | — | open | An editor cannot go from a name to its definition |
+| [TOOL-18](tool-18.md) | task | — | open | Highlighting cannot tell a constructor from a type |
