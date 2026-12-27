@@ -107,7 +107,8 @@ A default import is an import, so the rule that an alias may not collide with an
 applies to it. Letting a written alias shadow the default would need an answer for the unqualified
 names that default exposed, and either answer surprises: `Int` disappears from the module, or
 `Basics.` and `Int` come from different places. The price is that the default imports' names are
-reserved as aliases. [`SPEC-44`](../tickets/README.md) makes the chapter say so.
+reserved as aliases. The rule is stated in
+[*One module, one import*](../spec/modules.md#one-module-one-import).
 
 ## 13 — A `let` binding's annotation stands directly above it
 
