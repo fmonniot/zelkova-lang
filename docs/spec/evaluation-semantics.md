@@ -624,9 +624,6 @@ result afterwards.
 **An `Int` raised to a negative exponent is `0`**, whatever the base. A `Float` one has an answer
 and gives it: `2.0 ^ -1.0` is `0.5`.
 
-**Known gap:** an `Int` raised to a negative exponent aborts
-([`docs/tickets/lang-66.md`](../tickets/lang-66.md)).
-
 ### Converting a `Float` to an `Int`
 
 `round`, `floor`, `ceiling` and `truncate` each take a `Float` and produce an `Int`, and there
