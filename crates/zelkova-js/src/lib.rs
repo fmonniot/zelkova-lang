@@ -152,6 +152,15 @@
 //! `pick 1` is `$curry(pick, 2)(1n)`; a one-parameter function already takes its
 //! argument one at a time.
 //!
+//! A lambda is an arrow function of one parameter, `(x) => x`, so it accepts exactly that,
+//! and one written with several parameters is one arrow function for each, `(x) => (y) => x`,
+//! as `\x -> \y -> x` is ([Lambdas](../docs/spec/expressions.md#lambdas)). Applied to fewer
+//! arguments than it writes it answers the next arrow function, and applied to more it hands
+//! them on, one call each, with no help from `$curry`. It holds the values its
+//! body names from around it, which a declaration emitted as a loop has to arrange for (see
+//! `Emitter::binding`). An object literal as its body is parenthesised, since a `{` after
+//! `=>` opens a block.
+//!
 //! A value another module declares is called the same way as one of this module's
 //! ([`ir::ReferenceKind::Foreign`] carries its arity). A module exports each declaration
 //! as it emitted it — a declaration with parameters as the plain n-ary `function`, a
@@ -276,9 +285,10 @@
 //!
 //! [`ir::decision_tree`] turns a `case`'s branches — and a parameter written as a
 //! pattern, which the IR holds as a single-branch match on it
-//! ([`ir::CaseForm::Parameter`]) and which reaches `Emitter::case_expression` the
-//! same way — into the [`Decision`] tree a backend walks instead of re-deriving which
-//! test distinguishes which branch. `Emitter::case_expression` binds the scrutinee to
+//! ([`ir::CaseForm::Parameter`], or [`ir::CaseForm::LambdaParameter`] for a lambda's) and
+//! which reaches `Emitter::case_expression` the same way — into the [`Decision`] tree a
+//! backend walks instead of re-deriving which test distinguishes which branch.
+//! `Emitter::case_expression` binds the scrutinee to
 //! `$scrutinee` once, since the tree tests it more than once and re-evaluating it per
 //! test would evaluate it once per test — observable through non-termination ([Order of
 //! evaluation](../docs/spec/evaluation-semantics.md#order-of-evaluation)) — and
@@ -479,9 +489,6 @@ pub enum Construct {
     /// the IR holds it, but this backend does not emit it yet, so a module holding one is
     /// refused rather than emitted without it.
     Let,
-    /// A function nested inside a declaration's body. The language has no lambda and
-    /// [`ir::build`] takes every parameter off the body, so the IR never holds one either.
-    Lambda,
     /// A name that did not resolve, or a constructor pattern that cannot be read as one:
     /// an [`ir::TypedTermKind::Hole`], or a pattern of a `case` or a parameter holding an
     /// [`ir::TermPatternKind::Hole`] at any depth. The error saying so stands behind it, so a module holding one
@@ -495,7 +502,6 @@ impl Construct {
     fn describe(self) -> &'static str {
         match self {
             Construct::Let => "a `let` expression",
-            Construct::Lambda => "an anonymous function",
             Construct::Hole => {
                 "a name that did not resolve, or a constructor pattern that cannot be read"
             }
@@ -779,9 +785,10 @@ const RESERVED: &[&str] = &[
 ///   binds, the `$k` an effectful facade's `Task` is handed, and the names a boundary
 ///   check binds — `$returned`, the value a companion handed back; `$thrown`, the value
 ///   a function's companion threw; in a declaration emitted as a loop, `$next0`, `$next1`, …
-///   ([`next_argument`]), one per parameter; and, inside a union predicate, `$v0`, `$v1`, …
-///   for the value under test and `$p0`, `$p1`, … for the predicates of the union's type
-///   variables: a `$` and a word that is not in [`RESERVED`], and no other `$`;
+///   ([`next_argument`]), one per parameter, and, when its body holds a lambda, `$loop0`,
+///   `$loop1`, … ([`loop_parameter`]), one per parameter too; and, inside a union predicate,
+///   `$v0`, `$v1`, … for the value under test and `$p0`, `$p1`, … for the predicates of the
+///   union's type variables: a `$` and a word that is not in [`RESERVED`], and no other `$`;
 /// - a union predicate, [`predicate`]: `$is`, then the same segments as a hoisted
 ///   constructor's, so its second segment is a package — lowercase, where the second
 ///   segment of a hoisted constructor, even of a package named `is`, is a module's and
@@ -822,7 +829,7 @@ fn mangle(name: &str) -> String {
 }
 
 /// The name of the `position`th parameter of a declaration, when the source wrote `_`
-/// there: `$_0`, `$_1`, ….
+/// there: `$_0`, `$_1`, …. A lambda's one parameter is at position nought.
 ///
 /// Nothing reads it; it exists because two parameters of one JavaScript function may not
 /// share a name, and `f _ _` has two. See [`mangle`] for why it cannot meet another name.
@@ -2150,12 +2157,27 @@ impl Emitter {
     /// carries no guarantee for it), and a call it does not mark stays a call, however it is
     /// written. A specialisation is looped on its own marks, which name that copy.
     ///
-    /// Nothing in a loop body captures a parameter in a function that outlives the iteration:
-    /// the only functions the emitter writes into a body are the immediately invoked ones of a
-    /// `case`, which run before the iteration ends, an accessor, which captures nothing, and
-    /// a constructor used as a value, whose arguments are its own. A construct that adds one —
-    /// an anonymous function, or a `let` whose binding is a function — has to account for
-    /// the parameters being reassigned.
+    /// **A lambda in a loop.** A lambda may outlive the iteration that made it — it is returned,
+    /// or is an argument of the next call — and a parameter it named would by then have been
+    /// reassigned under it. So where the body holds a lambda ([`holds_lambda`]), the loop
+    /// reassigns parameters of its own, and each iteration declares the source's names afresh:
+    ///
+    /// ```text
+    /// function count($loop0, $loop1) {
+    ///   let $next0, $next1;
+    ///   for (;; $loop0 = $next0, $loop1 = $next1) {
+    ///     const acc = $loop0, n = $loop1;
+    ///     <the body as above>
+    ///   }
+    /// }
+    /// ```
+    ///
+    /// A `const` in a loop's block is a new binding on each pass, so a lambda keeps the values
+    /// of its iteration. A name a pattern binds is a `const` of a block already, and needs
+    /// nothing. The other functions the emitter writes into a body capture no parameter past
+    /// the iteration: the immediately invoked one of a `case` runs before it ends, an
+    /// accessor captures nothing, and a constructor used as a value takes arguments of its
+    /// own. A `let` whose binding is a function will have to be counted with the lambdas.
     fn binding(
         &mut self,
         item: Item,
@@ -2196,17 +2218,29 @@ impl Emitter {
         self.loop_parameters = outer;
 
         let temporaries: Vec<String> = (0..parameters.len()).map(next_argument).collect();
-        let assignments: Vec<String> = parameters
-            .iter()
-            .zip(&temporaries)
-            .map(|(parameter, temporary)| format!("{} = {}", parameter, temporary))
-            .collect();
+        let assign = |to: &[String], from: &[String]| {
+            let assignments: Vec<String> = to
+                .iter()
+                .zip(from)
+                .map(|(to, from)| format!("{} = {}", to, from))
+                .collect();
+            assignments.join(", ")
+        };
+        // What the function takes and the loop reassigns, and what opens each iteration.
+        let (reassigned, opening) = if holds_lambda(&body.expression) {
+            let reassigned: Vec<String> = (0..parameters.len()).map(loop_parameter).collect();
+            let opening = format!("    const {};\n", assign(&parameters, &reassigned));
+            (reassigned, opening)
+        } else {
+            (parameters, String::new())
+        };
         functions.push(format!(
-            "function {}({}) {{\n  let {};\n  for (;; {}) {{\n{}\n  }}\n}}",
+            "function {}({}) {{\n  let {};\n  for (;; {}) {{\n{}{}\n  }}\n}}",
             name,
-            parameters.join(", "),
+            reassigned.join(", "),
             temporaries.join(", "),
-            assignments.join(", "),
+            assign(&reassigned, &temporaries),
+            opening,
             statements
         ));
     }
@@ -2494,7 +2528,20 @@ impl Emitter {
             } => self.case_expression(scrutinee, branches, *form),
             TypedTermKind::Unit => "undefined".to_string(),
             TypedTermKind::Let { .. } => self.unsupported(Construct::Let, term.span),
-            TypedTermKind::Fun { .. } => self.unsupported(Construct::Lambda, term.span),
+            TypedTermKind::Fun { param, body } => {
+                let parameter = match param.name.as_str() {
+                    "_" => wildcard(0),
+                    name => mangle(name),
+                };
+                let body = self.expression(body);
+                // Read off the text and not the term: a field access of a record literal
+                // begins with the literal's `{` too.
+                if body.starts_with('{') {
+                    format!("({}) => ({})", parameter, body)
+                } else {
+                    format!("({}) => {}", parameter, body)
+                }
+            }
             TypedTermKind::Hole => self.unsupported(Construct::Hole, term.span),
             TypedTermKind::Record(fields) => {
                 format!("{{{}}}", self.record_fields(fields).join(", "))
@@ -2538,7 +2585,9 @@ impl Emitter {
     fn operand(&mut self, term: &TypedTerm) -> String {
         let text = self.expression(term);
         match term.kind {
-            TypedTermKind::If { .. } | TypedTermKind::Accessor { .. } => format!("({})", text),
+            TypedTermKind::If { .. }
+            | TypedTermKind::Accessor { .. }
+            | TypedTermKind::Fun { .. } => format!("({})", text),
             _ => text,
         }
     }
@@ -2760,7 +2809,8 @@ impl Emitter {
     }
 
     /// A `case … of`, or a parameter written as a pattern — the IR's single-branch
-    /// match on it ([`ir::CaseForm::Parameter`]), which lowers and emits the same way.
+    /// match on it ([`ir::CaseForm::Parameter`], [`ir::CaseForm::LambdaParameter`]), which
+    /// lowers and emits the same way.
     /// See this module's doc comment, "A `case`", for the shape.
     ///
     /// `scrutinee` is evaluated exactly once — bound to `$scrutinee` before the tree is
@@ -2937,6 +2987,54 @@ fn next_argument(position: usize) -> String {
     format!("$next{}", position)
 }
 
+/// The name the `position`th parameter of a looping function goes by when the body holds a
+/// lambda: `$loop0`, `$loop1`, …. See [`Emitter::binding`] for what it is for and [`mangle`]
+/// for why it cannot meet another name.
+fn loop_parameter(position: usize) -> String {
+    format!("$loop{}", position)
+}
+
+/// Whether `term` holds a function value written as one, an [`ir::TypedTermKind::Fun`], at
+/// any depth.
+fn holds_lambda(term: &TypedTerm) -> bool {
+    let any_field =
+        |fields: &[ir::Field<TypedTerm>]| fields.iter().any(|field| holds_lambda(&field.value));
+
+    match &term.kind {
+        TypedTermKind::Fun { .. } => true,
+        TypedTermKind::Int(_)
+        | TypedTermKind::Float(_)
+        | TypedTermKind::Char(_)
+        | TypedTermKind::String(_)
+        | TypedTermKind::Unit
+        | TypedTermKind::Hole
+        | TypedTermKind::Identifier { .. }
+        | TypedTermKind::Accessor { .. } => false,
+        TypedTermKind::Apply { fun, arg, .. } => holds_lambda(fun) || holds_lambda(arg),
+        TypedTermKind::If {
+            cond,
+            true_branch,
+            false_branch,
+        } => holds_lambda(cond) || holds_lambda(true_branch) || holds_lambda(false_branch),
+        TypedTermKind::Case {
+            scrutinee,
+            branches,
+            ..
+        } => holds_lambda(scrutinee) || branches.iter().any(|(_, body)| holds_lambda(body)),
+        TypedTermKind::Let { groups, body } => {
+            groups
+                .iter()
+                .flatten()
+                .any(|binding| holds_lambda(&binding.value))
+                || holds_lambda(body)
+        }
+        TypedTermKind::Tuple(tuple) => tuple.iter().any(holds_lambda),
+        TypedTermKind::Record(fields) => any_field(fields),
+        TypedTermKind::Update { record, fields } => holds_lambda(record) || any_field(fields),
+        TypedTermKind::Access { record, .. } => holds_lambda(record),
+    }
+}
+
 /// Whether `term`, in tail position, holds a call the IR marks `self_tail_call`. The mark is
 /// only ever set in tail position, which is reached from the body through an `if`'s arms and a
 /// `case`'s branch bodies — a `let`'s body too, which is not emitted yet — so those are the
@@ -3034,9 +3132,11 @@ fn guarded_call(call: &str, binding: Option<&str>, export: &str) -> String {
 }
 
 /// The description a [`Decision::Fail`]'s `$abort` call carries: which declaration's
-/// `case` — or, for [`CaseForm::Parameter`], parameter pattern — matched no branch.
+/// `case` — or, for [`CaseForm::Parameter`] and [`CaseForm::LambdaParameter`], parameter
+/// pattern — matched no branch.
 /// [Coverage is checked](../docs/spec/evaluation-semantics.md#two-outcomes) for a `case`
-/// and not for a parameter pattern, so only the second can reach that leaf; it is emitted
+/// and not for a declaration's parameter pattern, and a lambda's is irrefutable, so only a
+/// declaration's can reach that leaf; it is emitted
 /// after the last test of any `case` all the same, and reaching it aborts rather than
 /// falling through to `undefined`. `form` keeps the message in the
 /// vocabulary the source actually used: a parameter written as a pattern has no `case`
@@ -3048,6 +3148,10 @@ fn abort_description(declaration: &Name, form: CaseForm) -> String {
         }
         CaseForm::Parameter => format!(
             "\"`{}`'s parameter pattern matched no branch\"",
+            declaration.as_str()
+        ),
+        CaseForm::LambdaParameter => format!(
+            "\"a lambda's parameter pattern in `{}` matched no value\"",
             declaration.as_str()
         ),
         // Only a `let` builds one, and a `let` is refused before its body is emitted.

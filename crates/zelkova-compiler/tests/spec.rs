@@ -519,6 +519,7 @@ fn variant_names(errors: &[canonical::Error]) -> Vec<&'static str> {
             LetNameRepeated(..) => vec!["LetNameRepeated"],
             PatternNameRepeated(..) => vec!["PatternNameRepeated"],
             RefutableLetPattern(..) => vec!["RefutableLetPattern"],
+            RefutableLambdaPattern(..) => vec!["RefutableLambdaPattern"],
             LetAnnotationVariable(..) => vec!["LetAnnotationVariable"],
             LetAnnotationOfPatternVariable(..) => vec!["LetAnnotationOfPatternVariable"],
         }

@@ -12,6 +12,7 @@
     { "include": "#numbers" },
     { "include": "#identifiers" },
     { "include": "#operators" },
+    { "include": "#lambda" },
     { "include": "#punctuation" }
   ],
   "repository": {
@@ -156,7 +157,12 @@
     "operators": {
       "comment": "A run of operator characters; `--` starts a comment, so no operator contains it.",
       "name": "keyword.operator.zelkova",
-      "match": "(?:(?!--)[!#$%&*+\\-./<=>?@\\\\^|~:])+"
+      "match": "(?:(?!--)[!#$%&*+\\-./<=>?@^|~:])+"
+    },
+    "lambda": {
+      "comment": "The `\\` that opens a lambda, which is in no operator.",
+      "name": "keyword.other.lambda.zelkova",
+      "match": "\\\\"
     },
     "punctuation": {
       "patterns": [

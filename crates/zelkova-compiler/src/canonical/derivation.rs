@@ -99,8 +99,8 @@
 //!
 //! Every other answer is an `R` that something else consumes: the answer `combine` is handed
 //! as its first argument, and the rest of the walk it is handed as its second. Where one of
-//! those is a binding written with parameters the walk does not supply, it is a function and
-//! canonical code has no lambda, so it is a `let` of one function and that function's name
+//! those is a binding written with parameters the walk does not supply, it is a function, and is
+//! written as a `let` of one function and that function's name
 //! ([`Generated::lambda`]). A binding written without them, or with the walk's alone, is
 //! placed as it always was, and a class whose `R` is not a function generates what it did.
 //! The JavaScript backend does not emit a `let` yet (`GEN-27`), so a member that holds one is
@@ -1351,7 +1351,7 @@ impl<'a> Generated<'a> {
     }
 
     /// A function of `parameters` parameters, which `build` is given the references to and
-    /// writes the body of. The language has no lambda, so it is a `let` of one function,
+    /// writes the body of. It is a `let` of one function,
     /// named by a fresh name, and that name: `let $3$lambda $4$p = … in $3$lambda`. With no
     /// parameters it is what `build` writes.
     fn lambda(
@@ -1625,6 +1625,11 @@ impl<'a> Generated<'a> {
                     .collect();
 
                 ExpressionKind::Let(bindings, Box::new(self.rewrite(body, &inner)))
+            }
+            ExpressionKind::Lambda(parameter, body) => {
+                let mut inner = scope.clone();
+                let parameter = self.bind_pattern(parameter, &mut inner);
+                ExpressionKind::Lambda(Box::new(parameter), Box::new(self.rewrite(body, &inner)))
             }
             ExpressionKind::Accessor(label, _) => {
                 ExpressionKind::Accessor(label.clone(), self.span)

@@ -8,8 +8,8 @@ partial application, and this ticket does not settle whether lambdas make it sim
 **Part of:** [Active work: effects](README.md#active-work-effects).
 
 **Depends on:** [`LANG-74`](README.md), closed, which wrote `Task.zel` with `Task`, `Failure`,
-`succeed` and `map`; and [`LANG-34`](lang-34.md), lambdas. `andThen` was taken out of
-`LANG-74` on purpose and deferred until lambdas are in the language.
+`succeed` and `map`; and [`LANG-34`](README.md), closed, lambdas. `andThen` was taken out of
+`LANG-74` on purpose and deferred until lambdas were in the language.
 
 **Location:** `std/core/src/Task.zel` — the module header's `exposing` list, and the helpers
 `succeedRun`, `mapRun` and `mapContinue` beside which `andThen`'s belong.

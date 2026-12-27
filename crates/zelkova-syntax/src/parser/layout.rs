@@ -1,7 +1,7 @@
 //! Simplify the indentation manager for the parser
 //! by doing it in before the token iterator is passed to the parser.
 
-use super::chunk::can_start_declaration;
+use super::chunk::{RawToken, can_start_declaration};
 use super::error::Error;
 use super::tokenizer::Token;
 use crate::position::{BytePos, Position, Span, Spanned, spanned};
@@ -25,8 +25,9 @@ pub enum LayoutError {
     /// continuation on its own — `module M exposing` followed by an indented
     /// `(f)` is one — so it only records the first token of each top-level
     /// continuation line, and `Layout::explain` raises this error once the
-    /// grammar has rejected that line. `token` is the line's first token, and
-    /// `declaration_line` is the line the declaration above began on.
+    /// grammar has rejected that line, or in place of a `LambdaSpansLines` for it. `token`
+    /// is the line's first token, and `declaration_line` is the line the declaration above
+    /// began on.
     IndentedDeclaration {
         token: Spanned<Position, Token>,
         declaration_line: usize,
@@ -57,6 +58,22 @@ pub enum LayoutError {
         token: Spanned<Position, Token>,
         member_column: usize,
     },
+    /// A token of a lambda that sits on a later line than the lambda's `\`, which is on
+    /// `lambda_line`. `docs/spec/expressions.md`, *Lambdas*, has the rule: a lambda is
+    /// written on one line. The layout pass's `lambda_step` says where a lambda ends.
+    ///
+    /// `token` is the first token of a later line. `operator_follows` is set when it is an
+    /// operator and the text before it could have been the end of an expression: what the
+    /// lambda sits in may then have been meant to go on, as in a pipeline, so the lambda
+    /// wants parentheses. It is clear when the lambda's body goes on, or may.
+    ///
+    /// `Layout::explain` turns this error into [`LayoutError::IndentedDeclaration`] when
+    /// `token` opens an indented declaration.
+    LambdaSpansLines {
+        token: Spanned<Position, Token>,
+        lambda_line: usize,
+        operator_follows: bool,
+    },
     /// The first token of the file does not start in column 1: something, in practice
     /// spaces, comes before it on its line. `docs/spec/layout.md`, *A file starts at
     /// column 1*, has the rule. `token` is that first token, and its start column is how
@@ -71,6 +88,41 @@ enum MembersStep {
     Emit(Spanned<Position, Token>),
     /// The token, handed back for the rest of `handle_next_token` to read.
     Pass(Spanned<Position, Token>),
+}
+
+/// Whether the line `first` starts reads as a top-level declaration rather than as more of
+/// an expression: it opens on a reserved word only a declaration has, or on a name, with an
+/// `=` or a `:` later on the line that no bracket and no `let` of the line holds.
+fn opens_a_declaration(first: &Spanned<Position, Token>, tokens: &[RawToken]) -> bool {
+    if matches!(
+        first.value,
+        Token::Type | Token::Import | Token::Infix | Token::Class | Token::Instance
+    ) {
+        return true;
+    }
+
+    if !can_start_declaration(&first.value) {
+        return false;
+    }
+
+    let line = tokens
+        .iter()
+        .filter_map(|item| item.as_ref().ok())
+        .skip_while(|token| token.span.start.absolute.0 < first.span.start.absolute.0)
+        .take_while(|token| token.span.start.line == first.span.start.line);
+    let mut brackets = 0usize;
+
+    for token in line {
+        match token.value {
+            Token::LPar | Token::LBracket | Token::LBrace => brackets += 1,
+            Token::RPar | Token::RBracket | Token::RBrace => brackets = brackets.saturating_sub(1),
+            Token::Let => return false,
+            Token::Equal | Token::Colon if brackets == 0 => return true,
+            _ => (),
+        }
+    }
+
+    false
 }
 
 /// Apply the offside rule to a token stream, injecting `OpenBlock`/`CloseBlock`
@@ -276,6 +328,20 @@ impl Contexts {
     }
 }
 
+/// A lambda whose end has not been read, and what was open around it when its `\` was:
+/// what [`Layout::lambda_step`] tells its end by.
+#[derive(Debug, Clone, Copy)]
+struct OpenLambda {
+    /// The line its `\` is on.
+    line: usize,
+    /// How many contexts were open.
+    contexts: usize,
+    /// How many brackets were open.
+    brackets: usize,
+    /// How many `if`s were still to reach their `else`.
+    ifs: usize,
+}
+
 /// The Layout struct is an iterator over a serie of Spanned tokens
 /// which is managing some indentation rules.
 ///
@@ -358,6 +424,14 @@ pub(crate) struct Layout<I> {
     /// and the second time the context on top may be the scrutinee of an enclosing
     /// `case` — `case (case v of …) of` — which it must not close as well.
     of_closed_scrutinee: bool,
+    /// The lambdas being read, innermost last. See [`lambda_step`](Self::lambda_step).
+    lambdas: Vec<OpenLambda>,
+    /// How many `if`s have been read whose `else` has not. Only `lambda_step` reads it, to
+    /// tell a `then` or an `else` of an `if` inside a lambda from one the lambda is inside.
+    open_ifs: usize,
+    /// Whether the last written token leaves an expression unfinished, so that what
+    /// follows it has to be part of that expression. Only `lambda_step` reads it.
+    unfinished: bool,
     /// Where the input ends. The blocks still open when `tokens` runs out are
     /// closed here, so a declaration left unfinished is reported where its text
     /// stops rather than at the start of the file.
@@ -385,16 +459,25 @@ where
             after_derived: false,
             brackets: vec![],
             of_closed_scrutinee: false,
+            lambdas: vec![],
+            open_ifs: 0,
+            unfinished: false,
             end,
         }
     }
 
     /// Turn the grammar's rejection of a top-level continuation line into
     /// `LayoutError::IndentedDeclaration`, and hand every other error back as it
-    /// came. `parser::parse_recovering` calls this on a chunk's `Layout` once the
-    /// grammar has stopped pulling that chunk's tokens.
+    /// came, but for the one below. `parser::parse_recovering` calls this on a chunk's
+    /// `Layout` once the grammar has stopped pulling that chunk's tokens, with those
+    /// tokens.
     ///
-    /// Three things have to hold, and each rules out a misreading the others
+    /// A `LayoutError::LambdaSpansLines` is raised by this pass at the first token of the
+    /// line, before the grammar could reject anything on it, so it is turned into an
+    /// `IndentedDeclaration` when that token is the recorded continuation line's, the
+    /// line reads as a declaration (`opens_a_declaration`) and `complete_before` holds.
+    ///
+    /// For the grammar's own rejection, three things have to hold, and each rules out a misreading the others
     /// leave open:
     ///
     /// - The line's first token is one a declaration can start with: a
@@ -428,8 +511,26 @@ where
     pub(crate) fn explain(
         &self,
         error: Error,
+        tokens: &[RawToken],
         complete_before: impl FnOnce(Position) -> bool,
     ) -> Error {
+        if let Error::Layout(LayoutError::LambdaSpansLines { token, .. }) = &error {
+            return match &self.top_level_continuation {
+                Some((first, declaration_line))
+                    if first == token
+                        && opens_a_declaration(first, tokens)
+                        && complete_before(first.span.start) =>
+                {
+                    LayoutError::IndentedDeclaration {
+                        token: first.clone(),
+                        declaration_line: *declaration_line,
+                    }
+                    .into()
+                }
+                _ => error,
+            };
+        }
+
         let Error::UnexpectedToken { token, expected } = error else {
             return error;
         };
@@ -783,6 +884,7 @@ where
     /// first read, because a block token may be emitted before it is.
     fn handle_next_token(&mut self) -> Result<Spanned<Position, Token>, Error> {
         let emitted = self.layout_token()?;
+        self.lambda_step(&emitted)?;
 
         match emitted.value {
             Token::LPar | Token::LBracket | Token::LBrace => {
@@ -795,6 +897,93 @@ where
         }
 
         Ok(emitted)
+    }
+
+    /// Hold every lambda to one line (`docs/spec/expressions.md`, *Lambdas*): `emitted`, the
+    /// token about to leave this pass, is an error when it belongs to a lambda whose `\` is
+    /// on an earlier line.
+    ///
+    /// A lambda's body runs to the right as far as it can, so what ends one is something it
+    /// sits in going on, and each of these is read off what was open when its `\` was:
+    ///
+    /// - the block it is in is closed, which this pass emits a `CloseBlock` for. That is how
+    ///   the next declaration, `case` branch or `let` binding ends it, and an `of` or an `in`;
+    /// - the bracket it is in is closed, or goes on with a `,` or an update's `|`;
+    /// - the `if` it is in reaches its `then` or its `else`.
+    ///
+    /// Any other token continues the lambda, whether or not the grammar will accept it
+    /// there.
+    fn lambda_step(&mut self, emitted: &Spanned<Position, Token>) -> Result<(), Error> {
+        let contexts = self.contexts.stack.len();
+        let brackets = self.brackets.len();
+        let open_ifs = self.open_ifs;
+
+        while self
+            .lambdas
+            .last()
+            .is_some_and(|lambda| match emitted.value {
+                Token::CloseBlock => contexts < lambda.contexts,
+                Token::RPar | Token::RBracket | Token::RBrace | Token::Comma | Token::Pipe => {
+                    brackets <= lambda.brackets
+                }
+                Token::Then | Token::Else => open_ifs <= lambda.ifs,
+                _ => false,
+            })
+        {
+            self.lambdas.pop();
+        }
+
+        // The tokens this pass makes up are on whichever line the next real one is.
+        if !emitted.value.is_written() {
+            return Ok(());
+        }
+
+        let line = emitted.start().line;
+        if let Some(lambda) = self.lambdas.last().filter(|lambda| lambda.line < line) {
+            let operator = matches!(emitted.value, Token::Operator(_) | Token::Minus);
+
+            return Err(LayoutError::LambdaSpansLines {
+                token: emitted.clone(),
+                lambda_line: lambda.line,
+                operator_follows: operator && !self.unfinished,
+            }
+            .into());
+        }
+
+        match emitted.value {
+            Token::Backslash => self.lambdas.push(OpenLambda {
+                line,
+                contexts,
+                brackets,
+                ifs: open_ifs,
+            }),
+            Token::If => self.open_ifs += 1,
+            Token::Else => self.open_ifs = open_ifs.saturating_sub(1),
+            _ => (),
+        }
+
+        self.unfinished = matches!(
+            emitted.value,
+            Token::Arrow
+                | Token::Operator(_)
+                | Token::Minus
+                | Token::Backslash
+                | Token::Equal
+                | Token::LPar
+                | Token::LBracket
+                | Token::LBrace
+                | Token::Comma
+                | Token::Pipe
+                | Token::If
+                | Token::Then
+                | Token::Else
+                | Token::Case
+                | Token::Of
+                | Token::Let
+                | Token::In
+        );
+
+        Ok(())
     }
 
     /// Whether `token` ends the `case` blocks that were opened inside the innermost

@@ -218,6 +218,7 @@ fn walk(term: &TypedTerm, out: &mut Constraints) {
             let (pattern_reason, branch_reason) = match form {
                 CaseForm::Expression => (Reason::CasePattern, Reason::CaseBranch),
                 CaseForm::Parameter => (Reason::ParameterPattern, Reason::DeclarationBody),
+                CaseForm::LambdaParameter => (Reason::ParameterPattern, Reason::LambdaBody),
                 // The one branch's body is the variable the binding destructures to.
                 CaseForm::Destructure => (Reason::LetPattern, Reason::LetBinding),
             };

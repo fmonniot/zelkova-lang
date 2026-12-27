@@ -100,8 +100,18 @@ swap pair =
   Pair b a
 ```
 
-**Not implemented:** a pattern will also stand as a lambda's parameter. The construct does not
-exist yet ([`docs/tickets/lang-34.md`](../tickets/lang-34.md)).
+A [lambda](expressions.md#lambdas)'s parameter is a pattern too:
+
+```zel expect=ok
+module Example exposing (Pair, first)
+
+type Pair a
+  = Pair a a
+
+first : Pair a -> a
+first =
+  \(Pair a b) -> a
+```
 
 ## A pattern that can fail, and one that cannot
 
@@ -112,9 +122,9 @@ refutable, and so is every list pattern, the cons form included. A constructor p
 irrefutable only when its type has that one constructor and its arguments are themselves
 irrefutable.
 
-A `let` binding's left-hand side accepts only an irrefutable pattern, since a `let` has no
-other binding for a failed match to fall through to
-([Expressions](expressions.md#let--in) shows the error). The other two positions accept both
+A `let` binding's left-hand side and a lambda's parameter accept only an irrefutable pattern,
+since neither has anywhere for a failed match to fall through to
+([Expressions](expressions.md#let--in) shows both errors). The other two positions accept both
 kinds. The language requires the patterns in a position to
 **cover** the type between them — a `case` with its branches, a function declaration with its
 clauses. Both are tried in the order written, so an earlier branch or clause wins over a later
@@ -299,7 +309,9 @@ pick a a =
 ```
 
 `pick` takes two arguments and its body names `a`, which could mean either of them — there is
-no rule that picks one, so the declaration is rejected.
+no rule that picks one, so the declaration is rejected. The parameters of a
+[lambda](expressions.md#lambdas) are each a binding position of their own, so `\x x -> x` is
+accepted, and its body names the second.
 
 ## Literal patterns
 

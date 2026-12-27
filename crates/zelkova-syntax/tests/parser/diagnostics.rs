@@ -95,7 +95,7 @@ fn the_start_of_an_expression_is_listed_in_the_users_words() {
         vec![
             "we were expecting one of the following tokens: a lowercase name, an uppercase \
              name, an integer, a decimal number, a character literal, a string literal, `(`, \
-             `{`, `[`, a `.name` accessor, `-`, `case`, `if`, `let`"
+             `{`, `[`, a `.name` accessor, `\\`, `-`, `case`, `if`, `let`"
                 .to_owned()
         ]
     );
@@ -122,7 +122,7 @@ fn an_expected_operator_is_described_not_named() {
         vec![
             "we were expecting one of the following tokens: a lowercase name, an uppercase \
              name, an integer, a decimal number, a character literal, a string literal, an \
-             operator, `(`, `)`, `{`, `[`, a `.name` accessor, `-`, `case`, `if`, `let`"
+             operator, `(`, `)`, `{`, `[`, a `.name` accessor, `\\`, `-`, `case`, `if`, `let`"
                 .to_owned()
         ]
     );

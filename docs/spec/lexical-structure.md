@@ -524,10 +524,7 @@ and an operator only ends where a character outside that set begins. Two consecu
 start a comment, so no operator may contain `--`. `\` opens a
 [lambda](expressions.md#lambdas) and is not an operator character.
 
-**Known gap:** the compiler still reads `\` as an operator character, so it accepts an operator
-spelled with one ([`docs/tickets/lang-34.md`](../tickets/lang-34.md)):
-
-```zel expect=ok
+```zel expect=parse-error:UnexpectedToken
 module Example exposing ()
 
 infix left 5 (/\) = both
