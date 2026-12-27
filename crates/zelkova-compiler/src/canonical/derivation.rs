@@ -807,7 +807,7 @@ fn provides(
 /// be derived.
 ///
 /// An empty list of errors is a failure already reported: the class's own declaration did
-/// not canonicalize, or the head's type did not.
+/// not canonicalize, or the head's type, declared in this module, did not.
 fn plan<'a>(
     env: &'a RootEnvironment,
     candidate: &'a Candidate<'a>,
@@ -837,14 +837,20 @@ fn plan<'a>(
                 )]);
             }
 
-            let Some(union) = env.find_union(name) else {
-                return Err(Vec::new());
-            };
-            if union.variants.is_empty() {
-                return Err(vec![Error::DerivedInstanceNoShape(
+            let no_constructors = || {
+                vec![Error::DerivedInstanceNoShape(
                     DerivedShapeProblem::NoConstructors(name.unqualified_name()),
                     candidate.span,
-                )]);
+                )]
+            };
+            let Some(union) = env.find_union(name) else {
+                // Another module's type can be named through an alias although nothing
+                // imports the module that declares it.
+                let ours = super::classes::declaring_module(name) == *env.module_name();
+                return Err(if ours { Vec::new() } else { no_constructors() });
+            };
+            if union.variants.is_empty() {
+                return Err(no_constructors());
             }
 
             // The union's own variables stand for the head's, whatever it names them.
