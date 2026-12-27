@@ -18,7 +18,8 @@
 //!    every mention of it refers to ([`DEC-18` decision
 //!    4](../docs/decisions/dec-18.md#4--a-constructor-of-no-arguments-is-hoisted-to-one-module-level-constant)).
 //! 3. **Functions** — in a facade, first the union predicates its boundary checks call
-//!    ([*The boundary check*](#the-boundary-check)), in name order; then one `function`
+//!    ([*The boundary check*](#the-boundary-check)), in name order, and the union conversions
+//!    its lists need ([*A list*](#a-list)), in name order; then one `function`
 //!    per declaration that takes parameters, with exactly as many JavaScript parameters
 //!    as it was written with ([`DEC-18` decision
 //!    3](../docs/decisions/dec-18.md#3--a-function-emits-as-a-plain-n-ary-function-and-currying-is-a-runtime-helper)),
@@ -222,8 +223,9 @@
 //! A value a companion hands back is run through the predicate of the type its signature
 //! declares ([Which types may cross the
 //! boundary](../docs/spec/interop.md#which-types-may-cross-the-boundary)): the
-//! forwarding code binds the companion's result to `$returned` and returns it unchanged
-//! when the predicate holds, and calls the runtime's `$abort` otherwise, naming the
+//! forwarding code binds the companion's result to `$returned` and returns it — unchanged,
+//! unless its type holds [a list](#a-list) — when the predicate holds, and calls the
+//! runtime's `$abort` otherwise, naming the
 //! export — module and value — whose companion returned it ([When a program
 //! aborts](../docs/spec/evaluation-semantics.md#when-a-program-aborts)). An
 //! effectful facade's `$effect` runs the same predicate over the payload and routes a
@@ -238,7 +240,7 @@
 //! constant has no call: the companion's exported value is what it forwards.
 //!
 //! **Only the result is checked.** An argument on its way out to the companion is a
-//! Zelkova value the type checker already proved to be of its declared type, so nothing
+//! Zelkova value the type checker already proved to be of its declared type, so no predicate
 //! is run over it.
 //!
 //! **A result of `()` is discarded, not checked**: the companion is called, and the
@@ -283,6 +285,37 @@
 //! which is why [`emit`] is handed [`Unions`], every union of the build, rather than
 //! reading the facade's imports: an importer's view of an opaque type has no
 //! constructors. A result type with no predicate at all is [`Error::NoPredicate`].
+//!
+//! # A list
+//!
+//! A list is a `Cons` chain in the program and an array on the companion's side
+//! ([Which types may cross the
+//! boundary](../docs/spec/interop.md#which-types-may-cross-the-boundary)), so forwarding code
+//! converts it, both ways and wherever it sits in the signature's type. `Unions::is_list`
+//! says which union is the list: `std/core`'s, by its qualified name.
+//!
+//! - **The predicate** is the runtime's `$isArrayOf(v, ($v0) => …)`: an array with no hole in
+//!   it, each element passing.
+//! - **An argument** is converted ahead of the call and outside its `try`, into a `const`
+//!   `$argument0`, `$argument1`, … that the call is given in the parameter's place. An
+//!   effectful facade converts inside its `Task`'s run function, so each run hands the
+//!   companion arrays no earlier run has seen.
+//! - **A result** is checked whole and then converted, so a value that fails its check is
+//!   never partly converted. An effectful facade hands `$effect` the conversion as its last
+//!   argument.
+//!
+//! `Conversions::convert` builds the expression. A list is the runtime's `$listToArray(v)` or
+//! `$arrayToList(v)`, given a function converting an element when the element's type holds a
+//! list too; both are loops, so a list's length costs no stack. A tuple and a record holding a
+//! list are built again around the converted parts, and a union is converted by a function of
+//! its own (`conversion`). Nothing the companion returned is written to.
+//!
+//! **What holds no list is not converted.** A type no list can be in emits what it would
+//! without this section, and inside a type that holds one, a part that holds none — an `Int`
+//! beside the list in a tuple, a `Maybe Int` element, a constructor with no list in it — is
+//! the same JavaScript value on both sides. `Conversions::holds_list` decides it, for a union
+//! by its constructors and the arguments it is applied to: `Maybe Int` holds none and
+//! `Maybe (List Int)` does.
 //!
 //! # A `case`
 //!
@@ -831,18 +864,23 @@ const RESERVED: &[&str] = &[
 /// earlier phase's, and each is built
 /// so that it cannot be one this function returns, nor one another item here returns:
 ///
-/// - the runtime's helpers, `$curry`, `$abort` and `$effect`, the `$scrutinee` a `case`
-///   binds, the `$k` an effectful facade's `Task` is handed, and the names a boundary
+/// - the runtime's helpers, `$curry`, `$abort`, `$effect`, `$isArrayOf`, `$listToArray` and
+///   `$arrayToList`, the `$scrutinee` a `case` binds, the `$k` an effectful facade's `Task`
+///   is handed, and the names a boundary
 ///   check binds — `$returned`, the value a companion handed back; `$thrown`, the value
-///   a function's companion threw; in a declaration emitted as a loop, `$next0`, `$next1`, …
+///   a function's companion threw; `$argument0`, `$argument1`, … for a parameter whose lists
+///   are converted, by its place; in a declaration emitted as a loop, `$next0`, `$next1`, …
 ///   ([`next_argument`]), one per parameter, and, when its body holds a lambda, `$loop0`,
-///   `$loop1`, … ([`loop_parameter`]), one per parameter too; and, inside a union predicate,
-///   `$v0`, `$v1`, … for the value under test and `$p0`, `$p1`, … for the predicates of the
-///   union's type variables: a `$` and a word that is not in [`RESERVED`], and no other `$`;
+///   `$loop1`, … ([`loop_parameter`]), one per parameter too; and, inside a union predicate or
+///   conversion, `$v0`, `$v1`, … for the value and `$p0`, `$p1`, … for the predicates or the
+///   conversions of the union's type variables: a `$` and a word that is not in
+///   [`RESERVED`], and no other `$`;
 /// - a union predicate, [`predicate`]: `$is`, then the same segments as a hoisted
 ///   constructor's, so its second segment is a package — lowercase, where the second
 ///   segment of a hoisted constructor, even of a package named `is`, is a module's and
 ///   uppercase;
+/// - a union conversion, [`conversion`]: `$send` or `$receive`, then the same segments, which
+///   the same argument tells apart, and a number for each argument that holds a list;
 /// - a value imported from another module, [`imported`]: it contains a `$`, does not
 ///   start with one, and its first segment — the package — is lowercase, where a module
 ///   segment is uppercase;
@@ -941,6 +979,30 @@ fn predicate(union: &QualName) -> String {
         package_segment(union.package().as_str()),
         union.module_name().as_str().replace('.', "$"),
         union.unqualified_name().as_str()
+    )
+}
+
+/// The function converting the lists in a value of `union` ([`Conversions::union`]):
+/// `$send$` or `$receive$`, then the segments [`predicate`] gives the union, then the place of
+/// each of the union's arguments that holds a list, all joined by `$` — `Result.Result` of
+/// `zelkova-core`, whose second argument holds one, is `$send$zelkova_core$Result$Result$1`.
+///
+/// One union is converted differently as its arguments hold a list or not, so the places are
+/// part of the name. A place is a number, which no segment of a union's name is.
+fn conversion(direction: Direction, union: &QualName, holding: &[bool]) -> String {
+    let places: String = holding
+        .iter()
+        .enumerate()
+        .filter(|(_, holds)| **holds)
+        .map(|(place, _)| format!("${}", place))
+        .collect();
+    format!(
+        "{}{}${}${}{}",
+        direction.prefix(),
+        package_segment(union.package().as_str()),
+        union.module_name().as_str().replace('.', "$"),
+        union.unqualified_name().as_str(),
+        places
     )
 }
 
@@ -1553,6 +1615,13 @@ pub fn emit(
     let mut predicates = Predicates {
         unions,
         functions: BTreeMap::new(),
+        runtime: BTreeSet::new(),
+    };
+    let mut conversions = Conversions {
+        unions,
+        functions: BTreeMap::new(),
+        runtime: BTreeSet::new(),
+        known: HashMap::new(),
     };
 
     for (index, declaration) in ir.declarations.iter().enumerate() {
@@ -1564,6 +1633,7 @@ pub fn emit(
                 index,
                 declaration,
                 &mut predicates,
+                &mut conversions,
                 &mut functions,
                 &mut constants,
                 &mut companion_imports,
@@ -1655,11 +1725,16 @@ pub fn emit(
         return Err(emitter.errors);
     }
 
-    // The union predicates the boundary checks call go ahead of every other function,
-    // in name order — a function declaration is hoisted, so the order is for the reader.
+    emitter.runtime.extend(predicates.runtime);
+    emitter.runtime.extend(conversions.runtime);
+
+    // The union predicates and conversions a facade's forwarding code calls go ahead of
+    // every other function, each in name order — a function declaration is hoisted, so the
+    // order is for the reader.
     let functions: Vec<String> = predicates
         .functions
         .into_values()
+        .chain(conversions.functions.into_values())
         .chain(functions)
         .collect();
 
@@ -1873,6 +1948,37 @@ fn exports(module: &CheckedModule) -> Vec<String> {
 pub struct Unions(HashMap<QualName, canonical::UnionType>);
 
 impl Unions {
+    /// Whether `union` is the list a facade hands over as an array
+    /// ([*A list*](self#a-list)): [`scalars::LIST`]'s declaration, known by its qualified
+    /// name, and declared `Nil | Cons a (List a)`, which is what the runtime's
+    /// `$listToArray` and `$arrayToList` read and build. A `zelkova-core` fork whose `List`
+    /// declares anything else has an ordinary union there.
+    fn is_list(&self, union: &QualName) -> bool {
+        if !scalars::LIST.declares(union) {
+            return false;
+        }
+        let Some(declaration) = self.0.get(union) else {
+            return false;
+        };
+        let [variable] = declaration.variables.as_slice() else {
+            return false;
+        };
+        let element = canonical::Type::Variable(variable.clone());
+        let rest = canonical::Type::Type(union.clone(), vec![element.clone()]);
+
+        declaration.variants.len() == 2
+            && declaration.variants.iter().all(|constructor| {
+                match (
+                    constructor.name.as_str(),
+                    constructor.type_parameters.as_slice(),
+                ) {
+                    (scalars::NIL, []) => true,
+                    (scalars::CONS, [first, second]) => *first == element && *second == rest,
+                    _ => false,
+                }
+            })
+    }
+
     /// Every union declared by one of `modules`. `compile_package` passes every module
     /// of the build, so each union a facade can name is one of them.
     pub fn of<'a>(modules: impl IntoIterator<Item = &'a CheckedModule>) -> Unions {
@@ -1899,6 +2005,8 @@ struct Predicates<'a> {
     /// inserted, empty, before its body is built, so a recursive union meets its own
     /// name here and calls it rather than building it again.
     functions: BTreeMap<String, String>,
+    /// The runtime helpers the predicates call.
+    runtime: BTreeSet<&'static str>,
 }
 
 impl Predicates<'_> {
@@ -1999,6 +2107,16 @@ impl Predicates<'_> {
                     "typeof {v} === \"string\" && {v}.isWellFormed()",
                     v = value
                 )),
+                _ if self.unions.is_list(name) => {
+                    self.runtime.insert("$isArrayOf");
+                    let mut call = vec![value.to_string()];
+                    for argument in arguments {
+                        let parameter = format!("$v{}", depth);
+                        let test = self.test(argument, &parameter, depth + 1, parameters)?;
+                        call.push(format!("({}) => {}", parameter, test));
+                    }
+                    Ok(format!("$isArrayOf({})", call.join(", ")))
+                }
                 _ => {
                     let function = self.union(name)?;
                     let mut call = vec![value.to_string()];
@@ -2107,6 +2225,294 @@ impl Predicates<'_> {
             cases.join("\n")
         ))
     }
+}
+
+/// Which way a value crosses the boundary, which is which way its lists are converted.
+#[derive(Debug, Clone, Copy)]
+enum Direction {
+    /// An argument, handed to the companion: each list becomes an array.
+    Send,
+    /// A result, handed back by the companion: each array becomes a list.
+    Receive,
+}
+
+impl Direction {
+    /// The runtime helper converting one list, or one array.
+    fn helper(self) -> &'static str {
+        match self {
+            Direction::Send => "$listToArray",
+            Direction::Receive => "$arrayToList",
+        }
+    }
+
+    /// How the name of a union's conversion in this direction begins ([`conversion`]).
+    fn prefix(self) -> &'static str {
+        match self {
+            Direction::Send => "$send$",
+            Direction::Receive => "$receive$",
+        }
+    }
+}
+
+/// The conversions of the lists one facade's signatures hold, built as its declarations
+/// need them ([*A list*](self#a-list)).
+struct Conversions<'a> {
+    unions: &'a Unions,
+    /// Each union conversion's text, by its name ([`conversion`]). An entry is inserted,
+    /// empty, before its body is built, as [`Predicates::functions`]' are.
+    functions: BTreeMap<String, String>,
+    /// The runtime helpers the conversions call.
+    runtime: BTreeSet<&'static str>,
+    /// Whether a value of a union, applied to arguments that do or do not hold a list, can
+    /// hold a list. Filled by [`Conversions::holds_list`], and right only between its calls.
+    known: HashMap<(QualName, Vec<bool>), bool>,
+}
+
+impl Conversions<'_> {
+    /// Whether a value of `tpe` can hold a list. `holding` says of each type variable in
+    /// scope whether the type it stands for can.
+    ///
+    /// A union is asked through its constructors, and a recursive one asks about itself, so
+    /// the answer is a fixed point: every union met is first taken to hold none, and the
+    /// declarations are read again until no answer changes. There are finitely many
+    /// questions, a union's arguments being told apart only by whether each holds a list.
+    fn holds_list(&mut self, tpe: &canonical::Type, holding: &HashMap<&Name, bool>) -> bool {
+        let unions = self.unions;
+        loop {
+            let before = (
+                self.known.len(),
+                self.known.values().filter(|k| **k).count(),
+            );
+            let answer = self.known_to_hold(tpe, holding);
+
+            let open: Vec<(QualName, Vec<bool>)> = self
+                .known
+                .iter()
+                .filter(|(_, holds)| !**holds)
+                .map(|(question, _)| question.clone())
+                .collect();
+            for question in open {
+                let Some(declaration) = unions.0.get(&question.0) else {
+                    continue;
+                };
+                let holding: HashMap<&Name, bool> = declaration
+                    .variables
+                    .iter()
+                    .zip(question.1.iter().copied())
+                    .collect();
+                let holds = declaration
+                    .variants
+                    .iter()
+                    .flat_map(|constructor| &constructor.type_parameters)
+                    .any(|argument| self.known_to_hold(argument, &holding));
+                if holds {
+                    self.known.insert(question, true);
+                }
+            }
+
+            if before
+                == (
+                    self.known.len(),
+                    self.known.values().filter(|k| **k).count(),
+                )
+            {
+                return answer;
+            }
+        }
+    }
+
+    /// One step of [`Conversions::holds_list`]: the answer `known` gives today, adding each
+    /// union it does not list yet as holding none.
+    fn known_to_hold(&mut self, tpe: &canonical::Type, holding: &HashMap<&Name, bool>) -> bool {
+        match tpe {
+            canonical::Type::Unit | canonical::Type::Arrow(..) => false,
+            canonical::Type::Variable(name) => holding.get(name).copied().unwrap_or(false),
+            canonical::Type::Tuple(tuple) => tuple
+                .iter()
+                .any(|element| self.known_to_hold(element, holding)),
+            canonical::Type::Record(fields) => fields
+                .iter()
+                .any(|(_, field)| self.known_to_hold(field, holding)),
+            canonical::Type::Type(name, _) if self.unions.is_list(name) => true,
+            canonical::Type::Type(name, arguments) => {
+                let arguments = arguments
+                    .iter()
+                    .map(|argument| self.known_to_hold(argument, holding))
+                    .collect();
+                *self.known.entry((name.clone(), arguments)).or_insert(false)
+            }
+        }
+    }
+
+    /// A JavaScript expression that is `value`, a value of `tpe`, with each list in it
+    /// converted, or `None` when no value of `tpe` can hold a list and `value` crosses as
+    /// it is. `value` is an expression without side effects, evaluated as often as the
+    /// conversion needs it.
+    ///
+    /// `parameters` binds each type variable in scope that stands for a type holding a list
+    /// to the name of the conversion its argument was given as; `depth` is
+    /// [`Predicates::test`]'s.
+    fn convert(
+        &mut self,
+        direction: Direction,
+        tpe: &canonical::Type,
+        value: &str,
+        depth: usize,
+        parameters: &HashMap<&Name, String>,
+    ) -> Option<String> {
+        let holding = parameters.keys().map(|name| (*name, true)).collect();
+        if !self.holds_list(tpe, &holding) {
+            return None;
+        }
+
+        // A part no list is in is the value's own, and not copied.
+        let mut part = |tpe: &canonical::Type, value: String| {
+            self.convert(direction, tpe, &value, depth, parameters)
+                .unwrap_or(value)
+        };
+
+        match tpe {
+            canonical::Type::Unit | canonical::Type::Arrow(..) => None,
+            canonical::Type::Variable(name) => parameters
+                .get(name)
+                .map(|conversion| format!("{}({})", conversion, value)),
+            canonical::Type::Tuple(tuple) => {
+                let elements: Vec<String> = tuple
+                    .iter()
+                    .enumerate()
+                    .map(|(index, element)| part(element, format!("{}[{}]", value, index)))
+                    .collect();
+                Some(format!("[{}]", elements.join(", ")))
+            }
+            canonical::Type::Record(fields) => {
+                let fields: Vec<String> = fields
+                    .iter()
+                    .map(|(label, tpe)| {
+                        let label = label.as_str();
+                        let field = part(tpe, format!("{}{}", value, property(label)));
+                        format!("{}: {}", key(label), field)
+                    })
+                    .collect();
+                Some(format!("{{{}}}", fields.join(", ")))
+            }
+            canonical::Type::Type(name, arguments) => {
+                let parameter = format!("$v{}", depth);
+                let arguments: Vec<Option<String>> = arguments
+                    .iter()
+                    .map(|argument| {
+                        self.convert(direction, argument, &parameter, depth + 1, parameters)
+                            .map(|body| arrow(&parameter, &body))
+                    })
+                    .collect();
+                let function = if self.unions.is_list(name) {
+                    self.runtime.insert(direction.helper());
+                    direction.helper().to_string()
+                } else {
+                    let holding: Vec<bool> = arguments.iter().map(Option::is_some).collect();
+                    self.union(direction, name, &holding)?
+                };
+                let call: Vec<String> = std::iter::once(value.to_string())
+                    .chain(arguments.into_iter().flatten())
+                    .collect();
+                Some(format!("{}({})", function, call.join(", ")))
+            }
+        }
+    }
+
+    /// The name of the function converting the lists in a value of `union` applied to
+    /// arguments of which `holding` says whether each holds a list, building the function
+    /// first when this facade has not needed it yet. `None` for a union the build does not
+    /// declare.
+    ///
+    /// The function takes the value as `$v0` and, for each argument that holds a list, the
+    /// conversion of that argument's type, `$p0`, `$p1`, … by the argument's place. A
+    /// constructor holding a list is built again around the converted one; a value of any
+    /// other constructor is returned as it is.
+    fn union(
+        &mut self,
+        direction: Direction,
+        union: &QualName,
+        holding: &[bool],
+    ) -> Option<String> {
+        let unions = self.unions;
+        let declaration = unions.0.get(union)?;
+        let name = conversion(direction, union, holding);
+        if self.functions.contains_key(&name) {
+            return Some(name);
+        }
+        self.functions.insert(name.clone(), String::new());
+
+        let conversions: Vec<(&Name, String)> = declaration
+            .variables
+            .iter()
+            .zip(holding)
+            .enumerate()
+            .filter(|(_, (_, holds))| **holds)
+            .map(|(index, (variable, _))| (variable, format!("$p{}", index)))
+            .collect();
+        let signature: Vec<&str> = std::iter::once("$v0")
+            .chain(
+                conversions
+                    .iter()
+                    .map(|(_, conversion)| conversion.as_str()),
+            )
+            .collect();
+        let signature = signature.join(", ");
+        let parameters: HashMap<&Name, String> = conversions.iter().cloned().collect();
+
+        let mut cases = Vec::new();
+        for constructor in &declaration.variants {
+            let mut converted = false;
+            let mut fields = vec![format!("$: {}", string_literal(constructor.name.as_str()))];
+            for (index, argument) in constructor.type_parameters.iter().enumerate() {
+                let value = format!("$v0.{}", field(index));
+                let argument = self.convert(direction, argument, &value, 1, &parameters);
+                converted |= argument.is_some();
+                fields.push(format!("{}: {}", field(index), argument.unwrap_or(value)));
+            }
+            if converted {
+                cases.push(format!(
+                    "    case {}:\n      return {{{}}};",
+                    string_literal(constructor.name.as_str()),
+                    fields.join(", ")
+                ));
+            }
+        }
+        cases.push("    default:\n      return $v0;".to_string());
+
+        let function = format!(
+            "function {}({}) {{\n  switch ($v0.$) {{\n{}\n  }}\n}}",
+            name,
+            signature,
+            cases.join("\n")
+        );
+        self.functions.insert(name.clone(), function);
+        Some(name)
+    }
+}
+
+/// An arrow function of one parameter answering `body`, which is parenthesised where its
+/// `{` would be read as a block. Read off the text: a field access of a record literal
+/// begins with the literal's `{` too.
+fn arrow(parameter: &str, body: &str) -> String {
+    if body.starts_with('{') {
+        format!("({}) => ({})", parameter, body)
+    } else {
+        format!("({}) => {}", parameter, body)
+    }
+}
+
+/// The types of the first `arity` parameters of the facade signature `tpe`, in order.
+fn canonical_parameters(tpe: &canonical::Type, arity: usize) -> Vec<&canonical::Type> {
+    let mut parameters = Vec::new();
+    let mut rest = tpe;
+    while let canonical::Type::Arrow(parameter, result) = rest
+        && parameters.len() < arity
+    {
+        parameters.push(parameter.as_ref());
+        rest = result;
+    }
+    parameters
 }
 
 /// The canonical type left once `arity` arrows are taken off the front of `tpe` — a
@@ -2628,6 +3034,7 @@ impl Emitter {
         index: usize,
         declaration: &ir::Declaration,
         predicates: &mut Predicates,
+        conversions: &mut Conversions,
         functions: &mut Vec<String>,
         constants: &mut HashMap<Item, String>,
         companion_imports: &mut Vec<String>,
@@ -2671,7 +3078,23 @@ impl Emitter {
         let local = mangle(declaration.name.as_str());
         let alias = companion_alias(declaration.name.as_str());
         let parameters: Vec<String> = (0..declaration.arity).map(field).collect();
-        let call = format!("{}({})", alias, parameters.join(", "));
+
+        // What a parameter holding a list is handed over as: a `const` of its own, outside
+        // the `try` around the call, so a failure to convert is not the companion's.
+        let mut sent: Vec<String> = Vec::new();
+        let mut arguments = parameters.clone();
+        for (index, tpe) in canonical_parameters(signature, declaration.arity)
+            .into_iter()
+            .enumerate()
+        {
+            let converted =
+                conversions.convert(Direction::Send, tpe, &field(index), 0, &HashMap::new());
+            if let Some(converted) = converted {
+                sent.push(format!("const $argument{} = {};", index, converted));
+                arguments[index] = format!("$argument{}", index);
+            }
+        }
+        let call = format!("{}({})", alias, arguments.join(", "));
 
         // `None` is a `()` result: discarded, so nothing is checked.
         let test = if matches!(result, canonical::Type::Unit) {
@@ -2692,6 +3115,10 @@ impl Emitter {
             }
         };
 
+        // The checked result with each array of a list's place made that list.
+        let received =
+            conversions.convert(Direction::Receive, result, "$returned", 0, &HashMap::new());
+
         companion_imports.push(format!("{} as {}", declaration.name.as_str(), alias));
 
         if !marked_unsafe {
@@ -2705,12 +3132,28 @@ impl Emitter {
                 Some(test) => format!("($returned) => {}", test),
                 None => "null".to_string(),
             };
-            let task = format!(
-                "{{$: \"Task\", a: ($k) => $effect(() => {}, {}, {}, $k)}}",
+            let received = match &received {
+                Some(received) => format!(", {}", arrow("$returned", received)),
+                None => String::new(),
+            };
+            let effect = format!(
+                "$effect(() => {}, {}, {}, $k{})",
                 call,
                 check,
-                string_literal(&export)
+                string_literal(&export),
+                received
             );
+            // The arguments are converted each time the `Task` is run, since a companion
+            // may write to the arrays one run handed it.
+            let task = if sent.is_empty() {
+                format!("{{$: \"Task\", a: ($k) => {}}}", effect)
+            } else {
+                format!(
+                    "{{$: \"Task\", a: ($k) => {{\n    {}\n    return {};\n  }}}}",
+                    sent.join("\n    "),
+                    effect
+                )
+            };
             if declaration.arity == 0 {
                 constants.insert(item, format!("const {} = {};", local, task));
             } else {
@@ -2730,15 +3173,21 @@ impl Emitter {
             declaration.name.as_str()
         );
 
+        let sent: String = sent
+            .iter()
+            .map(|statement| format!("  {}\n", statement))
+            .collect();
+
         let Some(test) = test else {
             if declaration.arity == 0 {
                 constants.insert(item, format!("const {} = undefined;", local));
             } else {
                 self.runtime.insert("$abort");
                 functions.push(format!(
-                    "function {}({}) {{\n{}\n  return undefined;\n}}",
+                    "function {}({}) {{\n{}{}\n  return undefined;\n}}",
                     local,
                     parameters.join(", "),
+                    sent,
                     guarded_call(&call, None, &export)
                 ));
             }
@@ -2752,7 +3201,12 @@ impl Emitter {
             declaration.name.as_str(),
             typer_result(&declaration.tpe, declaration.arity)
         ));
-        let checked = format!("{} ? $returned : $abort({})", test, description);
+        let checked = format!(
+            "{} ? {} : $abort({})",
+            test,
+            received.as_deref().unwrap_or("$returned"),
+            description
+        );
 
         if declaration.arity == 0 {
             constants.insert(
@@ -2761,9 +3215,10 @@ impl Emitter {
             );
         } else {
             functions.push(format!(
-                "function {}({}) {{\n{}\n  return {};\n}}",
+                "function {}({}) {{\n{}{}\n  return {};\n}}",
                 local,
                 parameters.join(", "),
+                sent,
                 guarded_call(&call, Some("$returned"), &export),
                 checked
             ));
@@ -2813,13 +3268,7 @@ impl Emitter {
                 let body = self.scoped(vec![(param.name.clone(), None)], |emitter| {
                     emitter.expression(body)
                 });
-                // Read off the text and not the term: a field access of a record literal
-                // begins with the literal's `{` too.
-                if body.starts_with('{') {
-                    format!("({}) => ({})", parameter, body)
-                } else {
-                    format!("({}) => {}", parameter, body)
-                }
+                arrow(&parameter, &body)
             }
             TypedTermKind::Hole => self.unsupported(Construct::Hole, term.span),
             TypedTermKind::Record(fields) => {

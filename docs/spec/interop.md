@@ -94,8 +94,7 @@ facade to it**. Two targets means two mechanisms, and a type is admitted when it
 - **JavaScript needs a predicate**: a piece of JavaScript that decides, from a value alone,
   whether that value belongs to that type. A value the companion hands back is run through the
   predicate of the type its signature declares, on every crossing; an argument handed to the
-  companion is not — the type checker already proved it to be of its declared type, so nothing
-  walks it a second time.
+  companion is not — the type checker already proved it to be of its declared type.
 - **WebAssembly needs a spelling**: a WIT type that means what the Zelkova type means. The
   component's declared interface is checked against the facade once, when the component is
   loaded, and nothing is checked per call.
@@ -153,11 +152,6 @@ The two mechanisms cost different things. A predicate walks the whole value, so 
 returning a list of a thousand tuples checks a thousand tuples on the way out, once per
 crossing; the same facade on a WebAssembly target checks nothing at the call, because the
 interface was checked when the component loaded.
-
-**Known gap:** a list should cross JavaScript as an array, as the table says. It crosses as the
-union [Lists](lists.md#what-a-list-is) declares, a `Cons` chain ending in `Nil` with each link [a
-tagged value](#a-union-crosses-as-a-tagged-value), and its predicate rejects an array.
-[`docs/tickets/gen-29.md`](../tickets/gen-29.md) tracks it.
 
 **Not implemented:** nothing reads a WIT interface, since no WebAssembly is produced
 ([`GEN-15`](../tickets/gen-15.md)).
