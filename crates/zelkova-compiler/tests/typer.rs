@@ -7076,6 +7076,7 @@ fn one_uncovered_case(source: &str) -> (String, Range<usize>, Vec<String>) {
         value,
         span,
         missing,
+        ..
     } = &error;
     let range = span
         .span()
@@ -7098,59 +7099,6 @@ fn with_branches(prelude: &str, branches: &str) -> String {
         })
         .collect();
     format!("{}{}", prelude, indented)
-}
-
-/// The clauses of a declaration are not held to cover the type, whether there is one or
-/// several: the `case` they become is no `case` the source wrote, so an error about it would
-/// speak of one, and coverage of a declaration's clauses is
-/// [`LANG-93`](../../../docs/tickets/lang-93.md)'s. A `case` the source wrote inside a clause's
-/// body is still checked, which is what `check_case` leaving the clauses' own `case` alone
-/// must not take with it.
-///
-/// Mutation-checked in `exhaustiveness::Checker::check_case`: removing its `of_clause` early
-/// return makes the several-clause declarations report `next`'s missing `Amber` and
-/// `ignore`'s `(Off, Off)`, and the second assertion goes red; making `walk` not descend into
-/// a clause `case`'s branches drops the `case` of `pick`, and the last one goes red.
-#[test]
-fn the_clauses_of_a_declaration_are_not_checked_for_coverage() {
-    // One clause is a head, which is not read.
-    let source = indoc::indoc! {r#"
-        module Test exposing (..)
-        type Flag = On | Off
-        invert : Flag -> Flag
-        invert On = Off
-    "#};
-    assert!(coverage_errors(source).is_empty());
-
-    // Nor are several, however many parameters they match.
-    let source = indoc::indoc! {r#"
-        module Test exposing (..)
-        type Flag = On | Off
-        type Light = Red | Amber | Green
-        next : Light -> Light
-        next Red = Green
-        next Green = Amber
-        ignore : Flag -> Flag -> Flag
-        ignore On On = On
-        ignore On Off = On
-        ignore Off On = Off
-    "#};
-    assert!(coverage_errors(source).is_empty());
-
-    // A `case` a clause's body holds is the source's, and is held to coverage.
-    let source = indoc::indoc! {r#"
-        module Test exposing (..)
-        type Flag = On | Off
-        pick : Flag -> Flag -> Flag
-        pick On y =
-          case y of
-            On -> On
-        pick Off y = y
-    "#};
-    let (value, _, missing) = one_uncovered_case(source);
-
-    assert_eq!(value, "pick");
-    assert_eq!(missing, vec!["Off".to_owned()]);
 }
 
 /// A `case` is covered by its branches, and a branch the source does not have is a value
@@ -8241,6 +8189,499 @@ fn errors_come_back_in_the_order_the_declarations_were_written() {
         .collect();
 
     assert_eq!(found, names.map(String::from).to_vec());
+}
+
+// ── A declaration's clauses have to cover its parameters (`LANG-93`) ──────────
+
+/// Everything the one coverage error of `source` says: its message, its notes, its label's
+/// text and the range under it.
+fn one_coverage_diagnostic(source: &str) -> (String, Vec<String>, String, Range<usize>) {
+    let errors = coverage_errors(source);
+    let [error] = errors.as_slice() else {
+        panic!("expected one error, got {:?}", errors);
+    };
+    let labels = error.labels();
+    let [label] = labels.as_slice() else {
+        panic!("expected one label, got {:?}", labels);
+    };
+    assert!(label.primary);
+    (
+        error.message(),
+        error.notes(),
+        label.message.clone(),
+        label.span.to_range(),
+    )
+}
+
+/// What no clause matches in each error of `source`, in the order reported.
+fn uncovered(source: &str) -> Vec<Vec<String>> {
+    coverage_errors(source)
+        .into_iter()
+        .map(|error| {
+            let zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch { missing, .. } = error;
+            missing
+        })
+        .collect()
+}
+
+/// A declaration of one clause has to cover its type with its parameters alone. The error
+/// speaks of the declaration and its clause, writes `Off` as the call that has no value,
+/// and has its caret under the parameters of the head.
+///
+/// Mutation-checked by returning from `exhaustiveness::Checker::check_clauses` at its top:
+/// there is no error to read.
+#[test]
+fn a_head_that_leaves_a_value_out_is_not_exhaustive() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, ignoreHead)
+        type Flag = On | Off
+        ignoreHead : Flag -> Flag
+        ignoreHead On = Off
+    "#};
+
+    let (message, notes, label, range) = one_coverage_diagnostic(source);
+
+    assert_eq!(
+        message,
+        "the only clause of `ignoreHead` does not cover every value it can be called with"
+    );
+    assert_eq!(
+        notes,
+        vec![
+            "no clause matches: ignoreHead Off".to_string(),
+            "add a clause for what is missing, or a clause that matches anything, like `ignoreHead _ = …`"
+                .to_string(),
+        ]
+    );
+    assert_eq!(label, "some values match no clause");
+    assert_eq!(range, range_within(source, "ignoreHead On = Off", "On"));
+}
+
+/// Several clauses cover the type between them, and one error names every value they leave
+/// out. Its caret runs from the first clause's parameters to the end of the last clause.
+///
+/// Mutation-checked by keeping only the first of `check_clauses`' branches (`Red` alone is
+/// read, and `next Green` joins what is missing), and by giving the error the span of the
+/// first branch alone (the range goes red).
+#[test]
+fn clauses_that_leave_a_value_out_are_not_exhaustive() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Light, next)
+        type Light = Red | Amber | Green | Off
+        next : Light -> Light
+        next Red = Green
+        next Green = Amber
+    "#};
+
+    let (message, notes, label, range) = one_coverage_diagnostic(source);
+
+    assert_eq!(
+        message,
+        "the clauses of `next` do not cover every value it can be called with"
+    );
+    assert_eq!(notes[0], "no clause matches: next Amber, next Off");
+    assert_eq!(label, "some values match no clause");
+    assert_eq!(
+        range,
+        range_within(
+            source,
+            "Red = Green\nnext Green = Amber",
+            "Red = Green\nnext Green = Amber"
+        )
+    );
+}
+
+/// Clauses whose patterns cover each parameter on its own can still leave a combination
+/// out, which is written with an argument for each parameter, however many there are:
+/// canonicalization packs more than three parameters into nested tuples, and none of that
+/// shows. The clause that would match anything is suggested with as many wildcards.
+///
+/// Mutation-checked in `CaseBranch::clause_patterns` by dropping the last of the three
+/// elements of a tuple of three in place of reading on into it: every width from three on
+/// is declined and reports nothing.
+#[test]
+fn a_combination_no_clause_matches_is_written_as_a_call() {
+    // The first and the last parameter are the ones named, so that the witness has to reach
+    // the last one: `pick On _ On` and `pick Off _ Off`.
+    let source = |parameters: usize| {
+        let between = " _".repeat(parameters - 2);
+        format!(
+            "module Test exposing (Flag, pick)\ntype Flag = On | Off\npick : {}Flag\npick On{between} On = On\npick Off{between} Off = Off\n",
+            "Flag -> ".repeat(parameters),
+        )
+    };
+
+    for parameters in 2..=7 {
+        let (_, notes, _, _) = one_coverage_diagnostic(&source(parameters));
+        assert_eq!(
+            notes,
+            vec![
+                format!(
+                    "no clause matches: pick On{} Off",
+                    " _".repeat(parameters - 2)
+                ),
+                format!(
+                    "add a clause for what is missing, or a clause that matches anything, like `pick{} = …`",
+                    " _".repeat(parameters)
+                ),
+            ]
+        );
+    }
+
+    // One clause of two parameters is read as a whole too.
+    assert_eq!(
+        uncovered(indoc::indoc! {r#"
+            module Test exposing (Flag, both)
+            type Flag = On | Off
+            both : Flag -> Flag -> Flag
+            both x On = x
+        "#}),
+        vec![vec!["both _ Off".to_string()]]
+    );
+}
+
+/// A head is accepted when its patterns cover its parameters, by whatever means: a
+/// variable, a wildcard, a constructor with no siblings, a tuple, `()`, a record of
+/// shorthand entries, every constructor in its own clause, or a last clause that takes the
+/// rest. A declaration with no parameter has nothing to cover.
+///
+/// Mutation-checked by reading only the first clause of each declaration (`rest`, `each`
+/// and `overlapping` are reported).
+#[test]
+fn a_head_that_covers_its_parameters_is_exhaustive() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, none)
+        type Flag = On | Off
+        type Pair = Pair Flag Flag
+        none : Flag
+        none = On
+        variable : Flag -> Flag
+        variable x = x
+        wildcard : Flag -> Flag
+        wildcard _ = On
+        only : Pair -> Flag
+        only (Pair a _) = a
+        pair : (Flag, Flag) -> () -> Flag
+        pair (a, _) () = a
+        record : { on : Flag, off : Flag } -> Flag
+        record { on } = on
+        each : Flag -> Flag
+        each On = Off
+        each Off = On
+        rest : Int -> Flag -> Flag
+        rest 0 On = On
+        rest _ _ = Off
+        overlapping : Flag -> Flag -> Flag
+        overlapping On _ = On
+        overlapping _ On = On
+        overlapping Off Off = Off
+        unannotated On = Off
+        unannotated Off = On
+    "#};
+
+    assert_eq!(coverage_errors(source), vec![]);
+}
+
+/// Every form of pattern is read in a head as it is in a `case`, and the missing value is
+/// written as an argument is: a constructor with arguments of its own is parenthesised.
+///
+/// Mutation-checked by writing the witness's arguments with spaces between them and no
+/// parentheses, in place of a `Witness::Constructor` (the nested one goes red), and by
+/// returning from `check_clauses` at its top (all do).
+#[test]
+fn a_missing_argument_is_written_as_the_source_writes_one() {
+    let with = |declarations: &str| {
+        format!(
+            "module Test exposing (..)\nimport Maybe exposing (Maybe(..))\ntype Flag = On | Off\n{}",
+            declarations
+        )
+    };
+    let cases = [
+        ("f : Int -> Flag\nf 0 = On\nf 1 = Off\n", vec!["f _"]),
+        ("f : Char -> Flag\nf 'a' = On\n", vec!["f _"]),
+        (
+            "f : Int -> Flag -> Flag\nf 0 On = On\nf _ Off = On\n",
+            vec!["f _ On"],
+        ),
+        (
+            "f : (Flag, Flag) -> Flag\nf (On, _) = On\nf (_, On) = On\n",
+            vec!["f (Off, Off)"],
+        ),
+        (
+            "f : { on : Flag } -> Flag\nf { on = On } = On\n",
+            vec!["f { on = Off }"],
+        ),
+        (
+            "f : Maybe Flag -> Flag -> Flag\nf Nothing _ = On\nf (Just On) _ = On\n",
+            vec!["f (Just Off) _"],
+        ),
+        ("f : () -> Flag -> Flag\nf () On = On\n", vec!["f () Off"]),
+    ];
+    for (declarations, missing) in cases {
+        assert_eq!(
+            uncovered(&with(declarations)),
+            vec![missing],
+            "{}",
+            declarations
+        );
+    }
+
+    // A list, whose two constructors no program can name.
+    let lists = |clauses: &str| {
+        list_coverage(&format!(
+            "module Test exposing ()\n\nf : List Int -> Int\n{}",
+            clauses
+        ))
+    };
+    let f = |missing: &str| vec![("f".to_string(), vec![missing.to_string()])];
+    assert_eq!(lists("f [] = 0\n"), f("f (_ :: _)"));
+    assert_eq!(lists("f (x :: _) = x\n"), f("f []"));
+    assert_eq!(lists("f [] = 0\nf (x :: _) = x\n"), vec![]);
+}
+
+/// A function a `let` binds is a declaration of the same form and is held to the same rule,
+/// whether it has one clause or several and however deep the `let`. The error names the
+/// function and the declaration around it, and is that declaration's to the caller, which is
+/// what drops it when the typer rejected the declaration.
+///
+/// Mutation-checked by walking a `let` binding's body in `Checker::walk` without checking its
+/// clauses: every one is unreported.
+#[test]
+fn a_function_a_let_binds_has_to_cover_its_parameters() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, f)
+
+        type Flag = On | Off
+
+        f : Flag -> Flag
+        f flag =
+          let
+            one On = Off
+
+            several On On = Off
+            several Off _ = On
+
+            fine On = Off
+            fine Off = On
+
+            outer x =
+              let
+                inner Off = x
+              in
+              inner x
+          in
+          one (several flag (fine (outer flag)))
+    "#};
+
+    let errors = coverage_errors(source);
+    let said: Vec<(String, String)> = errors
+        .iter()
+        .map(|error| (error.message(), error.notes()[0].clone()))
+        .collect();
+    let expected = [
+        (
+            "the only clause of `one`, bound in `f`, does not cover every value it can be called with",
+            "no clause matches: one Off",
+        ),
+        (
+            "the clauses of `several`, bound in `f`, do not cover every value it can be called with",
+            "no clause matches: several On Off",
+        ),
+        (
+            "the only clause of `inner`, bound in `f`, does not cover every value it can be called with",
+            "no clause matches: inner On",
+        ),
+    ]
+    .map(|(message, note)| (message.to_string(), note.to_string()));
+    assert_eq!(said, expected.to_vec());
+
+    for error in &errors {
+        let zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch { value, .. } = error;
+        assert_eq!(value.as_str(), "f");
+    }
+}
+
+/// The binding of a member in an instance is held to the rule, and its error names the
+/// member and the instance. An instance binds a member once, so the way out is a `case` in
+/// the body and not a second clause.
+///
+/// Mutation-checked by passing `Owner::Module` for an instance's bindings in
+/// `exhaustiveness::check`: the instance is not named and a second clause is suggested.
+#[test]
+fn an_instances_binding_has_to_cover_its_parameters() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        type Box a = Box a | Empty
+        class Eq a where
+          eq : a -> a -> Bool
+        instance Eq Flag where
+          eq _ On = True
+        instance Eq a => Eq (Box a) where
+          eq (Box x) (Box y) = eq x y
+    "#};
+
+    let errors = coverage_errors(source);
+    let said: Vec<(String, Vec<String>)> = errors
+        .iter()
+        .map(|error| (error.message(), error.notes()))
+        .collect();
+
+    let message = "the only clause of `eq` does not cover every value it can be called with";
+    let way_out = "`eq` has one clause here, so name what it is given and match on it with a `case` in the body";
+    let expected = [
+        ("Eq Flag", "eq _ Off"),
+        ("Eq a => Eq (Box a)", "eq Empty _"),
+    ]
+    .map(|(instance, missing)| {
+        (
+            message.to_string(),
+            vec![
+                format!("in the binding of `eq` in the instance `{}`", instance),
+                format!("no clause matches: {}", missing),
+                way_out.to_string(),
+            ],
+        )
+    });
+    assert_eq!(said, expected.to_vec());
+}
+
+/// The binding of a derivation is held to the rule where it is written, and its error names
+/// the member the derivation is for. An instance derived from it, whose members are
+/// generated out of that binding and hold its patterns, reports nothing of its own.
+///
+/// Mutation-checked by reading the bindings of a `derived` instance in
+/// `exhaustiveness::check` too, and by passing `Owner::Module` for a derivation's.
+#[test]
+fn a_derivations_binding_has_to_cover_its_parameters() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        type Pair = Pair Flag Flag
+        class Eq a where
+          eq : a -> a -> Bool
+
+          derived eq
+            matched = True
+            differed _ _ = False
+            combine True y = y
+        instance Eq Flag where
+          derived
+        instance Eq Pair where
+          derived
+    "#};
+
+    let (message, notes, _, range) = one_coverage_diagnostic(source);
+
+    assert_eq!(
+        message,
+        "the only clause of `combine` does not cover every value it can be called with"
+    );
+    assert_eq!(
+        notes,
+        vec![
+            "in the binding `combine` of the derivation of `eq`".to_string(),
+            "no clause matches: combine False _".to_string(),
+            "`combine` has one clause here, so name what it is given and match on it with a `case` in the body"
+                .to_string(),
+        ]
+    );
+    assert_eq!(range, range_within(source, "combine True y = y", "True y"));
+}
+
+/// A `case` the source wrote in a clause's body is held to the rule, once, beside the
+/// clauses' own error and after it. A `case` that is the whole body of a one-clause
+/// declaration is not taken for that declaration's clauses.
+///
+/// Mutation-checked by making `walk` not descend into a clause `case`'s branches (the
+/// `case` of `pick` is unreported), by removing `check_case`'s `of_clause` early return (the
+/// clauses are reported a second time, as a `case`), and by having `check_clauses` read any
+/// `case` body as clauses (`flip`'s own head is declined).
+#[test]
+fn a_case_in_a_clauses_body_is_checked_once() {
+    use zelkova_compiler::exhaustiveness::{Error::NonExhaustiveMatch, Position};
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        pick : Flag -> Flag -> Flag
+        pick On y =
+          case y of
+            On -> On
+        pick Off On = On
+        flip : Flag -> Flag -> Flag
+        flip On y =
+          case y of
+            Off -> On
+    "#};
+
+    let found: Vec<(String, bool, Vec<String>)> = coverage_errors(source)
+        .into_iter()
+        .map(|error| {
+            let NonExhaustiveMatch {
+                value,
+                position,
+                missing,
+                ..
+            } = error;
+            (value.to_string(), position == Position::Case, missing)
+        })
+        .collect();
+
+    assert_eq!(
+        found,
+        vec![
+            ("pick".to_string(), false, vec!["pick Off Off".to_string()]),
+            ("pick".to_string(), true, vec!["Off".to_string()]),
+            ("flip".to_string(), false, vec!["flip Off _".to_string()]),
+            ("flip".to_string(), true, vec!["On".to_string()]),
+        ]
+    );
+}
+
+/// The clauses of a declaration another error is about are left to that error: one the typer
+/// rejected, one with a constructor that did not resolve in a head, and one with a clause
+/// that did not parse, whose absence is not a value left out.
+///
+/// Mutation-checked by dropping the `rejected` filter in `check_module_recovering`
+/// (`Nothing` is reported beside the type error), and by having `pattern_is_readable` accept
+/// a `PatternKind::Hole` while `Cell::shape` reads one as a literal (the second source is).
+#[test]
+fn clauses_another_error_is_about_are_not_a_second_error() {
+    let sources = [
+        "f : Flag -> Flag\nf (Just x) = x\n",
+        "f : Flag -> Flag\nf Nope = On\n",
+        "f : Flag -> Flag\nf On = On\nf Off = = On\n",
+    ];
+    for declarations in sources {
+        let source = format!(
+            "module Test exposing (..)\nimport Maybe exposing (Maybe(..))\ntype Flag = On | Off\n{}",
+            declarations
+        );
+        let file = codespan_reporting::files::SimpleFile::new("Test.zel".to_string(), source);
+        let parsed = zelkova_syntax::parser::parse_recovering(&file);
+        let module = parsed.module.expect("the header parses");
+        let interfaces = HashMap::from([basics_interface(), char_interface(), maybe_interface()]);
+        let zelkova_compiler::dependencies::Outcome::Module(_, errors) =
+            zelkova_compiler::check_module_recovering(&test_package(), &interfaces, &module)
+        else {
+            panic!("the module should come back");
+        };
+
+        assert!(
+            !parsed.failures.is_empty() || !errors.is_empty(),
+            "{}",
+            declarations
+        );
+        assert!(
+            !errors
+                .iter()
+                .any(|error| matches!(error, CompilationError::Exhaustiveness(..))),
+            "{}: {:?}",
+            declarations,
+            errors
+        );
+    }
 }
 
 // ── `let … in` ────────────────────────────────────────────────────────────────

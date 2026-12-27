@@ -205,6 +205,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-40 | task | — | closed 2026-12-21 | An unexpected-token note lists seven soft keywords bare beside "a lowercase name" |
 | [ERR-41](err-41.md) | task | — | open | The soft-keyword fold hides the keyword role of `derived` and `unsafe` |
 | [ERR-42](err-42.md) | task | — | open | A list literal that disagrees with its context as a whole is blamed under its first element, as "this element" |
+| [ERR-43](err-43.md) | task | — | open | An exhaustiveness error suggests a constructor by a name the module cannot use |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |
@@ -344,7 +345,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-90 | task | — | closed 2026-10-06 | A context written on a `derived` instance is rejected, where the chapter makes it the instance's context |
 | LANG-91 | task | — | closed 2026-12-16 | A lone surrogate passes the `Char` and `String` boundary checks, and `Comparable` misorders it |
 | LANG-92 | task | — | closed 2026-12-26 | A `let` binding's annotation may not name a type variable or a context |
-| [LANG-93](lang-93.md) | task | — | open | A declaration's head patterns are never checked for coverage |
+| LANG-93 | task | — | closed 2026-12-26 | A declaration's head patterns are never checked for coverage |
 | LANG-94 | task | — | closed 2026-12-15 | An alias that collides with a default import's module name is not rejected |
 | LANG-95 | task | — | closed 2026-12-13 | Two imports exposing one class are not reported as ambiguous; the last import wins |
 | LANG-96 | task | — | closed 2026-12-13 | A declared constructor, operator or class silently replaces an import's |

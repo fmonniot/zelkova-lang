@@ -2096,7 +2096,7 @@ impl InstanceCheck<'_> {
             .collect();
         names.sort_by(|left, right| left.1.cmp(&right.1));
 
-        let text = instance_text(signature, &head, &names);
+        let text = signature.to_string();
         let class = self.table.class(&signature.class);
 
         let mut rejected = false;
@@ -2421,41 +2421,6 @@ impl DerivationCheck<'_> {
 
         solve(term, Some(annotation), self.global, self.table)
     }
-}
-
-/// `instance Eq a => Eq (Box a)`, minus the keyword: how a message names an instance.
-fn instance_text(
-    signature: &canonical::InstanceSignature,
-    head: &Type,
-    names: &[(TypeVariable, Name)],
-) -> String {
-    let names: VariableNames = names
-        .iter()
-        .map(|(variable, name)| (variable.clone(), name.to_string()))
-        .collect();
-    let text = WithNames(head, &names).to_string();
-    let head = match head {
-        Type::Adt(_, args) if !args.is_empty() => format!("({})", text),
-        _ => text,
-    };
-    let constraints: Vec<String> = signature
-        .context
-        .iter()
-        .map(|constraint| {
-            format!(
-                "{} {}",
-                constraint.class.unqualified_name(),
-                constraint.variable
-            )
-        })
-        .collect();
-    let context = match constraints.as_slice() {
-        [] => String::new(),
-        [one] => format!("{} => ", one),
-        many => format!("({}) => ", many.join(", ")),
-    };
-
-    format!("{}{} {}", context, signature.class.unqualified_name(), head)
 }
 
 /// The scheme a declared type and the context written in front of it make: the type as

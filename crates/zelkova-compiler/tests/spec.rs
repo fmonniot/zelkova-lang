@@ -22,7 +22,7 @@
 //!   not. A `binding_foreign` module has none: each of its signatures comes back an
 //!   `ir::Solved::NoBody`, and this harness reads only the errors.
 //!   [`exhaustiveness::check`] is run, on a block the typer accepted, so an `expect=ok`
-//!   block cannot hold a `case` that does not cover its type; `expect=exhaustiveness-error`
+//!   block cannot hold a `case` or clauses that do not cover their type; `expect=exhaustiveness-error`
 //!   is the tag for one that does.
 //!   In a `package=` group a block that imports from a failing block of the group does
 //!   not pass either, even with no error of its own: the errors it would raise against
@@ -50,8 +50,8 @@
 //!   the rule it is claiming.
 //! - `zel expect=exhaustiveness-error` — parses, canonicalizes and type checks with no
 //!   errors, and then [`exhaustiveness::check`] returns at least one: a `case` has no
-//!   branch for some value of the type it matches. A block an earlier phase rejects fails
-//!   the tag rather than satisfying it, as with `type-error`. No variant is pinned, because
+//!   branch, or a declaration no clause, for some value of the type it matches. A block an
+//!   earlier phase rejects fails the tag rather than satisfying it, as with `type-error`. No variant is pinned, because
 //!   that phase has the one error.
 //! - `zel expect=unimplemented` — must fail somewhere in parse-or-canonicalize, but
 //!   deliberately does not pin which error: pinning would wire tokenizer/grammar
@@ -285,8 +285,8 @@ fn judge_exhaustiveness_error(
     }
     if cover_errors.is_empty() {
         return Verdict::Fail(
-            "expected `expect=exhaustiveness-error`, but every `case` of the module covers \
-             the type it matches"
+            "expected `expect=exhaustiveness-error`, but every `case` and every \
+             declaration of the module covers the type it matches"
                 .to_string(),
         );
     }

@@ -127,7 +127,8 @@ since neither has anywhere for a failed match to fall through to
 ([Expressions](expressions.md#let--in) shows both errors). The other two positions accept both
 kinds. The language requires the patterns in a position to
 **cover** the type between them — a `case` with its branches, a function declaration with its
-clauses. Both are tried in the order written, so an earlier branch or clause wins over a later
+clauses, wherever it stands: at the top level, in a `let`, or in the body of an instance or of
+a derivation. Both are tried in the order written, so an earlier branch or clause wins over a later
 one that would also have matched:
 
 ```zel expect=ok
@@ -142,10 +143,10 @@ invert On = Off
 invert Off = On
 ```
 
-A declaration whose clauses leave a value out should be rejected, as a `case` that does so
-is:
+A declaration whose clauses leave a value out is rejected, as a `case` that does so is.
+`next Amber` has no value:
 
-```zel expect=ok
+```zel expect=exhaustiveness-error
 module Example exposing (Light, next)
 
 type Light
@@ -159,9 +160,9 @@ next Green = Amber
 ```
 
 The rule applies to a declaration's head too: where one clause is all there is, its parameter
-patterns have to cover the type on their own.
+patterns have to cover the type on their own. `ignoreHead Off` has no value:
 
-```zel expect=ok
+```zel expect=exhaustiveness-error
 module Example exposing (Flag, ignoreHead)
 
 type Flag
@@ -172,11 +173,6 @@ ignoreHead : Flag -> Flag
 ignoreHead On =
   Off
 ```
-
-**Known gap:** both blocks should be rejected — `next Amber` and `ignoreHead Off` have no value
-to produce. Nothing checks a declaration's head for coverage, whether it is one clause or
-several, so each block is accepted and the value that matches no pattern reaches a runtime
-abort. [`docs/tickets/lang-93.md`](../tickets/lang-93.md) is the ticket.
 
 Coverage is checked rather than assumed. A `case` with no branch for some value of the type
 it matches is rejected, because that value would reach no branch and the `case` would have

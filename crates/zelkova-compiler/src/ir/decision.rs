@@ -149,15 +149,15 @@ pub enum Decision<'a> {
     },
     /// No branch matches.
     ///
-    /// [Coverage is checked, so no `case` that can reach this leaf
+    /// [Coverage is checked, so nothing that can reach this leaf
     /// compiles](../../../docs/spec/evaluation-semantics.md#two-outcomes): a `case` with
-    /// no branch for some value is `exhaustiveness::Error::NonExhaustiveMatch`. The leaf
+    /// no branch for some value, and a declaration with no clause for one, are
+    /// `exhaustiveness::Error::NonExhaustiveMatch`. The leaf
     /// is still built, after the last test of a `case` that does cover its type, because
     /// the tree is a chain of tests and has no way to know that the last one cannot fail;
     /// an unreachable leaf still has to
     /// [abort](../../../docs/spec/evaluation-semantics.md#when-a-program-aborts) rather
-    /// than fall through to whatever follows it, and this is that leaf. A refutable
-    /// pattern in a function's head is not checked, so a call can reach it there.
+    /// than fall through to whatever follows it, and this is that leaf.
     Fail {
         /// The declaration the `case` was written in: what the description `$abort`
         /// takes (`runtime/js/zelkova.mjs`, added by `GEN-8`) is built from.
