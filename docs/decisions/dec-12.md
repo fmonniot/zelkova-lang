@@ -214,9 +214,9 @@ to exactly that shape. The three blocks across the two chapters that write it ar
 
 Decision 7 is writable: `unsafe` is a soft keyword the grammar reads in front of a facade
 signature, and every facade in `std/core` now carries it. Canonicalization reads the word to
-decide whether a signature's result must be `Task (Result Failure a)`; the wrapper an effectful
-facade gets and the bare call an `unsafe` one gets — the other thing the word chooses between —
-are still [`GEN-1`](../tickets/gen-1.md)'s.
+decide whether a signature's result must be `Task (Result Failure a)`, and
+[the JavaScript backend](../../crates/zelkova-js/src/lib.rs) reads it to choose between the
+wrapper an effectful facade gets and the bare call an `unsafe` one gets.
 
 ## Sources
 

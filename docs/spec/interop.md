@@ -270,7 +270,7 @@ names, `a` being the only part its author chooses. It is not one of
 ```zel expect=unimplemented
 module foreign Core.File exposing (read)
 
-import Task exposing (Failure)
+import Task exposing (Task, Failure)
 
 read : String -> Task (Result Failure String)
 ```
@@ -309,7 +309,7 @@ value exported once happens once.
 ```zel expect=unimplemented
 module foreign Core.Time exposing (now)
 
-import Task exposing (Failure)
+import Task exposing (Task, Failure)
 
 now : Task (Result Failure Int)
 ```
@@ -442,7 +442,7 @@ module foreign Core.PrimChecks exposing
   , idivRefusesAFraction
   )
 
-import Task exposing (Failure)
+import Task exposing (Task, Failure)
 
 idivTruncates : Task (Result Failure ())
 idivRefusesAFraction : Task (Result Failure ())

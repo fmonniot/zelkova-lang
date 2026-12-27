@@ -1,16 +1,16 @@
 # DEC-18 · How Zelkova is compiled: seven decisions
 
 **Settled:** 2026-09-20, by the language owner, in the session that broke
-[`GEN-1`](../tickets/gen-1.md) into a program of tickets.
+[`GEN-1`](../tickets/README.md) into a program of tickets.
 **Status:** live.
-**Where the rule lives:** [`GEN-1`](../tickets/gen-1.md), which is that program's index, and
-the tickets under it. None of these is a rule about the *language* — no chapter changes — so
-each names below the code site it lands at, because the ticket index carrying them is deleted
-when the program closes.
+**Where the rule lives:** in the code, chiefly
+[`ir`](../../crates/zelkova-compiler/src/ir/mod.rs) and
+[the JavaScript backend](../../crates/zelkova-js/src/lib.rs). None of these is a rule about the
+*language* — no chapter changes — so each names below the site it lands at.
 
 [Evaluation semantics](../spec/evaluation-semantics.md) specifies what evaluating an expression
-does and the compiler implements none of it: the pipeline ends at type checking, and no Zelkova
-program has ever run. `GEN-1` had been carrying the whole of that as one ticket, along with the
+does, and when this was decided the compiler implemented none of it: the pipeline ended at type
+checking, and no Zelkova program had ever run. `GEN-1` had been carrying the whole of that as one ticket, along with the
 three questions it could not be started without answering — what the backend consumes, how a
 function value is represented, and where output goes.
 
@@ -253,4 +253,4 @@ alternatives were considered and rejected for the same reason — a ticket has t
 enough for one sitting, and a `LANG-` ticket that also emits is two pieces of work that fail
 review together.
 
-Lands at: [`GEN-1`](../tickets/gen-1.md)'s program, and the ticket index's conventions after it.
+Lands at: [the ticket index's prefixes](../tickets/README.md#prefixes).

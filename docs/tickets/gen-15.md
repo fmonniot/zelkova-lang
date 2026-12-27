@@ -1,11 +1,8 @@
 # GEN-15 · The WebAssembly backend
 
 **Sizing:** large, and **unscheduled**. Filed now so the constraints it places on the IR are on
-record before the IR is written, not rediscovered afterwards. It is not part of
-[`GEN-1`](gen-1.md)'s program and nothing in that program waits on it.
-
-**Depends on:** all of [`GEN-1`](gen-1.md) — there is no backend to be the second of until the
-first exists.
+record before the IR is written, not rediscovered afterwards. It was not part of
+[`GEN-1`](README.md)'s program, which built the JavaScript backend.
 
 **Location:** a sibling of the JavaScript backend, `crates/zelkova-js/src/lib.rs`, reading the same
 `crates/zelkova-compiler/src/ir/`.
@@ -33,7 +30,8 @@ constructor, carrying its arguments as a payload.
 - **Types on every node.** WebAssembly is statically typed. A representation class — i64, f64, a
   reference, and for a reference which layout — is read off a node's type, and there is nothing
   to read it off if the IR does not carry one. This is the decision
-  [`GEN-1`](gen-1.md) settled first and the one that would have been impossible to add later.
+  [`DEC-18` decision 1](../decisions/dec-18.md#1--the-backend-reads-a-typed-ir-and-the-typer-is-what-produces-it)
+  settled, and the one that would have been impossible to add later.
 - **Monomorphisation.** `identity : a -> a` has no single WebAssembly type. Either every value
   is boxed uniformly, or the program is specialised per instantiation — and specialisation is
   already what the language requires for
@@ -54,8 +52,8 @@ facade; and whether monomorphisation is whole-program, which decides what a sepa
 package can even be.
 
 Each of those is plausibly its own ticket. This one is the placeholder for the decision session
-that breaks them out, in the shape [`GEN-1`](gen-1.md) was broken out.
+that breaks them out, in the shape [`GEN-1`](README.md) was broken out.
 
 **Acceptance:** not written — a ticket sized this way is replaced by its children rather than
 completed. What makes it closable is a `GEN-` program for this target with the questions above
-answered, the way [`GEN-1`](gen-1.md) answered the JavaScript ones.
+answered, the way [`DEC-18`](../decisions/dec-18.md) answered the JavaScript ones.

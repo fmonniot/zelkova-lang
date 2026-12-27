@@ -24,9 +24,9 @@ where it could in principle inspect the thing it is trusting.
 
 Three facts about the tree bound every candidate below, and none of them is a matter of effort:
 
-- **There is no evaluator.** `crates/zelkova-compiler/src/` ends at the typer, `exhaustiveness.rs` is a stub,
-  and code generation has not started ([`GEN-1`](../tickets/gen-1.md)). Nothing runs a Zelkova
-  expression, at compile time or at any other time.
+- **There is no evaluator.** Nothing in the compiler evaluates a Zelkova expression. When this was
+  settled nothing outside it did either: code generation ([`GEN-1`](../tickets/README.md)) had not
+  started.
 - **A package's tests run under `node`, not in the compiler.** A module under `tests/` is
   compiled and its tests are collected, and `zelkova test` runs them as emitted JavaScript.
   Nothing evaluates one at compile time.

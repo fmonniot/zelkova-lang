@@ -92,8 +92,8 @@ signature declares — so from Zelkova there is no way to ask what `idiv` does w
 companion is target code and the target can call it as such.
 
 The cost is the relative path across the two roots. It is stable, the roots being fixed by the
-spec, and it is one more thing [`GEN-1`](../tickets/gen-1.md) has to leave working when it
-settles how a companion is found and emitted.
+spec, and it is one more thing [`GEN-1`](../tickets/README.md) had to leave working when it
+settled how a companion is found and emitted.
 
 ## 4 — The layout is adopted before anything can run it
 
@@ -122,7 +122,7 @@ test failure.
 That is a fact about `Js/Utils` rather than an argument against the rule. `Js/Basics.mjs` and
 `Js/Bitwise.mjs` are ordinary companions over plain values, and they are what a third-party
 facade looks like. The question `Js/Utils` really raises is whether an emitted runtime belongs in
-a package's `src/` at all, and it is [`GEN-1`](../tickets/gen-1.md)'s.
+a package's `src/` at all, and it was left to [`GEN-1`](../tickets/README.md).
 
 ## What nothing checks
 

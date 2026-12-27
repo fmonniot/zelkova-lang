@@ -103,7 +103,7 @@ instance Comparable Int where
 Codegen specialises each constrained function per instantiation; no dictionary is built or
 passed at runtime. There was no ticket for this when it was decided — code generation had not
 started — so it was recorded in the chapter and in `interop.md` as a constraint the first
-codegen ticket inherits, and [`GEN-1`](../tickets/gen-1.md) inherits it there.
+codegen ticket inherits, and [`GEN-1`](../tickets/README.md) inherited it there.
 
 Two consequences the chapter states: whole-package compilation is assumed (there is no
 separate compilation to preserve), and polymorphic recursion over a constraint would not
