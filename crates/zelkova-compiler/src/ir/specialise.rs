@@ -192,6 +192,8 @@ pub struct CycleMember {
     pub described: String,
     /// Whether it takes a parameter. A cycle holds at least one member that does not.
     pub function: bool,
+    /// The module it was written in.
+    pub module: ModuleName,
     /// Where it was written, when that is in the file the error's labels point into.
     pub span: Option<NodeSpan>,
 }
@@ -379,8 +381,20 @@ impl PhaseError for Error {
                 ),
                 "a constrained function is compiled once for each type it is used at, so the types it is used at have to be finite".to_string(),
             ],
-            Error::SelfDependency { used_in, .. } => {
-                vec![format!("while compiling `{}`", used_in.as_str())]
+            Error::SelfDependency { members, used_in } => {
+                let mut notes = Vec::new();
+                for member in members.iter().filter(|member| member.span.is_none()) {
+                    let note = format!(
+                        "{} is written in `{}`",
+                        member.described,
+                        member.module.name().as_str()
+                    );
+                    if !notes.contains(&note) {
+                        notes.push(note);
+                    }
+                }
+                notes.push(format!("while compiling `{}`", used_in.as_str()));
+                notes
             }
             Error::NoInstance { tpe, used_in, .. } => {
                 let mut notes = vec![format!("while compiling `{}`", used_in.as_str())];
@@ -428,36 +442,38 @@ impl PhaseError for Error {
 }
 
 /// A label on each binding of a cycle that was written in the file the error is about, the
-/// first of them primary.
+/// first of them primary. Two copies of one binding are one label.
 fn cycle_labels(members: &[CycleMember]) -> Vec<SpanLabel> {
-    members
-        .iter()
-        .enumerate()
-        .filter_map(|(at, member)| {
-            let message = if members.len() == 1 {
-                format!("{} refers to its own value here", member.described)
-            } else if at == 0 {
-                format!(
-                    "{} depends on itself through what it mentions",
-                    member.described
-                )
-            } else if member.function {
-                format!(
-                    "the function {} is also part of the cycle",
-                    member.described
-                )
-            } else {
-                format!("{} is also part of the cycle", member.described)
-            };
+    let mut labels: Vec<SpanLabel> = Vec::new();
+    for member in members {
+        let Some(span) = member.span.and_then(|span| span.span()) else {
+            continue;
+        };
+        if labels.iter().any(|label| label.span == span) {
+            continue;
+        }
 
-            member.span?.span().map(|span| SpanLabel {
-                span,
-                message,
-                primary: at == 0,
-                file: None,
-            })
-        })
-        .collect()
+        let primary = labels.is_empty();
+        let message = if members.len() == 1 {
+            format!("{} refers to its own value here", member.described)
+        } else if member.function {
+            format!("the function {} is part of the cycle", member.described)
+        } else if primary {
+            format!(
+                "{} depends on itself through what it mentions",
+                member.described
+            )
+        } else {
+            format!("{} is part of the cycle", member.described)
+        };
+        labels.push(SpanLabel {
+            span,
+            message,
+            primary,
+            file: None,
+        });
+    }
+    labels
 }
 
 /// Types as a message writes a list of them: `Box Colour, Int`.
@@ -700,8 +716,10 @@ impl<'a> World<'a> {
     }
 
     /// [`Error::SelfDependency`] for each cycle of each module's items that holds a
-    /// parameterless one, in the bucket of the module that wrote the binding the message is
-    /// about. `found` is what [`read`](Self::read) found with no error.
+    /// parameterless one, in the bucket of the module being read when it wrote a binding of
+    /// the cycle, since the cycle would not exist without that one, and of the module that
+    /// wrote the binding the message is about when every item is a copy. `found` is what
+    /// [`read`](Self::read) found with no error.
     fn cycles(&self, found: &[Found], errors: &mut [Vec<Error>]) {
         for (using, found) in found.iter().enumerate() {
             let ir = &self.modules[using].ir;
@@ -767,6 +785,7 @@ impl<'a> World<'a> {
                             name: declaration.name.clone(),
                             described,
                             function: !body.parameters.is_empty(),
+                            module: self.modules[origin].ir.name.clone(),
                             span: Some(declaration.span),
                         };
                         (origin, member)
@@ -787,8 +806,13 @@ impl<'a> World<'a> {
                         ))
                 });
 
-                let Some(&(file, _)) = members.first() else {
+                let Some(&(first, _)) = members.first() else {
                     continue;
+                };
+                let file = if members.iter().any(|(origin, _)| *origin == using) {
+                    using
+                } else {
+                    first
                 };
                 let error = Error::SelfDependency {
                     members: members
@@ -810,7 +834,9 @@ impl<'a> World<'a> {
                             Error::SelfDependency { members: a, .. },
                             Error::SelfDependency { members: b, .. },
                         ) if a.len() == b.len()
-                            && a.iter().zip(b).all(|(a, b)| a.described == b.described)
+                            && a.iter().zip(b).all(|(a, b)| {
+                                a.described == b.described && a.module == b.module
+                            })
                     )
                 });
                 if !repeated {

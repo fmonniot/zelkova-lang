@@ -5628,6 +5628,102 @@ fn a_cycle_of_copies_is_reported_once_on_the_module_that_wrote_them() {
     );
 }
 
+/// A cycle that an instance closes through another module's function is reported on the
+/// instance's module, once for each module that closes one, even when the instances are
+/// written alike. A note says where the function is.
+///
+/// Mutation-checked by reporting it on the first member's module: both land on `Lib`, and
+/// comparing only what the members are called then drops one. And by removing the note.
+#[test]
+fn a_cycle_closed_by_an_instance_is_reported_on_the_instances_module() {
+    use zelkova_compiler::PhaseError;
+
+    let lib = indoc! {r#"
+        module Lib exposing (..)
+
+        class Pick a where
+          pick : a -> Int
+
+        helper : Pick a => a -> Int
+        helper =
+          pick
+    "#};
+    let one = indoc! {r#"
+        module One exposing (..)
+
+        import Lib exposing (..)
+
+        type Colour = Red
+
+        instance Pick Colour where
+          pick c =
+            helper c
+    "#};
+    let two = one.replace("module One ", "module Two ");
+    let sources = [lib, one, &two];
+
+    let message = "`helper` needs its own value before it has one: `helper` and the function `pick` of the instance `Pick Colour` depend on each other";
+    assert_eq!(
+        cycle_errors(&sources),
+        ["One", "Two"].map(|module| (
+            module.to_string(),
+            message.to_string(),
+            vec!["pick c =".to_string()]
+        ))
+    );
+
+    let mut modules = check_package_modules(&sources);
+    let failures = specialise_all(&mut modules).expect_err("two cycles");
+    assert_eq!(
+        failures[0].errors[0].notes(),
+        vec![
+            "`helper` is written in `Lib`".to_string(),
+            "while compiling `One`".to_string()
+        ]
+    );
+}
+
+/// Two copies of one binding in a cycle are one name in the message and one label.
+///
+/// Mutation-checked by labelling every member.
+#[test]
+fn a_cycle_of_two_copies_of_one_binding_has_one_label() {
+    let source = indoc! {r#"
+        module Test exposing (..)
+
+        type Pr a b
+          = Pr a b
+
+        class Pick a where
+          pick : a
+
+        instance Pick Int where
+          pick =
+            1
+
+        instance Pick Bool where
+          pick =
+            True
+
+        swap : Pr b a -> Pr a b
+        swap pair =
+          case pair of
+            Pr x y ->
+              Pr y x
+
+        instance (Pick a, Pick b) => Pick (Pr a b) where
+          pick =
+            swap pick
+
+        use : Pr Int Bool
+        use =
+          pick
+    "#};
+    let errors = cycle_errors(&[source]);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].2, vec!["pick =".to_string()]);
+}
+
 /// Each cycle of a build is its own error.
 #[test]
 fn each_cycle_is_one_error() {
