@@ -3346,7 +3346,8 @@ pub enum Error {
 #[derive(Debug, Clone)]
 pub struct CycleMember {
     pub name: Name,
-    /// The whole declaration, as `Value::span()` gives it.
+    /// Where the declaration was written, as `Value::span()` gives it: the whole of it when
+    /// its annotation and bindings stand together, and one piece of it when they stand apart.
     pub span: NodeSpan,
     /// Whether the declaration names a parameter. A cycle is only ever reported when it
     /// holds at least one member for which this is `false`.
