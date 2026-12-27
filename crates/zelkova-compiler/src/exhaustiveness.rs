@@ -417,6 +417,7 @@ impl<'a> Checker<'a> {
             | ExpressionKind::VarKernel(_)
             | ExpressionKind::VarForeign(_, _, _)
             | ExpressionKind::VarConstructor(_, _)
+            | ExpressionKind::EmptyList(_)
             | ExpressionKind::Char(_)
             | ExpressionKind::String(_)
             | ExpressionKind::Int(_)

@@ -186,7 +186,9 @@ impl<F: Fn(&Reference, &[Predicate]) -> bool> Walk<F> {
         }
 
         match &head.kind {
-            TypedTermKind::Identifier { reference, context } => (self.is_self)(reference, context),
+            TypedTermKind::Identifier {
+                reference, context, ..
+            } => (self.is_self)(reference, context),
             _ => false,
         }
     }
@@ -239,12 +241,14 @@ mod tests {
                 kind: ReferenceKind::TopLevel(own()),
             },
             context: Vec::new(),
+            empty_list: false,
         });
         let call = term(TypedTermKind::Apply {
             fun: Box::new(head),
             arg: Box::new(term(TypedTermKind::Identifier {
                 reference: Reference::local("acc"),
                 context: Vec::new(),
+                empty_list: false,
             })),
             saturation,
             self_tail_call: false,

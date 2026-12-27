@@ -17433,7 +17433,7 @@ fn list_elements(expression: &canonical::Expression) -> Vec<&canonical::Expressi
     let mut rest = expression;
     loop {
         match &rest.kind {
-            canonical::ExpressionKind::VarConstructor(name, _) if *name == nil => {
+            canonical::ExpressionKind::EmptyList(name) if *name == nil => {
                 return elements;
             }
             canonical::ExpressionKind::Apply(applied, tail, _) => match &applied.kind {

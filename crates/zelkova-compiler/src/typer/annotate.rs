@@ -10,6 +10,8 @@ use super::{
     TypeBinder, TypedLetTerm, TypedTerm, TypedTermKind, Types, constraint, free_variables_in_order,
     unifier,
 };
+use crate::ir::Reference;
+use zelkova_syntax::position::NodeSpan;
 use zelkova_syntax::tuple::Tuple;
 
 pub(super) fn annotate(term: Term, types: &mut Types) -> Result<TypedTerm, ErrorKind> {
@@ -44,17 +46,8 @@ pub(super) fn annotate(term: Term, types: &mut Types) -> Result<TypedTerm, Error
                 },
             )
         }
-        TermKind::Identifier(reference) => match types.by_name(&reference.name) {
-            // The one error `annotate` can raise, and the span is the whole of what
-            // `ERR-4` changed about it: the name is underlined where it was written.
-            None => {
-                return Err(ErrorKind::UnboundVariable {
-                    name: reference.name,
-                    span,
-                });
-            }
-            Some((tpe, context)) => (tpe, TypedTermKind::Identifier { reference, context }),
-        },
+        TermKind::Identifier(reference) => identifier(reference, false, span, types)?,
+        TermKind::EmptyList(reference) => identifier(reference, true, span, types)?,
         TermKind::Apply {
             fun,
             arg,
@@ -208,6 +201,31 @@ pub(super) fn annotate(term: Term, types: &mut Types) -> Result<TypedTerm, Error
     };
 
     Ok(TypedTerm { span, tpe, kind })
+}
+
+/// The type and typed kind of a use of `reference`, written at `span`.
+fn identifier(
+    reference: Reference,
+    empty_list: bool,
+    span: NodeSpan,
+    types: &mut Types,
+) -> Result<(Type, TypedTermKind), ErrorKind> {
+    match types.by_name(&reference.name) {
+        // The one error `annotate` can raise, and the span is the whole of what
+        // `ERR-4` changed about it: the name is underlined where it was written.
+        None => Err(ErrorKind::UnboundVariable {
+            name: reference.name,
+            span,
+        }),
+        Some((tpe, context)) => Ok((
+            tpe,
+            TypedTermKind::Identifier {
+                reference,
+                context,
+                empty_list,
+            },
+        )),
+    }
 }
 
 /// Give each parameter's position in a clause's packed `pattern` the type of the parameter

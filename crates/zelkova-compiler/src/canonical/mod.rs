@@ -914,6 +914,7 @@ fn expression_holds_hole(expr: &Expression) -> bool {
         | ExpressionKind::VarKernel(_)
         | ExpressionKind::VarForeign(_, _, _)
         | ExpressionKind::VarConstructor(_, _)
+        | ExpressionKind::EmptyList(_)
         | ExpressionKind::Char(_)
         | ExpressionKind::String(_)
         | ExpressionKind::Int(_)
@@ -1254,6 +1255,12 @@ pub enum ExpressionKind {
     /// whichever module the reference is written in. The [`QualName`] carries the
     /// package: `AcmeWidgets.Size.Small` and a local `Size.Small` are two constructors.
     VarConstructor(QualName, Type),
+    /// The `Nil` a list literal is built around: all of `[]`, and the end
+    /// of the chain any other literal becomes. It is read as `List`'s `Nil` constructor,
+    /// which the `QualName` is, and is its own kind only so that the typer does not call
+    /// `[]` a name: a `Nil` the source wrote is a
+    /// [`VarConstructor`](Self::VarConstructor).
+    EmptyList(QualName),
     Char(char),
     String(String),
     Int(i64),
@@ -1601,6 +1608,7 @@ fn local_references(expr: &Expression, names: &HashSet<Name>, out: &mut HashSet<
         | ExpressionKind::VarKernel(_)
         | ExpressionKind::VarForeign(_, _, _)
         | ExpressionKind::VarConstructor(_, _)
+        | ExpressionKind::EmptyList(_)
         | ExpressionKind::Char(_)
         | ExpressionKind::String(_)
         | ExpressionKind::Int(_)
@@ -6052,7 +6060,7 @@ fn list_literal(
     let list_of = |element: &Type| Type::Type(list.clone(), vec![element.clone()]);
     let nil = Expression::new(
         span,
-        ExpressionKind::VarConstructor(list.sibling(&Name::new(scalars::NIL)), list_of(&element)),
+        ExpressionKind::EmptyList(list.sibling(&Name::new(scalars::NIL))),
     );
     let cons_type = Type::Arrow(
         Box::new(element.clone()),
@@ -6342,6 +6350,7 @@ fn collect_top_level_refs(expr: &Expression, out: &mut Vec<Name>) {
         | ExpressionKind::VarKernel(_)
         | ExpressionKind::VarForeign(_, _, _)
         | ExpressionKind::VarConstructor(_, _)
+        | ExpressionKind::EmptyList(_)
         | ExpressionKind::Char(_)
         | ExpressionKind::String(_)
         | ExpressionKind::Int(_)

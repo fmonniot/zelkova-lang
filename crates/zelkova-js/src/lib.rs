@@ -2499,7 +2499,9 @@ impl Emitter {
             TypedTermKind::Float(f) => float_literal(*f),
             TypedTermKind::Char(c) => char_literal(*c),
             TypedTermKind::String(s) => string_literal(s),
-            TypedTermKind::Identifier { reference, context } => {
+            TypedTermKind::Identifier {
+                reference, context, ..
+            } => {
                 self.refuse_obligations(reference, context, term.span);
                 self.value(&reference.name, &reference.kind, term.span)
             }
@@ -2739,7 +2741,12 @@ impl Emitter {
 
         // Evaluated in the order written: the function, then each argument.
         let (mut callee, rest) = match (&head.kind, saturated) {
-            (TypedTermKind::Identifier { reference, context }, Some(last)) => {
+            (
+                TypedTermKind::Identifier {
+                    reference, context, ..
+                },
+                Some(last),
+            ) => {
                 self.refuse_obligations(reference, context, head.span);
                 match &reference.kind {
                     ReferenceKind::Specialised(index) => match self.specialisation(*index) {

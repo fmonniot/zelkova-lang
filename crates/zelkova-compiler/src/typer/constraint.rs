@@ -72,6 +72,7 @@ pub(super) fn let_binding_equations(binding: &TypedLetTerm) -> Vec<Constraint> {
 /// the only one unless the body is a bare name. [`walk`] writes no equation for a name, so
 /// a name of the wrong type would have nothing at its own span to be blamed: what it has to
 /// be is then an equation at that span, whose declared side is explained by `because`.
+/// `[]` is a name in the same way, and is blamed as a list.
 ///
 /// The body is what is left of `value` and `declared` once each parameter is taken off
 /// both. The parameters are given their declared types first, so that `f x = x` compares
@@ -107,11 +108,15 @@ pub(super) fn annotation_equations(
         body = inner;
     }
 
-    if !matches!(body.kind, TypedTermKind::Identifier { .. }) {
-        return vec![equation(declared, &value.tpe)];
-    }
+    let reason = match body.kind {
+        TypedTermKind::Identifier {
+            empty_list: true, ..
+        } => Reason::ListLiteral,
+        TypedTermKind::Identifier { .. } => Reason::Name,
+        _ => return vec![equation(declared, &value.tpe)],
+    };
 
-    let mut name = Constraint::new(result.clone(), body.tpe.clone(), Reason::Name, body.span);
+    let mut name = Constraint::new(result.clone(), body.tpe.clone(), reason, body.span);
     name.origin.rewritten(Side::Left, because);
     if parameters.is_empty() {
         // The name is the whole value, so its equation is the whole of what is said.
@@ -591,6 +596,7 @@ mod tests {
             TypedTermKind::Identifier {
                 reference: Reference::local(name),
                 context: Vec::new(),
+                empty_list: false,
             },
         )
     }

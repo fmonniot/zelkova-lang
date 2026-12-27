@@ -389,7 +389,12 @@ const BARE_BODY_PRELUDE: &str = indoc::indoc! {r#"
 /// whether each is primary, its message, and the text it is under.
 fn bare_body_error(declaration: &str) -> (typer::Error, Vec<(bool, String, String)>) {
     let source = format!("{}{}\n", BARE_BODY_PRELUDE, declaration);
-    let interfaces = HashMap::from([basics_interface(), char_interface(), maybe_interface()]);
+    let interfaces = HashMap::from([
+        basics_interface(),
+        char_interface(),
+        list_interface(),
+        maybe_interface(),
+    ]);
     match check_module(&test_package(), &interfaces, &parse_source(&source)) {
         Err(CompilationError::Type(mut errors, _)) => {
             assert_eq!(errors.len(), 1, "{}: {:?}", declaration, errors);
@@ -416,6 +421,8 @@ fn bare_body_error(declaration: &str) -> (typer::Error, Vec<(bool, String, Strin
 /// Mutation-checked, each red on its own: having `constraint::annotation_equations` always
 /// answer the one equation blamed on the annotation (every row); having it take no parameter
 /// off (the rows with a parameter); not calling `rewritten` in it (no secondary label);
+/// drawing the name's side even under text already labelled (the rows with a parameter or a
+/// `let` function);
 /// answering the annotation's one equation in `constraint::let_binding_equations` (the `let`
 /// rows).
 #[test]
@@ -600,6 +607,116 @@ fn a_mistyped_bare_name_body_is_blamed_on_the_name() {
             "{}: {:?}",
             declaration,
             error.notes()
+        );
+    }
+}
+
+/// `[]` is a constructor to the typer and a list to the user, who wrote no name: it is
+/// blamed where a name is, as a list.
+///
+/// Mutation-checked by having `canonical::list_literal` end the chain in a
+/// `VarConstructor`: every row says `this name`.
+#[test]
+fn a_mistyped_empty_list_body_is_blamed_as_a_list() {
+    for (declaration, declared) in [
+        ("m : Int\nm = []", "m : Int"),
+        ("f : Int -> Int\nf x = []", "f : Int -> Int"),
+        (
+            "m =\n  let\n    g : Int\n    g = []\n  in\n    g",
+            "g : Int",
+        ),
+    ] {
+        let (_, labels) = bare_body_error(declaration);
+        assert_eq!(
+            labels,
+            vec![
+                (true, "this list".to_string(), "[]".to_string()),
+                (
+                    false,
+                    "expected because of this type annotation".to_string(),
+                    declared.to_string()
+                ),
+            ],
+            "{}",
+            declaration
+        );
+    }
+}
+
+/// `List`'s own module is the one place a `Nil` can be written, and there it is a name,
+/// unlike the `[]` beside it.
+///
+/// Mutation-checked by having `constraint::annotation_equations` give every name
+/// `Reason::ListLiteral`: the `Nil` row says `this list`.
+#[test]
+fn a_written_nil_is_blamed_as_a_name() {
+    for (body, message) in [("Nil", "this name"), ("[]", "this list")] {
+        let source = format!(
+            "module List exposing ()\ntype List a = Nil | Cons a (List a)\nm : Int\nm = {}\n",
+            body
+        );
+        let interfaces = HashMap::from([basics_interface()]);
+        let errors = match check_module(
+            &zelkova_compiler::PackageName::core(),
+            &interfaces,
+            &parse_source(&source),
+        ) {
+            Err(CompilationError::Type(errors, _)) => errors,
+            Ok(_) => panic!("expected a type error, but `{}` checked", body),
+            Err(other) => panic!("expected a type error of `{}`, got {:?}", body, other),
+        };
+        let labels = errors[0].labels();
+
+        assert_eq!(labels[0].message, message, "{}", body);
+    }
+}
+
+/// A name's type usually comes from other text than the annotation its body is held to,
+/// and both are labelled: the annotation as what is expected, and what gave the name the
+/// type that disagrees with it.
+///
+/// Mutation-checked by answering `None` in `typer::Origin::name_explanation`: each row
+/// loses its last label.
+#[test]
+fn a_mistyped_bare_name_also_shows_where_its_type_came_from() {
+    for (declaration, name, declared, from) in [
+        (
+            "f x =\n  let\n    a : Int\n    a = x\n    b : Char\n    b = x\n  in\n    a",
+            "x",
+            "b : Char",
+            "a : Int",
+        ),
+        (
+            "f : Int -> Char\nf x =\n  let\n    g : Char\n    g = x\n  in\n    g",
+            "x",
+            "g : Char",
+            "f : Int -> Char",
+        ),
+        (
+            "f x =\n  case x of\n    Red ->\n      let\n        b : Char\n        b = x\n      in\n        b\n    _ -> 'a'",
+            "x",
+            "b : Char",
+            "Red",
+        ),
+    ] {
+        let (_, labels) = bare_body_error(declaration);
+        assert_eq!(
+            labels,
+            vec![
+                (true, "this name".to_string(), name.to_string()),
+                (
+                    false,
+                    "expected because of this type annotation".to_string(),
+                    declared.to_string()
+                ),
+                (
+                    false,
+                    "the name's type comes from here".to_string(),
+                    from.to_string()
+                ),
+            ],
+            "{}",
+            declaration
         );
     }
 }

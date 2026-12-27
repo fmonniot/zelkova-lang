@@ -851,8 +851,12 @@ impl Reader<'_, '_> {
             TypedTermKind::Float(value) => TypedTermKind::Float(*value),
             TypedTermKind::Unit => TypedTermKind::Unit,
             TypedTermKind::Hole => TypedTermKind::Hole,
-            TypedTermKind::Identifier { reference, context } => {
-                return self.identifier(term, reference, context);
+            TypedTermKind::Identifier {
+                reference,
+                context,
+                empty_list,
+            } => {
+                return self.identifier(term, reference, context, *empty_list);
             }
             TypedTermKind::Apply { .. } => return self.application(term),
             TypedTermKind::Fun { param, body } => TypedTermKind::Fun {
@@ -1080,6 +1084,7 @@ impl Reader<'_, '_> {
         term: &TypedTerm,
         reference: &Reference,
         context: &[Predicate],
+        empty_list: bool,
     ) -> TypedTerm {
         let tpe = self.ty(&term.tpe);
         let span = term.span;
@@ -1091,6 +1096,7 @@ impl Reader<'_, '_> {
                 kind: TypedTermKind::Identifier {
                     reference: self.rebase(reference),
                     context: Vec::new(),
+                    empty_list,
                 },
             };
         }
@@ -1121,7 +1127,11 @@ impl Reader<'_, '_> {
         TypedTerm {
             span,
             tpe,
-            kind: TypedTermKind::Identifier { reference, context },
+            kind: TypedTermKind::Identifier {
+                reference,
+                context,
+                empty_list,
+            },
         }
     }
 
