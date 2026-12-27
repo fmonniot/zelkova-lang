@@ -1731,7 +1731,7 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
             })
         });
 
-    let spellings = Spellings::of(module, interfaces);
+    let spellings = Spellings::of(&module.name, interfaces);
     let table = classes::ClassTable::of(module, interfaces);
     let mut errors: Vec<Error> = vec![];
     let mut solved: HashMap<Name, Solved> = HashMap::new();
@@ -3976,14 +3976,14 @@ impl AdtNames<'_> {
 /// ([`DEC-32` decision
 /// 1](../../../../docs/decisions/dec-32.md#1--a-type-reachable-only-through-another-package-is-written-with-its-declaring-packages-namespace)).
 #[derive(Debug, Clone, Default)]
-struct Spellings(HashMap<ModuleName, Name>);
+pub(crate) struct Spellings(HashMap<ModuleName, Name>);
 
 impl Spellings {
     /// The spellings of every module `interfaces` holds, plus `module`'s own.
     ///
     /// A module reachable by two spellings is written by the first in alphabetical
     /// order, so the message does not change between runs.
-    fn of(module: &Module, interfaces: &HashMap<Name, Interface>) -> Spellings {
+    pub(crate) fn of(module: &ModuleName, interfaces: &HashMap<Name, Interface>) -> Spellings {
         let mut spellings: HashMap<ModuleName, Name> = HashMap::new();
 
         for (spelling, interface) in interfaces {
@@ -3997,7 +3997,7 @@ impl Spellings {
                 .or_insert_with(|| spelling.clone());
         }
 
-        spellings.insert(module.name.clone(), module.name.name().clone());
+        spellings.insert(module.clone(), module.name().clone());
 
         Spellings(spellings)
     }
@@ -4012,7 +4012,7 @@ impl Spellings {
     /// When the checked package already spells another module with those words, they are
     /// that module's, and the union is written with its package's name instead,
     /// `acme-widgets:Size.Size`, the form a diagnostic names a package's file in.
-    fn spell(&self, name: &QualName) -> String {
+    pub(crate) fn spell(&self, name: &QualName) -> String {
         let module = ModuleName::new(name.package().clone(), name.module_name());
 
         if let Some(spelling) = self.0.get(&module) {

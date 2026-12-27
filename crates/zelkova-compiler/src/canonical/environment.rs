@@ -1,6 +1,6 @@
 //! env module
 
-use super::{ClassSignature, PublishedInstance};
+use super::{ClassSignature, PublishedInstance, Uncrossable};
 use super::{
     Infix, Interface, ModuleName, Name, QualName, Type, TypeAlias, TypeConstructor, UnionType,
 };
@@ -590,6 +590,7 @@ pub(crate) fn new_environment(
         declared_values: HashMap::new(),
         imported_modules: HashSet::new(),
         instances: Vec::new(),
+        uncrossable_unions: HashMap::new(),
         import_prefixes: HashMap::new(),
         incomplete: false,
         uses: RefCell::default(),
@@ -875,6 +876,15 @@ fn process_import(
     for published in &interface.instances {
         env.insert_imported_instance(published);
     }
+
+    // So is what the interface knows of the unions that may not cross into a companion: a
+    // facade reaches one through the type that holds it, whatever this import exposes.
+    env.uncrossable_unions.extend(
+        interface
+            .uncrossable_unions
+            .iter()
+            .map(|(union, held)| (union.clone(), held.clone())),
+    );
 
     // Every union the interface carries is known by its declaration, which is how a
     // derived instance finds the constructors of a type however it was spelled.
@@ -1761,6 +1771,10 @@ pub(crate) struct RootEnvironment {
     /// Every instance an import brought into scope, each once however many routes
     /// reached it.
     instances: Vec<PublishedInstance>,
+    /// Every union an import knows to hold a type that may not cross into a companion
+    /// ([`Interface::uncrossable_unions`]). The module's own are not here, since the one
+    /// reader is a facade's signatures and a facade declares none.
+    uncrossable_unions: HashMap<QualName, Uncrossable>,
     /// The qualifier each import registered — its alias, or its module's name when it
     /// wrote none — and the name of the module it qualifies. See
     /// [`has_import_prefix`](Environment::has_import_prefix).
@@ -1949,6 +1963,11 @@ impl RootEnvironment {
     /// Every instance the imports brought into scope.
     pub(crate) fn imported_instances(&self) -> &[PublishedInstance] {
         &self.instances
+    }
+
+    /// Every union the imports know to hold a type that may not cross into a companion.
+    pub(crate) fn uncrossable_unions(&self) -> &HashMap<QualName, Uncrossable> {
+        &self.uncrossable_unions
     }
 
     /// Bring an imported instance into scope, unless another route already did.
@@ -2356,6 +2375,7 @@ mod tests {
             values,
             unions,
             opaque_declarations: Default::default(),
+            uncrossable_unions: Default::default(),
             aliases: Default::default(),
             opaque_unions: Default::default(),
             infixes: HashMap::new(),
@@ -2479,6 +2499,7 @@ mod tests {
                     values,
                     unions,
                     opaque_declarations: Default::default(),
+                    uncrossable_unions: Default::default(),
                     aliases: Default::default(),
                     opaque_unions: Default::default(),
                     infixes: HashMap::new(),
@@ -2988,6 +3009,7 @@ mod tests {
             values: HashMap::new(),
             unions: HashMap::new(),
             opaque_declarations: Default::default(),
+            uncrossable_unions: Default::default(),
             aliases: Default::default(),
             opaque_unions: Default::default(),
             infixes,

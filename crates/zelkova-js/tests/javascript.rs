@@ -1661,9 +1661,29 @@ fn a_tuple_result_is_checked_element_by_element() {
 /// emits with both modules' unions to read — as `compile_package` hands [`Unions`] every
 /// module of the build.
 fn facade_across(lib: &str, facade: &str) -> Result<String, Vec<Error>> {
+    facade_over(lib, facade, |_| ())
+}
+
+/// [`facade_across`], with canonicalization told that every union of `lib` may cross
+/// (`Interface::uncrossable_unions`), so a facade it would refuse reaches the emitter.
+fn facade_unrefused(lib: &str, facade: &str) -> Result<String, Vec<Error>> {
+    facade_over(lib, facade, |interface| {
+        interface.uncrossable_unions.clear()
+    })
+}
+
+/// [`facade_across`], with `lib`'s interface changed by `edit` before `facade` is checked
+/// against it.
+fn facade_over(
+    lib: &str,
+    facade: &str,
+    edit: impl FnOnce(&mut Interface),
+) -> Result<String, Vec<Error>> {
     let mut interfaces = HashMap::from([basics_interface(), char_interface(), maybe_interface()]);
     let lib = checked_against(lib, interfaces.clone());
-    interfaces.insert(lib.canonical.name.name().clone(), lib.to_interface(None));
+    let mut interface = lib.to_interface(None);
+    edit(&mut interface);
+    interfaces.insert(lib.canonical.name.name().clone(), interface);
     let facade = checked_against(facade, interfaces);
 
     zelkova_js::emit(&facade, true, &Unions::of([&lib, &facade]))
@@ -1782,9 +1802,9 @@ fn a_recursive_parameterised_union_calls_itself_with_its_variable() {
     );
 }
 
-/// A union a facade may name but no predicate can decide — one of its constructors
-/// declares a function-typed argument — is refused where its predicate would be built,
-/// naming the constructor, and a second facade declaration naming the same union is
+/// The emitter's own guard behind canonicalization's refusal: a union no predicate can
+/// decide — one of its constructors declares a function-typed argument — is refused where
+/// its predicate would be built, naming the constructor, and a second facade declaration naming the same union is
 /// refused too rather than calling a predicate that was never finished.
 ///
 /// Mutation-checked by deleting the `self.functions.remove(&name)` in
@@ -1792,7 +1812,7 @@ fn a_recursive_parameterised_union_calls_itself_with_its_variable() {
 /// is refused.
 #[test]
 fn a_union_holding_a_function_has_no_predicate() {
-    let errors = facade_across(
+    let errors = facade_unrefused(
         indoc! {r#"
             module Handler exposing (Handler(..))
 
@@ -1860,16 +1880,15 @@ fn a_union_holding_a_record_is_checked_through_its_argument() {
     );
 }
 
-/// A union whose constructor holds a record holding a function type is still refused where
-/// its predicate is built, naming the constructor, as a union holding a function directly
-/// is: canonicalization reads the facade signature and not the declarations of the unions
-/// it names (`BUG-45`), so the function type is found in the walk into the record.
+/// A union whose constructor holds a record holding a function type is refused by the
+/// emitter's guard too, naming the constructor, as a union holding a function directly is:
+/// the function type is found in the walk into the record.
 ///
 /// Mutation-checked by testing none of a record's fields in the `Type::Record` arm of
 /// `Predicates::test`: the facade then emits and `expect_err` fails.
 #[test]
 fn a_union_holding_a_record_holding_a_function_has_no_predicate() {
-    let errors = facade_across(
+    let errors = facade_unrefused(
         indoc! {r#"
             module Shape exposing (Shape(..))
 
@@ -2924,8 +2943,8 @@ fn an_effectful_facade_with_a_record_payload_checks_it() {
 /// refusal is `FacadeTypeNotAdmitted` naming the function type, in a parameter as in a
 /// result, and nothing reaches the emitter. A record of admitted fields is not refused.
 ///
-/// Mutation-checked by making the `Type::Record` arm of `check_facade_admitted_type` answer
-/// `Ok(())`: both signatures are then admitted and `expect_err` fails.
+/// Mutation-checked by making the `Type::Record` arm of `facade_rejection` answer
+/// `None`: both signatures are then admitted and `expect_err` fails.
 #[test]
 fn a_facade_record_holding_a_function_is_refused() {
     use zelkova_compiler::CompilationError;
@@ -2948,7 +2967,7 @@ fn a_facade_record_holding_a_function_is_refused() {
 
         match error {
             CompilationError::Canonical(errors, _) => match errors.as_slice() {
-                [CanonicalError::FacadeTypeNotAdmitted(refused, kind, _)] => {
+                [CanonicalError::FacadeTypeNotAdmitted(refused, kind, ..)] => {
                     assert_eq!(refused.as_str(), name);
                     assert_eq!(*kind, FacadeRejectedKind::Function);
                 }

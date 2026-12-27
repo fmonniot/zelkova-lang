@@ -19,6 +19,7 @@ use super::SpanLabel;
 use super::resolve::CORE_PACKAGE;
 use super::scalars;
 use super::{ModuleName, PackageName};
+use crate::typer::Spellings;
 use crate::utils::{collect_accumulate, collect_partial};
 use log::{debug, trace};
 use petgraph::Direction;
@@ -29,6 +30,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use zelkova_syntax::parser;
 
 mod aliases;
+mod boundary;
+pub use boundary::Uncrossable;
+use boundary::{Form, Held, held, imported_holder};
 mod clashes;
 mod classes;
 pub use classes::{
@@ -92,6 +96,10 @@ pub struct Module {
     /// [`to_interface`](Self::to_interface) publishes them beside the module's own, which
     /// is what carries an instance to every module that can reach its declaring one.
     pub imported_instances: Vec<PublishedInstance>,
+    /// Every union this module's imports know to hold a type that may not cross into a
+    /// companion, by its declaration's name. [`to_interface`](Self::to_interface)
+    /// publishes them beside the module's own.
+    pub imported_uncrossable_unions: HashMap<QualName, Uncrossable>,
     pub values: HashMap<Name, Value>,
     /// The value declarations that were written and have no canonical form, sorted by name.
     ///
@@ -324,6 +332,10 @@ impl Module {
     /// passes on what it received
     /// ([Type classes](../../docs/spec/type-classes.md#declaring-an-instance)).
     ///
+    /// Every union that may not cross into a companion reaches it too, the module's own
+    /// and its imports' alike ([`Interface::uncrossable_unions`]): an exposed type can hold
+    /// one the header leaves out.
+    ///
     /// An exposed infix whose backing function is not itself separately exposed
     /// — `infix left 6 (+) = add` with `(+)` in the header and `add` not, which
     /// is every operator `std/core` declares — still needs `add`'s type
@@ -427,6 +439,13 @@ impl Module {
             .chain(self.imported_instances.iter().cloned())
             .collect();
 
+        let mut uncrossable_unions = self.imported_uncrossable_unions.clone();
+        uncrossable_unions.extend(boundary::uncrossable_unions(
+            &self.name,
+            &self.types,
+            &self.imported_uncrossable_unions,
+        ));
+
         super::Interface {
             module_name: self.name.clone(),
             values,
@@ -439,6 +458,7 @@ impl Module {
             classes,
             derivable_classes,
             instances,
+            uncrossable_unions,
             file,
             incomplete: self.incomplete,
         }
@@ -3199,17 +3219,24 @@ pub enum Error {
     /// function type, in a parameter or in the result, once the arrows
     /// separating a facade's own parameters are stripped
     /// (`docs/spec/interop.md#what-a-facade-signature-may-not-name`): the
-    /// value's name, which form was found, and `function.annotation_span`.
+    /// value's name, which form was found, the constructor it was found in, and
+    /// `function.annotation_span`.
+    ///
+    /// The constructor is the innermost one declaring the function type, as the
+    /// facade's package spells it (`Spellings::spell`), when the signature does not write
+    /// that type itself but names a union that holds it. A type variable is only ever
+    /// written: the ones in a declaration are its own, each standing for an argument
+    /// the signature wrote.
     ///
     /// The span is the whole annotation rather than the offending piece of it,
     /// because a canonical `Type` carries no span of its own — see
     /// `Type::from_parser_type`'s doc comment — and the annotation is the
     /// finest caret available without first teaching that conversion to keep
     /// per-node spans.
-    FacadeTypeNotAdmitted(Name, FacadeRejectedKind, NodeSpan),
+    FacadeTypeNotAdmitted(Name, FacadeRejectedKind, Option<Name>, NodeSpan),
     /// An unmarked `module foreign` facade signature whose result type — the
     /// last piece `facade_signature_pieces` returns, once
-    /// `check_facade_admitted_type` has already accepted it — is not exactly
+    /// `facade_rejection` has already accepted it — is not exactly
     /// `Task (Result Failure a)`: the value's name, and `function.annotation_span`.
     ///
     /// [An effectful facade](../../docs/spec/interop.md#an-effectful-facade)
@@ -3224,8 +3251,9 @@ pub enum Error {
     /// canonical `Type` carries no span of its own.
     FacadeResultNotEffect(Name, NodeSpan),
     /// `Task` named anywhere in a `module foreign` facade signature other than
-    /// the whole of an unmarked facade's result: the value's name, and
-    /// `function.annotation_span`.
+    /// the whole of an unmarked facade's result: the value's name, the constructor
+    /// holding it when it is a union's declaration that names it, as in
+    /// [`Error::FacadeTypeNotAdmitted`], and `function.annotation_span`.
     ///
     /// [An effectful facade](../../docs/spec/interop.md#an-effectful-facade)
     /// confines `Task` to that one position — never as an argument, and never
@@ -3237,7 +3265,7 @@ pub enum Error {
     ///
     /// The span is the whole annotation, as [`Error::FacadeTypeNotAdmitted`]'s
     /// is.
-    FacadeTaskMisplaced(Name, NodeSpan),
+    FacadeTaskMisplaced(Name, Option<Name>, NodeSpan),
     /// A `module foreign` facade signature written with a constraint context:
     /// the value's name, and the context's span.
     ///
@@ -3460,8 +3488,9 @@ pub enum FacadeRejectedKind {
     /// A type variable, which excludes no value: there is nothing for a
     /// runtime predicate to decide.
     Variable,
-    /// A function type, wherever it is found — as the signature's own result
-    /// or nested inside a parameter, a tuple or a union's argument.
+    /// A function type, wherever it is found — as the signature's own result,
+    /// nested inside a parameter, a tuple or a union's argument, or held by a
+    /// constructor of a union the signature names.
     Function,
 }
 
@@ -3978,9 +4007,10 @@ impl PhaseError for Error {
                 "`{}` is marked `unsafe`, which only a signature in a `module foreign` facade may be",
                 name
             ),
-            Error::FacadeTypeNotAdmitted(name, kind, _) => format!(
-                "`{}` is a `module foreign` facade signature naming {}, which no target can check at the boundary",
+            Error::FacadeTypeNotAdmitted(name, kind, constructor, _) => format!(
+                "`{}` is a `module foreign` facade signature naming {}{}, which no target can check at the boundary",
                 name,
+                held_by_constructor(constructor),
                 match kind {
                     FacadeRejectedKind::Variable => "a type variable",
                     FacadeRejectedKind::Function => "a function type",
@@ -3990,9 +4020,10 @@ impl PhaseError for Error {
                 "`{}` is a `module foreign` facade signature with no `unsafe`, so it must return `Task (Result Failure a)`",
                 name
             ),
-            Error::FacadeTaskMisplaced(name, _) => format!(
-                "`{}` names `Task` somewhere other than the whole of an unmarked facade's result",
-                name
+            Error::FacadeTaskMisplaced(name, constructor, _) => format!(
+                "`{}` names {}`Task` somewhere other than the whole of an unmarked facade's result",
+                name,
+                held_by_constructor(constructor)
             ),
             Error::FacadeConstrained(name, _) => format!(
                 "`{}` is a `module foreign` facade signature, and a facade signature may not carry a constraint",
@@ -4680,19 +4711,23 @@ impl PhaseError for Error {
             Error::InstanceDeclared(span) => primary(span, "declared here"),
             Error::NoTypeInBinding(_, span) => primary(span, "declared here"),
             Error::UnsafeOutsideFacade(_, span) => primary(span, "marked `unsafe` here"),
-            Error::FacadeTypeNotAdmitted(_, kind, span) => primary(
+            Error::FacadeTypeNotAdmitted(_, kind, constructor, span) => primary(
                 span,
-                match kind {
-                    FacadeRejectedKind::Variable => "this signature names a type variable",
-                    FacadeRejectedKind::Function => "this signature names a function type",
+                match (kind, constructor) {
+                    (_, Some(_)) => "this signature names a type that holds a function",
+                    (FacadeRejectedKind::Variable, None) => "this signature names a type variable",
+                    (FacadeRejectedKind::Function, None) => "this signature names a function type",
                 },
             ),
             Error::FacadeResultNotEffect(_, span) => {
                 primary(span, "this signature must return `Task (Result Failure a)`")
             }
-            Error::FacadeTaskMisplaced(_, span) => primary(
+            Error::FacadeTaskMisplaced(_, constructor, span) => primary(
                 span,
-                "this signature names `Task` outside the one position it may occupy",
+                match constructor {
+                    Some(_) => "this signature names a type that holds a `Task`",
+                    None => "this signature names `Task` outside the one position it may occupy",
+                },
             ),
             Error::FacadeConstrained(_, span) => {
                 primary(span, "a constraint on a facade signature")
@@ -4984,6 +5019,16 @@ impl PhaseError for Error {
     }
 }
 
+/// The words before a form a facade signature may not name, when it is `constructor` that
+/// holds it: "a union whose constructor `Handler.Handler` holds ". Empty for a form the
+/// signature writes itself.
+fn held_by_constructor(constructor: &Option<Name>) -> String {
+    match constructor {
+        Some(constructor) => format!("a union whose constructor `{}` holds ", constructor),
+        None => String::new(),
+    }
+}
+
 /// A "did you mean `X`?" suffix for a label message, when a suggestion was
 /// found — empty otherwise, so callers can always append the result without
 /// checking `is_some()` first (`ERR-7`). Mirrors the identically-named helper
@@ -5125,11 +5170,11 @@ impl From<Vec<Error>> for Error {
     }
 }
 
-/// Every piece of a facade signature [`check_facade_admitted_type`] walks: its
+/// Every piece of a facade signature [`facade_rejection`] walks: its
 /// parameters and its result, the top-level `Arrow`s separating them stripped
 /// away first. A facade is itself a function, so those are the one place an
 /// arrow is admitted — a parameter or a result that is itself a function type
-/// is what [`check_facade_admitted_type`] then rejects. A facade constant has
+/// is what [`facade_rejection`] then rejects. A facade constant has
 /// no top-level arrow to strip, so it is returned whole, as its own one piece.
 fn facade_signature_pieces(tpe: &Type) -> Vec<&Type> {
     match tpe {
@@ -5142,24 +5187,36 @@ fn facade_signature_pieces(tpe: &Type) -> Vec<&Type> {
     }
 }
 
-/// Whether `tpe` — one piece of a facade signature, as
-/// [`facade_signature_pieces`] cuts it up — is one of [the admitted
-/// types](../../docs/spec/interop.md#which-types-may-cross-the-boundary).
+/// What keeps `tpe` — one piece of a facade signature, as
+/// [`facade_signature_pieces`] cuts it up — from being one of [the admitted
+/// types](../../docs/spec/interop.md#which-types-may-cross-the-boundary), and where it
+/// sits, or `None` when it is one.
 ///
 /// A bare `Type::Variable` or a `Type::Arrow` anywhere inside `tpe` is
 /// rejected, the latter regardless of depth — a function type is inadmissible
-/// wherever it is found, not only at the top of the signature.
-/// `Type::Type`, `Type::Tuple` and `Type::Record` recurse into their own arguments or
-/// fields, which may still hide either form. `Type::Unit` is admitted: it has one
+/// wherever it is found, not only at the top of the signature, and that includes a
+/// constructor of a union `tpe` names, which `uncrossable` answers for
+/// ([`Uncrossable`]). `Task`'s own declaration is not asked about: where `Task` may be
+/// written is [`contains_task`]'s question. `Type::Unit` is admitted: it has one
 /// value, and the table gives it a predicate like any other admitted type.
-fn check_facade_admitted_type(tpe: &Type) -> Result<(), FacadeRejectedKind> {
+fn facade_rejection(
+    tpe: &Type,
+    uncrossable: &HashMap<QualName, Uncrossable>,
+) -> Option<(FacadeRejectedKind, Held)> {
+    let each = |tpe: &Type| facade_rejection(tpe, uncrossable);
     match tpe {
-        Type::Variable(_) => Err(FacadeRejectedKind::Variable),
-        Type::Arrow(_, _) => Err(FacadeRejectedKind::Function),
-        Type::Type(_, args) => args.iter().try_for_each(check_facade_admitted_type),
-        Type::Tuple(tuple) => tuple.iter().try_for_each(check_facade_admitted_type),
-        Type::Record(fields) => fields.values().try_for_each(check_facade_admitted_type),
-        Type::Unit => Ok(()),
+        Type::Variable(_) => Some((FacadeRejectedKind::Variable, Held::Written)),
+        Type::Arrow(_, _) => Some((FacadeRejectedKind::Function, Held::Written)),
+        Type::Type(name, args) => args.iter().find_map(each).or_else(|| {
+            if is_task_declaration(name) {
+                return None;
+            }
+            imported_holder(uncrossable, name, Form::Function)
+                .map(|constructor| (FacadeRejectedKind::Function, Held::By(constructor.clone())))
+        }),
+        Type::Tuple(tuple) => tuple.iter().find_map(each),
+        Type::Record(fields) => fields.values().find_map(each),
+        Type::Unit => None,
     }
 }
 
@@ -5194,25 +5251,20 @@ fn is_failure_declaration(name: &QualName) -> bool {
     is_core_declaration(name, "Task", "Failure")
 }
 
-/// Whether `Task` — recognised by [`is_task_declaration`], never by spelling —
-/// appears anywhere inside `tpe`, at the top or nested inside a tuple, a record's
-/// fields or another type's arguments.
+/// Where `Task` — recognised by [`is_task_declaration`], never by spelling —
+/// appears inside `tpe`, at the top or nested inside a tuple, a record's
+/// fields, another type's arguments or a constructor of a union `tpe` names.
 ///
 /// What [`Error::FacadeTaskMisplaced`] is raised from: `Task` may appear only
 /// as the whole of an unmarked facade's result
 /// (`docs/spec/interop.md#an-effectful-facade`), so every other piece of a
 /// facade signature, and the payload inside an accepted `Task (Result Failure
 /// a)` result, is walked with this rather than left to
-/// [`check_facade_admitted_type`], which does not know `Task` from any other
-/// union.
-fn contains_task(tpe: &Type) -> bool {
-    match tpe {
-        Type::Type(name, args) => is_task_declaration(name) || args.iter().any(contains_task),
-        Type::Tuple(tuple) => tuple.iter().any(contains_task),
-        Type::Record(fields) => fields.values().any(contains_task),
-        Type::Arrow(param, rest) => contains_task(param) || contains_task(rest),
-        Type::Variable(_) | Type::Unit => false,
-    }
+/// [`facade_rejection`], which passes over `Task` itself.
+fn contains_task(tpe: &Type, uncrossable: &HashMap<QualName, Uncrossable>) -> Option<Held> {
+    held(tpe, Form::Task, &mut |union| {
+        imported_holder(uncrossable, union, Form::Task).cloned()
+    })
 }
 
 /// Whether `tpe`'s own outermost constructor is `Task` — true of `Task Int`
@@ -5269,7 +5321,30 @@ pub fn effectful_result_payload(tpe: &Type) -> Option<&Type> {
 ///
 /// The first rule a signature breaks is its error. One bad signature does not hide the
 /// next: the caller records this one as broken and goes on to the next.
-fn check_facade_signature(function: &parser::Function, tpe: &Type) -> Result<(), Error> {
+///
+/// `interfaces` is what the module is checked against, which is how a constructor an
+/// error names is spelled.
+fn check_facade_signature(
+    function: &parser::Function,
+    tpe: &Type,
+    env: &RootEnvironment,
+    interfaces: &HashMap<Name, Interface>,
+) -> Result<(), Error> {
+    let uncrossable = env.uncrossable_unions();
+    let spelled = |held: Held| match held {
+        Held::Written => None,
+        Held::By(constructor) => Some(Name::new(
+            Spellings::of(env.module_name(), interfaces).spell(&constructor),
+        )),
+    };
+    let misplaced = |held: Held| {
+        Err(Error::FacadeTaskMisplaced(
+            function.name.clone(),
+            spelled(held),
+            function.annotation_span,
+        ))
+    };
+
     // Every parameter and the result — the arrows a facade's own
     // parameter list contributes stripped first, since a facade is
     // itself a function and that is the one place an arrow is
@@ -5277,14 +5352,15 @@ fn check_facade_signature(function: &parser::Function, tpe: &Type) -> Result<(),
     // (`docs/spec/interop.md#which-types-may-cross-the-boundary`).
     // Walked once and reused below for the `Task`-placement check.
     let pieces = facade_signature_pieces(tpe);
-    if let Some(kind) = pieces
+    if let Some((kind, held)) = pieces
         .iter()
         .copied()
-        .find_map(|piece| check_facade_admitted_type(piece).err())
+        .find_map(|piece| facade_rejection(piece, uncrossable))
     {
         return Err(Error::FacadeTypeNotAdmitted(
             function.name.clone(),
             kind,
+            spelled(held),
             function.annotation_span,
         ));
     }
@@ -5296,18 +5372,19 @@ fn check_facade_signature(function: &parser::Function, tpe: &Type) -> Result<(),
     // so nothing here still hides a bare type variable or function
     // type for `contains_task` to misread.
     if let Some((&result, parameters)) = pieces.split_last() {
-        if parameters.iter().copied().any(contains_task) {
-            return Err(Error::FacadeTaskMisplaced(
-                function.name.clone(),
-                function.annotation_span,
-            ));
+        if let Some(held) = parameters
+            .iter()
+            .copied()
+            .find_map(|parameter| contains_task(parameter, uncrossable))
+        {
+            return misplaced(held);
         }
 
         // The result is held to the required effect shape unless the
         // signature says `unsafe` (`DEC-12` decision 1 and 7): an
         // unmarked facade's result must be exactly
         // `Task (Result Failure a)`, and `unsafe` is what removes that
-        // requirement rather than any shape `check_facade_admitted_type`
+        // requirement rather than any shape `facade_rejection`
         // already accepted. `Task` still may not appear anywhere else —
         // nested in the payload `a` above, nested under some other type
         // (`Maybe (Task Int)`), or anywhere at all in an `unsafe`
@@ -5319,21 +5396,16 @@ fn check_facade_signature(function: &parser::Function, tpe: &Type) -> Result<(),
         // what keeps the two error variants pointed at what each is
         // actually about.
         if function.marked_unsafe {
-            if contains_task(result) {
-                return Err(Error::FacadeTaskMisplaced(
-                    function.name.clone(),
-                    function.annotation_span,
-                ));
+            if let Some(held) = contains_task(result, uncrossable) {
+                return misplaced(held);
             }
         } else if is_task_applied(result) {
             match effectful_result_payload(result) {
-                Some(payload) if contains_task(payload) => {
-                    return Err(Error::FacadeTaskMisplaced(
-                        function.name.clone(),
-                        function.annotation_span,
-                    ));
+                Some(payload) => {
+                    if let Some(held) = contains_task(payload, uncrossable) {
+                        return misplaced(held);
+                    }
                 }
-                Some(_) => {}
                 None => {
                     return Err(Error::FacadeResultNotEffect(
                         function.name.clone(),
@@ -5341,11 +5413,8 @@ fn check_facade_signature(function: &parser::Function, tpe: &Type) -> Result<(),
                     ));
                 }
             }
-        } else if contains_task(result) {
-            return Err(Error::FacadeTaskMisplaced(
-                function.name.clone(),
-                function.annotation_span,
-            ));
+        } else if let Some(held) = contains_task(result, uncrossable) {
+            return misplaced(held);
         } else {
             return Err(Error::FacadeResultNotEffect(
                 function.name.clone(),
@@ -5593,6 +5662,10 @@ pub fn canonicalize_recovering(
             env.insert_top_level_value(f.name.clone());
         }
 
+        let check_signature = |function: &parser::Function, tpe: &Type| {
+            check_facade_signature(function, tpe, &env, interfaces)
+        };
+
         // Iterate on values. A signature that is rejected is recorded as broken, with
         // its type when that canonicalized.
         let iter = source.functions.iter().map(|function| {
@@ -5612,10 +5685,8 @@ pub fn canonicalize_recovering(
             if let Some(chunks) = unparsed.get(&function.name) {
                 return Err(match tpe {
                     Some(Ok(tpe)) => {
-                        let mut errors: Vec<Error> = check_facade_signature(function, &tpe)
-                            .err()
-                            .into_iter()
-                            .collect();
+                        let mut errors: Vec<Error> =
+                            check_signature(function, &tpe).err().into_iter().collect();
                         errors.extend(repeated);
                         Rejected::unparsed(function, Some((tpe, Vec::new())), errors, chunks)
                     }
@@ -5635,10 +5706,8 @@ pub fn canonicalize_recovering(
                 let binding = facade_binding_declared(function);
                 return Err(match tpe {
                     Some(Ok(tpe)) => {
-                        let mut errors: Vec<Error> = check_facade_signature(function, &tpe)
-                            .err()
-                            .into_iter()
-                            .collect();
+                        let mut errors: Vec<Error> =
+                            check_signature(function, &tpe).err().into_iter().collect();
                         errors.extend(repeated);
                         errors.extend(binding);
                         Rejected::new(function, Some((tpe, Vec::new())), errors)
@@ -5664,10 +5733,8 @@ pub fn canonicalize_recovering(
                 // binding's. A missing signature is that error as well.
                 return Err(match tpe {
                     Some(Ok(tpe)) => {
-                        let mut errors: Vec<Error> = check_facade_signature(function, &tpe)
-                            .err()
-                            .into_iter()
-                            .collect();
+                        let mut errors: Vec<Error> =
+                            check_signature(function, &tpe).err().into_iter().collect();
                         errors.push(binding);
                         Rejected::new(function, Some((tpe, Vec::new())), errors)
                     }
@@ -5696,7 +5763,7 @@ pub fn canonicalize_recovering(
                 }
             };
 
-            match check_facade_signature(function, &tpe) {
+            match check_signature(function, &tpe) {
                 Ok(()) => {}
                 Err(error) => {
                     return Err(Rejected::new(
@@ -6006,6 +6073,7 @@ pub fn canonicalize_recovering(
             classes,
             instances,
             imported_instances: env.imported_instances().to_vec(),
+            imported_uncrossable_unions: env.uncrossable_unions().clone(),
             values,
             broken,
             binding_foreign: source.binding_foreign,

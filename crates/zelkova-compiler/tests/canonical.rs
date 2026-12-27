@@ -7197,8 +7197,8 @@ fn unsafe_is_a_facade_constant_name() {
 /// A type variable at the top of a facade signature — the simplest shape the
 /// walk rejects.
 ///
-/// Verified to fail by neutralising `check_facade_admitted_type` to always
-/// return `Ok(())`: the module then canonicalizes cleanly and `expect_err`
+/// Verified to fail by neutralising `facade_rejection` to always
+/// return `None`: the module then canonicalizes cleanly and `expect_err`
 /// panics.
 #[test]
 fn facade_signature_over_bare_variable_is_rejected() {
@@ -7214,7 +7214,7 @@ fn facade_signature_over_bare_variable_is_rejected() {
     assert_eq!(errors.len(), 1, "got {:?}", errors);
 
     match &errors[0] {
-        canonical::Error::FacadeTypeNotAdmitted(name, kind, _) => {
+        canonical::Error::FacadeTypeNotAdmitted(name, kind, ..) => {
             assert_eq!(name.as_str(), "equal");
             assert_eq!(*kind, canonical::FacadeRejectedKind::Variable);
         }
@@ -7238,8 +7238,8 @@ fn facade_signature_over_bare_variable_is_rejected() {
 /// example (`count`) names, and the one that proves the walk descends past
 /// the first arrow rather than stopping at it.
 ///
-/// Verified to fail by neutralising `check_facade_admitted_type`'s
-/// `Type::Arrow` arm to `Ok(())` instead of `Err(FacadeRejectedKind::Function)`:
+/// Verified to fail by neutralising `facade_rejection`'s
+/// `Type::Arrow` arm to `None`:
 /// the module then canonicalizes cleanly and `expect_err` panics.
 #[test]
 fn facade_signature_over_function_type_is_rejected() {
@@ -7253,7 +7253,7 @@ fn facade_signature_over_function_type_is_rejected() {
     assert_eq!(errors.len(), 1, "got {:?}", errors);
 
     match &errors[0] {
-        canonical::Error::FacadeTypeNotAdmitted(name, kind, _) => {
+        canonical::Error::FacadeTypeNotAdmitted(name, kind, ..) => {
             assert_eq!(name.as_str(), "count");
             assert_eq!(*kind, canonical::FacadeRejectedKind::Function);
         }
@@ -7331,6 +7331,7 @@ fn widgets_task_interface() -> (zelkova_compiler::name::Name, Interface) {
         values: HashMap::new(),
         unions,
         opaque_declarations: Default::default(),
+        uncrossable_unions: Default::default(),
         aliases: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
@@ -7482,7 +7483,7 @@ fn task_as_an_argument_is_rejected() {
         .expect_err("`Task` may not be named as a facade's argument");
 
     match errors.as_slice() {
-        [canonical::Error::FacadeTaskMisplaced(name, _)] => {
+        [canonical::Error::FacadeTaskMisplaced(name, ..)] => {
             assert_eq!(name.as_str(), "run");
         }
         other => panic!("expected one FacadeTaskMisplaced, got {:?}", other),
@@ -7509,7 +7510,7 @@ fn task_nested_in_another_type_as_a_result_is_rejected() {
         .expect_err("`Task` nested inside `Maybe` is not the required result shape");
 
     match errors.as_slice() {
-        [canonical::Error::FacadeTaskMisplaced(name, _)] => {
+        [canonical::Error::FacadeTaskMisplaced(name, ..)] => {
             assert_eq!(name.as_str(), "run");
         }
         other => panic!("expected one FacadeTaskMisplaced, got {:?}", other),
@@ -7536,7 +7537,7 @@ fn task_nested_in_the_payload_is_rejected() {
         .expect_err("`Task` inside the payload `a` is not admitted");
 
     match errors.as_slice() {
-        [canonical::Error::FacadeTaskMisplaced(name, _)] => {
+        [canonical::Error::FacadeTaskMisplaced(name, ..)] => {
             assert_eq!(name.as_str(), "run");
         }
         other => panic!("expected one FacadeTaskMisplaced, got {:?}", other),
@@ -7563,7 +7564,7 @@ fn unsafe_facade_returning_task_is_rejected() {
         canonicalize_with_effects(source).expect_err("`unsafe` does not admit `Task` as a result");
 
     match errors.as_slice() {
-        [canonical::Error::FacadeTaskMisplaced(name, _)] => {
+        [canonical::Error::FacadeTaskMisplaced(name, ..)] => {
             assert_eq!(name.as_str(), "run");
         }
         other => panic!("expected one FacadeTaskMisplaced, got {:?}", other),
@@ -7591,7 +7592,7 @@ fn unsafe_facade_task_as_an_argument_is_rejected() {
         .expect_err("`unsafe` grants no exemption from `Task` as a facade's argument");
 
     match errors.as_slice() {
-        [canonical::Error::FacadeTaskMisplaced(name, _)] => {
+        [canonical::Error::FacadeTaskMisplaced(name, ..)] => {
             assert_eq!(name.as_str(), "run");
         }
         other => panic!("expected one FacadeTaskMisplaced, got {:?}", other),
@@ -8689,8 +8690,8 @@ fn unit_as_constraint_context_is_rejected() {
 /// (`docs/spec/interop.md#which-types-may-cross-the-boundary`), as a facade's
 /// parameter, as its result, and as a tuple's element.
 ///
-/// Verified to fail by changing `check_facade_admitted_type`'s `Type::Unit` arm
-/// to `Err(FacadeRejectedKind::Variable)`: the module is then rejected and
+/// Verified to fail by changing `facade_rejection`'s `Type::Unit` arm
+/// to a `FacadeRejectedKind::Variable`: the module is then rejected and
 /// `expect` panics.
 #[test]
 fn facade_signature_over_unit_is_accepted() {
@@ -9298,6 +9299,7 @@ fn lib_interface(incomplete: bool) -> HashMap<zelkova_compiler::name::Name, Inte
         values: HashMap::new(),
         unions: HashMap::new(),
         opaque_declarations: Default::default(),
+        uncrossable_unions: Default::default(),
         aliases: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
@@ -10004,7 +10006,7 @@ fn two_failed_chunks_naming_one_value_are_kept_apart() {
 /// facade signature: an annotation that parsed and breaks one is reported beside the
 /// syntax error, as it is for any other facade.
 ///
-/// Mutation-checked by replacing `check_facade_signature(function, &tpe).err()` in the
+/// Mutation-checked by replacing `check_signature(function, &tpe).err()` in the
 /// failed-chunk branch of the facade loop with `None`: the error is silenced and the
 /// assertion goes red.
 #[test]
@@ -10655,7 +10657,7 @@ fn a_record_type_is_not_a_constraint() {
 /// function type inside a field is rejected as one anywhere else is, and a record of
 /// admitted fields is not.
 ///
-/// Mutation-checked by making `check_facade_admitted_type`'s record arm answer `Ok(())`:
+/// Mutation-checked by making `facade_rejection`'s record arm answer `None`:
 /// `apply` then canonicalizes and the first assertion goes red.
 #[test]
 fn a_facade_record_is_admitted_when_its_fields_are() {
@@ -10666,7 +10668,7 @@ fn a_facade_record_is_admitted_when_its_fields_are() {
     "#})
     .expect_err("a function type inside a record cannot cross");
     match errors.as_slice() {
-        [canonical::Error::FacadeTypeNotAdmitted(name, kind, _)] => {
+        [canonical::Error::FacadeTypeNotAdmitted(name, kind, ..)] => {
             assert_eq!(name.as_str(), "apply");
             assert_eq!(*kind, canonical::FacadeRejectedKind::Function);
         }
@@ -10705,7 +10707,7 @@ fn task_inside_a_record_field_is_rejected() {
             .expect_err("`Task` inside a record's field is not admitted");
 
         match errors.as_slice() {
-            [canonical::Error::FacadeTaskMisplaced(name, _)] => {
+            [canonical::Error::FacadeTaskMisplaced(name, ..)] => {
                 assert_eq!(name.as_str(), "f");
             }
             other => panic!("expected one FacadeTaskMisplaced, got {:?}", other),
@@ -17724,6 +17726,7 @@ fn a_list_literal_is_not_reported_when_the_list_module_is_what_failed() {
         values: HashMap::new(),
         unions: HashMap::new(),
         opaque_declarations: Default::default(),
+        uncrossable_unions: Default::default(),
         aliases: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
@@ -18139,6 +18142,7 @@ fn a_list_pattern_is_not_reported_when_the_list_module_is_what_failed() {
         values: HashMap::new(),
         unions: HashMap::new(),
         opaque_declarations: Default::default(),
+        uncrossable_unions: Default::default(),
         aliases: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
@@ -18562,6 +18566,7 @@ fn prefix_negation_is_not_reported_when_basics_is_what_failed() {
         values: HashMap::new(),
         unions: HashMap::new(),
         opaque_declarations: Default::default(),
+        uncrossable_unions: Default::default(),
         aliases: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
@@ -19292,7 +19297,7 @@ fn a_facade_signature_is_judged_as_what_its_aliases_name() {
         assert!(
             matches!(
                 errors.as_slice(),
-                [canonical::Error::FacadeTypeNotAdmitted(_, found, _)] if *found == kind
+                [canonical::Error::FacadeTypeNotAdmitted(_, found, ..)] if *found == kind
             ),
             "{signature}: got {:?}",
             errors
@@ -19597,5 +19602,439 @@ fn an_alias_in_a_facade_is_one_error() {
         matches!(errors.as_slice(), [canonical::Error::TypeDeclared(..)]),
         "got {:?}",
         errors
+    );
+}
+
+// ── BUG-45: a union a facade signature names is read through its constructors ─
+//
+// A union's predicate checks what each constructor declares, so
+// `docs/spec/interop.md#what-a-facade-signature-may-not-name` reaches into the
+// declaration, wherever it was written and whatever its module exposes of it.
+
+/// The interfaces a facade is checked against once each of `modules` — a package, the
+/// spelling the test package imports the module by, and its source — has canonicalized in
+/// turn against the ones before it. An empty spelling is a module the test package cannot
+/// import, which it reaches through the modules that do.
+fn interfaces_of(
+    modules: &[(&str, &str, &str)],
+) -> HashMap<zelkova_compiler::name::Name, Interface> {
+    let mut all = effect_interfaces();
+    all.extend([maybe_interface()]);
+    let mut importable = all.clone();
+    for (package, spelling, source) in modules {
+        let package = zelkova_compiler::PackageName::new(*package).expect("a legal package name");
+        let module = canonical::canonicalize(&package, &all, &support::parse_source(source))
+            .unwrap_or_else(|errors| panic!("expected {} to canonicalize: {:?}", source, errors));
+        let interface = module.to_interface(None);
+        all.insert(module.name.name().clone(), interface.clone());
+        if !spelling.is_empty() {
+            importable.insert((*spelling).into(), interface);
+        }
+    }
+    importable
+}
+
+/// What refuses the facade signature `f : signature`, whose module writes `imports`: the
+/// form found and the constructor named, `None` when the signature is admitted. A `Task`
+/// is answered as `"Task"`.
+fn refusal(
+    interfaces: &HashMap<zelkova_compiler::name::Name, Interface>,
+    imports: &str,
+    signature: &str,
+) -> Option<(&'static str, Option<String>)> {
+    let source = format!("module foreign Test exposing (f)\n\n{imports}\n\n{signature}\n");
+    let errors = match canonicalize_with_interfaces(&source, interfaces) {
+        Ok(_) => return None,
+        Err(errors) => errors,
+    };
+    let (kind, constructor) = match errors.as_slice() {
+        [canonical::Error::FacadeTypeNotAdmitted(_, kind, constructor, _)] => match kind {
+            canonical::FacadeRejectedKind::Function => ("function", constructor),
+            canonical::FacadeRejectedKind::Variable => ("variable", constructor),
+        },
+        [canonical::Error::FacadeTaskMisplaced(_, constructor, _)] => ("Task", constructor),
+        other => panic!("{signature}: unexpected errors {:?}", other),
+    };
+    Some((kind, constructor.as_ref().map(|name| name.to_string())))
+}
+
+fn held(kind: &'static str, constructor: &str) -> Option<(&'static str, Option<String>)> {
+    Some((kind, Some(constructor.to_string())))
+}
+
+/// A union whose constructor holds a function type is refused as a result and as an
+/// argument, each signature with its own error, the caret on the signature and the
+/// constructor named.
+///
+/// Mutation-checked by dropping the `imported_holder` lookup of `facade_rejection`: both
+/// signatures canonicalize.
+#[test]
+fn a_facade_over_a_union_holding_a_function_is_rejected() {
+    use zelkova_compiler::PhaseError;
+
+    let interfaces = interfaces_of(&[(
+        "test-project",
+        "Handler",
+        indoc::indoc! {r#"
+            module Handler exposing (Handler(..))
+
+            type Handler
+              = Handler (Int -> Int)
+        "#},
+    )]);
+    let source = indoc::indoc! {r#"
+        module foreign Test exposing (first, run)
+
+        import Handler exposing (Handler)
+
+        unsafe first : Int -> Handler
+        unsafe run : Handler -> Int
+    "#};
+    let errors = canonicalize_with_interfaces(source, &interfaces)
+        .expect_err("a union holding a function may not cross");
+
+    let [first, run] = errors.as_slice() else {
+        panic!("expected two errors, got {:?}", errors);
+    };
+    for (error, name, annotation) in [
+        (first, "first", "unsafe first : Int -> Handler"),
+        (run, "run", "unsafe run : Handler -> Int"),
+    ] {
+        assert!(
+            matches!(
+                error,
+                canonical::Error::FacadeTypeNotAdmitted(
+                    _,
+                    canonical::FacadeRejectedKind::Function,
+                    ..
+                )
+            ),
+            "got {:?}",
+            error
+        );
+        assert_eq!(
+            error.message(),
+            format!(
+                "`{name}` is a `module foreign` facade signature naming a union whose \
+                 constructor `Handler.Handler` holds a function type, which no target can \
+                 check at the boundary"
+            )
+        );
+        assert_eq!(
+            label_ranges(error),
+            vec![(true, range_of(source, annotation))]
+        );
+    }
+}
+
+/// A function type is found wherever a constructor's declaration puts it: directly, in a
+/// tuple, in a record's field, in an argument of another union, behind an alias, beside a
+/// variable the signature applies to an admitted type, and in another union's constructor,
+/// which is then the one named. A union applied to a function type is refused for what the
+/// signature writes, with no constructor named.
+///
+/// Mutation-checked one row at a time, by making the arm of `boundary::held` that walks
+/// into it — the tuple's, the record's, an argument's, a named union's — answer `None`.
+#[test]
+fn a_facade_finds_a_function_anywhere_in_a_constructor() {
+    let interfaces = interfaces_of(&[(
+        "test-project",
+        "Lib",
+        indoc::indoc! {r#"
+            module Lib exposing (..)
+
+            type alias Op = Int -> Int
+
+            type Direct = Direct Int (Int -> Int)
+
+            type InTuple = InTuple (Int, Int -> Int)
+
+            type InRecord = InRecord { run : Int -> Int }
+
+            type Box a = Empty | Box a
+
+            type InArgument = InArgument (Box (Int -> Int))
+
+            type InAlias = InAlias Op
+
+            type Wrap a = Plain a | Wrap (a -> Int)
+
+            type Outer = Outer (Box InTuple)
+        "#},
+    )]);
+    let refusal = |signature: &str| refusal(&interfaces, "import Lib exposing (..)", signature);
+
+    for (tpe, constructor) in [
+        ("Direct", "Lib.Direct"),
+        ("InTuple", "Lib.InTuple"),
+        ("InRecord", "Lib.InRecord"),
+        ("InArgument", "Lib.InArgument"),
+        ("InAlias", "Lib.InAlias"),
+        ("Wrap Int", "Lib.Wrap"),
+        ("Outer", "Lib.InTuple"),
+        ("Box Outer", "Lib.InTuple"),
+        ("(Int, { x : Direct })", "Lib.Direct"),
+    ] {
+        for signature in [
+            format!("unsafe f : {tpe} -> Int"),
+            format!("unsafe f : Int -> {tpe}"),
+        ] {
+            assert_eq!(
+                refusal(&signature),
+                held("function", constructor),
+                "{signature}"
+            );
+        }
+    }
+
+    assert_eq!(
+        refusal("unsafe f : Box (Int -> Int) -> Int"),
+        Some(("function", None))
+    );
+    assert_eq!(refusal("unsafe f : Box a -> Int"), Some(("variable", None)));
+    assert_eq!(refusal("unsafe f : Box (Box Int) -> Box Bool"), None);
+}
+
+/// A recursive union, two that name each other and one that is recursive at an ever larger
+/// type are each read once. They are admitted when nothing they hold is refused, and when
+/// something is, every union of the cycle is refused for it.
+///
+/// Mutation-checked by dropping the `seen.insert` test of `boundary::holder`: the test
+/// overflows its stack.
+#[test]
+fn a_facade_reads_a_recursive_union_once() {
+    let interfaces = interfaces_of(&[(
+        "test-project",
+        "Lib",
+        indoc::indoc! {r#"
+            module Lib exposing (..)
+
+            type Tree a = Leaf | Node (Tree a) a (Tree a)
+
+            type Even = Zero | Even Odd
+
+            type Odd = Odd Even
+
+            type Nest a = Flat a | Nest (Nest (a, a))
+
+            type Ping = Ping Pong
+
+            type Pong = Pong Ping (Int -> Int)
+
+            type Deep a = Deep (Deep (a, a)) (a -> Int)
+        "#},
+    )]);
+
+    for (tpe, refused) in [
+        ("Tree Int", None),
+        ("Even", None),
+        ("Odd", None),
+        ("Nest Int", None),
+        ("Ping", held("function", "Lib.Pong")),
+        ("Pong", held("function", "Lib.Pong")),
+        ("Deep Int", held("function", "Lib.Deep")),
+    ] {
+        assert_eq!(
+            refusal(
+                &interfaces,
+                "import Lib exposing (..)",
+                &format!("unsafe f : Int -> {tpe}")
+            ),
+            refused,
+            "{tpe}"
+        );
+    }
+}
+
+/// What a union holds is known however little of it the facade can name: a union exposed
+/// without its constructors, one whose module does not expose it at all, one declared in a
+/// module the facade does not import, and one only an alias reaches.
+///
+/// Mutation-checked by filtering what `to_interface` publishes down to the module's own
+/// unions, which admits `Outer` and `Alias`, and by reading the exposed unions alone
+/// (`&unions` for `&self.types`), which admits every one of them.
+#[test]
+fn a_facade_sees_through_what_a_module_does_not_expose() {
+    let interfaces = interfaces_of(&[
+        (
+            "test-project",
+            "Hidden",
+            indoc::indoc! {r#"
+                module Hidden exposing (Handler)
+
+                type Handler = Handler (Int -> Int)
+            "#},
+        ),
+        (
+            "test-project",
+            "Lib",
+            indoc::indoc! {r#"
+                module Lib exposing (Outer, Private(..), Alias)
+
+                import Hidden exposing (Handler)
+
+                type Outer = Outer Int Handler
+
+                type Secret = Secret (Int -> Int)
+
+                type Private = Private Secret
+
+                type alias Alias = Maybe Handler
+            "#},
+        ),
+    ]);
+    let imports = "import Lib exposing (Outer, Private, Alias)";
+
+    for (tpe, constructor) in [
+        ("Outer", "Hidden.Handler"),
+        ("Private", "Lib.Secret"),
+        ("Alias", "Hidden.Handler"),
+    ] {
+        assert_eq!(
+            refusal(&interfaces, imports, &format!("unsafe f : {tpe} -> Int")),
+            held("function", constructor),
+            "{tpe}"
+        );
+    }
+    assert_eq!(
+        refusal(
+            &interfaces,
+            "import Hidden exposing (Handler)",
+            "unsafe f : Handler -> Int"
+        ),
+        held("function", "Hidden.Handler")
+    );
+}
+
+/// The declarations of another package are read as the facade's own package's are. A
+/// constructor is spelled as this package writes its module, and under its package's
+/// namespace when this package cannot import it, so it is not mistaken for a local one of
+/// the same module and name.
+///
+/// Mutation-checked by naming the constructor with `to_name()` in `check_facade_signature`:
+/// both read `Handler.Handler`.
+#[test]
+fn a_facade_names_a_constructor_of_another_package_by_its_namespace() {
+    let handler = indoc::indoc! {r#"
+        module Handler exposing (Handler)
+
+        type Handler = Handler (Int -> Int)
+    "#};
+    let direct = interfaces_of(&[("acme-widgets", "AcmeWidgets.Handler", handler)]);
+    assert_eq!(
+        refusal(
+            &direct,
+            "import AcmeWidgets.Handler as H",
+            "unsafe f : H.Handler -> Int"
+        ),
+        held("function", "AcmeWidgets.Handler.Handler")
+    );
+
+    let transitive = interfaces_of(&[
+        ("acme-widgets", "", handler),
+        (
+            "acme-mid",
+            "AcmeMid.Lib",
+            indoc::indoc! {r#"
+                module Lib exposing (Outer)
+
+                import Handler exposing (Handler)
+
+                type Outer = Outer Handler
+            "#},
+        ),
+    ]);
+    assert_eq!(
+        refusal(
+            &transitive,
+            "import AcmeMid.Lib exposing (Outer)",
+            "unsafe f : Int -> Outer"
+        ),
+        held("function", "AcmeWidgets.Handler.Handler")
+    );
+}
+
+/// A `Task` a constructor holds is a `Task` inside another type, in an argument, in an
+/// `unsafe` result, in an effectful result's payload and in a result that is no `Task`.
+///
+/// Mutation-checked by making the lookup `contains_task` hands `held` answer `None`: the
+/// first three are admitted and the last is `FacadeResultNotEffect`.
+#[test]
+fn a_task_inside_a_constructor_is_misplaced_in_a_facade() {
+    use zelkova_compiler::PhaseError;
+
+    let interfaces = interfaces_of(&[(
+        "test-project",
+        "Lib",
+        indoc::indoc! {r#"
+            module Lib exposing (Job)
+
+            import Task exposing (Task)
+
+            type Job = Job Int (Maybe (Task Int))
+        "#},
+    )]);
+    let imports = "import Lib exposing (Job)\nimport Task exposing (Task, Failure)";
+
+    for signature in [
+        "unsafe f : Job -> Int",
+        "unsafe f : Int -> Job",
+        "f : Int -> Task (Result Failure Job)",
+        "f : Int -> Job",
+    ] {
+        assert_eq!(
+            refusal(&interfaces, imports, signature),
+            held("Task", "Lib.Job"),
+            "{signature}"
+        );
+    }
+
+    let errors = canonicalize_with_interfaces(
+        "module foreign Test exposing (f)\n\nimport Lib exposing (Job)\n\nunsafe f : Job -> Int\n",
+        &interfaces,
+    )
+    .expect_err("a `Task` may not cross");
+    assert_eq!(
+        errors[0].message(),
+        "`f` names a union whose constructor `Lib.Job` holds `Task` somewhere other than the \
+         whole of an unmarked facade's result"
+    );
+}
+
+/// `Task`'s own declaration holds functions, and `Task (Result Failure a)` is still what an
+/// effectful facade returns: `Task` is known by name and never read through. `Failure`,
+/// `Result` and `Maybe` hold nothing that is refused.
+///
+/// Mutation-checked by dropping the `is_task_declaration` filter of
+/// `boundary::uncrossable_unions` together with the one in `facade_rejection`: the
+/// signature is refused, naming `Task.Task`.
+#[test]
+fn a_facade_does_not_read_through_task() {
+    let interfaces = interfaces_of(&[(
+        "zelkova-core",
+        "Task",
+        indoc::indoc! {r#"
+            module Task exposing (Task, Failure(..), Done)
+
+            type Task a = Task ((a -> Done) -> Done)
+
+            type Done = Bounce (() -> Done) | Halt
+
+            type Failure = Threw String | Malformed String
+        "#},
+    )]);
+    let imports = "import Task exposing (Task, Failure, Done)";
+
+    assert_eq!(
+        refusal(
+            &interfaces,
+            imports,
+            "f : Maybe Failure -> Task (Result Failure (Maybe Int))"
+        ),
+        None
+    );
+    assert_eq!(
+        refusal(&interfaces, imports, "unsafe f : Done -> Int"),
+        held("function", "Task.Bounce")
     );
 }

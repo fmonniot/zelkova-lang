@@ -369,6 +369,17 @@ pub struct Interface {
     /// records the module that declared it, which is what recognises the same instance
     /// arriving by two routes as one.
     pub instances: Vec<canonical::PublishedInstance>,
+    /// Every union known in the module to hold a function type or a `Task` in one of its
+    /// constructors, at any depth, by its declaration's name: the ones the module declares,
+    /// and every one an import brought the news of.
+    ///
+    /// The `exposing` header does not filter it, and it travels through every import,
+    /// transitively, as [`instances`](Self::instances) does: a type the module exposes, or
+    /// an alias, can hold a union it does not, declared in a module an importer never
+    /// names. Only the check of a `module foreign` facade's signatures reads it, and it
+    /// makes nothing nameable. A hand-built interface that leaves it empty says every union
+    /// it carries may cross.
+    pub uncrossable_unions: HashMap<QualName, canonical::Uncrossable>,
     /// The file this interface's module was read from, when the caller knows it.
     ///
     /// It is what makes a diagnostic about an imported name able to underline that
@@ -421,6 +432,7 @@ impl Interface {
             classes: HashMap::new(),
             derivable_classes: HashSet::new(),
             instances: Vec::new(),
+            uncrossable_unions: HashMap::new(),
             file: Some(file),
             incomplete: true,
         }

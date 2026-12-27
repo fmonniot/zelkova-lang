@@ -149,7 +149,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-42 | bug | low | closed 2026-12-27 | A module-name collision with a test-dependency's module is found only after `src/` checks |
 | BUG-43 | bug | high | closed 2026-09-28 | A call to another module's function of two or more parameters is emitted one argument at a time against a plain n-ary function |
 | BUG-44 | bug | medium | closed 2026-10-05 | `Float` arithmetic aborts at the `Int` facade's boundary check |
-| [BUG-45](bug-45.md) | bug | low | open | A facade signature may name a union whose constructors hold a type no predicate decides |
+| BUG-45 | bug | low | closed 2026-12-27 | A facade signature may name a union whose constructors hold a type no predicate decides |
 | BUG-46 | bug | low | closed 2026-10-05 | `Js.Utils.compareInt` and `compareFloat` declare an `Int` result their companion returns as a number |
 | BUG-47 | bug | low | closed 2026-12-13 | A qualified name an imported module does not expose is reported as under the importing module |
 | BUG-48 | bug | medium | closed 2026-10-05 | `Js.Utils`'s structural equality throws a `ReferenceError` on a value nested more than a hundred deep |
