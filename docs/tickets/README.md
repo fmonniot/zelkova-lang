@@ -163,6 +163,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [BUG-56](bug-56.md) | bug | low | open | A trailing space after an annotation is reported as an annotation standing apart |
 | [BUG-57](bug-57.md) | bug | medium | open | A diagnostic in a file with `\r\n` line endings underlines the wrong text |
 | [BUG-58](bug-58.md) | bug | medium | open | A derived instance in another module cannot reach a declaration its class's derivation names and the class's module does not expose |
+| [BUG-59](bug-59.md) | bug | low | open | A `case` branch one column right of its siblings is accepted |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |
@@ -172,7 +173,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-8](err-8.md) | task | — | open | Let a phase report a warning |
 | ERR-9 | task | — | closed 2026-08-28 | Span `parser::Exposed`, so an exposing list can be underlined |
 | [ERR-10](err-10.md) | task | — | open | Give a phase its first real warning: unused imports in canonicalization |
-| [ERR-11](err-11.md) | task | — | open | A `case` branch indented deeper than its siblings is absorbed, and the error names the wrong token |
+| ERR-11 | task | — | closed 2026-12-26 | A `case` branch indented deeper than its siblings is absorbed, and the error names the wrong token |
 | ERR-12 | task | — | closed 2026-12-15 | Leading indentation before `module` is rejected only by accident, and the caret lands on an unrelated line |
 | ERR-13 | task | — | closed 2026-10-03 | A type error spells the numeric-literal type `number`, which the language reads as an ordinary type variable |
 | ERR-14 | task | — | closed 2026-12-12 | A qualified name whose module is not imported is reported as a missing value |

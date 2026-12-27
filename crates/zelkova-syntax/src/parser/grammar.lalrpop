@@ -455,7 +455,10 @@ TailExpr: Expression = {
 //
 // Parentheses around a pattern are grouping and build no node, as in `AtomicExpr`:
 // `(Circle n)` has the span of `Circle n`.
-Pattern: Pattern = {
+//
+// It is an entry point as well: `parser::branch_arrow` asks whether the start of a line is
+// a whole pattern.
+pub Pattern: Pattern = {
     ConsTier,
 }
 

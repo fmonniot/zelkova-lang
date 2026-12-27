@@ -90,19 +90,19 @@ different lifetimes. The rule — *this source is rejected* — is permanent. Th
 describing today's error is temporary, and it becomes false the moment someone improves
 the diagnostic.
 
-The Layout chapter has one of these: a `case` branch indented deeper than its siblings
-([ERR-11](../tickets/err-11.md)). Rejection is the intended behaviour *and* what happens
-today, so a bare `expect=parse-error` stays green straight through that fix — and the
-prose explaining that the grammar "trips on the second `->`" would quietly become a lie.
+The Layout chapter had one of these: a `case` branch indented deeper than its siblings
+([ERR-11](../tickets/README.md)). Rejection was the intended behaviour *and* what happened,
+so a bare `expect=parse-error` would have stayed green straight through that fix — and the
+prose explaining that the grammar "trips on the second `->`" would quietly have become a lie.
 
-So pin the reason: that block is tagged `expect=parse-error:UnexpectedToken`, naming
-the wrong-but-current error deliberately. When ERR-11 lands and the error becomes a proper
-`LayoutError`, that block goes **red**, and whoever fixed the diagnostic has to update the
-paragraph describing it in the same change.
+So pin the reason: that block was tagged `expect=parse-error:UnexpectedToken`, naming the
+wrong error deliberately. When ERR-11 made the error a proper `LayoutError`, the block went
+**red**, and whoever fixed the diagnostic had to update the paragraph describing it in the
+same change.
 
 Two consequences, both deliberate. **First**, this reads as being in tension with *A spec
 change and a semantics change do not share a diff*, below — pinning the reason
-guarantees that whoever fixes ERR-11 edits `docs/spec/layout.md` in the same PR to get
+guarantees that whoever fixes the diagnostic edits the chapter in the same PR to get
 green. That is the wanted outcome and not the shape that rule is aimed at. What it forces
 is a small, prose-only edit, written by the one person who has just read the code the
 paragraph describes; what the rule forbids is deciding what the language *is* inside the
@@ -110,7 +110,7 @@ diff that changes what the compiler *does*. A red block is the mechanism that ma
 first happen; the rule is what stops it becoming the second.
 
 **Second**, the guarantee is narrower than "the stale sentence cannot survive". The pin is
-on the error *variant* only, so an ERR-11 fix that produced a different but still
+on the error *variant* only, so a fix that produced a different but still
 `UnexpectedToken` error would leave the block green with the stale paragraph intact.
 Pinning the token as well is possible and is deliberately not done: wiring that much
 grammar detail into a prose document costs more than the residual risk is worth.

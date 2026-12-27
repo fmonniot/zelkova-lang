@@ -280,6 +280,42 @@ impl Error {
                     "every member of a `class` or `instance` starts on the column of the first one".to_owned()
                 ]),
 
+            Error::Layout(LayoutError::MisalignedBranch {
+                token,
+                branch_column,
+                nested_column,
+            }) => {
+                let column = token.span.start.column;
+                let (message, label) = match nested_column {
+                    None => (
+                        "this `case` branch is indented further than the ones above it",
+                        format!(
+                            "this branch starts at column {column}, but the branches of its \
+                             `case` start at column {branch_column}"
+                        ),
+                    ),
+                    Some(nested) => (
+                        "this `case` branch is not on the column of either `case` it could \
+                         belong to",
+                        format!(
+                            "this branch starts at column {column}: the branches of the `case` \
+                             nested above start at column {nested}, and those of the `case` \
+                             around it at column {branch_column}"
+                        ),
+                    ),
+                };
+
+                Diagnostic::error()
+                    .with_message(message)
+                    .with_labels(vec![
+                        Label::primary(name, non_empty(token_range(token))).with_message(label),
+                    ])
+                    .with_notes(vec![
+                        "every branch of a `case … of` starts on the column of the first one"
+                            .to_owned(),
+                    ])
+            }
+
             Error::Layout(LayoutError::LambdaSpansLines {
                 token,
                 lambda_line,
@@ -295,8 +331,7 @@ impl Error {
                 } else {
                     "a lambda's body runs as far right as it can, over later lines too: write \
                      all of the lambda on one line, or move its body into a function with a name. \
-                     A line meant to start a `case` branch, a `let` binding or a declaration is \
-                     indented too far"
+                     A line meant to start a `let` binding or a declaration is indented too far"
                         .to_owned()
                 };
 
