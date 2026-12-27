@@ -3567,10 +3567,9 @@ fn tuple_pattern_of_four_is_a_parse_error() {
 
 /// The arity rule moved into three grammar sites; this pins the `Type` one.
 ///
-/// The tuple is a function's result rather than the whole annotation: at the
-/// front of an annotation, `(Int, Int, Int, Int)` is also the start of a
-/// four-constraint context, which `ConstrainedType` accepts, so the parser only
-/// fails at the missing `=>` there and not at the fourth `,`.
+/// The tuple is a function's result rather than the whole annotation, which
+/// `tuple_type_of_four_leading_an_annotation_is_a_parse_error` covers: there the same
+/// tokens may be a four-constraint context, and the error is a different one.
 ///
 /// Adding a four-element tuple production to `AtomicType` no longer guards this:
 /// beside `ConstrainedType`'s four-or-more production it is a shift/reduce conflict
@@ -3595,6 +3594,34 @@ fn tuple_type_of_four_is_a_parse_error() {
         Token::Comma,
         "the comma introducing the fourth element is what the parser rejects",
     );
+}
+
+/// `ERR-21`: a four-element tuple type at the front of an annotation, being the whole of
+/// it or the argument of its arrow, is reported as a tuple that is too long, at the `,`
+/// before its fourth element and with no mention of `=>`.
+///
+/// Verified by making `UnfollowedList` in `grammar.lalrpop` require its `->`, which turns
+/// the first case red, and by removing its `"->"?`, which turns the second red.
+#[test]
+fn tuple_type_of_four_leading_an_annotation_is_a_parse_error() {
+    for annotation in [
+        "f : (Int, Int, Int, Int)",
+        "f : (Int, Int, Int, Int) -> Int",
+    ] {
+        let source = format!("module Test exposing (..)\n{annotation}\nf = 1\n");
+        let error = expect_parse_error(&source, "a four-element tuple type should not parse");
+
+        let diagnostic = error.diagnostic(());
+        assert_eq!(
+            diagnostic.message, "a tuple has two or three elements, this one has 4",
+            "{annotation}"
+        );
+        assert!(diagnostic.notes.is_empty(), "{annotation}");
+
+        let comma = source.find(", Int)").expect("the fourth element's comma");
+        assert_eq!(diagnostic.labels.len(), 1, "{annotation}");
+        assert_eq!(diagnostic.labels[0].range, comma..comma + 1, "{annotation}");
+    }
 }
 
 /// Dropping `Comma<T>` from the tuple productions also dropped trailing-comma

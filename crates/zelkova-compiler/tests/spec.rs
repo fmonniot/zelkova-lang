@@ -359,6 +359,7 @@ const PARSE_ERROR_SPECIFICS: &[&str] = &[
     "ExtraToken",
     "InfixPrecedenceOutOfRange",
     "SpacedDot",
+    "LongTypeList",
 ];
 
 /// Every name an `expect=parse-error:<reason>` tag may pin, phases and specific errors
@@ -407,6 +408,7 @@ fn parse_error_reasons(error: &parser::Error) -> Vec<&'static str> {
         parser::Error::ExtraToken { .. } => vec!["ExtraToken"],
         parser::Error::InfixPrecedenceOutOfRange { .. } => vec!["InfixPrecedenceOutOfRange"],
         parser::Error::SpacedDot { .. } => vec!["SpacedDot"],
+        parser::Error::LongTypeList { .. } => vec!["LongTypeList"],
     };
 
     // A name the match can produce but the constants above do not list is a name

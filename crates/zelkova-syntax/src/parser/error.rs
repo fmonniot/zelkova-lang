@@ -1,6 +1,6 @@
-use super::MAX_INFIX_PRECEDENCE;
 use super::layout::LayoutError;
 use super::tokenizer::{Token, TokenizerError, TokenizerErrorType};
+use super::{Context, MAX_INFIX_PRECEDENCE, Type, TypeKind};
 use crate::position::{BytePos, Position, Span, Spanned};
 use codespan_reporting::diagnostic::{Diagnostic, Label};
 use lalrpop_util::ParseError;
@@ -56,9 +56,39 @@ pub enum Error {
         dot: Span<BytePos>,
         continues_a_name: bool,
     },
+    /// Four or more types in parentheses at the front of an annotation, or of a `class` or
+    /// `instance` head, with no `=>` after them. Only a list of constraints may be that
+    /// long, and the grammar cannot tell one from a tuple type before it has read what
+    /// follows the `)`, so the grammar's `UnfollowedList` builds this. A tuple type of four
+    /// anywhere else is an unexpected `,`.
+    LongTypeList {
+        /// The `,` in front of the fourth entry.
+        comma: Span<BytePos>,
+        /// How many entries were written.
+        size: usize,
+        /// Whether every entry is a name applied to one type variable, as `Eq a` and
+        /// `Maybe a` both are. The list is then as likely a context with its `=>`
+        /// forgotten as a tuple type, so the message names both.
+        maybe_constraints: bool,
+    },
 }
 
 impl Error {
+    /// The [`Error::LongTypeList`] for `list`, whose fourth entry follows `comma`.
+    pub(super) fn long_type_list(list: &Context, comma: Span<BytePos>) -> Error {
+        Error::LongTypeList {
+            comma,
+            size: list.constraints.len(),
+            maybe_constraints: list.constraints.iter().all(|entry| {
+                matches!(
+                    &entry.kind,
+                    TypeKind::Unqualified(_, arguments)
+                        if matches!(arguments.as_slice(), [Type { kind: TypeKind::Variable(_), .. }])
+                )
+            }),
+        }
+    }
+
     pub fn diagnostic<Id: Copy>(&self, name: Id) -> Diagnostic<Id> {
         match self {
             // The grammar reads an `import` only between the module header and the first
@@ -405,6 +435,33 @@ impl Error {
                     max = MAX_INFIX_PRECEDENCE
                 )]),
 
+            Error::LongTypeList {
+                comma,
+                size,
+                maybe_constraints: false,
+            } => Diagnostic::error()
+                .with_message(format!(
+                    "a tuple has two or three elements, this one has {size}"
+                ))
+                .with_labels(vec![
+                    Label::primary(name, comma.to_range())
+                        .with_message("a fourth element starts here"),
+                ]),
+            Error::LongTypeList {
+                comma,
+                size,
+                maybe_constraints: true,
+            } => Diagnostic::error()
+                .with_message(format!(
+                    "a list of {size} is too long for a tuple, and no `=>` follows it"
+                ))
+                .with_labels(vec![
+                    Label::primary(name, comma.to_range())
+                        .with_message("a fourth entry starts here"),
+                ])
+                .with_notes(vec![
+                    "a tuple has two or three elements; a list of constraints may be longer, and `=>` goes after it".to_owned(),
+                ]),
             Error::SpacedDot {
                 dot,
                 continues_a_name: true,

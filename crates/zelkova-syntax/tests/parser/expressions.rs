@@ -997,13 +997,13 @@ fn stray_comma_and_name_are_named_as_written() {
 }
 
 /// `ERR-18`: a token the layout pass injected has no spelling, so the message describes
-/// it and does not quote it as source. `f : (Int, Int, Int, Int)` is rejected at the
-/// `CloseBlock` before the next declaration (`ERR-21`).
+/// it and does not quote it as source. The unclosed `f : (Int, Int` is rejected at the
+/// `CloseBlock` before the next declaration.
 /// Verified to fail by quoting every token in `describe_token`.
 #[test]
 fn injected_layout_token_is_described_not_quoted() {
     assert_eq!(
-        rejection_message("module Main exposing (..)\n\nf : (Int, Int, Int, Int)\nf = 1\n"),
+        rejection_message("module Main exposing (..)\n\nf : (Int, Int\nf = 1\n"),
         "unexpected token: the end of the block"
     );
 }
