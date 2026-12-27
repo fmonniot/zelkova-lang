@@ -4008,22 +4008,24 @@ impl PhaseError for Error {
                 name
             ),
             Error::FacadeTypeNotAdmitted(name, kind, constructor, _) => format!(
-                "`{}` is a `module foreign` facade signature naming {}{}, which no target can check at the boundary",
+                "`{}` is a `module foreign` facade signature naming {}, which no target can check at the boundary",
                 name,
-                held_by_constructor(constructor),
-                match kind {
-                    FacadeRejectedKind::Variable => "a type variable",
-                    FacadeRejectedKind::Function => "a function type",
-                }
+                named_or_held(
+                    match kind {
+                        FacadeRejectedKind::Variable => "a type variable",
+                        FacadeRejectedKind::Function => "a function type",
+                    },
+                    constructor
+                )
             ),
             Error::FacadeResultNotEffect(name, _) => format!(
                 "`{}` is a `module foreign` facade signature with no `unsafe`, so it must return `Task (Result Failure a)`",
                 name
             ),
             Error::FacadeTaskMisplaced(name, constructor, _) => format!(
-                "`{}` names {}`Task` somewhere other than the whole of an unmarked facade's result",
+                "`{}` names {} somewhere other than the whole of an unmarked facade's result",
                 name,
-                held_by_constructor(constructor)
+                named_or_held("`Task`", constructor)
             ),
             Error::FacadeConstrained(name, _) => format!(
                 "`{}` is a `module foreign` facade signature, and a facade signature may not carry a constraint",
@@ -5019,13 +5021,17 @@ impl PhaseError for Error {
     }
 }
 
-/// The words before a form a facade signature may not name, when it is `constructor` that
-/// holds it: "a union whose constructor `Handler.Handler` holds ". Empty for a form the
-/// signature writes itself.
-fn held_by_constructor(constructor: &Option<Name>) -> String {
+/// `form`, which a facade signature may not name, as a message names it: `form` itself when
+/// the signature writes it, and "a type that holds a function type (in the constructor
+/// `Handler.Handler`)" when a declaration holds it. The constructor is often one of a union
+/// further down than any the signature names, so the words do not say whose it is.
+fn named_or_held(form: &str, constructor: &Option<Name>) -> String {
     match constructor {
-        Some(constructor) => format!("a union whose constructor `{}` holds ", constructor),
-        None => String::new(),
+        Some(constructor) => format!(
+            "a type that holds {} (in the constructor `{}`)",
+            form, constructor
+        ),
+        None => form.to_owned(),
     }
 }
 

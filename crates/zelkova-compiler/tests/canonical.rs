@@ -19715,8 +19715,8 @@ fn a_facade_over_a_union_holding_a_function_is_rejected() {
         assert_eq!(
             error.message(),
             format!(
-                "`{name}` is a `module foreign` facade signature naming a union whose \
-                 constructor `Handler.Handler` holds a function type, which no target can \
+                "`{name}` is a `module foreign` facade signature naming a type that holds \
+                 a function type (in the constructor `Handler.Handler`), which no target can \
                  check at the boundary"
             )
         );
@@ -19724,6 +19724,54 @@ fn a_facade_over_a_union_holding_a_function_is_rejected() {
             label_ranges(error),
             vec![(true, range_of(source, annotation))]
         );
+    }
+}
+
+/// A form held by a union the signature does not name is not said to be the named union's:
+/// the message gives the constructor and claims nothing about whose it is.
+///
+/// Mutation-checked by wording it "a union whose constructor `Lib.Inner` holds …".
+#[test]
+fn a_facade_error_does_not_give_a_nested_constructor_to_the_named_union() {
+    use zelkova_compiler::PhaseError;
+
+    let interfaces = interfaces_of(&[(
+        "test-project",
+        "Lib",
+        indoc::indoc! {r#"
+            module Lib exposing (Outer, OuterJob)
+
+            import Task exposing (Task)
+
+            type Inner = Inner (Int -> Int)
+
+            type Outer = Wrapped Inner
+
+            type InnerJob = InnerJob (Task Int)
+
+            type OuterJob = WrappedJob InnerJob
+        "#},
+    )]);
+
+    for (tpe, message) in [
+        (
+            "Outer",
+            "`f` is a `module foreign` facade signature naming a type that holds a function \
+             type (in the constructor `Lib.Inner`), which no target can check at the boundary",
+        ),
+        (
+            "OuterJob",
+            "`f` names a type that holds `Task` (in the constructor `Lib.InnerJob`) somewhere \
+             other than the whole of an unmarked facade's result",
+        ),
+    ] {
+        let source = format!(
+            "module foreign Test exposing (f)\n\nimport Lib exposing (..)\n\nunsafe f : {tpe} -> Int\n"
+        );
+        let errors =
+            canonicalize_with_interfaces(&source, &interfaces).expect_err("neither may cross");
+        let messages: Vec<String> = errors.iter().map(|error| error.message()).collect();
+        assert_eq!(messages, vec![message.to_string()]);
     }
 }
 
@@ -19996,7 +20044,7 @@ fn a_task_inside_a_constructor_is_misplaced_in_a_facade() {
     .expect_err("a `Task` may not cross");
     assert_eq!(
         errors[0].message(),
-        "`f` names a union whose constructor `Lib.Job` holds `Task` somewhere other than the \
+        "`f` names a type that holds `Task` (in the constructor `Lib.Job`) somewhere other than the \
          whole of an unmarked facade's result"
     );
 }
