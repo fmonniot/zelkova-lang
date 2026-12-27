@@ -209,6 +209,17 @@ impl DefaultImport {
             }
     }
 
+    /// Whether `kind`, an entry of an `import` of this entry's module, is the type this
+    /// entry exposes by itself: the `Maybe(..)` of `import Maybe exposing (Maybe(..))`.
+    /// Taken off the line it is not merely gone, as any other name would be: the line still
+    /// replaces this entry, so a name the module had for free leaves its scope.
+    pub(crate) fn exposes_itself(&self, kind: &parser::ExposedKind) -> bool {
+        matches!(
+            self.unqualified,
+            Unqualified::Type | Unqualified::TypeAndVariants
+        ) && matches!(kind, parser::ExposedKind::Upper(name, _) if *name == self.name())
+    }
+
     /// Whether `interface` provides what this entry asks of it.
     ///
     /// An `exposing (Maybe(..))` entry against a module that declares no `Maybe`

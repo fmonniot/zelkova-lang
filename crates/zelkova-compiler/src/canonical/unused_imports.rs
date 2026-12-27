@@ -21,7 +21,9 @@
 //!   entry, so a line that brings in less than the entry does, or that gives an alias,
 //!   takes names out of scope, and deleting it would put them back
 //!   ([*The default imports*](../../../docs/spec/modules.md#the-default-imports)). Such a
-//!   line is never reported whole.
+//!   line is never reported whole. Nor is the entry the default itself has, the
+//!   `Maybe(..)` of `import Maybe exposing (Maybe(..))`, reported on a line used some other
+//!   way: without it the line would be such a narrower one.
 //! - An `exposing (..)` none of whose names is used bare, on a line used some other way,
 //!   and an alias nothing is written through on a line whose exposed names are used.
 //! - A constructor or a class member that comes with a `Size(..)` or a class entry of
@@ -47,7 +49,7 @@ use std::collections::HashMap;
 use super::classes::{InstanceHead, declaring_module};
 use super::environment::{Environment, RootEnvironment, Uses};
 use super::{name_list, parser};
-use crate::default_imports::DEFAULT_IMPORTS;
+use crate::default_imports::{DEFAULT_IMPORTS, DefaultImport};
 use crate::name::Name;
 use crate::{Interface, PhaseError, SpanLabel, scalars};
 use zelkova_syntax::position::NodeSpan;
@@ -139,12 +141,15 @@ pub(super) fn unused_imports(
             let (nothing_exposed_used, unused) = match &import.exposing {
                 parser::Exposing::Open => (!any_name_used(interface, &uses), Vec::new()),
                 parser::Exposing::Explicit(entries) => {
-                    let unused: Vec<(Name, NodeSpan)> = entries
+                    let mut unused: Vec<&parser::Exposed> = entries
                         .iter()
                         .filter(|entry| !entry_used(&entry.kind, interface, &uses))
-                        .map(|entry| (written(&entry.kind), entry.span))
                         .collect();
-                    (unused.len() == entries.len(), unused)
+                    let none_used = unused.len() == entries.len();
+                    if let Some(default) = default_entry(env, import) {
+                        unused.retain(|entry| !default.exposes_itself(&entry.kind));
+                    }
+                    (none_used, unused)
                 }
             };
 
@@ -155,11 +160,24 @@ pub(super) fn unused_imports(
             } else {
                 Some(Warning::UnusedNames {
                     module: import.name.clone(),
-                    names: unused,
+                    names: unused
+                        .into_iter()
+                        .map(|entry| (written(&entry.kind), entry.span))
+                        .collect(),
                 })
             }
         })
         .collect()
+}
+
+/// The default import `import` replaces, if it does: a module of `zelkova-core` has none.
+fn default_entry(env: &RootEnvironment, import: &parser::Import) -> Option<&'static DefaultImport> {
+    if env.module_name().package().is_core() {
+        return None;
+    }
+    DEFAULT_IMPORTS
+        .iter()
+        .find(|default| default.name() == import.name)
 }
 
 /// Whether deleting `import`, which nothing uses, could change what the module means: it
@@ -167,9 +185,7 @@ pub(super) fn unused_imports(
 /// documentation has the reasons.
 fn matters_unused(env: &RootEnvironment, import: &parser::Import, interface: &Interface) -> bool {
     if !env.module_name().package().is_core() {
-        return DEFAULT_IMPORTS
-            .iter()
-            .any(|default| default.name() == import.name && default.is_narrowed_by(import));
+        return default_entry(env, import).is_some_and(|default| default.is_narrowed_by(import));
     }
 
     interface.instances.iter().any(|published| {

@@ -487,6 +487,61 @@ fn a_written_default_import_is_reported_unless_it_narrows_the_default() {
     );
 }
 
+/// The type a default import exposes is not reported on a line used some other way. Without
+/// it the line would still replace the default, and `Maybe` and `Just` would be out of scope.
+/// Another entry of the line is reported as ever, and so is a line nothing uses.
+///
+/// Mutation-checked by making `DefaultImport::exposes_itself` answer `false`, and by
+/// counting the used entries only once it has taken its own out, which loses the last case.
+#[test]
+fn the_type_a_default_import_exposes_is_not_reported_on_a_used_line() {
+    let maybe = indoc! {r#"
+        module Maybe exposing (Maybe(..), map, withDefault)
+
+        type Maybe a = Just a | Nothing
+
+        map : Maybe a -> Maybe a
+        map m = m
+
+        withDefault : a -> Maybe a -> a
+        withDefault a m = a
+    "#};
+    let main_warnings = |import: &str, body: &str| {
+        let main = format!("module Main exposing ()\n\n{}\n\n{}\n", import, body);
+        warnings(&[maybe, &main])
+    };
+    let none = Vec::<String>::new();
+
+    for line in [
+        "import Maybe exposing (Maybe(..))",
+        "import Maybe exposing (Maybe)",
+    ] {
+        assert_eq!(
+            main_warnings(line, "x = Maybe.withDefault 1"),
+            none,
+            "{line}"
+        );
+    }
+    assert_eq!(
+        main_warnings(
+            "import Maybe as M exposing (Maybe(..))",
+            "x = M.withDefault 1"
+        ),
+        none
+    );
+    assert_eq!(
+        main_warnings(
+            "import Maybe exposing (Maybe(..), map)",
+            "x = Maybe.withDefault 1"
+        ),
+        vec!["`map` is imported from `Maybe` and never used"]
+    );
+    assert_eq!(
+        main_warnings("import Maybe exposing (Maybe(..))", "x = 'a'"),
+        vec!["the import of `Maybe` is never used"]
+    );
+}
+
 /// The two checks of an import that brings an instance and nothing the module names. With
 /// `import Colour` the line is reported, and without it the module still checks: `Palette`,
 /// which is where the `Colour` comes from, carries the instance too.
