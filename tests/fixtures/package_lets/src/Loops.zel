@@ -72,3 +72,35 @@ collect acc fs =
   case fs of
     [] -> acc
     f :: rest -> let value = f 1 in collect (acc * 1000 + value) rest
+
+
+-- `go` takes nothing, so its call in tail position jumps to its body. The inner `go` is another.
+jumpUnderAnotherGo : Int -> Int
+jumpUnderAnotherGo n =
+  let
+    go _ = if n <= 0 then 0 else jumpUnderAnotherGo (n - 1)
+  in
+  if n == 3 then
+    let
+      go _ = 5
+    in
+    go ()
+  else
+    go ()
+
+
+-- The outer `go` is an operand once, so it is a function too, though the inner one is not.
+operandUnderAnotherGo : Int -> Int
+operandUnderAnotherGo n =
+  let
+    go _ = if n <= 0 then 0 else operandUnderAnotherGo (n - 1)
+  in
+  if n == 3 then
+    1 + go ()
+  else if n == 5 then
+    go ()
+  else
+    let
+      go _ = if n <= 0 then 10 else operandUnderAnotherGo (n - 1)
+    in
+    go ()

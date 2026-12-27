@@ -383,8 +383,8 @@
 //! - **A destructuring binding** is the `const` of the value it takes apart, `$let1`, and
 //!   then one `const` per variable that reads its part, `const x = $let1[0];`. Nothing is
 //!   tested, because canonicalization has rejected a pattern that can fail.
-//! - **A function of no arguments that a tail call jumps to** — [`ir::tail`'s
-//!   account](../docs/spec/evaluation-semantics.md#recursion-and-tail-calls) — is a labelled
+//! - **A function of no arguments that a tail call jumps to**, which the
+//!   `ir::tail` module's doc comment is the account of, is a labelled
 //!   block and the function's body after it, and no function unless something else names it
 //!   (`Emitter::jumping_let`).
 //!
@@ -3973,7 +3973,8 @@ fn holds_lambda(term: &TypedTerm) -> bool {
 /// Whether `term`, in tail position, holds a call the IR marks `self_tail_call`. The mark is
 /// only ever set in tail position, which is reached from the body through an `if`'s arms, a
 /// `case`'s branch bodies and the expression after `in` of a `let`, so those are the positions
-/// read here.
+/// read here. The body of a function a `let` binds can hold a mark too, and is not one of them:
+/// [`Emitter::jumping_let`] asks about it on its own.
 fn has_tail_call(term: &TypedTerm) -> bool {
     match &term.kind {
         TypedTermKind::Apply { self_tail_call, .. } => *self_tail_call,

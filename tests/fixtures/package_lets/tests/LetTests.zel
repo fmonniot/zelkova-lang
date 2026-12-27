@@ -188,6 +188,16 @@ aLetOffTheLoopsPathIsAnOperand =
   Test.equal (offPath 0 1000000) 1000001
 
 
+aJumpIsToTheNearestOfTwoOfOneName : Test
+aJumpIsToTheNearestOfTwoOfOneName =
+  Test.equal (jumpUnderAnotherGo 6) 5
+
+
+anOperandIsReadThroughAJumpOfItsName : Test
+anOperandIsReadThroughAJumpOfItsName =
+  Test.equal (operandUnderAnotherGo 6) 11
+
+
 aLocalFunctionKeepsItsIteration : Test
 aLocalFunctionKeepsItsIteration =
   Test.equal (collect 0 (keepers 3 [])) 12023034
