@@ -302,6 +302,7 @@
 //! [`Decision::Shared`] — a branch of several tests, and the one tree they all fall back
 //! to — is the branch's `if`s with no `else`, followed by the fallback: a test that fails
 //! runs on to it, and the text grows with the branches and not with their product. A
+//! fallback of one name or one short literal is written in each `else` instead. A
 //! [`Decision::Leaf`] declares its bindings as `const`s ahead of a `return`, all of it
 //! inside its own block — a binding may repeat a name the scrutinee expression reads
 //! ([Variable patterns](../docs/spec/patterns.md#variable-patterns)), and without
@@ -3168,7 +3169,7 @@ impl Emitter {
     /// branch's leaf does not run off its own. The fallback is therefore written once, with
     /// no function to call and no label to name, and a `continue` in either half still
     /// reaches the declaration's loop. The exception is a fallback of one name or literal
-    /// ([`is_atomic`]), short enough to repeat: that one is written in each
+    /// other than a `String` ([`is_atomic`]), short enough to repeat: that one is written in each
     /// `else`, and `atom` carries it down from the `Shared` to its `Fallback`s.
     fn decision(
         &mut self,
@@ -3249,7 +3250,7 @@ impl Emitter {
 
 /// Whether `tree` is one leaf that binds nothing and whose body is one name or literal: a
 /// fallback that adds next to nothing when it is repeated, since it holds no `case` whose own
-/// text a copy would repeat.
+/// text a copy would repeat. A `String` literal is not one, since it can be of any length.
 fn is_atomic(tree: &Decision) -> bool {
     let Decision::Leaf { bindings, body } = tree else {
         return false;
@@ -3260,7 +3261,6 @@ fn is_atomic(tree: &Decision) -> bool {
             TypedTermKind::Int(_)
                 | TypedTermKind::Float(_)
                 | TypedTermKind::Char(_)
-                | TypedTermKind::String(_)
                 | TypedTermKind::Unit
                 | TypedTermKind::Identifier { .. }
         )

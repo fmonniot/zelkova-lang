@@ -1092,6 +1092,38 @@ fn a_case_over_a_tuple_of_constructors_writes_each_branch_once() {
     }
 }
 
+/// A string every test of a branch falls back to is written once, since it can be long, where
+/// a number is written in each `else`.
+///
+/// Mutation-checked by counting a `String` literal among `is_atomic`'s: it is there twice.
+#[test]
+fn a_string_fallback_is_written_once() {
+    let module = checked_against(
+        indoc! {r#"
+        module Test exposing (Flag, name)
+
+        import String exposing (String)
+
+        type Flag
+          = On
+          | Off
+
+        name : ( Flag, Flag ) -> String
+        name flags =
+          case flags of
+            ( On, On ) ->
+              "both"
+
+            _ ->
+              "the rest"
+    "#},
+        HashMap::from([basics_interface(), char_interface(), string_interface()]),
+    );
+    let text = emit(&module);
+
+    assert_eq!(text.matches("\"the rest\"").count(), 1, "got:\n{}", text);
+}
+
 /// Twice the branches is about twice the text.
 ///
 /// Mutation-checked with the mutation of [`a_shared_fallback_follows_its_branch`], under
