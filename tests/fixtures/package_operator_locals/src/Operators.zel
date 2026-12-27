@@ -1,0 +1,190 @@
+-- An operator, used where a local has the name of the function it stands for. The operator means
+-- its function and the name means the local.
+module Operators exposing (..)
+
+import Basics exposing (..)
+import List exposing (List, (::))
+import Maybe exposing (Maybe(..))
+
+infix left 6 (<+>) = plus
+infix left 6 (<->) = new
+infix left 6 (<=>) = same
+infix left 1 (<!>) = applied
+infix left 6 (<#>) = count
+infix left 6 (<%>) = gather
+infix left 6 (<~>) = summed
+
+
+plus : Int -> Int -> Int
+plus a b =
+  a + b
+
+
+-- A reserved word of JavaScript.
+new : Int -> Int -> Int
+new a b =
+  a - b
+
+
+same : Eq a => a -> a -> Bool
+same a b =
+  a == b
+
+
+-- A binding with no parameters, which holds a function.
+applied : Int -> Int -> Int
+applied =
+  plus 100 |> ignoring
+
+
+ignoring : (Int -> Int) -> Int -> Int -> Int
+ignoring f a b =
+  f a * b
+
+
+-- The binding above, reached under its own name while the module is initialised.
+atStart : Int
+atStart =
+  let applied = 2 in applied <!> 3
+
+
+parameter : Int -> Int
+parameter plus =
+  plus <+> 1
+
+
+lambda : Int -> Int
+lambda =
+  \plus -> plus <+> 1
+
+
+pattern : Maybe Int -> Int
+pattern m =
+  case m of
+    Just plus -> plus <+> 1
+    Nothing -> 0
+
+
+parameterPattern : (Int, Int) -> Int
+parameterPattern (plus, b) =
+  plus <+> b
+
+
+recordPattern : { plus : Int } -> Int
+recordPattern { plus } =
+  plus <+> 1
+
+
+clauses : Int -> Int -> Int
+clauses 0 plus =
+  plus <+> 1
+clauses plus b =
+  plus <+> b
+
+
+letValue : Int -> Int
+letValue n =
+  let
+    plus = n <+> 1
+  in
+  plus
+
+
+-- The program checks with a function of the type that fits, so nothing but the answer tells.
+letFunction : Int -> Int
+letFunction n =
+  let
+    plus a b = a - b + 0 * n
+  in
+  1 <+> n
+
+
+letFunctionsOwnBody : Int -> Int
+letFunctionsOwnBody n =
+  let
+    plus a = a <+> n
+  in
+  plus 1
+
+
+letPattern : Int -> Int
+letPattern n =
+  let
+    (plus, b) = (n <+> 1, 10)
+  in
+  plus <+> b
+
+
+letFunctionParameter : Int -> Int
+letFunctionParameter n =
+  let
+    f plus = plus <+> n
+  in
+  f 1
+
+
+nested : Int -> Int
+nested plus =
+  (\plus -> let doubled = plus <+> plus in let plus = doubled in plus <+> 1) (plus <+> 10) <+> plus
+
+
+-- Beside the local's scope, and after it, the name is the declaration again.
+around : Int -> Int
+around n =
+  plus n 1 + (let plus = 10 in plus <+> n) + plus n 1
+
+
+asAValue : Int -> Int
+asAValue plus =
+  twice (<+>) plus
+
+
+twice : (Int -> Int -> Int) -> Int -> Int
+twice f n =
+  f n n
+
+
+oneOperand : Int -> Int
+oneOperand plus =
+  let f = (<+>) plus in f 1
+
+
+-- The local is a function too, and both are used.
+bothFunctions : (Int -> Int -> Int) -> Int
+bothFunctions plus =
+  plus 7 2 <+> 10
+
+
+reserved : Int -> Int
+reserved new =
+  new <-> 1
+
+
+constrained : Int -> Bool
+constrained same =
+  same <=> 1
+
+
+-- A list literal and `::` name constructors, which no local can hide.
+listed : Int -> List Int
+listed cons =
+  cons :: [cons <+> 1, let nil = 9 in nil]
+
+
+-- A self tail call through the operator, under a parameter of the function's own name. Deep
+-- enough to overflow the stack as a call.
+count : Int -> Int -> Int
+count n count =
+  if n == 0 then count else (n - 1) <#> (count + 1)
+
+
+-- The same, with a lambda in the loop.
+gather : Int -> List (Int -> Int) -> List (Int -> Int)
+gather n gather =
+  if n == 0 then gather else (n - 1) <%> ((\x -> x <+> n) :: gather)
+
+
+-- A call to itself through the operator that is no tail call.
+summed : Int -> Int -> Int
+summed n summed =
+  if n == 0 then summed else 1 + (n - 1 <~> summed)

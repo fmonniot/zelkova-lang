@@ -164,7 +164,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [BUG-57](bug-57.md) | bug | medium | open | A diagnostic in a file with `\r\n` line endings underlines the wrong text |
 | [BUG-58](bug-58.md) | bug | medium | open | A derived instance in another module cannot reach a declaration its class's derivation names and the class's module does not expose |
 | [BUG-59](bug-59.md) | bug | low | open | A `case` branch one column right of its siblings is accepted |
-| [BUG-60](bug-60.md) | bug | high | open | An operator emits a call to a local name when one hides the function it stands for |
+| BUG-60 | bug | high | closed 2026-12-27 | An operator emits a call to a local name when one hides the function it stands for |
 | [BUG-61](bug-61.md) | bug | low | open | A `let` pattern that binds no variable is never compared with its value's type |
 | [BUG-62](bug-62.md) | bug | medium | open | A declaration with many type constraints overflows the compiler's stack |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
