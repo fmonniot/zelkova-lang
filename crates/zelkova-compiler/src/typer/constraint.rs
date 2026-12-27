@@ -30,6 +30,7 @@ use super::classes::Obligation;
 use super::{
     CaseForm, Cause, Constraint, FieldConstraint, Reason, RecordUse, Side, SubPattern, TermPattern,
     TermPatternKind, Type, TypeLiteral, TypedLetTerm, TypedTerm, TypedTermKind, bool_type,
+    list_type,
 };
 use crate::canonical::ApplyForm;
 use zelkova_syntax::tuple::Tuple;
@@ -196,26 +197,12 @@ fn walk(term: &TypedTerm, out: &mut Constraints) {
         // question asked of it later (see `Constraints::holes`).
         TypedTermKind::Hole => out.holes.push(tpe.clone()),
         TypedTermKind::Apply { fun, arg, form, .. } => {
-            let param_tpe = Box::new(arg.tpe.clone());
-            let return_tpe = Box::new(tpe.clone());
-            // The span is the *applied* expression's, not the whole application's:
-            // "the expression being applied" is only useful pointing at the thing
-            // being applied. An application a list literal was canonicalized into is
-            // blamed as the literal's element, since the user wrote none.
-            let reason = match form {
-                ApplyForm::Call => Reason::Application,
-                ApplyForm::ListElement => Reason::ListElement,
-            };
-            out.equations.push(Constraint::new(
-                fun.tpe.clone(),
-                Type::Fun {
-                    param_tpe,
-                    return_tpe,
-                },
-                reason,
-                fun.span,
-            ));
+            if let Some(first) = first_element(term) {
+                return list_literal(term, first, out);
+            }
 
+            out.equations
+                .push(application_equation(tpe, fun, arg, *form));
             walk(fun, out);
             walk(arg, out);
         }
@@ -424,6 +411,104 @@ fn walk(term: &TypedTerm, out: &mut Constraints) {
             }
         }
     };
+}
+
+/// The equation of an application of type `tpe`: `fun` is a function from `arg`'s type to
+/// it.
+///
+/// The span is the *applied* expression's, not the whole application's: "the expression
+/// being applied" is only useful pointing at the thing being applied. An application a list
+/// literal was canonicalized into is blamed as the literal's element, since the user wrote
+/// none.
+fn application_equation(
+    tpe: &Type,
+    fun: &TypedTerm,
+    arg: &TypedTerm,
+    form: ApplyForm,
+) -> Constraint {
+    Constraint::new(
+        fun.tpe.clone(),
+        Type::Fun {
+            param_tpe: Box::new(arg.tpe.clone()),
+            return_tpe: Box::new(tpe.clone()),
+        },
+        match form {
+            ApplyForm::Call => Reason::Application,
+            ApplyForm::ListElement => Reason::ListElement,
+        },
+        fun.span,
+    )
+}
+
+/// The first element of `term`, when `term` is a list literal or what is left of one after
+/// some of its elements, and has an element.
+///
+/// Canonicalization marks both applications of an element
+/// ([`ApplyForm::ListElement`]): the outer one, whose function is the inner one, is the
+/// list; the inner one is `Cons` with the element put in it.
+fn first_element(term: &TypedTerm) -> Option<&TypedTerm> {
+    let TypedTermKind::Apply {
+        fun,
+        form: ApplyForm::ListElement,
+        ..
+    } = &term.kind
+    else {
+        return None;
+    };
+    match &fun.kind {
+        TypedTermKind::Apply {
+            arg,
+            form: ApplyForm::ListElement,
+            ..
+        } => Some(arg),
+        _ => None,
+    }
+}
+
+/// Push the constraints of a list literal whose first element is `first`.
+///
+/// The equations of its applications are about its elements, so the literal has one of its
+/// own, ahead of theirs: it is a list of its first element's type. When the context wants
+/// something that is not a list, that is what fails, at the whole literal; when it wants a
+/// list of something else, a component of the equation fails, and is blamed on the first
+/// element.
+///
+/// The outermost application then builds that list type and not `literal.tpe`, which the
+/// equation has made the same type. Naming `literal.tpe` there would credit the whole
+/// literal with the type its first element gives the others.
+///
+/// The rest of the literal is part of it and not a literal of its own, so it gets no such
+/// equation.
+fn list_literal(literal: &TypedTerm, first: &TypedTerm, out: &mut Constraints) {
+    let mut built = list_type(first.tpe.clone());
+
+    let mut whole = Constraint::new(
+        literal.tpe.clone(),
+        built.clone(),
+        Reason::Literal,
+        literal.span,
+    );
+    whole.origin.component = Some(Cause {
+        reason: Reason::ListElement,
+        span: first.span,
+    });
+    out.equations.push(whole);
+
+    let mut list = literal;
+    while let TypedTermKind::Apply {
+        fun,
+        arg: rest,
+        form: form @ ApplyForm::ListElement,
+        ..
+    } = &list.kind
+    {
+        out.equations
+            .push(application_equation(&built, fun, rest, *form));
+        walk(fun, out);
+        built = rest.tpe.clone();
+        list = rest;
+    }
+    walk(list, out);
 }
 
 /// Everything a declaration's term requires of its types: the equations `unify` solves

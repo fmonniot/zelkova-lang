@@ -65,7 +65,7 @@ use zelkova_syntax::tuple::Tuple;
 pub enum Reason {
     /// A declaration's type annotation, which its body has to satisfy.
     Annotation,
-    /// A literal's own type: `'a'` is a `Char`.
+    /// A literal's own type: `'a'` is a `Char`, and `[1]` is a `List` of something.
     Literal,
     /// A declaration's whole body, or a `let` binding's, is a name, whose type has to be the
     /// one the annotation gives the body: `True` in `answer = True`. The name may be a
@@ -78,17 +78,20 @@ pub enum Reason {
     FunctionShape,
     /// What is applied has to be a function from the argument's type.
     Application,
-    /// An element of a list literal has to have the type of the elements after it, and
-    /// the literal the type of a list of them. Carried, in place of
+    /// An element of a list literal has to have the type of the literal's other elements,
+    /// and the one its context gives the elements of the whole. Carried, in place of
     /// [`Application`](Self::Application), by the two applications of `Cons` a literal is
     /// canonicalized into ([`canonical::ApplyForm::ListElement`]), so that a mismatch is blamed in
-    /// the vocabulary of brackets and not of an application the source never wrote.
+    /// the vocabulary of brackets and not of an application the source never wrote. Carried
+    /// too by the component of a literal's own equation that is its elements' type.
     ///
-    /// It has no rule note, on purpose. The constraint that fails when a
-    /// *whole* literal disagrees with its context (`bad : Int` / `bad = [1]`, `f [1]`) is
-    /// the inner `Cons`-to-first-element application, so a note here would be given for
-    /// errors that are not about elements disagreeing, and would displace the note of the
-    /// constraint that is: the annotation's, for `bad`.
+    /// A literal that disagrees as a *whole* with its context (`bad : Int` / `bad = [1]`,
+    /// `f [1]`) is a [`Literal`](Self::Literal) and not one of these
+    /// (`constraint::list_literal`).
+    ///
+    /// It has no rule note, on purpose. An element can disagree with the context and not
+    /// with the other elements (`bad : List Char` / `bad = [flag]`), and a note about
+    /// elements would then displace the one that is about the error: the annotation's.
     ListElement,
     /// The condition of an `if` has to be a `Bool`.
     IfCondition,
@@ -396,6 +399,11 @@ pub struct Origin {
     left_from: Option<Cause>,
     /// The same, for the right type.
     right_from: Option<Cause>,
+    /// What a component of this constraint is about, when that is narrower than the whole.
+    /// A list literal's constraint is about the literal, and a disagreement on the type of
+    /// its elements is about its first element (`constraint::list_literal`). `None`
+    /// everywhere else: a component is about the same text as the whole.
+    component: Option<Cause>,
 }
 
 impl Origin {
@@ -405,6 +413,7 @@ impl Origin {
             span,
             left_from: None,
             right_from: None,
+            component: None,
         }
     }
 
@@ -2869,6 +2878,13 @@ pub(super) fn bool_type() -> Type {
     Type::Adt(scalars::BOOL.qual_name(), vec![])
 }
 
+/// The type a list literal has when its elements have type `element`: `List`'s union, which
+/// a literal names whatever the module calls it
+/// ([Lists](../../docs/spec/lists.md#list-literals)).
+fn list_type(element: Type) -> Type {
+    Type::Adt(scalars::LIST.qual_name(), vec![element])
+}
+
 /// Convert a canonical expression to a Term, keeping the position it was written at.
 ///
 /// An `Err` is [`ErrorKind::NotInReach`], and is what `type_check` reports for the
@@ -4261,7 +4277,8 @@ impl Constraint {
 
     /// A constraint between two components of this one — the parameters of two
     /// function types being matched, say — which is about the same source text and
-    /// was required for the same reason.
+    /// was required for the same reason, unless the origin says what else its components
+    /// are about (`Origin::component`).
     ///
     /// The origin is inherited whole, side provenance included: if a substitution
     /// rewrote the left type, it rewrote whatever the left type decomposes into. That
@@ -4270,10 +4287,16 @@ impl Constraint {
     /// a constraint that did carry a type in, which is the direction that keeps a
     /// caret on the source rather than on the compiler's working.
     fn component(&self, left: Type, right: Type) -> Constraint {
+        let mut origin = self.origin.clone();
+        if let Some(Cause { reason, span }) = origin.component.take() {
+            origin.reason = reason;
+            origin.span = span;
+        }
+
         Constraint {
             left,
             right,
-            origin: self.origin.clone(),
+            origin,
         }
     }
 }
