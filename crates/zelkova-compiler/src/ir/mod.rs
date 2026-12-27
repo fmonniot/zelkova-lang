@@ -730,9 +730,6 @@ pub enum TermKind {
     String(String),
     Float(f64),
     Identifier(Reference), // VAR
-    /// The `Nil` of a list literal ([`canonical::ExpressionKind::EmptyList`]), which
-    /// becomes an [`Identifier`](TypedTermKind::Identifier) marked `empty_list`.
-    EmptyList(Reference),
     Fun {
         param: String,
         body: Box<Term>,
@@ -1105,10 +1102,6 @@ pub enum TypedTermKind {
         /// type has none, which is every local, every constructor and every value
         /// declared without a constraint.
         context: Vec<Predicate>,
-        /// Whether this is the `Nil` a list literal was canonicalized into
-        /// ([`canonical::ExpressionKind::EmptyList`]) rather than a name the source
-        /// wrote. Only the typer reads it, to word a type error.
-        empty_list: bool,
     },
     Fun {
         param: TypeBinder,

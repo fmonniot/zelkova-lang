@@ -171,7 +171,6 @@ pub(super) fn build(
                         class: class.clone(),
                         tpe: field.clone(),
                     }],
-                    empty_list: false,
                 },
             );
             walk.apply(reference, term)
@@ -308,7 +307,6 @@ impl Walker {
             TypedTermKind::Identifier {
                 reference: Reference::local(name),
                 context: Vec::new(),
-                empty_list: false,
             },
         )
     }
@@ -563,11 +561,7 @@ impl Walker {
     /// it replaces it with. Every node keeps the span and type it was checked with.
     fn rewrite(&mut self, term: &TypedTerm, scope: &Scope) -> TypedTerm {
         let kind = match &term.kind {
-            TypedTermKind::Identifier {
-                reference,
-                context,
-                empty_list,
-            } => {
+            TypedTermKind::Identifier { reference, context } => {
                 if reference.kind == ReferenceKind::Local {
                     if let Some((replaced, with)) = &scope.replaced
                         && replaced == &reference.name
@@ -582,13 +576,11 @@ impl Walker {
                     TypedTermKind::Identifier {
                         reference: Reference::local(name),
                         context: context.clone(),
-                        empty_list: *empty_list,
                     }
                 } else {
                     TypedTermKind::Identifier {
                         reference: reference.clone(),
                         context: context.clone(),
-                        empty_list: *empty_list,
                     }
                 }
             }

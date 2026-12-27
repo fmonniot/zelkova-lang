@@ -22,9 +22,9 @@ fails before any constraint about the accessor is read. `annotation_equations` a
 bare name only.
 
 **Approach:** have `annotation_equations` treat a body that is a `TypedTermKind::Accessor` as it
-treats an `Identifier`. The label needs settling: `Reason::Name` says `this name`, which an accessor
-is not, and `Reason::Accessor` says `this accessor` but its note (`an accessor returns the type of
-the field it reads`) is not the rule that was broken here and would displace the annotation's.
+treats an `Identifier`. `Reason::Name` says `this value`, which is true of an accessor too.
+`Reason::Accessor` does not fit: its note (`an accessor returns the type of the field it reads`)
+is not the rule that was broken here and would displace the annotation's.
 
 **Acceptance:** a test in `crates/zelkova-compiler/tests/typer.rs` asserts that the source above
 has two labels, the primary under `.x` and the secondary under `f : Int`, and the annotation's

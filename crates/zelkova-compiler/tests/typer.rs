@@ -590,7 +590,7 @@ fn a_mistyped_bare_name_body_is_blamed_on_the_name() {
         assert_eq!(
             labels,
             vec![
-                (true, "this name".to_string(), name.to_string()),
+                (true, "this value".to_string(), name.to_string()),
                 (false, explains.to_string(), declared.to_string()),
             ],
             "{}",
@@ -612,12 +612,12 @@ fn a_mistyped_bare_name_body_is_blamed_on_the_name() {
 }
 
 /// `[]` is a constructor to the typer and a list to the user, who wrote no name: it is
-/// blamed where a name is, as a list.
+/// blamed where a name is, in words that are true of a list.
 ///
-/// Mutation-checked by having `canonical::list_literal` end the chain in a
-/// `VarConstructor`: every row says `this name`.
+/// Mutation-checked by having `constraint::annotation_equations` always answer the one
+/// equation blamed on the annotation, and by having `Reason::Name` say `this name`.
 #[test]
-fn a_mistyped_empty_list_body_is_blamed_as_a_list() {
+fn a_mistyped_empty_list_body_is_not_called_a_name() {
     for (declaration, declared) in [
         ("m : Int\nm = []", "m : Int"),
         ("f : Int -> Int\nf x = []", "f : Int -> Int"),
@@ -630,7 +630,7 @@ fn a_mistyped_empty_list_body_is_blamed_as_a_list() {
         assert_eq!(
             labels,
             vec![
-                (true, "this list".to_string(), "[]".to_string()),
+                (true, "this value".to_string(), "[]".to_string()),
                 (
                     false,
                     "expected because of this type annotation".to_string(),
@@ -640,34 +640,6 @@ fn a_mistyped_empty_list_body_is_blamed_as_a_list() {
             "{}",
             declaration
         );
-    }
-}
-
-/// `List`'s own module is the one place a `Nil` can be written, and there it is a name,
-/// unlike the `[]` beside it.
-///
-/// Mutation-checked by having `constraint::annotation_equations` give every name
-/// `Reason::ListLiteral`: the `Nil` row says `this list`.
-#[test]
-fn a_written_nil_is_blamed_as_a_name() {
-    for (body, message) in [("Nil", "this name"), ("[]", "this list")] {
-        let source = format!(
-            "module List exposing ()\ntype List a = Nil | Cons a (List a)\nm : Int\nm = {}\n",
-            body
-        );
-        let interfaces = HashMap::from([basics_interface()]);
-        let errors = match check_module(
-            &zelkova_compiler::PackageName::core(),
-            &interfaces,
-            &parse_source(&source),
-        ) {
-            Err(CompilationError::Type(errors, _)) => errors,
-            Ok(_) => panic!("expected a type error, but `{}` checked", body),
-            Err(other) => panic!("expected a type error of `{}`, got {:?}", body, other),
-        };
-        let labels = errors[0].labels();
-
-        assert_eq!(labels[0].message, message, "{}", body);
     }
 }
 
@@ -703,7 +675,7 @@ fn a_mistyped_bare_name_also_shows_where_its_type_came_from() {
         assert_eq!(
             labels,
             vec![
-                (true, "this name".to_string(), name.to_string()),
+                (true, "this value".to_string(), name.to_string()),
                 (
                     false,
                     "expected because of this type annotation".to_string(),
@@ -711,7 +683,7 @@ fn a_mistyped_bare_name_also_shows_where_its_type_came_from() {
                 ),
                 (
                     false,
-                    "the name's type comes from here".to_string(),
+                    "its type comes from here".to_string(),
                     from.to_string()
                 ),
             ],

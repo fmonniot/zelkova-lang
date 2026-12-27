@@ -1655,7 +1655,6 @@ impl<'a> Generated<'a> {
             | ExpressionKind::VarKernel(_)
             | ExpressionKind::VarForeign(..)
             | ExpressionKind::VarConstructor(..)
-            | ExpressionKind::EmptyList(_)
             | ExpressionKind::Char(_)
             | ExpressionKind::String(_)
             | ExpressionKind::Int(_)

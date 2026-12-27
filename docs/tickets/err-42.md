@@ -40,7 +40,7 @@ elements of this list" on `[1, 'a']`; unmarking the inner one loses "this elemen
 `[1, flag, 3]`. Directions to weigh:
 1. Give the typer enough to tell the cases apart, for instance a mark on the outermost application
    of a literal that the typer reads when its result type is what fails, and blame the literal's
-   span ("this list") there. `Reason::ListLiteral` already words a `[]` body that way.
+   span ("this list") there.
 2. Check a literal against its expected type before its elements, so a context mismatch is found at
    the literal's own node.
 3. Leave it, and say in `Reason::ListElement`'s doc comment that the wording is of an element

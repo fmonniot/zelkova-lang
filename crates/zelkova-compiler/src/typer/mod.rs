@@ -69,13 +69,11 @@ pub enum Reason {
     Literal,
     /// A declaration's whole body, or a `let` binding's, is a name, whose type has to be the
     /// one the annotation gives the body: `True` in `answer = True`. The name may be a
-    /// value's, a constructor's or an operator's. Carried only where something declares the
+    /// value's, a constructor's or an operator's, and `[]` is one too, because it is
+    /// canonicalized into `Nil`: the label says "value" to be true of it. Carried only where something declares the
     /// body's type (`constraint::annotation_equations`); a name anywhere else is blamed as
     /// part of the expression around it.
     Name,
-    /// As [`Name`](Self::Name), for `[]`, which is a constructor the source wrote as a list
-    /// literal.
-    ListLiteral,
     /// A function's type is its parameter's type arrow its body's type.
     FunctionShape,
     /// What is applied has to be a function from the argument's type.
@@ -207,8 +205,7 @@ impl Reason {
         match self {
             Reason::Annotation => "this type annotation",
             Reason::Literal => "this literal",
-            Reason::Name => "this name",
-            Reason::ListLiteral => "this list",
+            Reason::Name => "this value",
             Reason::FunctionShape => "this function",
             Reason::Application => "the expression being applied",
             Reason::ListElement => "this element",
@@ -254,8 +251,7 @@ impl Reason {
         match self {
             Reason::Annotation => "expected because of this type annotation",
             Reason::Literal => "expected because of this literal",
-            Reason::Name => "expected because of this name",
-            Reason::ListLiteral => "expected because of this list",
+            Reason::Name => "expected because of this value",
             Reason::FunctionShape => "expected because of this function",
             Reason::Application => "expected because of this application",
             Reason::ListElement => "expected because of the other elements of this list",
@@ -1390,7 +1386,7 @@ impl PhaseError for Error {
                     {
                         labels.push(SpanLabel {
                             span,
-                            message: "the name's type comes from here".to_owned(),
+                            message: "its type comes from here".to_owned(),
                             primary: false,
                             file: None,
                         });
@@ -2537,23 +2533,6 @@ fn insert_members(
 
 // ── Translation helpers ───────────────────────────────────────────────────────
 
-/// The reference a use of the constructor `qname`, at `span`, is.
-fn constructor_reference(
-    qname: &QualName,
-    translation: &Translation,
-    span: NodeSpan,
-) -> Result<Reference, ErrorKind> {
-    let ctor = translation
-        .constructors
-        .get(qname)
-        .ok_or_else(|| not_in_reach(Missing::Constructor(qname.clone()), span))?;
-
-    Ok(Reference {
-        name: environment_key(qname),
-        kind: ReferenceKind::Constructor(ctor.clone()),
-    })
-}
-
 /// The key the typer's environment holds a declaration's type under: the package that
 /// declares it, a `:`, then its qualified name — `zelkova-core:Maybe.withDefault`.
 ///
@@ -2702,8 +2681,7 @@ impl<'a> Translation<'a> {
                 self.arities.get(&qname.unqualified_name()).copied()
             }
             canonical::ExpressionKind::VarForeign(qname, _, _) => self.foreign_arity(qname),
-            canonical::ExpressionKind::VarConstructor(qname, _)
-            | canonical::ExpressionKind::EmptyList(qname) => {
+            canonical::ExpressionKind::VarConstructor(qname, _) => {
                 self.constructors.get(qname).map(|ctor| ctor.arity)
             }
             _ => None,
@@ -2962,10 +2940,15 @@ fn canonical_expr_to_term(
         // an imported interface did. The type the canonical node carries is not read:
         // the one `type_check` registers is built from the union's own variables.
         canonical::ExpressionKind::VarConstructor(qname, _) => {
-            TermKind::Identifier(constructor_reference(qname, translation, expr.span)?)
-        }
-        canonical::ExpressionKind::EmptyList(qname) => {
-            TermKind::EmptyList(constructor_reference(qname, translation, expr.span)?)
+            let ctor = translation
+                .constructors
+                .get(qname)
+                .ok_or_else(|| not_in_reach(Missing::Constructor(qname.clone()), expr.span))?;
+
+            TermKind::Identifier(Reference {
+                name: environment_key(qname),
+                kind: ReferenceKind::Constructor(ctor.clone()),
+            })
         }
         // The spine is walked as a whole rather than one node at a time, because
         // whether a call is saturated is a fact about the callee and the number of
@@ -4667,14 +4650,9 @@ impl Substitution {
             | TypedTermKind::Float(_)
             | TypedTermKind::Unit
             | TypedTermKind::Hole) => kind,
-            TypedTermKind::Identifier {
-                reference,
-                context,
-                empty_list,
-            } => TypedTermKind::Identifier {
+            TypedTermKind::Identifier { reference, context } => TypedTermKind::Identifier {
                 reference,
                 context: self.apply_predicates(context),
-                empty_list,
             },
             TypedTermKind::Fun { param, body } => TypedTermKind::Fun {
                 param: self.apply_binder(param),
