@@ -1,0 +1,12 @@
+# `src/Size.zel` and the unwrapped test-dependency's `Size` are two modules of one
+# name. `src/Mismatch.zel` also fails to check, and the collision is reported before
+# any module is checked, so the type error is never reached.
+name = "package-test-dependency-collision-src-fails"
+version = "0.1.0"
+private-modules = []
+
+[dependencies]
+
+[test-dependencies.acme-widgets]
+path = "../dep_widgets"
+wrapped = false

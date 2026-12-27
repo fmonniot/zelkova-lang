@@ -6298,9 +6298,8 @@ fn a_src_module_may_not_import_a_test_module() {
 /// the two to change.
 ///
 /// Mutation-checked by leaving the `tests/` modules out of the `local_modules` list
-/// `compile_in_build` builds, which it and `compile_tests` both hand `visible_modules`:
-/// each then sees the `src/` modules alone, the collision disappears and the fixture
-/// compiles. *When* the collision is reported is pinned by
+/// `compile_in_build` hands `visible_modules`: it then sees the `src/` modules alone, the
+/// collision disappears and the fixture compiles. *When* the collision is reported is pinned by
 /// [`a_collision_between_the_roots_is_reported_before_src_is_checked`].
 #[test]
 fn one_module_name_under_both_roots_names_both_files() {
@@ -6332,11 +6331,8 @@ fn one_module_name_under_both_roots_names_both_files() {
 /// that annotates `Apple` over a `Pear`, and the build reports the collision alone.
 ///
 /// Mutation-checked by handing `compile_in_build`'s `visible_modules` call the `src/`
-/// modules alone, while the `TestsEnvironment` still carries both roots: `src/` is then
-/// checked, fails, and `compile_tests` is never reached, so the build reports the type
-/// error and no collision at all. [`one_module_name_under_both_roots_names_both_files`]
-/// stays green under that mutation, because its `src/` is clean and `compile_tests`
-/// still finds the collision.
+/// modules alone: `src/` is then checked, and the build reports the type error and no
+/// collision at all.
 #[test]
 fn a_collision_between_the_roots_is_reported_before_src_is_checked() {
     let root = fixture_package("package_name_under_both_roots_src_fails");
@@ -6354,6 +6350,404 @@ fn a_collision_between_the_roots_is_reported_before_src_is_checked() {
         "expected a module name collision, got {:?}",
         errors[0]
     );
+}
+
+/// A collision with a test-dependency's module is reported before any module of the
+/// package is checked, like any other: the fixture's `src/Mismatch.zel` has a type error,
+/// and the build reports the collision alone, once.
+///
+/// Mutation-checked by dropping the `dependencies.extend(test_dependency_modules(..))` in
+/// `compile_in_build`: the build then reports the type error and no collision.
+#[test]
+fn a_collision_with_a_test_dependency_is_reported_before_src_is_checked() {
+    let root = fixture_package("package_test_dependency_collision_src_fails");
+
+    let error = compile_package_with_tests(&root)
+        .expect_err("`Size` is a module of the package and of `acme-widgets`");
+
+    let all = accumulated(&error);
+    assert_eq!(all.len(), 1, "expected the collision alone, got {:?}", all);
+
+    let errors = resolution_errors(&error);
+    let [
+        resolve::Error::ModuleNameCollision {
+            package,
+            name,
+            first,
+            second,
+        },
+    ] = errors[..]
+    else {
+        panic!("expected one module name collision, got {:?}", errors);
+    };
+    assert_eq!(
+        package.as_str(),
+        "package-test-dependency-collision-src-fails"
+    );
+    assert_eq!(name.as_str(), "Size");
+    assert!(matches!(first.kind, resolve::OriginKind::Local { .. }));
+    assert_eq!(second.package.as_str(), "acme-widgets");
+    assert_eq!(second.kind, resolve::OriginKind::Unwrapped);
+}
+
+/// A `src/` module with one type error in it.
+const MISMATCH: &str = "module Mismatch exposing (..)\n\n\ntype Apple = Apple\n\n\ntype Pear = Pear\n\n\nfruit : Apple\nfruit = Pear\n";
+
+/// Check, with its tests, a package `app` that writes `acme` in its `test-dependencies`
+/// with the flag `wrapped`. `app` and `acme` hold the files given, by path below each
+/// package. `acme` keeps `Hidden` private when it holds one, and writes `app` in its
+/// `dependencies` when `depends_on_app` is set.
+fn check_with_test_dependency(
+    test: &str,
+    wrapped: bool,
+    depends_on_app: bool,
+    app: &[(&str, &str)],
+    acme: &[(&str, &str)],
+) -> zelkova_compiler::PackageCheck {
+    let root = fresh_build_dir(test);
+    let private = if acme.iter().any(|(path, _)| *path == "src/Hidden.zel") {
+        "\"Hidden\""
+    } else {
+        ""
+    };
+    let dependencies = if depends_on_app {
+        "[dependencies.app]\npath = \"../app\""
+    } else {
+        "[dependencies]"
+    };
+    write_files(
+        &root,
+        &[
+            (
+                "app/zelkova.toml",
+                &format!(
+                    "name = \"app\"\nversion = \"0.1.0\"\nprivate-modules = []\n\n[dependencies]\n\n[test-dependencies.acme]\npath = \"../acme\"\nwrapped = {wrapped}\n"
+                ),
+            ),
+            (
+                "acme/zelkova.toml",
+                &format!(
+                    "name = \"acme\"\nversion = \"0.1.0\"\nprivate-modules = [{private}]\n\n{dependencies}\n\n[test-dependencies]\n"
+                ),
+            ),
+        ],
+    );
+    write_files(&root.join("app"), app);
+    write_files(&root.join("acme"), acme);
+
+    let check = check_package_with_tests(&root.join("app"), &Overlay::new())
+        .expect("both manifests are valid");
+    assert_every_file_is_read_once(&check);
+    check
+}
+
+/// No file of a build is in its database twice.
+fn assert_every_file_is_read_once(check: &zelkova_compiler::PackageCheck) {
+    let mut read: Vec<&str> = check
+        .sources
+        .iter()
+        .map(|(_, file)| file.file().name().as_str())
+        .collect();
+    read.sort();
+    let mut once = read.clone();
+    once.dedup();
+    assert_eq!(read, once, "a file was read more than once");
+}
+
+/// One word for each error of `check`, in order: a collision's is the module name it is
+/// about, and every other error's is its kind.
+fn error_kinds(check: &zelkova_compiler::PackageCheck) -> Vec<String> {
+    check
+        .errors
+        .iter()
+        .flat_map(|error| match unwrap_in_file(error) {
+            CompilationError::Resolution(errors) => errors
+                .iter()
+                .map(|error| match error {
+                    resolve::Error::ModuleNameCollision { name, .. } => {
+                        format!("collision on {}", name)
+                    }
+                    resolve::Error::DependencyNotCompiled { dependency, .. } => {
+                        format!("{} not compiled", dependency)
+                    }
+                    resolve::Error::ModuleNameMismatch { .. } => "mismatch".to_string(),
+                    resolve::Error::ReservedModuleName { .. } => "reserved".to_string(),
+                    other => format!("{:?}", other),
+                })
+                .collect(),
+            CompilationError::Source(..) => vec!["syntax".to_string()],
+            CompilationError::LoadingFiles(_) => vec!["loading".to_string()],
+            CompilationError::Type(..) => vec!["type".to_string()],
+            other => vec![format!("{:?}", other)],
+        })
+        .collect()
+}
+
+const SIZE: &str = "module Size exposing (Size(..))\n\n\ntype Size = Small\n";
+const SHAPE: &str = "module Shape exposing (Shape(..))\n\n\ntype Shape = Round\n";
+const HIDDEN: &str = "module Hidden exposing (Hidden(..))\n\n\ntype Hidden = Hidden\n";
+const NATIVE: &str = "module foreign Native exposing (measure)\n\nimport Size exposing (Size)\n\nunsafe measure : Size -> Size\n";
+
+/// Which modules of a test-dependency can collide: a public one of an unwrapped package.
+/// A wrapped package's answer under its namespace, and neither a private module nor a
+/// facade answers at all, so `app` checks beside each of those.
+///
+/// Mutation-checked, each turning its own case red, by treating the test-dependency as
+/// unwrapped in `test_dependency_modules`, and by dropping the `private_modules` and
+/// `binding_foreign` conditions in `exposed_modules` one at a time.
+#[test]
+fn only_a_public_module_of_an_unwrapped_test_dependency_can_collide() {
+    let acme = [
+        ("src/Size.zel", SIZE),
+        ("src/Hidden.zel", HIDDEN),
+        ("src/Native.zel", NATIVE),
+    ];
+    let own_native = "module Native exposing (Native(..))\n\n\ntype Native = Native\n";
+
+    for (what, wrapped, app, expected) in [
+        ("public", false, ("src/Size.zel", SIZE), "collision on Size"),
+        ("wrapped", true, ("src/Size.zel", SIZE), ""),
+        ("private", false, ("src/Hidden.zel", HIDDEN), ""),
+        ("facade", false, ("src/Native.zel", own_native), ""),
+        (
+            "under_tests",
+            false,
+            ("tests/Size.zel", SIZE),
+            "collision on Size",
+        ),
+    ] {
+        let check = check_with_test_dependency(
+            &format!("only_a_public_module_can_collide_{what}"),
+            wrapped,
+            false,
+            &[
+                app,
+                (
+                    "src/Main.zel",
+                    "module Main exposing (Main(..))\n\n\ntype Main = Main\n",
+                ),
+            ],
+            &acme,
+        );
+        assert_eq!(error_kinds(&check).join(", "), expected, "{what}");
+    }
+}
+
+/// A file of a test-dependency that does not parse is reported once, beside whichever
+/// collisions are still known: a module with a broken declaration keeps its name, and one
+/// whose header did not parse has none, since only the header could say it is no facade.
+///
+/// Mutation-checked by having `compile_in_build` ignore `read_ahead` and read the package
+/// again: the `alone` case then reports the syntax error twice, and
+/// `assert_every_file_is_read_once` fails.
+#[test]
+fn a_test_dependencys_syntax_error_is_reported_once_beside_the_collision() {
+    let broken_declaration = format!("{SIZE}\n\nsmall : Size\nsmall = = Small\n");
+    let broken_header = SIZE.replace("exposing (Size(..))", "exposing (Size(..)");
+
+    let own = [("src/Size.zel", SIZE), ("src/Shape.zel", SHAPE)];
+    let unrelated = [("src/Hidden.zel", HIDDEN)];
+    let unrelated_failing = [("src/Mismatch.zel", MISMATCH)];
+    for (what, app, size, expected) in [
+        (
+            "declaration",
+            &own[..],
+            &broken_declaration,
+            "syntax, collision on Shape, collision on Size",
+        ),
+        (
+            "header",
+            &own[..],
+            &broken_header,
+            "syntax, collision on Shape",
+        ),
+        (
+            "alone",
+            &unrelated[..],
+            &broken_declaration,
+            "syntax, acme not compiled",
+        ),
+        (
+            "src_fails",
+            &unrelated_failing[..],
+            &broken_declaration,
+            "syntax, type",
+        ),
+    ] {
+        let check = check_with_test_dependency(
+            &format!("a_test_dependencys_syntax_error_{what}"),
+            false,
+            false,
+            app,
+            &[("src/Size.zel", size), ("src/Shape.zel", SHAPE)],
+        );
+        assert_eq!(error_kinds(&check).join(", "), expected, "{what}");
+    }
+}
+
+/// A test-dependency's errors are its own: `app`'s `src/` still checks beside one that
+/// does not parse, or whose sources could not be read, and that is reported once.
+///
+/// Mutation-checked by dropping the `errors_before +=` in `compile_in_build` (`Hidden` is
+/// then in no list of modules that checked), and by leaving nothing in `read_ahead` for a
+/// package that could not be read (the loading error is then reported twice).
+#[test]
+fn a_test_dependency_that_cannot_be_read_does_not_fail_the_packages_src() {
+    let check = check_with_test_dependency(
+        "a_test_dependency_that_cannot_be_read",
+        false,
+        false,
+        &[("src/Hidden.zel", HIDDEN)],
+        &[],
+    );
+    assert_eq!(error_kinds(&check), ["loading", "acme not compiled"]);
+    assert_eq!(sorted_module_names(&check.modules), ["Hidden"]);
+
+    let check = check_with_test_dependency(
+        "a_test_dependency_that_does_not_parse",
+        false,
+        false,
+        &[("src/Hidden.zel", HIDDEN)],
+        &[("src/Size.zel", "module Size exposing (..)\n\n\nx = = 1\n")],
+    );
+    assert_eq!(error_kinds(&check), ["syntax", "acme not compiled"]);
+    assert_eq!(sorted_module_names(&check.modules), ["Hidden"]);
+}
+
+/// A test-dependency that depends on the package under test is not compiled until that
+/// package's `src/` is, and its collision is still reported first.
+///
+/// Mutation-checked by dropping the `dependencies.extend(test_dependency_modules(..))` in
+/// `compile_in_build`: the type error is then the one reported.
+#[test]
+fn a_collision_with_a_test_dependency_on_the_package_is_reported_first() {
+    let check = check_with_test_dependency(
+        "a_collision_with_a_test_dependency_on_the_package",
+        false,
+        true,
+        &[("src/Size.zel", SIZE), ("src/Mismatch.zel", MISMATCH)],
+        &[("src/Size.zel", SIZE)],
+    );
+    assert_eq!(error_kinds(&check), ["collision on Size"]);
+}
+
+/// A module of a test-dependency that its own package refuses for its name — it is not
+/// its path's, or it is `zelkova-core`'s — is reported as that, and not as a collision
+/// with the package's own module of the name.
+///
+/// Mutation-checked by dropping the `path_name` condition in `exposed_modules` (the first
+/// case reports a collision) and the `is_default` one (the second does, on `List`).
+#[test]
+fn a_test_dependencys_illegally_named_module_is_not_a_collision() {
+    let check = check_with_test_dependency(
+        "a_test_dependencys_misnamed_module",
+        false,
+        false,
+        &[("src/Size.zel", SIZE)],
+        &[("src/Other.zel", SIZE)],
+    );
+    assert_eq!(error_kinds(&check), ["mismatch", "acme not compiled"]);
+
+    let root = fresh_build_dir("a_test_dependencys_reserved_module");
+    let core = std_package_root();
+    write_files(
+        &root,
+        &[
+            (
+                "app/zelkova.toml",
+                &format!(
+                    "name = \"app\"\nversion = \"0.1.0\"\nprivate-modules = []\n\n[dependencies.zelkova-core]\npath = \"{}\"\n\n[test-dependencies.acme]\npath = \"../acme\"\nwrapped = false\n",
+                    core.display()
+                ),
+            ),
+            ("app/src/Size.zel", SIZE),
+            (
+                "acme/zelkova.toml",
+                "name = \"acme\"\nversion = \"0.1.0\"\nprivate-modules = []\n\n[dependencies]\n\n[test-dependencies]\n",
+            ),
+            (
+                "acme/src/List.zel",
+                "module List exposing (List(..))\n\n\ntype List = List\n",
+            ),
+        ],
+    );
+    let check = check_package_with_tests(&root.join("app"), &Overlay::new()).unwrap();
+    assert_eq!(error_kinds(&check), ["reserved", "acme not compiled"]);
+}
+
+/// A test-dependency that a plain dependency also depends on is compiled before the
+/// package. It collides like any other, it is read once, and `src/` still cannot import
+/// its modules while `tests/` can.
+///
+/// Mutation-checked by having `compile_in_build` seed `src/`'s interfaces from every
+/// origin in `visible` (`Reaches` then compiles), and by dropping the
+/// `published.get(..)` arm of `test_dependency_modules` (`acme`'s file is read twice).
+#[test]
+fn a_test_dependency_of_a_plain_dependency_collides_and_stays_out_of_src() {
+    let manifest = |name: &str, rest: &str| {
+        format!("name = \"{name}\"\nversion = \"0.1.0\"\nprivate-modules = []\n\n{rest}\n")
+    };
+    let on_acme = "path = \"../acme\"\nwrapped = false";
+    let app = manifest(
+        "app",
+        &format!("[dependencies.mid]\npath = \"../mid\"\n\n[test-dependencies.acme]\n{on_acme}"),
+    );
+    let mid = manifest(
+        "mid",
+        &format!("[dependencies.acme]\n{on_acme}\n\n[test-dependencies]"),
+    );
+    let acme = manifest("acme", "[dependencies]\n\n[test-dependencies]");
+    let check = |what: &str, path: &str, text: &str| {
+        let root = fresh_build_dir(&format!("a_test_dependency_of_a_plain_dependency_{what}"));
+        write_files(
+            &root,
+            &[
+                ("app/zelkova.toml", &app),
+                ("app/src/Hidden.zel", HIDDEN),
+                (&format!("app/{path}"), text),
+                ("mid/zelkova.toml", &mid),
+                ("mid/src/Shape.zel", SHAPE),
+                ("acme/zelkova.toml", &acme),
+                ("acme/src/Size.zel", SIZE),
+            ],
+        );
+        let check = check_package_with_tests(&root.join("app"), &Overlay::new()).unwrap();
+        assert_every_file_is_read_once(&check);
+        check
+    };
+    let importer =
+        "module Reaches exposing (x)\n\nimport Size exposing (Size(..))\n\n\nx : Size\nx = Small\n";
+
+    assert_eq!(
+        error_kinds(&check("collides", "src/Size.zel", SIZE)),
+        ["collision on Size"]
+    );
+    assert_eq!(
+        error_kinds(&check("in_tests", "tests/Reaches.zel", importer)),
+        [""; 0]
+    );
+    let in_src = check("in_src", "src/Reaches.zel", importer);
+    assert!(
+        matches!(
+            unwrap_in_file(&in_src.errors[0]),
+            CompilationError::Canonical(..)
+        ),
+        "`src/` must not reach a test-dependency's module, got {:?}",
+        in_src.errors
+    );
+}
+
+/// A build that does not compile the tests reads no test-dependency, so it reports no
+/// collision with one.
+///
+/// Mutation-checked by calling `test_dependency_modules` whatever `tests` says: the
+/// collision is then reported here too.
+#[test]
+fn a_plain_build_reports_no_collision_with_a_test_dependency() {
+    let root = fixture_package("package_test_dependency_collision_src_fails");
+    let check = check_package(&root, &Overlay::new()).unwrap();
+    assert_eq!(error_kinds(&check), ["type"]);
+    assert_eq!(check.sources.iter().count(), 2, "only `src/` is read");
 }
 
 /// A package name belongs to at most one of the two dependency maps. Writing it in
@@ -6394,9 +6788,9 @@ fn a_package_named_in_both_dependency_maps_is_rejected() {
 /// test module annotates and calls through `AcmeExpect.Expect`, which is a module of
 /// a package `dependencies` does not mention.
 ///
-/// Mutation-checked by dropping the `test-dependencies` from the entries
-/// `compile_tests` hands `direct_dependencies`: `AcmeExpect.Expect` then names nothing
-/// and this goes red while its counterpart below stays green.
+/// Mutation-checked by dropping the `insert_dependency_interfaces` call from
+/// `compile_tests`: `AcmeExpect.Expect` then names nothing and this goes red while its
+/// counterpart below stays green.
 #[test]
 fn a_test_dependency_reaches_the_tests_root() {
     let root = fixture_package("package_test_dependency");

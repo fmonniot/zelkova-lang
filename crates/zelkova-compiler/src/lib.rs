@@ -20,7 +20,9 @@
 //!    import is built — its own, plus each
 //!    direct dependency's public modules under that package's namespace or, unwrapped,
 //!    under their own names — and a name two modules both answer to stops that package
-//!    there.
+//!    there. When the root's tests are compiled its map holds its `test-dependencies`'
+//!    modules too, which is why steps 2 and 3 run for each of those before any module of
+//!    the root is checked.
 //! 2. Collect all `*.zelkova` files with their path name relatives to the root.
 //! 3. Create a `SourceFiles` mapping from `ModuleName` to `parser::Module`.
 //!     1. module names are deduced from file name
@@ -1135,6 +1137,12 @@ fn check(
     // `src/` left here.
     let mut root_tests: Option<(&resolve::ResolvedPackage, TestsEnvironment)> = None;
 
+    // The root's direct `test-dependencies` that nothing else reaches, read and parsed
+    // ahead of their own turn: `compile_in_build` needs the names they expose before it
+    // checks the root's `src/`. Each is taken back out when it is compiled, so no package
+    // is read twice.
+    let mut read_ahead: HashMap<PackageName, Option<ParsedRoot>> = HashMap::new();
+
     for package in &build {
         if test_only.contains(&package.name) {
             debug!(
@@ -1158,6 +1166,7 @@ fn check(
             &published,
             tests,
             overlay,
+            &mut read_ahead,
             &mut sources,
             &mut errors,
             &mut failing,
@@ -1176,6 +1185,7 @@ fn check(
     // type the package never managed to declare. A test-only package is in the build for
     // the tests alone, so it is not compiled either — one that depends on the root would
     // only add a `DependencyNotCompiled` saying what the root's own errors already say.
+    // What reading one ahead found wrong with it is in `errors` either way.
     if let Some((root, environment)) = root_tests {
         for package in build.iter().filter(|p| test_only.contains(&p.name)) {
             debug!("phase: compile package {} for the tests", package.name);
@@ -1190,6 +1200,7 @@ fn check(
                 &published,
                 TestRoot::Skipped,
                 overlay,
+                &mut read_ahead,
                 &mut sources,
                 &mut errors,
                 &mut failing,
@@ -1295,10 +1306,9 @@ struct TestsEnvironment {
     interfaces: HashMap<Name, Interface>,
     /// The modules of `tests/`, as the parser left them.
     modules: Vec<parser::Module>,
-    /// The modules both roots declare, `src/` first, each with its file. They were
-    /// already checked against each other and against the plain dependencies; the tests'
-    /// own collision check runs them again with the `test-dependencies` added.
-    local_modules: Vec<resolve::LocalModule>,
+    /// Every module name `tests/` can import, the `test-dependencies`' modules included,
+    /// as [`resolve::visible_modules`] built it before `src/` was checked.
+    visible: HashMap<Name, resolve::ModuleOrigin>,
     /// The file each module of either root was parsed from.
     module_files: HashMap<Name, SourceFileId>,
 }
@@ -1319,7 +1329,10 @@ struct TestsEnvironment {
 /// the two roots share is reported before `src/` is checked, but checks none of it: it
 /// hands back the parsed modules in the [`TestsEnvironment`] that [`compile_tests`]
 /// checks them against. A test module that fails to parse fails this package, the same
-/// as one of `src/` would. The two roots are
+/// as one of `src/` would. For the same reason it reads and parses the `src/` of each
+/// `test-dependency` not in `published`, and leaves it in `read_ahead` for the call that
+/// compiles that package. What it finds wrong with one is pushed onto `errors` and does
+/// not fail this package. The two roots are
 /// two environments: a module under `src/` sees neither a test module nor a
 /// `test-dependency`'s — an import naming one is a module that does not exist, the same
 /// as a private module of another package.
@@ -1340,9 +1353,9 @@ struct TestsEnvironment {
 /// of their own, and a `Result` here is an invitation to `?` those out of
 /// `zelkova::compile_package` past its reporting loop — which is the "nothing is
 /// rendered and then dropped" the accumulator exists to prevent.
-// Nine parameters, two over clippy's limit. They are the build, what it published, and the
-// four accumulators a package's check appends to; none of them groups with another without
-// a type that exists only to pass them along.
+// Ten parameters, three over clippy's limit. They are the build, what it published and read
+// ahead, and the four accumulators a package's check appends to; none of them groups with
+// another without a type that exists only to pass them along.
 #[allow(clippy::too_many_arguments)]
 fn compile_in_build(
     package: &resolve::ResolvedPackage,
@@ -1350,12 +1363,13 @@ fn compile_in_build(
     published: &HashMap<PackageName, HashMap<Name, Interface>>,
     tests: TestRoot,
     overlay: &Overlay,
+    read_ahead: &mut HashMap<PackageName, Option<ParsedRoot>>,
     sources: &mut SourceFiles,
     errors: &mut Vec<CompilationError>,
     failing: &mut Vec<CheckedSource>,
     status: &mut Vec<Status>,
 ) -> Option<CompiledPackage> {
-    let errors_before = errors.len();
+    let mut errors_before = errors.len();
 
     // Step 1: what this package is compiled against. Only its *direct* dependencies:
     // a package listed in a dependency's manifest and not in this one's is in the
@@ -1365,7 +1379,7 @@ fn compile_in_build(
     // `test-dependencies` are not among them. They are resolved into the build whether or
     // not the tests are compiled (`docs/spec/packages.md#test-dependencies`), and join
     // the environment in `compile_tests`, which checks `tests/` alone.
-    let dependencies = direct_dependencies(
+    let mut dependencies = direct_dependencies(
         package,
         package.manifest.dependencies.iter(),
         build,
@@ -1373,34 +1387,19 @@ fn compile_in_build(
         errors,
     )?;
 
-    // Step 2 and 3.a
-    debug!("phase: load package sources");
-    // A package whose sources cannot be read is not compiled, and nothing of it is
-    // published — but the failure is accumulated like any other rather than returned,
-    // because by the time we get here other packages of the build may already have
-    // pushed diagnostics onto `errors` and returning would carry this one past the
-    // reporting loop and drop theirs ("nothing is rendered and then dropped").
-    //
-    // A loading error names a path and has no span, so it renders against the shared
-    // database whether or not this package contributed a single file to it.
-    let src_ids = match source::load_package_sources_into(
-        &package.root,
-        source::SourceRoot::Src,
-        Some(&package.name),
-        overlay,
-        sources,
-    ) {
-        Ok(file_ids) => file_ids,
-        Err(error) => {
-            errors.push(error);
-            return None;
-        }
+    // Steps 2 to 3.b. A package read ahead of its turn has had its errors pushed already,
+    // whether its sources could not be read (`None`) or a file of it did not parse.
+    let parsed = match read_ahead.remove(&package.name) {
+        Some(parsed) => parsed?,
+        None => read_root(
+            package,
+            source::SourceRoot::Src,
+            overlay,
+            sources,
+            errors,
+            status,
+        )?,
     };
-
-    // Step 3.b
-    debug!("phase: parse package sources");
-    let parsed = parse_root(&src_ids, sources, errors);
-    record_parse_status(&parsed, "modules", status);
 
     // `tests/` is read and parsed here, ahead of anything in `src/` being checked, even
     // though it is checked last in the build (`compile_tests`): the two roots share one
@@ -1410,27 +1409,14 @@ fn compile_in_build(
     // unlike `src/`, which every package has.
     let parsed_tests = match tests {
         TestRoot::Skipped => None,
-        TestRoot::Compiled => {
-            debug!("phase: load package test sources");
-            let test_ids = match source::load_package_sources_into(
-                &package.root,
-                source::SourceRoot::Tests,
-                Some(&package.name),
-                overlay,
-                sources,
-            ) {
-                Ok(file_ids) => file_ids,
-                Err(error) => {
-                    errors.push(error);
-                    return None;
-                }
-            };
-
-            debug!("phase: parse package test sources");
-            let parsed_tests = parse_root(&test_ids, sources, errors);
-            record_parse_status(&parsed_tests, "test modules", status);
-            Some(parsed_tests)
-        }
+        TestRoot::Compiled => Some(read_root(
+            package,
+            source::SourceRoot::Tests,
+            overlay,
+            sources,
+            errors,
+            status,
+        )?),
     };
 
     // Step 3.c
@@ -1492,14 +1478,19 @@ fn compile_in_build(
     // time](../docs/spec/packages.md#tests), so an ordinary build has not read the
     // second file and has nothing to report.
     //
-    // The dependencies here are the plain ones alone. A collision with a
-    // `test-dependency`'s module is found by `compile_tests`, because a test-dependency
-    // may depend on this package and so is compiled after it: what it publishes is not
-    // known yet. That half is reported late, which the chapter records as a known gap
-    // (`docs/tickets/bug-42.md`).
+    // A build that compiles the tests has the `test-dependencies`' modules in the map as
+    // well. One of those may depend on this package, so what it publishes is not known
+    // yet; the names it exposes are, from its parse alone.
     let mut local_modules = parsed.local_modules.clone();
     if let Some(parsed_tests) = &parsed_tests {
         local_modules.extend(parsed_tests.local_modules.iter().cloned());
+
+        // Another package's errors, which are not a reason to publish nothing of this one.
+        let errors_of_this_package = errors.len();
+        dependencies.extend(test_dependency_modules(
+            package, build, published, overlay, read_ahead, sources, errors, status,
+        ));
+        errors_before += errors.len() - errors_of_this_package;
     }
     let visible = match resolve::visible_modules(package, &local_modules, &dependencies) {
         Ok(visible) => visible,
@@ -1518,8 +1509,18 @@ fn compile_in_build(
     // nothing else. The `Interface` is the same either way — it carries the module's
     // own name, never the spelling — which is what keeps two packages that spell one
     // dependency differently agreeing about every type in it.
+    //
+    // `visible` can hold a `test-dependency`'s modules, and one a plain dependency depends
+    // on is published by now, so the plain dependencies are picked out by name: `src/`
+    // sees no other.
     let mut interfaces: HashMap<Name, Interface> = HashMap::new();
-    insert_dependency_interfaces(package, &visible, published, |_| true, &mut interfaces);
+    insert_dependency_interfaces(
+        package,
+        &visible,
+        published,
+        |origin| package.manifest.dependencies.contains_key(origin),
+        &mut interfaces,
+    );
 
     // A module whose header did not parse still exists, under the name its path gives
     // it, and an importer of it finds an interface that holds nothing and is incomplete.
@@ -1575,7 +1576,7 @@ fn compile_in_build(
     // A package with an error publishes nothing and emits nothing, so none of its modules
     // joins `checked` — but each one the check built a tree for is handed back, for a
     // reader that wants the tree of a file with an error in it.
-    if errors.len() != errors_before {
+    if parsed.failures > 0 || errors.len() != errors_before {
         failing.extend(checked);
         failing.extend(to_checked_sources(
             failing_mods,
@@ -1596,33 +1597,19 @@ fn compile_in_build(
         check_main(package, main, &checked, errors);
     }
 
-    // Step 6: what this package offers whoever depends on it. Every module of `src/`
-    // except the ones `private-modules` names and every `module foreign` facade, which
-    // is package-internal by its own declaration whatever the manifest says
-    // (`docs/spec/packages.md#what-a-package-exposes`, `docs/spec/interop.md`). A name
-    // that would have reached one of those is simply absent from a dependent's map, so
-    // it fails there as a module that does not exist.
-    let facades: std::collections::HashSet<&Name> = parsed
-        .modules
-        .iter()
-        .filter(|module| module.binding_foreign)
-        .map(|module| &module.name)
-        .collect();
-    let private: std::collections::HashSet<&Name> =
-        package.manifest.private_modules.iter().collect();
-
-    let public = interfaces
-        .iter()
-        // The map still holds the dependencies' interfaces seeded above; a package
-        // publishes its own modules and nothing else, which is what stops it
-        // re-exporting a dependency's module as one of its own
-        // (`docs/spec/packages.md#what-a-package-boundary-cannot-rename`).
-        .filter(|(name, interface)| {
-            interface.module_name.package == package.name
-                && !facades.contains(name)
-                && !private.contains(name)
+    // Step 6: what this package offers whoever depends on it. A name that would have
+    // reached a module it does not expose is simply absent from a dependent's map, so it
+    // fails there as a module that does not exist.
+    //
+    // `interfaces` still holds the dependencies' seeded above; only this package's own
+    // modules are looked up, which is what stops it re-exporting a dependency's module as
+    // one of its own (`docs/spec/packages.md#what-a-package-boundary-cannot-rename`).
+    let public = exposed_modules(package, &parsed)
+        .into_iter()
+        .filter_map(|name| {
+            let interface = interfaces.get(&name)?.clone();
+            Some((name, interface))
         })
-        .map(|(name, interface)| (name.clone(), interface.clone()))
         .collect();
 
     // `tests/` is checked against everything `src/` was checked against or produced —
@@ -1634,7 +1621,7 @@ fn compile_in_build(
         TestsEnvironment {
             interfaces,
             modules: parsed_tests.modules,
-            local_modules,
+            visible,
             module_files,
         }
     });
@@ -1697,11 +1684,10 @@ fn check_main(
 /// Every `tests/` module that checked, as a [`CheckedSource`] — the same shape
 /// [`compile_in_build`] hands back for `src/` — so the test tree
 /// (`zelkova::compile_package_with_tests`) can write them beside it. Empty, with
-/// nothing published or emitted, for a package whose collision check or dependency
-/// resolution failed before any module was checked. A test module is checked like any
-/// other and a failure in one fails the build, but nothing outside the package's own
-/// tests reads it, so it is never published to a dependent. A test module that came
-/// back with errors is pushed onto `failing` ([`PackageCheck::failing`]).
+/// nothing published or emitted, for a package one of whose `test-dependencies` did not
+/// compile. A test module is checked like any other and a failure in one fails the build,
+/// but nothing outside the package's own tests reads it, so it is never published to a
+/// dependent. A test module that came back with errors is pushed onto `failing` ([`PackageCheck::failing`]).
 fn compile_tests(
     package: &resolve::ResolvedPackage,
     build: &[resolve::ResolvedPackage],
@@ -1714,39 +1700,23 @@ fn compile_tests(
     let TestsEnvironment {
         mut interfaces,
         modules,
-        local_modules,
+        visible,
         module_files,
     } = environment;
 
-    // Both dependency maps, the plain one included: the collision check below is over
-    // everything `tests/` can name, and a plain dependency's module can collide with a
-    // `test-dependency`'s.
-    let Some(dependencies) = direct_dependencies(
+    // Every test-dependency has to have compiled. The plain ones did, or this package's
+    // `src/` would not have been checked.
+    if direct_dependencies(
         package,
-        package
-            .manifest
-            .dependencies
-            .iter()
-            .chain(package.manifest.test_dependencies.iter()),
+        package.manifest.test_dependencies.iter(),
         build,
         published,
         errors,
-    ) else {
+    )
+    .is_none()
+    {
         return Vec::new();
-    };
-
-    // The map is built again over both roots and both dependency maps. `compile_in_build`
-    // already reported every collision among the two roots and the plain dependencies,
-    // before `src/` was checked, and stopped there if it found one; what this can still
-    // find is a collision with a `test-dependency`'s module, which could not be seen
-    // until that package was compiled.
-    let visible = match resolve::visible_modules(package, &local_modules, &dependencies) {
-        Ok(visible) => visible,
-        Err(collisions) => {
-            errors.push(CompilationError::Resolution(collisions));
-            return Vec::new();
-        }
-    };
+    }
 
     // A `test-dependency`'s modules are available to `tests/` and to nothing else, so
     // they join the environment here and never in `compile_in_build`. The plain
@@ -1831,6 +1801,91 @@ fn direct_dependencies<'b, 'e>(
     Some(dependencies)
 }
 
+/// The `test-dependencies` of `package`, each as `package` sees it, before any module of
+/// `package` is checked and so before most of them are compiled.
+///
+/// One in `published` — a plain dependency depends on it too — offers what is there. Any
+/// other is read and parsed here, for the names it [exposes](exposed_modules), and left in
+/// `read_ahead` for [`compile_in_build`] to compile. One whose sources could not be read
+/// is left there as `None`, with its error pushed, and is not in the list handed back:
+/// nothing says what it exposes.
+// The same parameters as `compile_in_build`, which this is a step of.
+#[allow(clippy::too_many_arguments)]
+fn test_dependency_modules<'b>(
+    package: &resolve::ResolvedPackage,
+    build: &'b [resolve::ResolvedPackage],
+    published: &HashMap<PackageName, HashMap<Name, Interface>>,
+    overlay: &Overlay,
+    read_ahead: &mut HashMap<PackageName, Option<ParsedRoot>>,
+    sources: &mut SourceFiles,
+    errors: &mut Vec<CompilationError>,
+    status: &mut Vec<Status>,
+) -> Vec<resolve::DependencyModules<'b>> {
+    let mut found = Vec::new();
+
+    // In `build`'s order, so that two broken ones are reported in the same order every run.
+    for dependency in build {
+        let Some(entry) = package.manifest.test_dependencies.get(&dependency.name) else {
+            continue;
+        };
+
+        let modules = match published.get(&dependency.name) {
+            Some(public) => Some(public.keys().cloned().collect()),
+            None => {
+                let parsed = read_root(
+                    dependency,
+                    source::SourceRoot::Src,
+                    overlay,
+                    sources,
+                    errors,
+                    status,
+                );
+                let exposed = parsed
+                    .as_ref()
+                    .map(|parsed| exposed_modules(dependency, parsed));
+                read_ahead.insert(dependency.name.clone(), parsed);
+                exposed
+            }
+        };
+
+        found.extend(modules.map(|modules| resolve::DependencyModules {
+            package: dependency,
+            wrapped: entry.wrapped,
+            modules,
+        }));
+    }
+
+    found
+}
+
+/// The names of the modules `package` exposes, read from `parsed`, its `src/`: every module
+/// except the ones `private-modules` names and every `module foreign` facade, which is
+/// package-internal by its own declaration whatever the manifest says
+/// (`docs/spec/packages.md#what-a-package-exposes`, `docs/spec/interop.md`).
+///
+/// It decides both what a compiled package publishes and, for a `test-dependency` that is
+/// not compiled yet, which names it can collide on.
+///
+/// A module whose name its own package's check refuses — one that is not its path's, or
+/// one reserved for `zelkova-core` — is left out, so that a dependent does not report a
+/// collision on it ahead of that error. A package holding one publishes nothing. A file
+/// whose header did not parse is left out too: the header is what says whether the module
+/// is a facade.
+fn exposed_modules(package: &resolve::ResolvedPackage, parsed: &ParsedRoot) -> Vec<Name> {
+    parsed
+        .modules
+        .iter()
+        .zip(&parsed.local_modules)
+        .filter(|(module, local)| {
+            !module.binding_foreign
+                && !package.manifest.private_modules.contains(&module.name)
+                && local.name == local.path_name
+                && (package.name.is_core() || !default_imports::is_default(&module.name))
+        })
+        .map(|(module, _)| module.name.clone())
+        .collect()
+}
+
 /// Add to `interfaces` every module of `visible` that belongs to a dependency whose name
 /// `include` accepts, under the spelling `visible` keys it by.
 ///
@@ -1866,9 +1921,9 @@ struct ParsedRoot {
     /// `check_root` to wrap the check errors in `InFile`, which is what lets their labels
     /// render.
     module_files: HashMap<Name, SourceFileId>,
-    /// Every module the root declares, with the file that declared it. A name two files
-    /// both answer to loses one of them in `module_files`, so the collision check is
-    /// given this list instead.
+    /// Every module the root declares, in the order `modules` holds them, with the file
+    /// that declared it. A name two files both answer to loses one of them in
+    /// `module_files`, so the collision check is given this list instead.
     local_modules: Vec<resolve::LocalModule>,
     /// How many files failed to parse, each already reported. A file counts once
     /// however many of its declarations failed.
@@ -1877,6 +1932,46 @@ struct ParsedRoot {
     /// gives it ([`source::files::SourceFile::module_name`]). Such a file contributes no
     /// module, and these are the names it is still known by.
     headless: Vec<(Name, SourceFileId)>,
+}
+
+/// Read every file of one source root of `package` and parse it, pushing every error onto
+/// `errors` and the parse's line onto `status`.
+///
+/// `None` is a root whose files could not all be read. The error goes onto `errors` like
+/// any other rather than being returned, because other packages of the build may already
+/// have pushed theirs. It names a path and has no span, so it renders against the shared
+/// database whether or not this root added a file to it.
+fn read_root(
+    package: &resolve::ResolvedPackage,
+    root: source::SourceRoot,
+    overlay: &Overlay,
+    sources: &mut SourceFiles,
+    errors: &mut Vec<CompilationError>,
+    status: &mut Vec<Status>,
+) -> Option<ParsedRoot> {
+    debug!("phase: load and parse {} of package {}", root, package.name);
+    let loaded = source::load_package_sources_into(
+        &package.root,
+        root,
+        Some(&package.name),
+        overlay,
+        sources,
+    );
+    let ids = match loaded {
+        Ok(ids) => ids,
+        Err(error) => {
+            errors.push(error);
+            return None;
+        }
+    };
+
+    let parsed = parse_root(&ids, sources, errors);
+    let what = match root {
+        source::SourceRoot::Src => "modules",
+        source::SourceRoot::Tests => "test modules",
+    };
+    record_parse_status(&parsed, what, status);
+    Some(parsed)
 }
 
 /// Parse every file of `ids`, pushing every syntax error of each file that has any onto
