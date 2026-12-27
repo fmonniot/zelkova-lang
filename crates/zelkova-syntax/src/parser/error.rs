@@ -115,9 +115,8 @@ impl Error {
                 .with_notes(vec![
                     "every `import` goes on a line of its own right after the module header, before any other declaration".to_owned()
                 ]),
-            // An error with no expected tokens is one the grammar raised from an action
-            // that cannot say what the position takes (`ConsSeparator`), so it has no
-            // list to give and no note.
+            // `parser::expecting_a_cons` fills in the list `ConsSeparator` leaves empty. An
+            // error whose list is empty all the same has nothing to put in a note.
             Error::UnexpectedToken { token, expected } => {
                 let diagnostic = Diagnostic::error()
                     .with_message(format!(

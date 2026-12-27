@@ -21,7 +21,7 @@ pub mod layout;
 pub mod tokenizer;
 
 use crate::name::Name;
-use crate::position::{BytePos, NodeSpan, Position, Span};
+use crate::position::{BytePos, NodeSpan, Position, Span, Spanned};
 use crate::tuple::Tuple;
 pub use error::Error;
 use lalrpop_util::ParseError;
@@ -262,6 +262,9 @@ type LayoutItem = Result<(BytePos, tokenizer::Token, BytePos), Error>;
 /// whether the chunk's tokens before a line parse on their own — is answered with the
 /// same entry point, on a `Layout` that ends where that line starts. [`branch_arrow`]
 /// answers the other question it asks.
+///
+/// Before that, [`expecting_a_cons`] corrects what the error says it expected, which takes
+/// at most one more parse of the chunk, up to the rejected token.
 fn parse_chunk<T>(
     chunk: &chunk::Chunk,
     entry: impl Fn(
@@ -272,6 +275,17 @@ fn parse_chunk<T>(
 
     entry(&mut indented).map_err(|e| {
         let error = after_a_name(e.into(), &chunk.tokens);
+        let error = expecting_a_cons(error, |rejected, instead| {
+            let start = rejected.span.start;
+            let end = rejected.span.end;
+            let mut tokens = layout::Layout::new(chunk.tokens.iter().cloned(), chunk.end)
+                .take_while(|item| {
+                    !matches!(item, Ok((at, token, _)) if *at == start && *token == rejected.value)
+                })
+                .chain(instead.iter().map(|token| Ok((start, token.clone(), end))));
+
+            entry(&mut tokens).err().map(Error::from)
+        });
 
         indented.explain(
             error,
@@ -285,6 +299,74 @@ fn parse_chunk<T>(
             |line_start, branch_column| branch_arrow(&chunk.tokens, line_start, branch_column),
         )
     })
+}
+
+/// `error`, with `::` among its expected tokens where the rejected token stands after a
+/// pattern a cons could continue, and an operator nowhere in them.
+///
+/// The grammar reads the `::` of a cons pattern as any operator and has `ConsSeparator`
+/// look at the spelling, so by itself it reports the wrong list twice over: none at all for
+/// another operator, which it has already read when that action rejects it, and one that
+/// holds every operator for any other token.
+///
+/// `reparse` parses the chunk again with the given tokens in place of the rejected one and
+/// everything after it, and returns the error that gives. It is called at most once:
+///
+/// - For an operator `ConsSeparator` rejected, with a token no production reads. The
+///   grammar then stops in the state it met the operator in, and its error lists what that
+///   state accepts.
+/// - For any other token where an operator was expected, with an operator and a pattern
+///   after it. `ConsSeparator` is what rejects that operator only where a cons was meant; in
+///   an expression the pattern is rejected in its turn.
+///
+/// The token replaced is the first one like the rejected one at its position. Only tokens
+/// the layout pass injects can repeat at a position, and nothing after an injected token
+/// continues a pattern, so stopping at an earlier one never answers that a cons was meant.
+fn expecting_a_cons(
+    error: Error,
+    reparse: impl FnOnce(&Spanned<BytePos, tokenizer::Token>, &[tokenizer::Token]) -> Option<Error>,
+) -> Error {
+    use tokenizer::Token;
+
+    // What `ConsSeparator` returns.
+    fn rejected_by_the_cons(token: &Token, expected: &[String]) -> bool {
+        matches!(token, Token::Operator(_)) && expected.is_empty()
+    }
+
+    let Error::UnexpectedToken { token, expected } = error else {
+        return error;
+    };
+
+    let expected = if rejected_by_the_cons(&token.value, &expected) {
+        match reparse(&token, &[Token::EndOfFile]) {
+            Some(Error::UnexpectedToken { expected, .. }) => with_the_cons(expected),
+            _ => expected,
+        }
+    } else if expected.iter().any(|terminal| terminal == "op") {
+        let probe = [Token::Operator("++".to_owned()), Token::Underscore];
+        match reparse(&token, &probe) {
+            Some(Error::UnexpectedToken {
+                token: rejected,
+                expected: none,
+            }) if rejected_by_the_cons(&rejected.value, &none) => with_the_cons(expected),
+            _ => expected,
+        }
+    } else {
+        expected
+    };
+
+    Error::UnexpectedToken { token, expected }
+}
+
+/// `expected`, with the operator terminal replaced by the one operator a pattern takes.
+fn with_the_cons(expected: Vec<String>) -> Vec<String> {
+    expected
+        .into_iter()
+        .map(|terminal| match terminal.as_str() {
+            "op" => "::".to_owned(),
+            _ => terminal,
+        })
+        .collect()
 }
 
 /// Where the `->` of the `case` branch that starts at `line_start` begins, or `None` when no
