@@ -30,7 +30,8 @@ comment `-- c`, when saved with `\r\n`.
 **Fix:** draw on the text the spans index: have `SourceFiles` keep the collapsed text for a
 file's diagnostics, through `collapse_newlines`, which `zelkova-syntax` then has to export. Lines
 and columns are unchanged by collapsing. Check every reader of `SourceFiles`' text for one that
-wants the bytes on disk.
+wants the bytes on disk. The language server finds its ranges in that text too, and
+`crates/zelkova-lsp/src/diagnostics.rs`'s module doc comment says it is off by the same amount.
 
 **Acceptance:** a test in `crates/zelkova/tests/pipeline.rs` renders the diagnostic of the source
 above saved both ways and asserts the same line, column and underlined text for each; it is seen

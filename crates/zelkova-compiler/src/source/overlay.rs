@@ -88,10 +88,12 @@ impl Overlay {
 
 /// The one spelling of a path that both sides of a comparison are put in: the deepest
 /// ancestor that exists on disk, canonicalized, with the components below it appended
-/// unchanged. A path none of whose ancestors can be canonicalized (a relative path with no
+/// unchanged. A caller that keeps paths of its own beside an [`Overlay`], and has to match
+/// them against [`SourceFile::path`](super::SourceFile::path), puts both sides through this
+/// too. A path none of whose ancestors can be canonicalized (a relative path with no
 /// existing prefix, or one whose last component is `..` below a missing directory) comes
 /// back as it was.
-pub(super) fn normalise(path: &Path) -> PathBuf {
+pub fn normalise(path: &Path) -> PathBuf {
     let mut rest: Vec<std::ffi::OsString> = Vec::new();
     let mut current = path.to_path_buf();
     loop {

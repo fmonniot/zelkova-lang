@@ -585,6 +585,36 @@ pub trait PhaseError {
             .chain(self.notes())
             .collect()
     }
+
+    /// The errors this one groups, or none when it is a single error.
+    ///
+    /// [`message`](PhaseError::message), [`notes`](PhaseError::notes) and
+    /// [`labels`](PhaseError::labels) already say everything a group's members say, as
+    /// one diagnostic. This is for [`CompilationError::reports`], which gives each member
+    /// a diagnostic of its own.
+    fn members(&self) -> Vec<&dyn PhaseError> {
+        Vec::new()
+    }
+}
+
+/// So that a list of borrowed errors renders through [`phase_diagnostic`] as a list of
+/// owned ones does.
+impl<E: PhaseError + ?Sized> PhaseError for &E {
+    fn message(&self) -> String {
+        (**self).message()
+    }
+
+    fn notes(&self) -> Vec<String> {
+        (**self).notes()
+    }
+
+    fn labels(&self) -> Vec<SpanLabel> {
+        (**self).labels()
+    }
+
+    fn members(&self) -> Vec<&dyn PhaseError> {
+        (**self).members()
+    }
 }
 
 /// Turn `SpanLabel`s into the `codespan_reporting::Label`s a `Diagnostic` renders.
@@ -598,10 +628,9 @@ pub trait PhaseError {
 /// is dropped rather than guessed at.
 ///
 /// This is the one place that distinction is applied; [`phase_diagnostic`] (a
-/// fallback file, from the module under check) and two arms of
-/// `CompilationError::as_diagnostic_in` — the dependency-cycle arm and the
-/// `Resolution` arm (`ERR-16`), neither with a fallback, since neither has a single
-/// module — go through it.
+/// fallback file, from the module under check), [`plain_diagnostic`] and the
+/// `Resolution` arm of `CompilationError::as_diagnostic_in` (`ERR-16`), neither with a
+/// fallback, since neither has a single module — go through it.
 fn spans_to_labels(
     labels: Vec<SpanLabel>,
     fallback: Option<SourceFileId>,
@@ -672,15 +701,38 @@ pub fn phase_diagnostic<E: PhaseError>(
     }
 }
 
-/// Render an error that is about no place in any source — a path on disk, a program that
-/// could not be started — as its message and its notes, with no label.
+/// Render an error that belongs to no one module — a path on disk, a program that could
+/// not be started, a name two modules claim — as its message and its notes, with each
+/// label that names its own file.
 ///
-/// `zelkova::BuildError::as_diagnostic` is its caller, for the errors of writing
-/// and running a build.
+/// `zelkova::BuildError::as_diagnostic` calls it for the errors of writing and running a
+/// build, and [`CompilationError`] for the errors a check raises about a whole package.
 pub fn plain_diagnostic<E: PhaseError>(error: &E) -> Diagnostic<SourceFileId> {
     Diagnostic::error()
         .with_message(error.message())
+        .with_labels(spans_to_labels(error.labels(), None))
         .with_notes(error.notes())
+}
+
+/// One error of a check as a diagnostic of its own, with the place it is about when no
+/// label says: what a reader that shows each error where it is needs, such as a language
+/// server. [`CompilationError::reports`] builds them.
+#[derive(Debug, Clone)]
+pub struct Report {
+    pub diagnostic: Diagnostic<SourceFileId>,
+    pub place: Place,
+}
+
+/// What a [`Report`] is about, whether or not its diagnostic has a label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// The module read from this file of [`PackageCheck::sources`].
+    Module(SourceFileId),
+    /// A path that is not in the file database: a manifest, a file or a directory that
+    /// could not be read. Nothing says it exists.
+    Path(PathBuf),
+    /// No one file: a circle of packages, or an error whose module has no known file.
+    Build,
 }
 
 /// Every way checking a package can fail, tagged with the phase that failed.
@@ -747,9 +799,10 @@ pub enum CompilationError {
 impl CompilationError {
     /// Turn this error into the diagnostic the user reads.
     ///
-    /// This is the compiler's single rendering point — nothing else builds a `Diagnostic`
-    /// from a phase error, and `zelkova::BuildError::as_diagnostic` calls it for
-    /// every error of the check. It is public so
+    /// This and [`reports`](Self::reports), which builds each diagnostic through the same
+    /// functions, are the compiler's only rendering points — nothing else builds a
+    /// `Diagnostic` from a phase error, and `zelkova::BuildError::as_diagnostic` calls this
+    /// for every error of the check. It is public so
     /// that a test can assert on what the user is actually shown, rather than on
     /// `is_err()`: what a failure *says* is the behaviour this method exists for.
     pub fn as_diagnostic(&self) -> Diagnostic<SourceFileId> {
@@ -801,24 +854,20 @@ impl CompilationError {
             // own headline — the collision message names both the module and the package,
             // and burying it under a summary line would cost the user the one sentence
             // that says what to change.
-            CompilationError::Resolution(errors) => {
-                let labels =
-                    spans_to_labels(errors.iter().flat_map(|e| e.labels()).collect(), None);
-                match errors.as_slice() {
-                    [only] => Diagnostic::error()
-                        .with_message(only.message())
-                        .with_labels(labels)
-                        .with_notes(only.notes()),
-                    many => Diagnostic::error()
-                        .with_message(format!(
-                            "{} error{} while resolving the build",
-                            many.len(),
-                            if many.len() == 1 { "" } else { "s" }
-                        ))
-                        .with_labels(labels)
-                        .with_notes(many.iter().flat_map(|e| e.message_and_notes()).collect()),
-                }
-            }
+            CompilationError::Resolution(errors) => match errors.as_slice() {
+                [only] => plain_diagnostic(only),
+                many => Diagnostic::error()
+                    .with_message(format!(
+                        "{} error{} while resolving the build",
+                        many.len(),
+                        if many.len() == 1 { "" } else { "s" }
+                    ))
+                    .with_labels(spans_to_labels(
+                        many.iter().flat_map(|e| e.labels()).collect(),
+                        None,
+                    ))
+                    .with_notes(many.iter().flat_map(|e| e.message_and_notes()).collect()),
+            },
             // Loading failures are not attached to a module — there is no module yet,
             // and each error names its own file instead.
             CompilationError::LoadingFiles(errors) => Diagnostic::error()
@@ -840,13 +889,94 @@ impl CompilationError {
             // does not go through `phase_diagnostic` — there is no module to supply
             // the fallback file that helper takes. Its labels don't need one: each
             // `CycleEdge` (`ERR-6`) carries the file the `import` forming it was
-            // written in, so `spans_to_labels` is called with `None` and a label
-            // with no file of its own (an edge `ModuleWalker::new` couldn't map back
-            // to a file) is dropped rather than guessed at.
-            CompilationError::DependenciesError(err) => Diagnostic::error()
-                .with_message(err.message())
-                .with_labels(spans_to_labels(err.labels(), None))
-                .with_notes(err.notes()),
+            // written in, and `plain_diagnostic` drops a label with no file of its own
+            // (an edge `ModuleWalker::new` couldn't map back to a file) rather than
+            // guess at one.
+            CompilationError::DependenciesError(err) => plain_diagnostic(err),
+        }
+    }
+
+    /// Every error this one holds, each as a diagnostic of its own and with the place it
+    /// is about.
+    ///
+    /// [`as_diagnostic`](Self::as_diagnostic) draws one diagnostic for everything a phase
+    /// found in a module, which reads well in a terminal and gives an editor one headline
+    /// for carets in several places. Here each error, and each member of a group
+    /// ([`PhaseError::members`]), keeps its own headline and labels. An error alone in its
+    /// phase reads the same both ways, except for a manifest's and a file's that could not
+    /// be read, whose headline `as_diagnostic` replaces with a general one.
+    pub fn reports(&self) -> Vec<Report> {
+        self.reports_in(None)
+    }
+
+    /// `reports`, carrying the file the error's module was read from, as
+    /// `as_diagnostic_in` does.
+    fn reports_in(&self, file: Option<SourceFileId>) -> Vec<Report> {
+        fn plain<E: PhaseError>(error: &E, place: Place) -> Report {
+            Report {
+                diagnostic: plain_diagnostic(error),
+                place,
+            }
+        }
+
+        fn split<'a>(error: &'a dyn PhaseError, into: &mut Vec<&'a dyn PhaseError>) {
+            let members = error.members();
+            if members.is_empty() {
+                into.push(error);
+            }
+            for member in members {
+                split(member, into);
+            }
+        }
+
+        fn of_phase<E: PhaseError>(
+            module: &Name,
+            phase: &str,
+            errors: &[E],
+            file: Option<SourceFileId>,
+        ) -> Vec<Report> {
+            let mut each = Vec::new();
+            for error in errors {
+                split(error, &mut each);
+            }
+            each.iter()
+                .map(|error| Report {
+                    diagnostic: phase_diagnostic(module, phase, std::slice::from_ref(error), file),
+                    place: file.map_or(Place::Build, Place::Module),
+                })
+                .collect()
+        }
+
+        match self {
+            CompilationError::InFile(inner, id) => inner.reports_in(Some(*id)),
+            CompilationError::Source(err, id) => vec![Report {
+                diagnostic: err.diagnostic(*id),
+                place: Place::Module(*id),
+            }],
+            CompilationError::Manifest(errors) => errors
+                .iter()
+                .map(|e| plain(e, Place::Path(e.manifest_path().to_path_buf())))
+                .collect(),
+            CompilationError::Resolution(errors) => errors
+                .iter()
+                .map(|e| {
+                    let manifest = e.manifest_path().map(Path::to_path_buf);
+                    plain(e, manifest.map_or(Place::Build, Place::Path))
+                })
+                .collect(),
+            CompilationError::LoadingFiles(errors) => errors
+                .iter()
+                .map(|e| plain(e, Place::Path(e.path().to_path_buf())))
+                .collect(),
+            CompilationError::Canonical(errors, module) => {
+                of_phase(module, "canonical", errors, file)
+            }
+            CompilationError::Type(errors, module) => of_phase(module, "type", errors, file),
+            CompilationError::Exhaustiveness(errors, module) => {
+                of_phase(module, "exhaustiveness", errors, file)
+            }
+            CompilationError::Program(errors, module) => of_phase(module, "program", errors, file),
+            CompilationError::DependenciesError(err) => vec![plain(err, Place::Build)],
         }
     }
 

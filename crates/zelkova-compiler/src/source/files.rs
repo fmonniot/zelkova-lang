@@ -60,6 +60,8 @@ pub struct SourceFile {
     /// in its package.
     root: SourceRoot,
     relative_path: PathBuf,
+    /// See [`path`](Self::path).
+    path: PathBuf,
     /// `Files` implementation. Its name is what a diagnostic's location line shows: the
     /// file's path within its package, prefixed with `package:` when the database holds
     /// a whole build (see [`SourceFile::load`]).
@@ -130,12 +132,19 @@ impl SourceFile {
             module_name,
             root,
             relative_path,
+            path: abs_path.clone(),
             file: SimpleFile::new(rendered_name, source),
         })
     }
 
     pub fn file(&self) -> &SimpleFile<String, String> {
         &self.file
+    }
+
+    /// The path this file was loaded from: the source root it was walked under, and its path
+    /// below that. For a file only the overlay holds it is where the file would be.
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     /// The module name this file's path gives it: `src/Js/Basics.zel` is `Js.Basics`.
@@ -183,6 +192,11 @@ impl SourceFileError {
             error: SourceFileErrorType::Walk(error),
             abs_path,
         }
+    }
+
+    /// The path that could not be read: a file, or a directory a walk failed in.
+    pub fn path(&self) -> &Path {
+        &self.abs_path
     }
 }
 
@@ -303,6 +317,11 @@ impl SourceFiles {
             .get(file_id.0)
             .map(|f| &f.file)
             .ok_or(FilesError::FileMissing)
+    }
+
+    /// Where the file corresponding to the given id was loaded from ([`SourceFile::path`]).
+    pub fn path(&self, file_id: SourceFileId) -> Option<&Path> {
+        self.files.get(file_id.0).map(SourceFile::path)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (SourceFileId, &'_ SourceFile)> + '_ {

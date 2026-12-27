@@ -3,6 +3,8 @@ name = "zelkova"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
+# `zelkova-lsp` is a program too, and `cargo run` with no `-p` runs this one.
+default-run = "zelkova"
 
 [lib]
 path = "src/lib.rs"
