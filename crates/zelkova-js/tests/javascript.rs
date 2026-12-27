@@ -1407,6 +1407,29 @@ fn the_fall_through_of_a_parameter_pattern_speaks_of_a_parameter_not_a_case() {
     assert!(!text.contains("case matched no branch"), "got:\n{}", text);
 }
 
+/// The same leaf of a declaration of several clauses speaks of its clauses.
+///
+/// Mutation-checked by having `abort_description` answer `CaseForm::Clauses` as it does
+/// `CaseForm::Expression`: the text names a `case`.
+#[test]
+fn the_fall_through_of_several_clauses_speaks_of_clauses_not_a_case() {
+    let text = emitted(indoc! {r#"
+        module Test exposing (Flag, both)
+
+        type Flag = On | Off
+
+        both : Flag -> Flag -> Int
+        both On _ = 1
+        both Off _ = 2
+    "#});
+
+    assert!(
+        text.contains("return $abort(\"`both`'s clauses matched no value\");"),
+        "got:\n{}",
+        text
+    );
+}
+
 /// A module holding a declaration the typer could not check is refused rather than
 /// emitted without it, whether the typer rejected the declaration or walked past it
 /// because it names one that was

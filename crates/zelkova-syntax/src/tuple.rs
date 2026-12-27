@@ -48,6 +48,18 @@ impl<T> Tuple<T> {
             .chain(third)
     }
 
+    /// The elements, in source order, each open to change.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        let (first, second, third) = match self {
+            Tuple::Two(a, b) => (&mut **a, &mut **b, None),
+            Tuple::Three(a, b, c) => (&mut **a, &mut **b, Some(&mut **c)),
+        };
+
+        std::iter::once(first)
+            .chain(std::iter::once(second))
+            .chain(third)
+    }
+
     /// Convert every element with `f`, keeping the arity.
     pub fn map<U, F>(&self, mut f: F) -> Tuple<U>
     where

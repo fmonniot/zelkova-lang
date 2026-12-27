@@ -101,6 +101,12 @@ pub enum Reason {
     /// of its value, which the uses of its name in its own group are held to
     /// (`infer_group`).
     DeclarationBody,
+    /// A pattern of one clause of a declaration written as several has to match the type of
+    /// its parameter, which the annotation or an earlier clause decided.
+    ClausePattern,
+    /// The body of each clause of a declaration written as several has the type the
+    /// declaration returns.
+    ClauseBody,
     /// The body of a lambda that wrote its parameter as a pattern has the type the lambda
     /// returns: what [`DeclarationBody`](Self::DeclarationBody) is for a declaration's.
     LambdaBody,
@@ -140,7 +146,7 @@ pub enum Reason {
     /// not what disagrees with the field: a use is, and the note says so. The caret is
     /// under the binding. Only an entry read after the body's equations carries a failure
     /// of this kind: one whose record type is a variable where the entry sits is read
-    /// then — as in a `case` over an application, or in a head of several clauses — and
+    /// then — as in a `case` over an application — and
     /// one read where it sits has the body's use blamed on the body.
     RecordPatternBinding,
     /// [`RecordPatternEntry`](Self::RecordPatternEntry) for an entry whose pattern is
@@ -201,6 +207,8 @@ impl Reason {
             Reason::CasePattern => "this pattern",
             Reason::ParameterPattern => "this pattern",
             Reason::DeclarationBody => "the body of this declaration",
+            Reason::ClausePattern => "this pattern",
+            Reason::ClauseBody => "the body of this clause",
             Reason::LambdaBody => "the body of this lambda",
             Reason::LetBinding => "the value bound here",
             Reason::LetPattern => "this pattern",
@@ -244,6 +252,8 @@ impl Reason {
             Reason::CasePattern => "expected because of this pattern",
             Reason::ParameterPattern => "expected because of this pattern",
             Reason::DeclarationBody => "expected because of this declaration's body",
+            Reason::ClausePattern => "expected because of this pattern",
+            Reason::ClauseBody => "expected because of this clause's body",
             Reason::LambdaBody => "expected because of this lambda's body",
             Reason::LetBinding => "expected because of this value",
             Reason::LetPattern => "expected because of this pattern",
@@ -284,6 +294,12 @@ impl Reason {
             Reason::ParameterPattern => {
                 Some("a parameter's pattern must match the type of the argument it takes")
             }
+            Reason::ClausePattern => Some(
+                "in every clause of a declaration, a parameter's pattern must match the type of that parameter",
+            ),
+            Reason::ClauseBody => Some(
+                "the body of every clause of a declaration must have the type the declaration returns",
+            ),
             Reason::LetPattern => {
                 Some("a `let` binding's pattern must match the type of the value it destructures")
             }
@@ -2958,10 +2974,16 @@ fn canonical_expr_to_term(
                     Ok((pattern, Box::new(body)))
                 })
                 .collect::<Result<Vec<_>, ErrorKind>>()?;
+            // Every branch of one `case` has the same marker.
+            let form = if branches.iter().any(|branch| branch.of_clause) {
+                CaseForm::Clauses
+            } else {
+                CaseForm::Expression
+            };
             TermKind::Case {
                 scrutinee: Box::new(scrutinee),
                 branches: term_branches,
-                form: CaseForm::Expression,
+                form,
             }
         }
         // A name that did not resolve. Its error is canonicalization's, and the term
@@ -4375,17 +4397,14 @@ pub enum Supplier {
 /// names the entry binds before the body is solved, so a body that uses one at another
 /// type is reported at the body (`Reason::DeclarationBody`), as under a tuple pattern,
 /// whose equation also comes first. It is a record by then, for one, where the pattern is
-/// the parameter of a one-clause declaration with an annotation, whose equation is the
-/// first of the declaration's. And an entry's own pattern that does not match the field's
+/// a parameter of a declaration with an annotation, whose equation is the first of the
+/// declaration's, whether it is written as one clause or several. And an entry's own pattern that does not match the field's
 /// type is reported at that pattern, whose equation has already fixed the entry's type.
 /// `unifier::unify_reading` reads the entries so placed.
 ///
 /// An entry whose record type is still a variable where it sits waits for the late read
 /// with every other constraint, as in `case same person of { name } -> …`, whose scrutinee
-/// gets its type from an equation written after the branches', and as in the head of a
-/// declaration of several clauses, which is one `case` over a tuple of the parameters
-/// whose equation also comes after the branches' patterns, annotated or not
-/// (`LANG-100`). A failure of that read is blamed on the entry, with
+/// gets its type from an equation written after the branches'. A failure of that read is blamed on the entry, with
 /// [`Reason::RecordPatternBinding`] or [`Reason::RecordPatternEntryWithBindings`] saying a
 /// use may be what failed.
 ///
