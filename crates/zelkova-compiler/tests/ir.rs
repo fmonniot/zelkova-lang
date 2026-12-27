@@ -117,7 +117,7 @@ fn reference(term: &TypedTerm) -> &Reference {
 ///
 /// The translation nests one `Fun` per parameter, so a two-parameter declaration is a
 /// function returning a function, and a backend emitting [a plain n-ary
-/// function](../docs/decisions/dec-18.md) has to know how many of those nodes are its
+/// function](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md) has to know how many of those nodes are its
 /// parameter list.
 ///
 /// Mutation-checked by making `canonical::Value::arity` answer `0`, which is what
@@ -201,7 +201,7 @@ fn a_parameter_written_as_a_pattern_is_a_parameter_and_a_match() {
 /// that does not is not.
 ///
 /// That is the difference between emitting a direct call and going through the runtime's
-/// `$curry` helper ([`DEC-18` decision 3](../docs/decisions/dec-18.md)), and an `Apply`
+/// `$curry` helper ([`DEC-18` decision 3](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md)), and an `Apply`
 /// node supplies one argument at a time, so nothing in the shape of the tree says which
 /// a given application is.
 ///
@@ -345,7 +345,7 @@ fn a_local_a_top_level_and_a_constructor_are_three_references() {
 /// declaration.
 ///
 /// The name alone is what a companion reads out of the `$` field, and it is not enough
-/// for the other target: a union is [a WIT `variant`](../docs/spec/interop.md) whose
+/// for the other target: a union is [a WIT `variant`](https://francois.monniot.eu/zelkova-lang/spec/interop.html) whose
 /// cases are reached by position.
 ///
 /// Mutation-checked by fixing `index` at `0` in `constructors_of`, which turns the
@@ -415,9 +415,9 @@ fn a_constructor_carries_its_argument_count_and_its_index() {
 ///
 /// A facade's declarations have no patterns to count — there is nothing but the
 /// signature — so an arity read off the parameters would make every one of them a
-/// constant. [The JavaScript companion](../docs/spec/interop.md#the-javascript-companion)
+/// constant. [The JavaScript companion](https://francois.monniot.eu/zelkova-lang/spec/interop.html#the-javascript-companion)
 /// takes a plain parameter list of the length the signature's arrows say, and [a facade
-/// constant](../docs/spec/interop.md#facade-constants) is the zero-arrow case.
+/// constant](https://francois.monniot.eu/zelkova-lang/spec/interop.html#facade-constants) is the zero-arrow case.
 ///
 /// Mutation-checked by making `facade_signature` answer `0` instead of the signature's
 /// arrow count, which turns the `combine` assertion red.
@@ -2045,7 +2045,7 @@ fn compare_calls(term: &TypedTerm) -> Vec<(String, String)> {
 /// definition applies `compare` to each pair of arguments **once**: `x` names the value of the
 /// answer for a part, and is not the expression that computes it. Substituted, each level
 /// would compute its comparison twice, and the work of a list would be exponential in its
-/// length ([`DEC-24` decision 8](../docs/decisions/dec-24.md)).
+/// length ([`DEC-24` decision 8](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-24.md)).
 ///
 /// Mutation-checked by binding the answer twice in `Generated::place_combine`, which answers
 /// each pair twice as substituting `x` would at its two mentions: every pair is then compared

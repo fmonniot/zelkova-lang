@@ -1,7 +1,7 @@
 //! Derivation: what a class says about how it is derived, and what a `derived` instance is
 //! made of.
 //!
-//! [Type classes](../../../docs/spec/type-classes.md#an-instance-may-be-derived) is the
+//! [Type classes](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#an-instance-may-be-derived) is the
 //! rule, and this module is its three halves, each run during canonicalization.
 //!
 //! # A derivation is checked where it is written
@@ -48,11 +48,11 @@
 //! canonicalization knows the instance was derived.
 //!
 //! The class's bindings are *placed*, not called
-//! ([*The bindings are inlined*](../../../docs/spec/type-classes.md#the-bindings-are-inlined-not-called)).
+//! ([*The bindings are inlined*](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#the-bindings-are-inlined-not-called)).
 //! `combine`'s first parameter is bound once, by a `case` of one branch whose scrutinee is
 //! the answer for one part, and its second is replaced by the rest of the walk, so that
 //! the rest is evaluated where the body reaches it and nowhere else
-//! ([`DEC-24` decision 8](../../../docs/decisions/dec-24.md#8--combines-first-parameter-is-a-value-and-its-second-is-the-rest-of-the-walk)).
+//! ([`DEC-24` decision 8](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-24.md#8--combines-first-parameter-is-a-value-and-its-second-is-the-rest-of-the-walk)).
 //! Where the body names its second parameter more than once, what stands at each mention is a
 //! call of a function whose body is the rest ([*What the code costs*](#what-the-code-costs)).
 //! `matched`, `differed` and `atConstructor` are placed the same way, their parameters
@@ -452,7 +452,7 @@ pub(super) fn class_derivations(
 /// see [`Error::DerivedInstanceNoShape`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum DerivedShapeProblem {
-    /// A [scalar type](../../docs/spec/types.md#scalar-types) has no shape for a walk to
+    /// A [scalar type](https://francois.monniot.eu/zelkova-lang/spec/types.html#scalar-types) has no shape for a walk to
     /// read, so its instances are written: the type.
     Scalar(Name),
     /// A type whose constructors are not in scope — one imported without them: the type.
@@ -954,7 +954,7 @@ fn rename(tpe: &Type, renamed: &HashMap<&Name, &Name>) -> Type {
 /// their head, and what that instance's context asks of its variables is asked of the type's
 /// arguments in turn, which are smaller than the type. A function type has no instance.
 /// A record has no instance either, and
-/// [a class that says how it is derived](../../../docs/spec/records.md#records-and-derivation)
+/// [a class that says how it is derived](https://francois.monniot.eu/zelkova-lang/spec/records.html#records-and-derivation)
 /// asks the same of each of its fields: the record needs what its fields need. A class that
 /// is not derivable, or whose declaration `env` does not hold, has no way to answer for one,
 /// and the record is the type with no instance.

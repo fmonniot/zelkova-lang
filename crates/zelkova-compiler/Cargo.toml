@@ -15,4 +15,5 @@ zelkova-syntax = { path = "../zelkova-syntax" }
 
 [dev-dependencies]
 indoc = "2.0"
+pulldown-cmark = "0.13.4"
 spec-doc = { path = "../../tools/spec-doc" }

@@ -301,13 +301,13 @@ pub(super) struct Declaration<'a> {
 /// **What a hole explains.** A hole is a name that did not resolve, and its own error
 /// is already reported; a constraint whose record type the name's real type could
 /// have supplied only restates it, and is dropped
-/// ([`DEC-23` decision 3](../../../docs/decisions/dec-23.md#3--an-error-that-restates-a-reported-failure-is-dropped-by-a-flag-on-the-scope)).
+/// ([`DEC-23` decision 3](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md#3--an-error-that-restates-a-reported-failure-is-dropped-by-a-flag-on-the-scope)).
 /// That is a constraint whose record type is [`reach`]ed from the holes' types: one of
 /// their variables, as in `missing.x` or `(missing z).x`, or the field type of a use
 /// that is, as in `missing.x.y`. Every other constraint is still reported, holes or no
 /// holes in the declaration, because a hole "takes whatever type its surroundings
 /// require and the rest of the body is checked"
-/// ([decision 6](../../../docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)):
+/// ([decision 6](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)):
 /// in `first missing person.name`, nothing the name could resolve to would say what
 /// `person` is.
 ///

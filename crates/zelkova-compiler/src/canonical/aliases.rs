@@ -1,5 +1,5 @@
 //! Type aliases, which canonicalization resolves away
-//! ([*Type aliases*](../../../docs/spec/types.md#type-aliases)).
+//! ([*Type aliases*](https://francois.monniot.eu/zelkova-lang/spec/types.html#type-aliases)).
 //!
 //! An alias is an entry of the type namespace that holds the type it names
 //! ([`TypeArity::alias`](super::environment::TypeArity)). `Type::from_parser_type` puts that

@@ -2,7 +2,7 @@
 //!
 //! The typer produces it. It is the only phase that knows a node's type, and every node
 //! here carries one ([`DEC-18` decision
-//! 1](../../docs/decisions/dec-18.md#1--the-backend-reads-a-typed-ir-and-the-typer-is-what-produces-it)).
+//! 1](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md#1--the-backend-reads-a-typed-ir-and-the-typer-is-what-produces-it)).
 //! [`Term`] is the untyped half — what the translation from the canonical AST builds —
 //! and [`TypedTerm`] is the same tree once inference has solved a type for each of its
 //! nodes. A [`Module`] holds the unions a module declares and one [`Declaration`] per
@@ -23,7 +23,7 @@
 //! # What this shape owes WebAssembly
 //!
 //! One IR serves both targets and JavaScript is written first ([`DEC-18` decision
-//! 2](../../docs/decisions/dec-18.md#2--one-ir-serves-both-targets-and-javascript-is-written-first)),
+//! 2](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md#2--one-ir-serves-both-targets-and-javascript-is-written-first)),
 //! so a reader arriving while only the JavaScript backend exists will find things
 //! JavaScript has no use for. None of them is spare:
 //!
@@ -34,7 +34,7 @@
 //!   `f64`, a reference — is read off its type. Solved types are also what
 //!   monomorphisation consumes, which is the only way polymorphism reaches a target where
 //!   [a class dictionary is erased by specialisation and never
-//!   passed](../../docs/decisions/dec-2.md#7--dictionaries-are-erased-by-specialisation-not-passed).
+//!   passed](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-2.md#7--dictionaries-are-erased-by-specialisation-not-passed).
 //!   A specialiser needs the other half of a constrained name too, and there are three
 //!   places it is written. A [reference](TypedTermKind::Identifier) to a name whose type
 //!   has a context carries that context as instantiated at the use, one [`Predicate`]
@@ -48,22 +48,22 @@
 //! - **A constructor's index within its declaration**, and not only its name. A union is
 //!   a WIT `variant` with one case per constructor and a tuple is a `tuple` ([A union
 //!   crosses as a tagged
-//!   value](../../docs/spec/interop.md#a-union-crosses-as-a-tagged-value)), so a
+//!   value](https://francois.monniot.eu/zelkova-lang/spec/interop.html#a-union-crosses-as-a-tagged-value)), so a
 //!   constructor is reached by its position there. JavaScript writes the name into the
 //!   `$` field and never asks for the index.
 //! - **Arity as a fact and saturation per call site.** A declaration emits as a plain
 //!   n-ary function on both targets ([`DEC-18` decision
-//!   3](../../docs/decisions/dec-18.md#3--a-function-emits-as-a-plain-n-ary-function-and-currying-is-a-runtime-helper)),
+//!   3](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md#3--a-function-emits-as-a-plain-n-ary-function-and-currying-is-a-runtime-helper)),
 //!   and a facade's [plain parameter
-//!   list](../../docs/spec/interop.md#the-javascript-companion) is the same call shape
+//!   list](https://francois.monniot.eu/zelkova-lang/spec/interop.html#the-javascript-companion) is the same call shape
 //!   either way. WebAssembly has no closure primitive, so how a partial application is
 //!   represented there is open — and an IR that made a call site's saturation something
 //!   to re-derive would make that question harder rather than leaving it open.
 //! - **A record's fields by label, and the order a positional target reads them in.** A
 //!   record crosses as a WIT `record`, which reaches a field by position ([Which types may
-//!   cross the boundary](../../docs/spec/interop.md#which-types-may-cross-the-boundary)),
+//!   cross the boundary](https://francois.monniot.eu/zelkova-lang/spec/interop.html#which-types-may-cross-the-boundary)),
 //!   and a record type is a set of fields with no order of its own ([a record type is a
-//!   set of fields](../../docs/spec/records.md#a-record-type-is-a-set-of-fields)), so
+//!   set of fields](https://francois.monniot.eu/zelkova-lang/spec/records.html#a-record-type-is-a-set-of-fields)), so
 //!   nothing in the IR numbers them: [`TypedTermKind::Access`], [`TypedTermKind::Accessor`],
 //!   [`TypedTermKind::Update`] and a record pattern's entries
 //!   ([`Step::Field`]) name a field by its label, and JavaScript reads it as the property
@@ -75,13 +75,13 @@
 //!   a `Type::Record`'s map iterates in, and the one two spellings of one type agree on —
 //!   `{ a : Int, b : Int }` and `{ b : Int, a : Int }` are one type and have one layout —
 //!   which is why [Records and
-//!   derivation](../../docs/spec/records.md#records-and-derivation) walks a record's
+//!   derivation](https://francois.monniot.eu/zelkova-lang/spec/records.html#records-and-derivation) walks a record's
 //!   fields in it too: sorting is the only order available that does. The order a
 //!   record *expression*'s fields were written in is not a position. It is on the term
 //!   ([`TypedTermKind::Record`], [`TypedTermKind::Update`]) as an order of evaluation, and
 //!   a target evaluates in it and lays the value out in label order.
 //!
-//! [`GEN-15`](../../docs/tickets/gen-15.md) holds the questions a WebAssembly backend
+//! [`GEN-15`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/tickets/gen-15.md) holds the questions a WebAssembly backend
 //! still has to answer — linear memory or WasmGC, how a partial application is
 //! represented, whether monomorphisation is whole-program — and is unscheduled. Nothing
 //! in this module is a JavaScript decision, and a change that makes one of the facts
@@ -98,7 +98,7 @@
 //! were written: they are what is copied, and nothing emits them as they stand.
 //! [`initialisation_items`] is the order of the parameterless items once those are among
 //! them. The module doc comment of `specialise` is the account, and
-//! [`GEN-15`](../../docs/tickets/gen-15.md) needs the same pass for a reason of its own.
+//! [`GEN-15`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/tickets/gen-15.md) needs the same pass for a reason of its own.
 //!
 //! # Order, self tail calls and decision trees
 //!
@@ -109,7 +109,7 @@
 //! specialisation adds; `zelkova_js::emit` emits them in it.
 //!
 //! A [self tail
-//! call](../../docs/spec/evaluation-semantics.md#recursion-and-tail-calls) is marked on the
+//! call](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#recursion-and-tail-calls) is marked on the
 //! [`Apply`](TypedTermKind::Apply) node that makes it, by [`build`] for a declaration and by
 //! [`specialise`] for an instance's member and for each copy it makes; the `tail` module's
 //! doc comment says which calls those are.
@@ -156,7 +156,7 @@ pub struct Module {
     /// True when this module is a `module foreign` facade: every one of its
     /// declarations is a signature with no body, and the code behind them is in the
     /// companion beside it ([Foreign
-    /// interoperability](../../docs/spec/interop.md)).
+    /// interoperability](https://francois.monniot.eu/zelkova-lang/spec/interop.html)).
     pub foreign: bool,
     /// The unions this module declares, sorted by name.
     pub unions: Vec<Union>,
@@ -175,7 +175,7 @@ pub struct Module {
     /// A backend handed only [`declarations`](Self::declarations) could not tell a module
     /// it may emit whole from one that quietly lost a declaration on the way here, which
     /// is the mistake [`DEC-18` decision
-    /// 1](../../docs/decisions/dec-18.md#1--the-backend-reads-a-typed-ir-and-the-typer-is-what-produces-it)
+    /// 1](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md#1--the-backend-reads-a-typed-ir-and-the-typer-is-what-produces-it)
     /// is about. Every value of the canonical module, in `values` or in `broken`, is in
     /// exactly one of the two lists.
     ///
@@ -272,7 +272,7 @@ pub struct Variant {
 /// What a constrained name asks of its caller, once the variable its constraint was
 /// written on has been replaced by the type it was used at. A class is always over a
 /// complete type ([`DEC-2` decision
-/// 5](../../docs/decisions/dec-2.md#5--no-higher-kinded-variables)), so a predicate is a
+/// 5](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-2.md#5--no-higher-kinded-variables)), so a predicate is a
 /// class and a type and never a partial application.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Predicate {
@@ -301,7 +301,7 @@ pub struct Instance {
     pub class: QualName,
     /// The type the instance is for: a declared type applied to a distinct variable per
     /// parameter, a tuple of distinct variables, or `()`
-    /// ([the head rule](../../docs/spec/type-classes.md#what-an-instance-is-declared-for)).
+    /// ([the head rule](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#what-an-instance-is-declared-for)).
     pub head: Type,
     /// The name at the front of [`head`](Self::head), which with the class identifies the
     /// instance: two instances of one class whose heads share it are one instance declared
@@ -336,9 +336,9 @@ pub struct Declaration {
     ///
     /// For a facade signature, which has no body to count parameters off, it is the
     /// number of arrows in the signature: the companion's export [takes a plain parameter
-    /// list](../../docs/spec/interop.md#the-javascript-companion) of exactly that
+    /// list](https://francois.monniot.eu/zelkova-lang/spec/interop.html#the-javascript-companion) of exactly that
     /// length, and a signature with no arrow at all is [a facade
-    /// constant](../../docs/spec/interop.md#facade-constants).
+    /// constant](https://francois.monniot.eu/zelkova-lang/spec/interop.html#facade-constants).
     pub arity: usize,
     /// The declaration's own type, as inference solved it — or, for a facade, as the
     /// signature declares it.
@@ -450,7 +450,7 @@ pub struct SolvedDerivation {
 /// A class's derivation of one member, with every binding the way the typer checked it.
 ///
 /// The bindings have the types [the
-/// chapter](../../docs/spec/type-classes.md#a-class-says-how-it-is-derived) gives them over
+/// chapter](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#a-class-says-how-it-is-derived) gives them over
 /// [`result`](Self::result): `matched : R`, `differed : Position -> Position -> R`,
 /// `atConstructor : Position -> R` and `combine : R -> R -> R`. None of them mentions the
 /// class variable, so each stands for every type that derives the class, and [`specialise`]
@@ -502,7 +502,7 @@ pub struct DerivationBinding {
 /// assignment applied to every type in it, and with each reference that carried obligations
 /// resolved at the types they are now at, so nothing in it asks which instance is meant and
 /// nothing is passed at run time to say
-/// ([`DEC-2` decision 7](../../docs/decisions/dec-2.md#7--dictionaries-are-erased-by-specialisation-not-passed)).
+/// ([`DEC-2` decision 7](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-2.md#7--dictionaries-are-erased-by-specialisation-not-passed)).
 /// It is placed in the module that uses it and not in the module that declares the function,
 /// because the instance a copy calls may be declared by a module that imports the
 /// declaring one: emitted beside `min`, a copy that called the `compare` of an `App` that
@@ -512,7 +512,7 @@ pub struct DerivationBinding {
 /// one key each hold a copy. For a function that is code written twice and nothing a program
 /// can observe. For a binding with no parameters it is one evaluation for each module that
 /// uses it where [the chapter says
-/// "once"](../../docs/spec/evaluation-semantics.md#a-binding-with-no-parameters-is-evaluated-once),
+/// "once"](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#a-binding-with-no-parameters-is-evaluated-once),
 /// and a Zelkova value has no identity, so what differs is the work done and never an answer.
 #[derive(Debug)]
 pub struct Specialisation {
@@ -678,7 +678,7 @@ pub struct Constructor {
 ///
 /// A saturated application at a callee whose arity is known emits as a direct call;
 /// everything else goes through the runtime's `$curry` helper ([`DEC-18` decision
-/// 3](../../docs/decisions/dec-18.md#3--a-function-emits-as-a-plain-n-ary-function-and-currying-is-a-runtime-helper)).
+/// 3](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md#3--a-function-emits-as-a-plain-n-ary-function-and-currying-is-a-runtime-helper)).
 /// An [`Apply`](TermKind::Apply) node supplies one argument, so this is a property of a
 /// node within the application spine and not of the spine as a whole: `f a b` at a
 /// two-parameter `f` is [`Partial`](Saturation::Partial) on the inner node and
@@ -722,8 +722,8 @@ impl Term {
 #[derive(Debug, Clone)] // TODO Remove clone when not needed anymore
 pub enum TermKind {
     // literals
-    /// An integer literal, at the width [`Int` *is*](../../docs/spec/evaluation-semantics.md#numbers)
-    /// ([`DEC-16`](../../docs/decisions/dec-16.md)). Inference never reads the value
+    /// An integer literal, at the width [`Int` *is*](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#numbers)
+    /// ([`DEC-16`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-16.md)). Inference never reads the value
     /// — every integer literal is an `Int` whatever its value — but code generation does.
     Int(i64),
     Char(char),
@@ -749,7 +749,7 @@ pub enum TermKind {
         true_branch: Box<Term>,
         false_branch: Box<Term>,
     },
-    /// A [`let`](../../docs/spec/expressions.md#let--in): its bindings in the groups
+    /// A [`let`](https://francois.monniot.eu/zelkova-lang/spec/expressions.html#let--in): its bindings in the groups
     /// [`canonical::let_groups`] orders them in, and the expression after `in`. A group is
     /// one binding, or unannotated bindings that name each other in a cycle; inference
     /// generalises one group at a time, in this order. A cycle that holds an annotated
@@ -775,26 +775,26 @@ pub enum TermKind {
     /// A name that did not resolve, translated from `canonical::ExpressionKind::Hole`.
     /// Inference gives it a fresh type variable and constrains nothing by it, so its type
     /// is whatever the node around it requires ([`DEC-23` decision
-    /// 6](../../docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)).
+    /// 6](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)).
     Hole,
-    /// A [record](../../docs/spec/records.md#building-a-record), its fields in the order
+    /// A [record](https://francois.monniot.eu/zelkova-lang/spec/records.html#building-a-record), its fields in the order
     /// they were written. Only its type is a set of fields; the term keeps the order,
-    /// since [fields are evaluated in it](../../docs/spec/evaluation-semantics.md#order-of-evaluation).
+    /// since [fields are evaluated in it](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#order-of-evaluation).
     Record(Vec<Field<Term>>),
-    /// An [update](../../docs/spec/records.md#updating-a-record): the record updated, and
+    /// An [update](https://francois.monniot.eu/zelkova-lang/spec/records.html#updating-a-record): the record updated, and
     /// the fields replaced in it in the order they were written.
     Update {
         record: Box<Term>,
         fields: Vec<Field<Term>>,
     },
-    /// A [field access](../../docs/spec/records.md#reading-a-field), `record.label`.
+    /// A [field access](https://francois.monniot.eu/zelkova-lang/spec/records.html#reading-a-field), `record.label`.
     Access {
         record: Box<Term>,
         label: Name,
         /// Where the label alone was written.
         label_span: NodeSpan,
     },
-    /// An [accessor](../../docs/spec/records.md#the-accessor), `.label`: the function
+    /// An [accessor](https://francois.monniot.eu/zelkova-lang/spec/records.html#the-accessor), `.label`: the function
     /// reading that field of whichever record it is applied to.
     Accessor {
         label: Name,
@@ -935,7 +935,7 @@ pub enum TermPatternKind {
     /// do. [`decision_tree`] tests nothing for it, as for
     /// [`Anything`](Self::Anything), and no backend emits a tree built from one.
     Hole { args: Vec<SubPattern> },
-    /// A [record pattern](../../docs/spec/records.md#record-patterns): one entry per label
+    /// A [record pattern](https://francois.monniot.eu/zelkova-lang/spec/records.html#record-patterns): one entry per label
     /// it writes, in the order written, each the label, where the label alone was written,
     /// and the sub-pattern that field's value is matched against, at the field's type.
     /// The `{ label }` shorthand arrives here as `label = label`.
@@ -1011,7 +1011,7 @@ impl TermPattern {
 /// The pattern's own `tpe` cannot tell `1` from `2`, or `'a'` from `'b'`: both share one
 /// type, and only this says which value the scrutinee has to equal. A `Float` is equal
 /// to a scrutinee as IEEE 754 compares them ([What structural equality
-/// computes](../../../docs/spec/evaluation-semantics.md#what-structural-equality-computes)),
+/// computes](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#what-structural-equality-computes)),
 /// so `0.0` equals `-0.0`. The compiler accepts no negative pattern literal, so no
 /// pattern holds `-0.0`; no literal is `nan`, so a `nan` scrutinee equals none. A `Bool` is tested
 /// by its value too: `Basics`' own `True`/`False` constructors arrive here as a
@@ -1113,7 +1113,7 @@ pub enum TypedTermKind {
         arg: Box<TypedTerm>,
         saturation: Saturation,
         /// Whether this node is a [self tail
-        /// call](../../docs/spec/evaluation-semantics.md#recursion-and-tail-calls): in tail
+        /// call](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#recursion-and-tail-calls): in tail
         /// position, [`Saturated`](Saturation::Saturated), and a call to the very function
         /// whose body it is in, with every parameter that function takes. A backend may
         /// emit it as a jump back to the top of that function with new arguments.
@@ -1151,7 +1151,7 @@ pub enum TypedTermKind {
     ///
     /// `zelkova_js::emit` emits it as `undefined`
     /// ([The unit value crosses as
-    /// `undefined`](../../docs/spec/interop.md#the-unit-value-crosses-as-undefined)).
+    /// `undefined`](https://francois.monniot.eu/zelkova-lang/spec/interop.html#the-unit-value-crosses-as-undefined)).
     Unit,
     Case {
         scrutinee: Box<TypedTerm>,
@@ -1243,7 +1243,7 @@ pub enum Solved {
     ///   [`Error`](crate::typer::Error) too.
     /// - In a member generated for a `derived` instance, a declaration the class's module
     ///   does not expose, which the class's derivation names. No error stands behind this one
-    ///   ([`BUG-58`](../../../docs/tickets/bug-58.md)).
+    ///   ([`BUG-58`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/tickets/bug-58.md)).
     ///
     /// A name that does not exist is caught earlier, by canonicalization, as
     /// `canonical::Error::VariableNotFound`, with a caret under the name.
@@ -1532,7 +1532,7 @@ fn declare(
         // The typer walked past it. When the name is one of this module's, or the body holds
         // a hole, the error of that declaration or of that hole stands behind this one, so
         // the entry is `reported` all the same
-        // ([`DEC-23` decision 5](../../../docs/decisions/dec-23.md)).
+        // ([`DEC-23` decision 5](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md)).
         Some(Solved::UnboundName { name, .. }) => {
             Err(unchecked(value.holds_hole() || declares(module, &name)))
         }
@@ -1655,7 +1655,7 @@ fn peel(term: TypedTerm, arity: usize) -> (Vec<TypeBinder>, TypedTerm) {
 /// signature and a synthetic body — and [`canonical::Module::emitted_arity`] counts the
 /// arrows of the type it declares instead, since the companion's export takes a parameter
 /// list of that length and no arrow at all is [a facade
-/// constant](../../docs/spec/interop.md#facade-constants). That is the count a module
+/// constant](https://francois.monniot.eu/zelkova-lang/spec/interop.html#facade-constants). That is the count a module
 /// importing the facade reads from its interface too.
 ///
 /// `None` is a declaration carrying no annotation, which nothing produces today — a

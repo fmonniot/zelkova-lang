@@ -924,7 +924,7 @@ fn interfaces_with_basics_not() -> HashMap<zelkova_compiler::name::Name, Interfa
 
 /// A name the default imports supply is not in the scope a declaration clashes with: a
 /// module declaring its own `Int` and its own `not` is accepted, as
-/// [*Scalar types*](docs/spec/types.md#scalar-types) says of the type.
+/// [*Scalar types*](https://francois.monniot.eu/zelkova-lang/spec/types.html#scalar-types) says of the type.
 ///
 /// Mutation-checked by treating a `via` of no line as `ImportedVia::Line` of the default
 /// import's span: both declarations are reported.
@@ -7347,7 +7347,7 @@ fn widgets_task_interface() -> (zelkova_compiler::name::Name, Interface) {
 }
 
 /// `Task (Result Failure String)`, unmarked — the shape
-/// [`docs/spec/interop.md`](../../../docs/spec/interop.md#an-effectful-facade)'s
+/// [`docs/spec/interop.md`](https://francois.monniot.eu/zelkova-lang/spec/interop.html#an-effectful-facade)'s
 /// own `read` example writes, and the first of the two payload types the
 /// ticket's test list asks for.
 ///
@@ -7814,7 +7814,7 @@ fn scalar_types_resolve_in_an_exempt_package_with_no_import() {
 /// The seeded names are type names only: a module of an exempt package can
 /// annotate a `Bool` and cannot write a `True` — the scalar seeding brings no
 /// constructor and no value ([`DEC-15` decision
-/// 4](../../docs/decisions/dec-15.md#4--the-scalar-names-arrive-without-their-values)).
+/// 4](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-15.md#4--the-scalar-names-arrive-without-their-values)).
 ///
 /// Mutation-checked by also seeding `Basics`' constructors in
 /// `new_environment` (inserting `True`/`False` into `env.constructors`
@@ -8179,7 +8179,7 @@ fn a_cycle_through_a_function_is_rejected() {
 /// `a = f` beside `f x = a`: `a` mentions `f` without calling it, so initialising it
 /// would never run `f`'s body — and it is rejected all the same. *Depends on* is
 /// transitive mention, not a guess at which mentioned code runs
-/// ([`DEC-19`](../../docs/decisions/dec-19.md)), so this pins the over-approximation
+/// ([`DEC-19`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-19.md)), so this pins the over-approximation
 /// as the rule rather than an accident of the implementation.
 ///
 /// Mutation-checked the same way as `a_cycle_through_a_function_is_rejected`: with
@@ -10863,7 +10863,7 @@ fn a_record_type_is_not_a_constraint() {
 
 /// A record type is admitted in a facade signature when every field's type is
 /// ([Which types may cross the
-/// boundary](../../docs/spec/interop.md#which-types-may-cross-the-boundary)), so a
+/// boundary](https://francois.monniot.eu/zelkova-lang/spec/interop.html#which-types-may-cross-the-boundary)), so a
 /// function type inside a field is rejected as one anywhere else is, and a record of
 /// admitted fields is not.
 ///
@@ -14024,7 +14024,7 @@ fn a_derived_instance_for_a_type_imported_opaquely_is_an_error() {
 /// A derived instance for a type imported by name alone, `exposing (Colour)`, or not at all and
 /// named qualified, is accepted when the declaring module exposes `Colour(..)`: "constructors in
 /// scope" is read as what the declaring module exposes and not as what the import list names
-/// ([*What a derived instance requires*](../../../docs/spec/type-classes.md#what-a-derived-instance-requires)).
+/// ([*What a derived instance requires*](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#what-a-derived-instance-requires)).
 ///
 /// Mutation-checked by treating every type of another module as having no constructors in
 /// `plan` (`|| declaring_module(name) != *env.module_name()` added to the test for a union with
@@ -16972,7 +16972,7 @@ fn sole_clash_notes(
 }
 
 /// An `import` that gives its module an alias replaces the module's own name as the
-/// qualifier ([*Name resolution*](../../docs/spec/name-resolution.md)), so the qualified
+/// qualifier ([*Name resolution*](https://francois.monniot.eu/zelkova-lang/spec/name-resolution.html)), so the qualified
 /// spelling a clash note advises starts with the alias, for a value an `exposing` entry names
 /// and for a constructor a `T(..)` entry brings in. The `import` the note names is the line
 /// as written, and keeps the module's own name.

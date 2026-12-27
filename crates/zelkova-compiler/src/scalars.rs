@@ -4,12 +4,12 @@
 //! `Int`, `Float`, `Bool`, `Char` and `String` are **scalar**: each is declared in
 //! Zelkova like any other type, and the compiler additionally knows the
 //! representation each target gives it. [*Scalar
-//! types*](../../docs/spec/types.md#scalar-types) is the rule; this module is the
+//! types*](https://francois.monniot.eu/zelkova-lang/spec/types.html#scalar-types) is the rule; this module is the
 //! list it names.
 //!
 //! A scalar is known by the **qualified name of its declaration** — package, module and
 //! name — and never by its spelling ([`DEC-15` decision
-//! 1](../../docs/decisions/dec-15.md#1--a-scalar-type-is-known-by-its-qualified-name)).
+//! 1](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-15.md#1--a-scalar-type-is-known-by-its-qualified-name)).
 //! A module declaring its own `Int` declares an ordinary type that shares three letters
 //! with a scalar, and every phase treats it as one — which is why [`Scalar::declares`]
 //! takes a [`QualName`] and there is no entry point taking a bare
@@ -81,7 +81,7 @@ pub const FLOAT: Scalar = Scalar {
 };
 
 /// `Basics.Bool`, which is [a scalar and an ordinary union at
-/// once](../../docs/spec/types.md#scalar-types): the compiler knows its
+/// once](https://francois.monniot.eu/zelkova-lang/spec/types.html#scalar-types): the compiler knows its
 /// representation and nothing about its structure, so `True` and `False` stay
 /// constructors like any others.
 pub const BOOL: Scalar = Scalar {
@@ -115,7 +115,7 @@ pub const POSITION: Scalar = Scalar {
     name: "Position",
 };
 
-/// `List.List`: the type a list literal builds ([Lists](../../docs/spec/lists.md#what-a-list-is)).
+/// `List.List`: the type a list literal builds ([Lists](https://francois.monniot.eu/zelkova-lang/spec/lists.html#what-a-list-is)).
 ///
 /// Known by name for the reason a scalar is — `[]` is read against `List` the way an
 /// integer literal is read against `Int` — and **not a scalar**: it is an ordinary union,
@@ -124,7 +124,7 @@ pub const POSITION: Scalar = Scalar {
 /// never through scope, as a derived instance names [`POSITION`]'s constructor, and the
 /// phases after canonicalization find the two in the full declaration
 /// [`Interface::opaque_declarations`](crate::Interface::opaque_declarations) publishes
-/// ([`DEC-30`](../../docs/decisions/dec-30.md)).
+/// ([`DEC-30`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-30.md)).
 pub const LIST: Scalar = Scalar {
     module: "List",
     name: "List",
@@ -138,20 +138,20 @@ pub const NIL: &str = "Nil";
 pub const CONS: &str = "Cons";
 
 /// `Basics.negate`: the function a prefix negation, `-e`, applies to its operand
-/// ([Expressions](../../docs/spec/expressions.md#prefix-negation)).
+/// ([Expressions](https://francois.monniot.eu/zelkova-lang/spec/expressions.html#prefix-negation)).
 ///
 /// Known by name for the reason [`LIST`] is — `-e` is read as `negate e` whether or not
 /// the module can name `negate` — and **not a type**: it is the member of `Basics`'
 /// `Number` class, kept in this table only for its qualified name. A negation names it by
 /// this declaration and never through scope, so a `negate` a module declares or binds
-/// itself is not what `-e` means ([`DEC-31`](../../docs/decisions/dec-31.md)).
+/// itself is not what `-e` means ([`DEC-31`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-31.md)).
 pub const NEGATE: Scalar = Scalar {
     module: "Basics",
     name: "negate",
 };
 
 /// The five scalar types, in the order [*Scalar
-/// types*](../../docs/spec/types.md#scalar-types) lists them.
+/// types*](https://francois.monniot.eu/zelkova-lang/spec/types.html#scalar-types) lists them.
 pub const SCALARS: &[Scalar] = &[INT, FLOAT, BOOL, CHAR, STRING];
 
 /// The scalar `name` declares, if it declares one.
@@ -160,14 +160,14 @@ pub fn scalar_of(name: &QualName) -> Option<Scalar> {
 }
 
 /// The four scalars whose declaration is **opaque** ([`DEC-15` decision
-/// 2](../../docs/decisions/dec-15.md#2--a-scalar-type-is-declared-in-zelkova-and-an-opaque-ones-declaration-names-itself)):
+/// 2](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-15.md#2--a-scalar-type-is-declared-in-zelkova-and-an-opaque-ones-declaration-names-itself)):
 /// nothing in the language constructs or inspects a value of one, so each declares
 /// only its own name and contributes no constructor.
 ///
 /// [`BOOL`] is deliberately absent. It is a scalar — the compiler knows its
 /// representation — but its declaration is `Basics`' genuine `type Bool = True |
 /// False`, and the self-naming rule does not reach it ([`DEC-15` decision
-/// 5](../../docs/decisions/dec-15.md#5--bool-is-a-scalar-and-an-ordinary-union-and-both-at-once)).
+/// 5](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-15.md#5--bool-is-a-scalar-and-an-ordinary-union-and-both-at-once)).
 pub const OPAQUE_SCALARS: &[Scalar] = &[INT, FLOAT, CHAR, STRING];
 
 /// The opaque scalar `name` declares, if it declares one — `None` for [`BOOL`] even

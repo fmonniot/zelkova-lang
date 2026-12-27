@@ -16,13 +16,13 @@
 //! 2. **Hoisted constructors** — one `const` per constructor of no arguments this module
 //!    declares, then one per such constructor of another module's that it mentions, which
 //!    every mention of it refers to ([`DEC-18` decision
-//!    4](../docs/decisions/dec-18.md#4--a-constructor-of-no-arguments-is-hoisted-to-one-module-level-constant)).
+//!    4](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md#4--a-constructor-of-no-arguments-is-hoisted-to-one-module-level-constant)).
 //! 3. **Functions** — in a facade, first the union predicates its boundary checks call
 //!    ([*The boundary check*](#the-boundary-check)), in name order, and the union conversions
 //!    its lists need ([*A list*](#a-list)), in name order; then one `function`
 //!    per declaration that takes parameters, with exactly as many JavaScript parameters
 //!    as it was written with ([`DEC-18` decision
-//!    3](../docs/decisions/dec-18.md#3--a-function-emits-as-a-plain-n-ary-function-and-currying-is-a-runtime-helper)),
+//!    3](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md#3--a-function-emits-as-a-plain-n-ary-function-and-currying-is-a-runtime-helper)),
 //!    then the same for each member of an instance and each specialisation
 //!    ([*Classes, instances and specialisations*](#classes-instances-and-specialisations)).
 //!    A declaration whose annotation has a constraint has none.
@@ -58,7 +58,7 @@
 //! A class has no code: its members are not values of any module, and every use of one is
 //! resolved to a function by [`ir::specialise`], which the caller runs over every module of the
 //! build before any is emitted. No dictionary is built or passed
-//! ([`DEC-2` decision 7](../docs/decisions/dec-2.md#7--dictionaries-are-erased-by-specialisation-not-passed)).
+//! ([`DEC-2` decision 7](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-2.md#7--dictionaries-are-erased-by-specialisation-not-passed)).
 //!
 //! - **An instance's member** is an ordinary function of the module that declares the
 //!   instance, emitted once, as a `const` when it takes no parameter, and exported. Its name
@@ -82,7 +82,7 @@
 //! **Two modules that use one key each carry a copy.** For a function that is code written
 //! twice and nothing a program can observe. For a constrained binding with no parameters it is
 //! one evaluation for each module that uses it, where [the chapter says
-//! "once"](../docs/spec/evaluation-semantics.md#a-binding-with-no-parameters-is-evaluated-once);
+//! "once"](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#a-binding-with-no-parameters-is-evaluated-once);
 //! a Zelkova value has no identity, so what differs is the work done and never an answer. A
 //! reading of that promise that covers it is a `SPEC-` ticket to file and not a design to
 //! change here.
@@ -90,17 +90,17 @@
 //! # Representations
 //!
 //! An `Int` literal is a `BigInt` (`1n`), since [`Int` is 64
-//! bits](../docs/spec/evaluation-semantics.md#numbers); a `Float` is a number, a
+//! bits](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#numbers); a `Float` is a number, a
 //! `Char` a one-character string and a `String` a string. `True` and `False` — the
 //! constructors of [`scalars::BOOL`], recognised by the union's qualified name — are
 //! `true` and `false`.
 //! `()` is `undefined` ([The unit value crosses as
-//! `undefined`](../docs/spec/interop.md#the-unit-value-crosses-as-undefined)) and a
+//! `undefined`](https://francois.monniot.eu/zelkova-lang/spec/interop.html#the-unit-value-crosses-as-undefined)) and a
 //! pattern that names it, at any depth, tests nothing and binds nothing — `undefined`
 //! among `RESERVED` is what keeps a Zelkova binding of that name from changing what a `()`
 //! in its scope reads as. Every other union value is `{$: "Ctor", a: …, b: …}`, arguments
 //! in declaration order ([A union crosses as a tagged
-//! value](../docs/spec/interop.md#a-union-crosses-as-a-tagged-value)); a
+//! value](https://francois.monniot.eu/zelkova-lang/spec/interop.html#a-union-crosses-as-a-tagged-value)); a
 //! constructor's arguments past the 26th continue `aa`, `ab`, … — see `field`. A tuple
 //! is an array.
 //!
@@ -112,7 +112,7 @@
 //! every object inherits a property of that name, and a label that is not a bare ASCII
 //! identifier is a string-literal key, `r["é"]` (see `property` and `key`). The
 //! fields stand in the order they were written, which is the order they are evaluated in
-//! ([Order of evaluation](../docs/spec/evaluation-semantics.md#order-of-evaluation)): an
+//! ([Order of evaluation](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#order-of-evaluation)): an
 //! object literal evaluates its entries as they stand.
 //!
 //! - A **field access** is a property read, `r.name`, and chains as one: `r.centre.x`.
@@ -131,7 +131,7 @@
 //!   a [`Step::Field`], which `occurrence_expr` writes as the same property read an access
 //!   is.
 //!
-//! [Equality is structural](../docs/spec/evaluation-semantics.md#what-structural-equality-computes),
+//! [Equality is structural](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#what-structural-equality-computes),
 //! and `==` is `Eq`'s member, which a derived instance computes by walking a union's
 //! arguments and a tuple's elements. A record has no instance: `ir::specialise` answers
 //! `==` at one with a function of the module that uses it, which compares the fields in
@@ -140,7 +140,7 @@
 //!
 //! A constructor is not exported. An importer that builds one builds its own object of
 //! the same shape, and hoists its own constant for one of no arguments. [Equality is
-//! structural](../docs/spec/evaluation-semantics.md#what-structural-equality-computes),
+//! structural](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#what-structural-equality-computes),
 //! so nothing observes which module allocated it.
 //!
 //! # Calls
@@ -158,7 +158,7 @@
 //!
 //! A lambda is an arrow function of one parameter, `(x) => x`, so it accepts exactly that,
 //! and one written with several parameters is one arrow function for each, `(x) => (y) => x`,
-//! as `\x -> \y -> x` is ([Lambdas](../docs/spec/expressions.md#lambdas)). Applied to fewer
+//! as `\x -> \y -> x` is ([Lambdas](https://francois.monniot.eu/zelkova-lang/spec/expressions.html#lambdas)). Applied to fewer
 //! arguments than it writes it answers the next arrow function, and applied to more it hands
 //! them on, one call each, with no help from `$curry`. It holds the values its
 //! body names from around it, which a declaration emitted as a loop has to arrange for (see
@@ -178,10 +178,10 @@
 //! call of it is direct.
 //!
 //! One argument per call is also what keeps the [order of
-//! evaluation](../docs/spec/evaluation-semantics.md#order-of-evaluation): `g a b`
+//! evaluation](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#order-of-evaluation): `g a b`
 //! applies `g a` before it evaluates `b`, and `g(a)(b)` does too where `g(a, b)` would
 //! not. Nothing here reorders a subexpression, and [nothing
-//! short-circuits](../docs/spec/evaluation-semantics.md#nothing-short-circuits):
+//! short-circuits](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#nothing-short-circuits):
 //! `&&` and `||` reach this module as ordinary applications of the functions their
 //! `infix` declarations name, so they are emitted as calls, never as JavaScript's own
 //! operators.
@@ -189,19 +189,19 @@
 //! # A facade
 //!
 //! [`emit`] answers a module for a `module foreign` facade too, so that an importer
-//! needs no special case. Every [`unsafe`](../docs/spec/interop.md#an-unsafe-facade)
+//! needs no special case. Every [`unsafe`](https://francois.monniot.eu/zelkova-lang/spec/interop.html#an-unsafe-facade)
 //! declaration becomes forwarding code that imports the companion's export under an
 //! alias and calls it with exactly the parameters the signature's arrow count gives —
 //! a plain function at arity one or more, a `const` at arity zero — the same
-//! [plain-parameter-list promise](../docs/spec/interop.md#the-javascript-companion)
+//! [plain-parameter-list promise](https://francois.monniot.eu/zelkova-lang/spec/interop.html#the-javascript-companion)
 //! an ordinary declaration's call already keeps. [`Error::MissingCompanion`] is
 //! answered instead when the caller says no companion sits beside this module for the
 //! target being built ([*A facade names a boundary, not a
-//! backend*](../docs/spec/interop.md#a-facade-names-a-boundary-not-a-backend)) —
+//! backend*](https://francois.monniot.eu/zelkova-lang/spec/interop.html#a-facade-names-a-boundary-not-a-backend)) —
 //! [`emit`] has no path of its own to check that with, so the caller decides.
 //!
 //! A signature not marked `unsafe` declares an effect
-//! ([An effectful facade](../docs/spec/interop.md#an-effectful-facade)), and its
+//! ([An effectful facade](https://francois.monniot.eu/zelkova-lang/spec/interop.html#an-effectful-facade)), and its
 //! forwarding code builds a `Task` instead of calling the companion: the `Task`'s run
 //! function calls the runtime's `$effect` with a function that calls the companion, the
 //! predicate of the payload type `a` of the signature's `Task (Result Failure a)` (`null`
@@ -209,12 +209,12 @@
 //! handed. The companion is therefore called when the `Task` is run, never when it is built,
 //! and `$effect` is what catches a throw or a rejection as `Err (Threw ..)` and turns a
 //! value that fails the predicate into `Err (Malformed ..)`
-//! ([DEC-22 decision 4](../docs/decisions/dec-22.md#4--the-wrapper-is-one-runtime-helper-and-a-synchronous-companion-continues-synchronously)).
+//! ([DEC-22 decision 4](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-22.md#4--the-wrapper-is-one-runtime-helper-and-a-synchronous-companion-continues-synchronously)).
 //! The emitted text builds the `Task` as `{$: "Task", a: ($k) => $effect(..)}` and knows
 //! nothing of `Done`. A facade constant naming a `Task` gets the same `Task`, as one
 //! module-level `const`, and its companion export is called with no arguments each time the
 //! `Task` is run ([DEC-22 decision
-//! 7](../docs/decisions/dec-22.md#7--a-facade-constant-naming-a-task-gets-the-same-wrapper-with-no-arguments)).
+//! 7](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-22.md#7--a-facade-constant-naming-a-task-gets-the-same-wrapper-with-no-arguments)).
 //!
 //! The companion is imported from [`companion_file`], beside the facade's own emitted
 //! file and renamed so that the two do not share one path.
@@ -223,12 +223,12 @@
 //!
 //! A value a companion hands back is run through the predicate of the type its signature
 //! declares ([Which types may cross the
-//! boundary](../docs/spec/interop.md#which-types-may-cross-the-boundary)): the
+//! boundary](https://francois.monniot.eu/zelkova-lang/spec/interop.html#which-types-may-cross-the-boundary)): the
 //! forwarding code binds the companion's result to `$returned` and returns it — unchanged,
 //! unless its type holds [a list](#a-list) — when the predicate holds, and calls the
 //! runtime's `$abort` otherwise, naming the
 //! export — module and value — whose companion returned it ([When a program
-//! aborts](../docs/spec/evaluation-semantics.md#when-a-program-aborts)). An
+//! aborts](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#when-a-program-aborts)). An
 //! effectful facade's `$effect` runs the same predicate over the payload and routes a
 //! failure to `Err (Malformed ..)` where this check aborts.
 //!
@@ -246,7 +246,7 @@
 //!
 //! **A result of `()` is discarded, not checked**: the companion is called, and the
 //! forwarding code returns `undefined` whatever it answered ([The unit value crosses as
-//! `undefined`](../docs/spec/interop.md#the-unit-value-crosses-as-undefined)). A
+//! `undefined`](https://francois.monniot.eu/zelkova-lang/spec/interop.html#the-unit-value-crosses-as-undefined)). A
 //! facade constant of type `()` is `undefined`, its export still imported so that a
 //! companion missing it fails to link.
 //!
@@ -273,7 +273,7 @@
 //! number of labels too, so every label is an enumerable own property: the update's
 //! spread copies only those. A field of type `()` is present, holding
 //! `undefined`: `Object.hasOwn` is what tells it from one that is missing, which
-//! `v.f === undefined` could not ([`DEC-21`](../docs/decisions/dec-21.md)). Nothing else
+//! `v.f === undefined` could not ([`DEC-21`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-21.md)). Nothing else
 //! is asked of the object: one with a prototype of its own or one that is frozen is
 //! admitted when its own keys are right. A field's value is read where it is tested and
 //! again where the program reads it, so a getter or a `Proxy` that answers differently
@@ -291,7 +291,7 @@
 //!
 //! A list is a `Cons` chain in the program and an array on the companion's side
 //! ([Which types may cross the
-//! boundary](../docs/spec/interop.md#which-types-may-cross-the-boundary)), so forwarding code
+//! boundary](https://francois.monniot.eu/zelkova-lang/spec/interop.html#which-types-may-cross-the-boundary)), so forwarding code
 //! converts it, both ways and wherever it sits in the signature's type. `Unions::is_list`
 //! says which union is the list: `std/core`'s, by its qualified name.
 //!
@@ -328,7 +328,7 @@
 //! `Emitter::case_expression` binds the scrutinee to
 //! `$scrutinee` once, since the tree tests it more than once and re-evaluating it per
 //! test would evaluate it once per test — observable through non-termination ([Order of
-//! evaluation](../docs/spec/evaluation-semantics.md#order-of-evaluation)) — and
+//! evaluation](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#order-of-evaluation)) — and
 //! walks the tree into an `if`/`else` chain inside an immediately invoked function,
 //! since a `case` is an expression and JavaScript's `if` is a statement. A
 //! [`Decision::Test`] becomes an `if` on the value `occurrence_expr` reads off
@@ -341,11 +341,11 @@
 //! fallback of one name or one short literal is written in each `else` instead. A
 //! [`Decision::Leaf`] declares its bindings as `const`s ahead of a `return`, all of it
 //! inside its own block — a binding may repeat a name the scrutinee expression reads
-//! ([Variable patterns](../docs/spec/patterns.md#variable-patterns)), and without
+//! ([Variable patterns](https://francois.monniot.eu/zelkova-lang/spec/patterns.html#variable-patterns)), and without
 //! that block the two would share a scope, putting the earlier read in the later
 //! binding's temporal dead zone. A [`Decision::Fail`] — the fall-through at the end of
 //! the tests, which no value reaches because [coverage is
-//! checked](../docs/spec/evaluation-semantics.md#two-outcomes) — calls the runtime's
+//! checked](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#two-outcomes) — calls the runtime's
 //! `$abort`, naming the declaration the `case` was written in and, for a parameter
 //! written as a pattern, saying so rather than naming a `case` the source never wrote.
 //!
@@ -380,7 +380,7 @@
 //!   stands after it, so no function reads a `const` before it is initialised. Each is
 //!   evaluated there whether or not anything uses it
 //!   ([*`let` follows the same
-//!   rule*](../docs/spec/evaluation-semantics.md#let-follows-the-same-rule)).
+//!   rule*](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#let-follows-the-same-rule)).
 //! - **A destructuring binding** is the `const` of the value it takes apart, `$let1`, and
 //!   then one `const` per variable that reads its part, `const x = $let1[0];`. Nothing is
 //!   tested, because canonicalization has rejected a pattern that can fail.
@@ -449,7 +449,7 @@ pub mod output;
 pub enum Error {
     /// A `module foreign` facade with no companion for the target being built
     /// ([*A facade names a boundary, not a
-    /// backend*](../docs/spec/interop.md#a-facade-names-a-boundary-not-a-backend)).
+    /// backend*](https://francois.monniot.eu/zelkova-lang/spec/interop.html#a-facade-names-a-boundary-not-a-backend)).
     ///
     /// [`emit`] has no path of its own to check a companion's presence on disk with —
     /// its caller does, and says so through [`emit`]'s `has_companion` parameter.
@@ -474,7 +474,7 @@ pub enum Error {
     },
     /// A facade signature not marked `unsafe` whose result type is not `Task (Result
     /// Failure a)`, so there is no payload for the wrapper to check
-    /// ([An effectful facade](../docs/spec/interop.md#an-effectful-facade)).
+    /// ([An effectful facade](https://francois.monniot.eu/zelkova-lang/spec/interop.html#an-effectful-facade)).
     /// Canonicalization refuses such a signature first
     /// (`canonical::Error::FacadeResultNotEffect`); this is what is left if one reaches
     /// the backend anyway.
@@ -501,7 +501,7 @@ pub enum Error {
     },
     /// A facade signature whose result type has no predicate, so the value its
     /// companion hands back cannot be checked ([Which types may cross the
-    /// boundary](../docs/spec/interop.md#which-types-may-cross-the-boundary)).
+    /// boundary](https://francois.monniot.eu/zelkova-lang/spec/interop.html#which-types-may-cross-the-boundary)).
     ///
     /// No signature that canonicalized reaches this with [`Unpredicated::Function`]:
     /// `canonical::Error::FacadeTypeNotAdmitted` refuses a function type in the signature
@@ -583,7 +583,7 @@ pub enum Construct {
     /// [`ir::TermPatternKind::Hole`] at any depth. The error saying so stands behind it, so a module holding one
     /// never reaches emission through the driver; this keeps one that is handed to
     /// [`emit`] anyway from being emitted ([`DEC-23` decision
-    /// 6](../docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)).
+    /// 6](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)).
     Hole,
 }
 
@@ -800,7 +800,7 @@ impl PhaseError for Error {
 /// local binding can shadow, and `undefined` is a legal Zelkova name. Every `()` this
 /// module emits is the identifier `undefined`
 /// ([*The unit value crosses as
-/// `undefined`*](../docs/spec/interop.md#the-unit-value-crosses-as-undefined)), so
+/// `undefined`*](https://francois.monniot.eu/zelkova-lang/spec/interop.html#the-unit-value-crosses-as-undefined)), so
 /// a Zelkova binding called `undefined` left unmangled would shadow the global and change
 /// what every `()` in its scope reads as.
 const RESERVED: &[&str] = &[
@@ -1173,7 +1173,7 @@ fn key(label: &str) -> String {
 // ── Paths ─────────────────────────────────────────────────────────────────────
 //
 // The output of a build is one tree, `build/out/js/` beside the root package's manifest
-// ([`DEC-18` decision 5](../docs/decisions/dec-18.md#5--output-is-written-per-package-beside-the-root-manifest)):
+// ([`DEC-18` decision 5](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md#5--output-is-written-per-package-beside-the-root-manifest)):
 //
 // ```text
 // build/out/js/
@@ -1293,7 +1293,7 @@ fn companion_specifier(module: &Name) -> String {
 ///
 /// A test companion imports the companion it checks by the relative path between the two
 /// files as they sit in the package's source
-/// ([*Testing a companion*](../docs/spec/interop.md#testing-a-companion)): climb
+/// ([*Testing a companion*](https://francois.monniot.eu/zelkova-lang/spec/interop.html#testing-a-companion)): climb
 /// out of `tests/` to the package's root, then down into `src/` — from
 /// `tests/Js/BasicsChecks.mjs`, `Js.Basics`'s is `../../src/Js/Basics.mjs`. The build
 /// holds both roots' modules in one package directory and renames each companion
@@ -2633,7 +2633,7 @@ impl Emitter {
     /// A declaration with at least one self tail call — an [`ir::TypedTermKind::Apply`] the IR
     /// marks `self_tail_call` — is emitted as a loop, so that the call is a jump and not a
     /// frame ([*Recursion and tail
-    /// calls*](../docs/spec/evaluation-semantics.md#recursion-and-tail-calls)):
+    /// calls*](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#recursion-and-tail-calls)):
     ///
     /// ```text
     /// function count(acc, n) {
@@ -2655,7 +2655,7 @@ impl Emitter {
     /// **Why the update clause, and not an assignment at the call.** A marked call is
     /// written inside a `case` branch whose pattern may bind a name a parameter already has —
     /// `count acc n = case n of … Succ n -> count (Succ acc) n`, which [Variable
-    /// patterns](../docs/spec/patterns.md#variable-patterns) allows — and a leaf declares
+    /// patterns](https://francois.monniot.eu/zelkova-lang/spec/patterns.html#variable-patterns) allows — and a leaf declares
     /// its bindings as `const`s, so a plain `n = $next1` inside that leaf would assign the
     /// binding, not the parameter, and throw. The update clause is outside every block the
     /// body opens, so it names the parameter. The temporaries are `$next0`, `$next1`, … for
@@ -2678,7 +2678,7 @@ impl Emitter {
     ///
     /// What a loop does not do: mutual tail recursion is not rewritten, because the mark is
     /// only ever set on a call to the function it is written in
-    /// ([`ir::tail`'s account](../docs/spec/evaluation-semantics.md#recursion-and-tail-calls)
+    /// ([`ir::tail`'s account](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#recursion-and-tail-calls)
     /// carries no guarantee for it), and a call it does not mark stays a call, however it is
     /// written. An instance's member and a specialisation are looped on their own marks, which
     /// name that binding or that copy.
@@ -3135,7 +3135,7 @@ impl Emitter {
     ///
     /// A signature marked `unsafe` calls the companion directly. One that is not declares
     /// an effect ([An effectful
-    /// facade](../docs/spec/interop.md#an-effectful-facade)), and its forwarding
+    /// facade](https://francois.monniot.eu/zelkova-lang/spec/interop.html#an-effectful-facade)), and its forwarding
     /// code is the `Task` this module's *A facade* section describes. A result type no predicate decides
     /// pushes [`Error::NoPredicate`] and appends nothing.
     #[allow(clippy::too_many_arguments)]
@@ -3407,7 +3407,7 @@ impl Emitter {
     /// The `label: value` entries of a record or an update, in the order the source wrote
     /// the fields, each value emitted as it is reached: an object literal evaluates its
     /// entries in the order they stand ([Order of
-    /// evaluation](../docs/spec/evaluation-semantics.md#order-of-evaluation)).
+    /// evaluation](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#order-of-evaluation)).
     fn record_fields(&mut self, fields: &[ir::Field<TypedTerm>]) -> Vec<String> {
         fields
             .iter()
@@ -3683,7 +3683,7 @@ impl Emitter {
     /// `scrutinee` is evaluated exactly once — bound to `$scrutinee` before the tree is
     /// walked — never once per test, which is what a decision tree built by
     /// [`decision_tree`] wants: [Order of
-    /// evaluation](../docs/spec/evaluation-semantics.md#order-of-evaluation).
+    /// evaluation](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#order-of-evaluation).
     ///
     /// `form` says whether the source wrote a `case … of` or a parameter pattern
     /// ([`ir::CaseForm`]) and reaches [`abort_description`] unchanged, so a
@@ -3773,13 +3773,13 @@ impl Emitter {
     /// [`Decision`] emitted one level deeper, so a chain of tests on the scrutinee comes
     /// out as `if`s nested in one another's `else`, never merged or reordered — the
     /// order [Conditional
-    /// evaluation](../docs/spec/evaluation-semantics.md#conditional-evaluation)
+    /// evaluation](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#conditional-evaluation)
     /// tries branches in. A [`Decision::Leaf`] declares its bindings as `const`s, each
     /// read off `root` by [`occurrence_expr`], ahead of a `return` of its body — all of
     /// it inside its own block, so a binding never shares a scope with the
     /// `$scrutinee` line above it. Sharing that scope is observable: a binding may name
     /// anything the pattern it comes from could ([Variable
-    /// patterns](../docs/spec/patterns.md#variable-patterns) lets one repeat a
+    /// patterns](https://francois.monniot.eu/zelkova-lang/spec/patterns.html#variable-patterns) lets one repeat a
     /// name already in scope), and a `const` anywhere in a block puts every reference to
     /// that name earlier in the *same* block in its temporal dead zone — so without the
     /// leaf's own block, a scrutinee expression that happens to read a name a leaf also
@@ -4014,7 +4014,7 @@ fn test_condition(root: &str, occurrence: &Occurrence, outcome: &Outcome) -> Str
 /// scrutinee is bound to: a constructor argument is a field ([`field`], the same one
 /// [`tagged`] builds an object under), a tuple element an index and a record's field a
 /// property read by its label ([`property`]) — the representations [A union crosses as a
-/// tagged value](../docs/spec/interop.md#a-union-crosses-as-a-tagged-value) gives the
+/// tagged value](https://francois.monniot.eu/zelkova-lang/spec/interop.html#a-union-crosses-as-a-tagged-value) gives the
 /// first two and *Representations* the third.
 fn occurrence_expr(root: &str, occurrence: &Occurrence) -> String {
     match occurrence {
@@ -4066,7 +4066,7 @@ fn guarded_call(call: &str, binding: Option<&str>, export: &str) -> String {
 /// The description a [`Decision::Fail`]'s `$abort` call carries: which declaration's
 /// `case` — or, for [`CaseForm::Clauses`], clauses, and for [`CaseForm::Parameter`] and
 /// [`CaseForm::LambdaParameter`], parameter pattern — matched no branch.
-/// [Coverage is checked](../docs/spec/evaluation-semantics.md#two-outcomes) for a `case`
+/// [Coverage is checked](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#two-outcomes) for a `case`
 /// and for a declaration's clauses, and a lambda's parameter is irrefutable, so nothing
 /// reaches that leaf; it is emitted after the last test all the same, and reaching it
 /// aborts rather than falling through to `undefined`. `form` keeps the message in the

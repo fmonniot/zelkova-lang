@@ -520,7 +520,7 @@ pub enum ErrorKind {
     },
     /// A class is required of a type variable that a `let` binding's annotation has of its
     /// own, which [can have no
-    /// context](../../docs/spec/expressions.md#let--in).
+    /// context](https://francois.monniot.eu/zelkova-lang/spec/expressions.html#let--in).
     LetVariableConstrained {
         class: QualName,
         /// The variable, as the annotation wrote it.
@@ -532,7 +532,7 @@ pub enum ErrorKind {
     /// wrote, or one of an instance's head or of the member signature an instance's
     /// binding is held to — would have to be a type of its own, which a declaration cannot
     /// ask of a variable that stands for every type a caller may choose
-    /// ([*An annotation is a promise*](../../docs/spec/types.md#an-annotation-is-a-promise)).
+    /// ([*An annotation is a promise*](https://francois.monniot.eu/zelkova-lang/spec/types.html#an-annotation-is-a-promise)).
     ///
     /// Raised where `unify` meets a rigid variable and anything but that variable: a
     /// concrete type, or another rigid variable of the same declaration.
@@ -573,7 +573,7 @@ pub enum ErrorKind {
     /// A field access, an update, an accessor or a record pattern whose record type
     /// nothing else in the declaration supplied: once unification had run over the whole
     /// declaration, the type it reads a field of was still a variable
-    /// ([A use does not decide a record's type](../../docs/spec/records.md#a-use-does-not-decide-a-records-type)).
+    /// ([A use does not decide a record's type](https://francois.monniot.eu/zelkova-lang/spec/records.html#a-use-does-not-decide-a-records-type)).
     ///
     /// `span` is the whole form — `person.name`, `{ r | x = 1 }`, `.name`, `{ name }` —
     /// since what is missing is a type for it, not a label in one.
@@ -586,7 +586,7 @@ pub enum ErrorKind {
     },
     /// A field access, an update, an accessor or a record pattern naming a label the
     /// record type it is read against does not have. An update naming one is the update
-    /// that would add a field ([Updating a record](../../docs/spec/records.md#updating-a-record)).
+    /// that would add a field ([Updating a record](https://francois.monniot.eu/zelkova-lang/spec/records.html#updating-a-record)).
     ///
     /// `span` is the label for an access, an update's field and a record pattern's entry,
     /// and the whole accessor for an accessor, whose label is all of it but the `.`.
@@ -628,7 +628,7 @@ pub enum ErrorKind {
         needed_by: Option<Box<Predicate>>,
         /// The field of a record the type was found in, when the obligation came from
         /// walking a record: [a record is walked field by
-        /// field](../../docs/spec/records.md#records-and-derivation), so a field whose type
+        /// field](https://francois.monniot.eu/zelkova-lang/spec/records.html#records-and-derivation), so a field whose type
         /// has no instance is what the error names.
         field: Option<Box<RecordField>>,
         origin: Box<Origin>,
@@ -656,7 +656,7 @@ pub enum ErrorKind {
     },
     /// A class is required of a type variable the type of a declaration with no
     /// annotation holds. A constraint is never inferred
-    /// ([`DEC-24` decision 5](../../docs/decisions/dec-24.md#5--a-constraint-is-never-inferred)),
+    /// ([`DEC-24` decision 5](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-24.md#5--a-constraint-is-never-inferred)),
     /// so the declaration has to state it.
     ConstraintNeedsAnnotation {
         class: QualName,
@@ -694,7 +694,7 @@ pub enum ErrorKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Missing {
     /// A `VarKernel` reference. Nothing builds one: a facade is the way a module reaches
-    /// JavaScript ([*Interop*](../../docs/spec/interop.md)), and the typer reads no
+    /// JavaScript ([*Interop*](https://francois.monniot.eu/zelkova-lang/spec/interop.html)), and the typer reads no
     /// kernel name.
     KernelReference(QualName),
     /// The union a constructor in a pattern belongs to, which neither this module nor an
@@ -1525,11 +1525,11 @@ pub fn type_check(
 /// any declaration failed. A declaration the typer could not type is present and says
 /// so; none is ever merely absent, because absent is indistinguishable from
 /// checked-and-fine to whatever reads this next
-/// ([`DEC-18` decision 1](../../docs/decisions/dec-18.md)). One that inference
+/// ([`DEC-18` decision 1](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md)). One that inference
 /// reported an error for is [`Solved::Rejected`], with the error in
 /// [`TypeCheck::errors`], so a module with a type error still has a typed term for
 /// each of its other declarations
-/// ([`DEC-23` decision 5](../../docs/decisions/dec-23.md)).
+/// ([`DEC-23` decision 5](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md)).
 ///
 /// The term inside [`Solved::Typed`] is the one `annotate` built, with `unify`'s final
 /// substitution applied to every node rather than to the declaration's own type alone.
@@ -1938,7 +1938,7 @@ enum GroupFailure {
 /// Each member is solved on its own first, with whatever it says of the others and nothing
 /// of what they say of it. Its field constraints are read there, so no other member supplies
 /// a record type to it. For what a caller would supply that is [the
-/// rule](../../docs/spec/records.md#a-use-does-not-decide-a-records-type); for the type of a
+/// rule](https://francois.monniot.eu/zelkova-lang/spec/records.html#a-use-does-not-decide-a-records-type); for the type of a
 /// member it calls, the chapter says nothing about a cycle (`SPEC-47`). Solving alone also
 /// gives each member the error that is its own. Then the members are solved together, and what fails there is a
 /// disagreement between two of them, blamed on the member whose text the failing
@@ -2857,16 +2857,16 @@ fn scalar_literal(name: &QualName) -> Option<TypeLiteral> {
 /// The type of a `Bool`: the union [`scalars::BOOL`] names, with no arguments.
 ///
 /// `Bool` is [a scalar and an ordinary union at
-/// once](../../docs/spec/types.md#scalar-types) — the compiler knows its
+/// once](https://francois.monniot.eu/zelkova-lang/spec/types.html#scalar-types) — the compiler knows its
 /// representation and nothing about its structure — so this is the very type
 /// `canonical_type_to_typer_type` produces for an annotation naming `Basics.Bool`, and
 /// the type `Basics` registers `True` and `False` at.
 ///
-/// An [`if` condition](../../docs/spec/expressions.md#if--then--else) needs a `Bool`
+/// An [`if` condition](https://francois.monniot.eu/zelkova-lang/spec/expressions.html#if--then--else) needs a `Bool`
 /// the source did not spell, and `translate_pattern` gives a `Basics.True` or
 /// `Basics.False` pattern this type when it turns it into a test on its value. It
 /// names `Basics.Bool` and nothing else, so a module declaring its own `type Bool`
-/// does not satisfy an `if` ([`DEC-15`](../../docs/decisions/dec-15.md) decisions 1
+/// does not satisfy an `if` ([`DEC-15`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-15.md) decisions 1
 /// and 5).
 pub(super) fn bool_type() -> Type {
     Type::Adt(scalars::BOOL.qual_name(), vec![])
@@ -2874,7 +2874,7 @@ pub(super) fn bool_type() -> Type {
 
 /// The type a list literal has when its elements have type `element`: `List`'s union, which
 /// a literal names whatever the module calls it
-/// ([Lists](../../docs/spec/lists.md#list-literals)).
+/// ([Lists](https://francois.monniot.eu/zelkova-lang/spec/lists.html#list-literals)).
 fn list_type(element: Type) -> Type {
     Type::Adt(scalars::LIST.qual_name(), vec![element])
 }
@@ -2903,7 +2903,7 @@ fn list_type(element: Type) -> Type {
 /// and the spelling each leaves behind is bare for one of them and qualified for the
 /// rest — so a backend handed only the string could not tell them apart
 /// ([`DEC-18` decision
-/// 1](../../docs/decisions/dec-18.md#1--the-backend-reads-a-typed-ir-and-the-typer-is-what-produces-it)).
+/// 1](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md#1--the-backend-reads-a-typed-ir-and-the-typer-is-what-produces-it)).
 /// Each becomes a [`Reference`] carrying both the lookup key inference uses and what
 /// the name is. An application spine records the same way whether it is
 /// [saturated](Saturation), which is a question about the spine and not about any one
@@ -2916,7 +2916,7 @@ fn canonical_expr_to_term(
 ) -> Result<Term, ErrorKind> {
     let kind = match &expr.kind {
         // Carried at the canonical AST's own width: [`Int` is 64
-        // bits](../../docs/spec/evaluation-semantics.md#numbers), and a term is what
+        // bits](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#numbers), and a term is what
         // code is generated from, so narrowing here would emit a different number than
         // the one that was written.
         canonical::ExpressionKind::Int(i) => TermKind::Int(*i),
@@ -3816,7 +3816,7 @@ impl std::fmt::Debug for TypeVariable {
     }
 }
 
-/// The type of an [opaque scalar](../../docs/spec/types.md#scalar-types): a type
+/// The type of an [opaque scalar](https://francois.monniot.eu/zelkova-lang/spec/types.html#scalar-types): a type
 /// nothing in the language builds or inspects, whose values arrive as literals.
 ///
 /// `Bool` is not one of them: it is a scalar *and* an ordinary union, so its
@@ -3856,7 +3856,7 @@ pub enum Type {
         return_tpe: Box<Type>,
     },
     Tuple(Tuple<Type>),
-    /// [The unit type](../../docs/spec/types.md#the-unit-type), `()`, whose one
+    /// [The unit type](https://francois.monniot.eu/zelkova-lang/spec/types.html#the-unit-type), `()`, whose one
     /// value is also written `()`.
     ///
     /// A variant of its own, the way [`Type::Tuple`] is, rather than a [`Type::Adt`]
@@ -3877,7 +3877,7 @@ pub enum Type {
     /// [`Display`](std::fmt::Display) still writes the unqualified half, since that is
     /// how a module's source spells its own types.
     Adt(QualName, Vec<Type>),
-    /// A [record type](../../docs/spec/records.md#a-record-type-is-a-set-of-fields): each
+    /// A [record type](https://francois.monniot.eu/zelkova-lang/spec/records.html#a-record-type-is-a-set-of-fields): each
     /// label, and the type of the field it names.
     ///
     /// A map, for the reason `canonical::Type::Record` is one: a record type is a set of
@@ -3890,7 +3890,7 @@ pub enum Type {
     /// They unify when they carry **the same set of labels** and each label's two field
     /// types unify; see `unify_one_constraint`. There is no row variable, and nothing
     /// ever adds a field to a record type: [records are
-    /// closed](../../docs/spec/records.md#records-are-closed), so a variable only ever
+    /// closed](https://francois.monniot.eu/zelkova-lang/spec/records.html#records-are-closed), so a variable only ever
     /// stands for a whole type, a record type included. Two record types with different
     /// label sets are a plain [`ErrorKind::UnificationFailed`], and its diagnostic names
     /// the labels each side has that the other lacks (see [`Error`]'s `notes`).
@@ -3968,7 +3968,7 @@ impl AdtNames<'_> {
 /// unions is written with the declaring package's namespace, then the module and the
 /// type, as a package that wraps that dependency would write it
 /// ([`DEC-32` decision
-/// 1](../../../../docs/decisions/dec-32.md#1--a-type-reachable-only-through-another-package-is-written-with-its-declaring-packages-namespace)).
+/// 1](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-32.md#1--a-type-reachable-only-through-another-package-is-written-with-its-declaring-packages-namespace)).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Spellings(HashMap<ModuleName, Name>);
 
@@ -4229,7 +4229,7 @@ impl Type {
                 }
                 Ok(())
             }
-            // The spelling [Records](../../docs/spec/records.md#the-type) uses, the
+            // The spelling [Records](https://francois.monniot.eu/zelkova-lang/spec/records.html#the-type) uses, the
             // fields in label order. The braces delimit it, so no position needs it
             // parenthesised, and a field's type is written as it is anywhere else.
             Type::Record(fields) => {
@@ -4377,11 +4377,11 @@ pub enum Supplier {
 ///
 /// `person.name` says of `person`'s type only that it has a `name`. That is not an
 /// equation between two types this unifier can write: a record type names every field it
-/// has ([records are closed](../../docs/spec/records.md#records-are-closed)), and there is
+/// has ([records are closed](https://francois.monniot.eu/zelkova-lang/spec/records.html#records-are-closed)), and there is
 /// no row variable to stand for the fields `person.name` does not mention. Solving it
 /// would mean inventing a record type out of the labels the declaration happens to touch,
 /// which is exactly what [the language rules
-/// out](../../docs/spec/records.md#a-use-does-not-decide-a-records-type): `nameOf person =
+/// out](https://francois.monniot.eu/zelkova-lang/spec/records.html#a-use-does-not-decide-a-records-type): `nameOf person =
 /// person.name` would take a record with one field. So a field constraint is never an
 /// equation while its record type is unknown, and **nothing here ever solves a variable
 /// standing for a record type**. The type has to come from somewhere else in the
@@ -4434,7 +4434,7 @@ pub enum Supplier {
 /// `infer_group` solves each member on its own first. So a field constraint is always read
 /// inside the one declaration that wrote it, and a use of that declaration from another one
 /// never supplies its record type — which is the rule as
-/// [Records](../../docs/spec/records.md#a-use-does-not-decide-a-records-type) states it.
+/// [Records](https://francois.monniot.eu/zelkova-lang/spec/records.html#a-use-does-not-decide-a-records-type) states it.
 /// Within a group it also means a member gets no record type from another's body
 /// (`SPEC-47`).
 /// A type variable an annotation writes, `get : { x : a } -> a`, is a variable inside a
@@ -4684,7 +4684,7 @@ impl Substitution {
     /// type alone is enough to answer "what type is this declaration", which is all
     /// inference ever needed; it leaves every node below still holding a variable,
     /// which is not enough to generate code from
-    /// ([`DEC-18` decision 1](../../docs/decisions/dec-18.md)).
+    /// ([`DEC-18` decision 1](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md)).
     ///
     /// The types a pattern carries are rewritten too: a constructor pattern's
     /// arguments and the bindings it introduces are the types the branch body's
@@ -5818,7 +5818,7 @@ mod tests {
     /// the string is bare for a local and qualified for the other three, so nothing
     /// downstream could tell a parameter from an import from a constructor
     /// ([`DEC-18` decision
-    /// 1](../../docs/decisions/dec-18.md#1--the-backend-reads-a-typed-ir-and-the-typer-is-what-produces-it)).
+    /// 1](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md#1--the-backend-reads-a-typed-ir-and-the-typer-is-what-produces-it)).
     ///
     /// Written against hand-built canonical expressions rather than against source, so
     /// that all four are read off one translation with no other module needing to be

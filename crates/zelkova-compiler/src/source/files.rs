@@ -19,7 +19,7 @@ impl SourceFileId {
 }
 
 /// One of a package's two source roots, as
-/// [*Source roots*](../../../docs/spec/packages.md#source-roots) fixes them: `src/`
+/// [*Source roots*](https://francois.monniot.eu/zelkova-lang/spec/packages.html#source-roots) fixes them: `src/`
 /// is what the package ships, `tests/` is compiled when this package's own tests are
 /// run. Neither is configurable and there is no third.
 ///

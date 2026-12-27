@@ -3,9 +3,24 @@
 //! `spec-site` (which renders chapters to HTML and needs the same badge and
 //! anchor rules the harness checks by). A second, drifting implementation of
 //! this grammar is the exact failure mode
-//! [*Every example is checked*](https://github.com/fmonniot/zelkova-lang/blob/main/docs/spec/README.md#every-example-is-checked)
+//! [*Every example is checked*](https://francois.monniot.eu/zelkova-lang/spec/index.html#every-example-is-checked)
 //! exists to prevent — so this crate has no dependencies of its own, and
 //! nothing here runs the compiler; that stays in `crates/zelkova-compiler/tests/spec.rs`.
+
+/// The address the published site is served from, which `docs/spec/`'s pages sit under
+/// `spec/` of. `crates/zelkova-compiler/tests/spec.rs` checks a doc comment's links
+/// against it.
+pub const SITE_BASE: &str = "https://francois.monniot.eu/zelkova-lang/";
+
+/// The address a repository file is read at on GitHub, for the files the site does not
+/// render.
+pub const GITHUB_BLOB_BASE: &str = "https://github.com/fmonniot/zelkova-lang/blob/main/";
+
+/// The name of the `.html` page `spec-site` renders the chapter `docs/spec/<stem>.md`
+/// to, without the extension: the stem, except that `README` is the index.
+pub fn page_name(stem: &str) -> &str {
+    if stem == "README" { "index" } else { stem }
+}
 
 /// What a `zel` block's `expect=` tag asks the harness to check.
 #[derive(Debug, PartialEq, Eq)]

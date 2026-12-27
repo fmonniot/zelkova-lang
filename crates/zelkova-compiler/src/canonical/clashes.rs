@@ -1,7 +1,7 @@
 //! A module's own declarations against the names its imports bring in unqualified.
 //!
 //! [*A top-level name comes from exactly one
-//! place*](../../../docs/spec/name-resolution.md#a-top-level-name-comes-from-exactly-one-place)
+//! place*](https://francois.monniot.eu/zelkova-lang/spec/name-resolution.html#a-top-level-name-comes-from-exactly-one-place)
 //! makes the two one scope: a module that declares `label` and also imports `label`
 //! unqualified is rejected, and neither shadows the other. [`import_clashes`] is that check.
 //!
@@ -20,9 +20,9 @@
 //! # What is looked at
 //!
 //! Only names an `import` line the module *wrote* brings in. A declaration may replace a
-//! name the [default imports](../../../docs/spec/modules.md#the-default-imports) supply: a
+//! name the [default imports](https://francois.monniot.eu/zelkova-lang/spec/modules.html#the-default-imports) supply: a
 //! module declaring its own `Int` or `Bool` declares an ordinary type that shares the name
-//! ([*Scalar types*](../../../docs/spec/types.md#scalar-types)), which is also why a
+//! ([*Scalar types*](https://francois.monniot.eu/zelkova-lang/spec/types.html#scalar-types)), which is also why a
 //! `zelkova-core` module can declare the scalar it is given without an import.
 //!
 //! Each of the scope's five tables of unqualified names an import can reach, against what

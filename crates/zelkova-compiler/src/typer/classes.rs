@@ -15,7 +15,7 @@
 //! With the substitution applied, its type is one of three things.
 //!
 //! - **A declared type, a tuple or `()`.** [The head
-//!   rule](../../../docs/spec/type-classes.md#what-an-instance-is-declared-for) makes the
+//!   rule](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#what-an-instance-is-declared-for) makes the
 //!   instance a lookup by the class and the name at the front of the type, with at most
 //!   one answer. None is [`ErrorKind::NoInstance`]. An instance with a context asks more:
 //!   its constraints, instantiated at the type's arguments, are obligations in their
@@ -24,7 +24,7 @@
 //! - **A function type.** No instance can be declared for one, so the same error.
 //! - **A record type.** A record is no instance's head, so there is no lookup to make. A
 //!   class that carries a derivation walks a record field by field
-//!   ([`records.md`](../../../docs/spec/records.md#records-and-derivation)): the obligation
+//!   ([`records.md`](https://francois.monniot.eu/zelkova-lang/spec/records.html#records-and-derivation)): the obligation
 //!   is one obligation of the same class for each field's type, in label order, and each is
 //!   answered as any other is. A field whose type has no instance is [`ErrorKind::NoInstance`]
 //!   naming the field. A class that carries none has no way to answer for a record, and

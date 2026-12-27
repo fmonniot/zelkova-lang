@@ -1,7 +1,7 @@
 //! The exhaustiveness checker: does every `case`, and every declaration's clauses, cover
 //! the type it matches?
 //!
-//! [Patterns](../../../docs/spec/patterns.md#a-pattern-that-can-fail-and-one-that-cannot)
+//! [Patterns](https://francois.monniot.eu/zelkova-lang/spec/patterns.html#a-pattern-that-can-fail-and-one-that-cannot)
 //! is the rule. A pattern need not be irrefutable; the patterns in a position have to
 //! **cover** the type between them. [`check`] holds two positions to it: a `case` the
 //! source wrote, by its branches, and a binding with parameters, by its clauses.
@@ -33,7 +33,7 @@
 //!   to be missing at this column and it is always specialised. A tuple's arity is the
 //!   tuple's. A record is the set of labels the column's patterns name between them; a
 //!   field a row does not name counts as covered, as the
-//!   [record chapter](../../../docs/spec/records.md#record-patterns) says, so that row
+//!   [record chapter](https://francois.monniot.eu/zelkova-lang/spec/records.html#record-patterns) says, so that row
 //!   has a wildcard in that position.
 //! - **a literal.** No finite set of literals covers a type, so a literal is a
 //!   constructor of a signature that is never complete: only the rows with a wildcard
@@ -254,7 +254,7 @@ impl PhaseError for Error {
 /// what the pattern is measured against. An opaque union's are read from the declaration
 /// its interface carries beside it ([`Interface::declared_unions`]), because a pattern
 /// can reach constructors no program can name: the `Nil` and `Cons` a list pattern is
-/// read as ([`DEC-30`](../../docs/decisions/dec-30.md)). Every declaration with a body is read — the
+/// read as ([`DEC-30`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-30.md)). Every declaration with a body is read — the
 /// module's values, the bindings of a written instance and the bindings of a class's
 /// derivations. A derived instance's bindings are generated out of those derivations, so
 /// they are not read a second time. One error does not hide the next: every

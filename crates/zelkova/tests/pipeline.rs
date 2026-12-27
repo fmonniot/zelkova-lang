@@ -602,7 +602,7 @@ fn stdlib_package_compiles() {
 }
 
 /// `LANG-73`: `String` reaches an ordinary module through [the default
-/// imports](../docs/spec/modules.md#the-default-imports) with no `import` written for
+/// imports](https://francois.monniot.eu/zelkova-lang/spec/modules.html#the-default-imports) with no `import` written for
 /// it, now that `std/core/src/String.zel` compiles — against the real `std/core`
 /// rather than a fixture double, since the point under test is whether that module
 /// resolves.
@@ -1727,7 +1727,7 @@ fn a_test_build_whose_tests_cannot_be_emitted_writes_nothing() {
 
 /// A test companion imports the companion it checks by their path in the source tree,
 /// out of `tests/` and into `src/`
-/// ([*Testing a companion*](../docs/spec/interop.md#testing-a-companion)). The test tree
+/// ([*Testing a companion*](https://francois.monniot.eu/zelkova-lang/spec/interop.html#testing-a-companion)). The test tree
 /// holds both in one package directory under their `.companion.mjs` names, so that import
 /// is written there as the path between the two — and only the test companion's text
 /// changes: the companion under test is copied as it is.
@@ -5054,7 +5054,7 @@ fn two_modules_under_one_name_are_reported_before_anything_is_compiled() {
 }
 
 /// A module's declared name has to be the one its file's path gives it
-/// ([*The name and the file*](../../docs/spec/modules.md#the-name-and-the-file)): the
+/// ([*The name and the file*](https://francois.monniot.eu/zelkova-lang/spec/modules.html#the-name-and-the-file)): the
 /// fixture's `src/Sub/Thing.zel` declares `module Elsewhere`, which `src/Main.zel`
 /// imports, and the build is refused with an error that names the file and both names.
 ///
@@ -5119,7 +5119,7 @@ fn a_declared_name_that_is_not_the_files_path_is_rejected() {
 
 /// `ERR-28`: a file whose path is not a legal module path — the fixture's
 /// `src/js/Basics.zel`, whose lowercase directory makes `js.Basics` a name no header can
-/// spell ([*Packages and source layout*](../../docs/spec/packages.md#source-roots)) —
+/// spell ([*Packages and source layout*](https://francois.monniot.eu/zelkova-lang/spec/packages.html#source-roots)) —
 /// still has its mismatch reported with both names, but no note tells the author to
 /// declare `module js.Basics`: that header does not parse. The other way out, moving the
 /// file to where its declared name puts it, stays.
@@ -5648,7 +5648,7 @@ fn assert_reserved_label(
 // may hold its own `Size` beside a wrapped dependency's `AcmeWidgets.Size`. The two
 // `Size.Size` unions are two types, and a dependency's own `Basics` declares no scalar
 // ([*What a package boundary cannot
-// rename*](../docs/spec/packages.md#what-a-package-boundary-cannot-rename)).
+// rename*](https://francois.monniot.eu/zelkova-lang/spec/packages.html#what-a-package-boundary-cannot-rename)).
 
 /// Every type error in a failed build, each with the module it was found in.
 fn type_errors(error: &BuildError) -> Vec<(&Name, &typer::Error)> {
@@ -7008,7 +7008,7 @@ fn a_test_dependency_does_not_reach_the_src_root() {
 
 /// `BUG-43`'s fixture (`package_test_cross_module_calls`) is otherwise reached only by
 /// `cargo run -- test`, which `cargo test` never runs ([`DEC-18` decision
-/// 6](../docs/decisions/dec-18.md)) — so a `cargo test` run never even compiled it, let
+/// 6](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md)) — so a `cargo test` run never even compiled it, let
 /// alone checked what it emits. This pins that it compiles under
 /// `compile_package_with_tests_into`, against the real `zelkova-core` and `zelkova-test`
 /// interfaces rather than the hand-built ones `crates/zelkova-js/tests/javascript.rs`'s `emitted_across`
@@ -7459,7 +7459,7 @@ fn range_in_app(root: &Path, needle: &str) -> std::ops::Range<usize> {
     start..(start + needle.len())
 }
 
-/// [Programs](../docs/spec/packages.md#programs)' own example: `main = Task.succeed ()`,
+/// [Programs](https://francois.monniot.eu/zelkova-lang/spec/packages.html#programs)' own example: `main = Task.succeed ()`,
 /// annotated `Task ()`, in the module the manifest names. It compiles.
 ///
 /// Mutation-checked by making `program::is_task_of_unit` answer `false`: the build then

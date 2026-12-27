@@ -4,7 +4,7 @@
 //! type_check → the IR — and asserts on the text [`zelkova_js::emit`] produces for it.
 //! Nothing here runs that text: whether it computes the right value is checked under
 //! `node`, not by `cargo test`
-//! ([`DEC-18` decision 6](../docs/decisions/dec-18.md#6--the-generated-code-is-checked-in-two-halves-and-cargo-test-does-not-run-node)).
+//! ([`DEC-18` decision 6](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md#6--the-generated-code-is-checked-in-two-halves-and-cargo-test-does-not-run-node)).
 //!
 //! Fixtures are kept to the few lines each rule needs, since every assertion is on text
 //! and a larger fixture is one more thing a later emitter changes.
@@ -57,7 +57,7 @@ fn emitted(source: &str) -> String {
 
 /// The errors the module of `source`, which does not check, is refused with. The driver
 /// emits no such module; `emit` holds the line on its own
-/// ([`DEC-23` decision 5](../../../docs/decisions/dec-23.md)).
+/// ([`DEC-23` decision 5](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md)).
 fn refused_with_errors(source: &str) -> Vec<Error> {
     let interfaces = HashMap::from([basics_interface(), char_interface(), maybe_interface()]);
     let module = match check_module_recovering(&test_package(), &interfaces, &parse_source(source))
@@ -721,7 +721,7 @@ fn a_parameterless_binding_is_emitted_after_the_one_it_mentions() {
 /// emitted after it: `a` calls `f`, whose body reads `z`, so `const a = f(1n)` would read
 /// `z` before it is initialised if it came first
 /// ([*A binding with no parameters is evaluated
-/// once*](../docs/spec/evaluation-semantics.md#a-binding-with-no-parameters-is-evaluated-once)).
+/// once*](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#a-binding-with-no-parameters-is-evaluated-once)).
 /// The same module with `a` and `z` swapped is checked too, so the order cannot come from
 /// breaking a tie by name: in one of the two the dependency sorts first, in the other last.
 ///
@@ -810,7 +810,7 @@ fn a_reserved_word_is_mangled_and_a_name_containing_one_is_not() {
 
 /// A `case` over a three-constructor union is the scrutinee bound once, then a chain of
 /// `if`/`else` nested one per constructor tested — in source order, since [Conditional
-/// evaluation](../docs/spec/evaluation-semantics.md#conditional-evaluation) tries a
+/// evaluation](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#conditional-evaluation) tries a
 /// `case`'s branches in the order written — inside an immediately invoked function, so
 /// the whole thing is still one expression. A `case` naming every constructor gets a
 /// `Fail` leaf after the last test all the same, since the chain does not know that the
@@ -1197,7 +1197,7 @@ fn a_shared_fallback_continues_the_loop() {
 /// The scrutinee is bound to `$scrutinee` once, even though the tree tests it more than
 /// once (`Red`, then `Green`, then the fall-through to `Blue`): re-emitting it at every
 /// test would call `next` once per test, evaluating it more than once — [Order of
-/// evaluation](../docs/spec/evaluation-semantics.md#order-of-evaluation) forbids that.
+/// evaluation](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#order-of-evaluation) forbids that.
 ///
 /// Mutation-checked by having `case_expression` call `self.expression(scrutinee)`
 /// inside `test_condition` instead of binding it to `$scrutinee` first: `next(c)` then
@@ -1290,7 +1290,7 @@ fn a_variable_branch_binds_the_whole_scrutinee() {
 }
 
 /// A variable branch's binding may repeat a name the scrutinee expression itself reads —
-/// [Variable patterns](../docs/spec/patterns.md#variable-patterns) allows it, since a
+/// [Variable patterns](https://francois.monniot.eu/zelkova-lang/spec/patterns.html#variable-patterns) allows it, since a
 /// pattern's names are a fresh scope, not a reference to whatever a name already means.
 /// `next(x)` here reads the parameter `x`, and the branch rebinds `x` to the whole
 /// scrutinee; the two must not share a JavaScript scope, or the `const x` inside the
@@ -1380,7 +1380,7 @@ fn a_char_pattern_is_tested_by_equality() {
 /// that rounds elsewhere, and a literal too large for binary64 is `Infinity`.
 ///
 /// `===` on two numbers is IEEE 754's equality, `0 === -0` and `NaN !== NaN`, which is what
-/// [structural equality](../../../docs/spec/evaluation-semantics.md#what-structural-equality-computes)
+/// [structural equality](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#what-structural-equality-computes)
 /// asks of a `Float`. The runtime half of that is `tests/js/LiteralPatternChecks.mjs`.
 ///
 /// Mutation-checked by removing the `Float` arm from `typer::translate_pattern`: the
@@ -1821,7 +1821,7 @@ fn only_the_companion_call_is_inside_the_try() {
 /// it answered, so nothing is checked and only a throw can fail it; a facade constant of type
 /// `()` is `undefined`, its export still imported so a companion missing it fails to link
 /// ([The unit value crosses as
-/// `undefined`](../docs/spec/interop.md#the-unit-value-crosses-as-undefined)).
+/// `undefined`](https://francois.monniot.eu/zelkova-lang/spec/interop.html#the-unit-value-crosses-as-undefined)).
 ///
 /// Mutation-checked by deleting the `canonical::Type::Unit` branch at the top of
 /// `Emitter::facade_declaration`: both declarations then check `$returned === undefined`
@@ -2381,7 +2381,7 @@ fn an_exposed_operator_exports_its_function() {
 
 /// `()` as an expression emits as `undefined`
 /// ([The unit value crosses as
-/// `undefined`](../docs/spec/interop.md#the-unit-value-crosses-as-undefined)).
+/// `undefined`](https://francois.monniot.eu/zelkova-lang/spec/interop.html#the-unit-value-crosses-as-undefined)).
 ///
 /// Mutation-checked by reverting `Emitter::expression`'s `TypedTermKind::Unit` arm to
 /// call `self.unsupported(Construct::Unit, term.span)`: the module is then refused
@@ -5005,7 +5005,7 @@ fn a_copy_jumps_to_itself_and_calls_another_copy() {
 
 /// Mutual tail recursion is not rewritten: each call is a call of the other function, which
 /// carries no guarantee ([*Recursion and tail
-/// calls*](../docs/spec/evaluation-semantics.md#recursion-and-tail-calls)).
+/// calls*](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#recursion-and-tail-calls)).
 ///
 /// Mutation-checked by emitting a loop for every declaration that takes a parameter, in
 /// `Emitter::binding`: `for (;;` is then in the text.

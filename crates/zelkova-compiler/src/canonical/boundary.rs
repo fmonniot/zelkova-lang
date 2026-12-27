@@ -3,7 +3,7 @@
 //!
 //! A facade's predicate for a union checks each constructor's arguments against the types
 //! the declaration gives them ([Which types may cross the
-//! boundary](../../../docs/spec/interop.md#which-types-may-cross-the-boundary)), so a
+//! boundary](https://francois.monniot.eu/zelkova-lang/spec/interop.html#which-types-may-cross-the-boundary)), so a
 //! facade signature that names a union names everything its constructors hold, whether or
 //! not the facade could name those constructors, or even import the module declaring the
 //! next union down. [`uncrossable_unions`] answers for the unions of one module, and the

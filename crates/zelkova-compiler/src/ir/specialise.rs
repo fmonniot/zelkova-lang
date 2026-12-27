@@ -7,13 +7,13 @@
 //! [`specialise`] is handed every checked module of a build and changes each [`Module`]
 //! in place; nothing else about the build moves. A backend then reads the result. One IR
 //! serves both targets ([`DEC-18` decision
-//! 2](../../../docs/decisions/dec-18.md#2--one-ir-serves-both-targets-and-javascript-is-written-first)),
+//! 2](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md#2--one-ir-serves-both-targets-and-javascript-is-written-first)),
 //! so the pass is here and not in `zelkova_js`.
 //!
 //! # What it makes
 //!
 //! No dictionary is built or passed at run time
-//! ([`DEC-2` decision 7](../../../docs/decisions/dec-2.md#7--dictionaries-are-erased-by-specialisation-not-passed)).
+//! ([`DEC-2` decision 7](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-2.md#7--dictionaries-are-erased-by-specialisation-not-passed)).
 //! A reference that carried obligations is rewritten to name the function that answers them:
 //!
 //! - **A class member** at a type whose instance has no context becomes
@@ -29,7 +29,7 @@
 //! Where an obligation's instance is found is [the lookup the type checker
 //! did](crate::typer): the class and the name at the front of the type, with at most one
 //! answer by [the head
-//! rule](../../../docs/spec/type-classes.md#what-an-instance-is-declared-for). A superclass
+//! rule](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#what-an-instance-is-declared-for). A superclass
 //! needs nothing of its own. A use of `eq` inside a function constrained by `Comparable a`
 //! asks for `Eq a`, which at a ground type is an instance like any other, and
 //! `instance Comparable Colour` could not have been declared without it.
@@ -46,7 +46,7 @@
 //! The cost is a copy in each module that uses a key. Nothing a program can observe: a copy
 //! of a function is code written twice, and for a binding with no parameters it is one
 //! evaluation for each using module where [the chapter
-//! says](../../../docs/spec/evaluation-semantics.md#a-binding-with-no-parameters-is-evaluated-once)
+//! says](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#a-binding-with-no-parameters-is-evaluated-once)
 //! "once", which changes work done and never an answer, a Zelkova value having no identity.
 //! A reading of that promise that covers it is a `SPEC-` ticket to file, and not a design to
 //! change here.
@@ -115,7 +115,7 @@
 //! A constrained function that asks for itself at an ever larger type has no finite set of
 //! specialisations. `f x = f (Box x)` under `Eq a` needs `f` at `Colour`, at `Box Colour`, at
 //! `Box (Box Colour)`, without end
-//! ([`DEC-24` decision 9](../../../docs/decisions/dec-24.md#9--a-constrained-function-whose-specialisations-never-end-is-an-error)).
+//! ([`DEC-24` decision 9](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-24.md#9--a-constrained-function-whose-specialisations-never-end-is-an-error)).
 //! The pass reads one chain of specialisations to its end before the next, and a chain
 //! that holds one declaration [`SPECIALISATION_LIMIT`] times is stopped and reported as
 //! [`Error::Unbounded`], naming the declaration and the type it had reached. The count is of
@@ -130,7 +130,7 @@
 //! # A binding that depends on itself
 //!
 //! [A parameterless binding that depends on itself is an
-//! error](../../../docs/spec/evaluation-semantics.md#a-binding-may-not-depend-on-itself).
+//! error](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#a-binding-may-not-depend-on-itself).
 //! Canonicalization reports the cycles among declarations. One through an instance's binding
 //! is [`Error::SelfDependency`], found here once every reference names its target, over what
 //! each module's items mention ([`initialisation_items`] reads the same edges). The driver

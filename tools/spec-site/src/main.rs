@@ -146,11 +146,7 @@ fn build_site(spec_dir: &Path, assets_dir: &Path, out_dir: &Path) -> Result<(), 
                 .map_err(io_err(format!("{}: copying image `{}`", label, image)))?;
         }
 
-        let out_name = if stem == "README" {
-            "index".to_string()
-        } else {
-            stem.clone()
-        };
+        let out_name = spec_doc::page_name(&stem).to_string();
         let toc_headers = spec_doc::headers(&content);
         let page = chapter_page(
             &titleize(&stem),
