@@ -304,6 +304,20 @@ fn a_run_ending_in_an_if_spans_to_the_end_of_the_if() {
     assert_eq!(body_text(source), "1 + if c then 2 else 3");
 }
 
+/// A run ending in a `let` spans from its first operand to the end of the `let`'s body.
+///
+/// Mutation-checked as `a_run_ending_in_an_if_spans_to_the_end_of_the_if` is.
+#[test]
+fn a_run_ending_in_a_let_spans_to_the_end_of_its_body() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (..)
+
+        main = 1 + let y = 2 in y
+    "#};
+
+    assert_eq!(body_text(source), "1 + let y = 2 in y");
+}
+
 /// A run ending in a `case`, as the last declaration of the file, ends at the end of the
 /// last branch's body. An `@R` taken after the `case` would instead land past the layout
 /// token that closes it (`CaseExpr` in the grammar says why).
