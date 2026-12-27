@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use zelkova_compiler::canonical;
 use zelkova_compiler::name::QualName;
 use zelkova_compiler::{Interface, PackageName};
-use zelkova_syntax::position::NodeSpan;
+use zelkova_syntax::position::{DeclarationSpans, NodeSpan};
 use zelkova_syntax::tuple::Tuple;
 
 mod support;
@@ -123,7 +123,7 @@ fn simple_constant_no_annotation() {
     assert_eq!(
         module.values.get(&"answer".into()).unwrap(),
         &canonical::Value::Value {
-            span: NodeSpan::none(),
+            spans: DeclarationSpans::none(),
             name: "answer".into(),
             patterns: vec![],
             body: c_int(42),
@@ -147,7 +147,7 @@ fn typed_identity_function() {
         &canonical::Value::TypedValue {
             context: vec![],
             marked_unsafe: false,
-            span: NodeSpan::none(),
+            spans: DeclarationSpans::none(),
             annotation_span: NodeSpan::none(),
             name: "identity".into(),
             // Pattern `x` is paired with the first arrow-arm type `a`
@@ -178,7 +178,7 @@ fn function_multiple_parameters() {
         &canonical::Value::TypedValue {
             context: vec![],
             marked_unsafe: false,
-            span: NodeSpan::none(),
+            spans: DeclarationSpans::none(),
             annotation_span: NodeSpan::none(),
             name: "add".into(),
             patterns: vec![(p_var("a"), int_t()), (p_var("b"), int_t()),],
@@ -239,7 +239,7 @@ fn union_type_definition_and_constructor() {
         &canonical::Value::TypedValue {
             context: vec![],
             marked_unsafe: false,
-            span: NodeSpan::none(),
+            spans: DeclarationSpans::none(),
             annotation_span: NodeSpan::none(),
             name: "favorite".into(),
             patterns: vec![],
@@ -351,7 +351,7 @@ fn if_then_else_expression() {
         &canonical::Value::TypedValue {
             context: vec![],
             marked_unsafe: false,
-            span: NodeSpan::none(),
+            spans: DeclarationSpans::none(),
             annotation_span: NodeSpan::none(),
             name: "max".into(),
             patterns: vec![(p_var("a"), int_t()), (p_var("b"), int_t()),],
@@ -1515,7 +1515,7 @@ fn private_value_without_annotation_compiles() {
     assert_eq!(
         module.values.get(&"label".into()).unwrap(),
         &canonical::Value::Value {
-            span: NodeSpan::none(),
+            spans: DeclarationSpans::none(),
             name: "label".into(),
             patterns: vec![],
             body: c_int(1),
@@ -1860,7 +1860,7 @@ fn foreign_facade_module() {
         &canonical::Value::TypedValue {
             context: vec![],
             marked_unsafe: true,
-            span: NodeSpan::none(),
+            spans: DeclarationSpans::none(),
             annotation_span: NodeSpan::none(),
             name: "add".into(),
             patterns: vec![],
@@ -3386,7 +3386,7 @@ fn tuple_of_two_canonicalizes() {
         &canonical::Value::TypedValue {
             context: vec![],
             marked_unsafe: false,
-            span: NodeSpan::none(),
+            spans: DeclarationSpans::none(),
             annotation_span: NodeSpan::none(),
             name: "pair".into(),
             patterns: vec![],
@@ -3416,7 +3416,7 @@ fn tuple_of_three_canonicalizes() {
         &canonical::Value::TypedValue {
             context: vec![],
             marked_unsafe: false,
-            span: NodeSpan::none(),
+            spans: DeclarationSpans::none(),
             annotation_span: NodeSpan::none(),
             name: "triple".into(),
             patterns: vec![],
@@ -8560,7 +8560,7 @@ fn unit_type_and_value_canonicalize() {
         &canonical::Value::TypedValue {
             context: vec![],
             marked_unsafe: false,
-            span: NodeSpan::none(),
+            spans: DeclarationSpans::none(),
             annotation_span: NodeSpan::none(),
             name: "nothingUseful".into(),
             patterns: vec![],
@@ -8722,7 +8722,7 @@ fn string_literal_canonicalizes_to_its_value() {
     assert_eq!(
         module.values.get(&"greeting".into()).unwrap(),
         &canonical::Value::Value {
-            span: NodeSpan::none(),
+            spans: DeclarationSpans::none(),
             name: "greeting".into(),
             patterns: vec![],
             body: canonical::Expression::bare(canonical::ExpressionKind::String(
@@ -9712,9 +9712,9 @@ fn a_value_that_failed_to_parse_with_no_annotation_makes_the_module_incomplete()
             assert_eq!(broken.tpe, None);
             let chunk = source.find("h = = 2").expect("source declares `h`");
             assert!(
-                broken.span.span().is_none(),
+                broken.spans.runs().is_empty(),
                 "nothing of `h` parsed, so nothing is spanned: {:?}",
-                broken.span
+                broken.spans
             );
             assert_eq!(
                 broken
@@ -9884,13 +9884,13 @@ fn an_exposed_function_whose_annotation_failed_to_parse_is_not_reported_unannota
 }
 
 /// A function the parser kept an annotation of and a failed chunk also names is broken
-/// with two spans, each where it was written: `span` is the annotation alone, and the
+/// with two spans, each where it was written: `spans` is the annotation alone, and the
 /// failed binding is in `failed_chunks`. They are not merged, since the smallest span
 /// covering both encloses `g`, which stands between them.
 ///
-/// Mutation-checked by merging the chunk into `span` in `Rejected::unparsed` again
-/// (`rejected.broken.span = rejected.broken.span.merge(chunks[0])`): `span` then ends at
-/// the failed binding, and the assertion that it ends with the annotation goes red.
+/// Mutation-checked by adding the chunks to `spans` in `Module::from_declarations`, as
+/// pieces of the function they name: `spans` then holds the failed binding too, and the
+/// assertion that it is the annotation alone goes red.
 #[test]
 fn a_function_named_by_a_failed_chunk_keeps_its_annotation_and_the_chunk_apart() {
     let source = indoc::indoc! {r#"
@@ -9916,7 +9916,7 @@ fn a_function_named_by_a_failed_chunk_keeps_its_annotation_and_the_chunk_apart()
     let annotation = "f : Int -> Int";
     let annotation_start = source.find(annotation).expect("source annotates `f`");
     let annotation_range = annotation_start..annotation_start + annotation.len();
-    assert_eq!(broken.span.to_range(), Some(annotation_range.clone()));
+    assert_eq!(ranges(&broken.spans), vec![annotation_range.clone()]);
     assert_eq!(broken.annotation_span.to_range(), Some(annotation_range));
 
     let binding = source.find("f x = = x").expect("source binds `f`");
@@ -9934,8 +9934,7 @@ fn a_function_named_by_a_failed_chunk_keeps_its_annotation_and_the_chunk_apart()
     // `g`'s declaration lies inside neither of them.
     let g = source.find("g : Int").expect("source declares `g`")
         ..source.find("g = 1").expect("source binds `g`") + "g = 1".len();
-    let spans = [broken.span.to_range().expect("`f` is spanned"), chunk];
-    for span in spans {
+    for span in ranges(&broken.spans).into_iter().chain([chunk]) {
         assert!(
             span.end <= g.start || span.start >= g.end,
             "{:?} overlaps `g`, at {:?}",
@@ -9943,6 +9942,217 @@ fn a_function_named_by_a_failed_chunk_keeps_its_annotation_and_the_chunk_apart()
             g
         );
     }
+}
+
+/// The byte range of each run of `spans`, in order.
+fn ranges(spans: &DeclarationSpans) -> Vec<std::ops::Range<usize>> {
+    spans.runs().iter().map(|run| run.to_range()).collect()
+}
+
+/// `TOOL-15`: an annotation and a binding that parsed, with another declaration between
+/// them, are two spans of the declaration a failed chunk also names, and the declaration
+/// between them is inside neither, nor inside the failed chunk.
+///
+/// Mutation-checked by having `DeclarationSpans::gather` extend the last run with every
+/// piece: `f` then has one span, which covers `g`.
+#[test]
+fn an_annotation_and_a_binding_written_apart_are_two_spans() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (f, g)
+
+        f : Int -> Int
+
+        g : Int
+        g = 1
+
+        f x = x
+
+        f x = = x
+    "#};
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_partly_parsed(source, &HashMap::from([basics_interface()]));
+
+    assert!(errors.is_empty(), "got {:?}", errors);
+    let [broken] = module.broken.as_slice() else {
+        panic!("expected `f` alone to be broken, got {:?}", module.broken);
+    };
+    assert_eq!(broken.name.as_str(), "f");
+    assert_eq!(
+        ranges(&broken.spans),
+        vec![
+            range_of(source, "f : Int -> Int"),
+            range_of(source, "f x = x")
+        ]
+    );
+
+    let g = range_of(source, "g : Int\ng = 1");
+    let chunks = broken.failed_chunks.iter().filter_map(|c| c.to_range());
+    for span in ranges(&broken.spans).into_iter().chain(chunks) {
+        assert!(
+            span.end <= g.start || span.start >= g.end,
+            "{:?} overlaps `g`, at {:?}",
+            span,
+            g
+        );
+    }
+}
+
+/// `TOOL-15`: with no chunk that failed to parse, a declaration broken because its clauses
+/// stand apart has a span for each stretch it is written in. The clauses of one stretch,
+/// with their comments and blank lines, are one span, and so is a declaration written whole.
+/// An exposed one with no annotation is reported with the caret in the first stretch, not
+/// across the declarations between.
+///
+/// Mutation-checked twice: having `DeclarationSpans::gather` extend the last run with every
+/// piece leaves `f` one span, and having it start a run for every piece splits the first
+/// stretch in two.
+#[test]
+fn clauses_written_apart_are_a_span_for_each_stretch() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (f, g)
+
+        f 0 = 1
+
+        -- a comment
+
+        f 1 = 2
+
+        g : Int
+        g = 1
+
+        f x = x
+    "#};
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &HashMap::from([basics_interface()]));
+
+    let first = range_of(source, "f 0 = 1\n\n-- a comment\n\nf 1 = 2");
+    let mut declared = Vec::new();
+    for error in &errors {
+        match error {
+            canonical::Error::ClauseStandsApart(name, ..) => assert_eq!(name.as_str(), "f"),
+            canonical::Error::ExportedValueNotAnnotated(_, _, at) => declared.push(at.to_range()),
+            other => panic!("unexpected {:?}", other),
+        }
+    }
+    assert_eq!(errors.len(), 2, "got {:?}", errors);
+    assert_eq!(declared, vec![Some(first.clone())]);
+
+    let [broken] = module.broken.as_slice() else {
+        panic!("expected `f` alone to be broken, got {:?}", module.broken);
+    };
+    assert_eq!(
+        ranges(&broken.spans),
+        vec![first, range_of(source, "f x = x")]
+    );
+    assert_eq!(
+        ranges(module.values[&"g".into()].spans()),
+        vec![range_of(source, "g : Int\ng = 1")]
+    );
+}
+
+/// `TOOL-15`: a chunk that failed to parse between two clauses leaves the declaration
+/// sound, and is inside neither of its two spans.
+///
+/// Mutation-checked by passing `DeclarationSpans::gather` no failed chunk in
+/// `Module::from_declarations`: `f` then has one span, which covers the chunk.
+#[test]
+fn a_failed_chunk_between_two_clauses_is_in_no_span_of_theirs() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+
+        f : Int -> Int
+        f 0 = 1
+
+        g = = 1
+
+        f x = x
+    "#};
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_partly_parsed(source, &HashMap::from([basics_interface()]));
+
+    assert!(errors.is_empty(), "got {:?}", errors);
+    assert_eq!(
+        ranges(module.values[&"f".into()].spans()),
+        vec![
+            range_of(source, "f : Int -> Int\nf 0 = 1"),
+            range_of(source, "f x = x")
+        ]
+    );
+}
+
+/// `TOOL-15`: an annotation of a `let` that stands apart from its binding is a span of its
+/// own, and an error about the binding points at the binding, not across what is between
+/// them.
+///
+/// Mutation-checked twice: having `DeclarationSpans::gather` extend the last run with every
+/// piece draws both carets over `y`, and reading `spans.first()` in `let_value` and in
+/// `Value::span` draws them under the annotation.
+#[test]
+fn a_let_annotation_written_apart_is_a_span_of_its_own() {
+    let cases = [
+        ("x = y x", "SelfDependency"),
+        ("x a b = a", "BindingPatternsInvalidLen"),
+    ];
+    for (binding, expected) in cases {
+        let source = indoc::formatdoc! {r#"
+            module Test exposing (f)
+
+            f : Int -> Int
+            f n =
+              let
+                x : Int
+                y a = a
+                {binding}
+              in
+              n
+        "#};
+
+        let canonical::Canonicalized { errors, .. } =
+            canonicalize_recovering_with_interfaces(&source, &HashMap::from([basics_interface()]));
+
+        let at = match errors.as_slice() {
+            [canonical::Error::SelfDependency(members)] if expected == "SelfDependency" => {
+                assert_eq!(members.len(), 1, "got {:?}", members);
+                members[0].span
+            }
+            [canonical::Error::BindingPatternsInvalidLen(at)]
+                if expected == "BindingPatternsInvalidLen" =>
+            {
+                *at
+            }
+            other => panic!("expected {}, got {:?}", expected, other),
+        };
+        assert_eq!(at.to_range(), Some(range_of(&source, binding)));
+    }
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+
+        f : Int -> Int
+        f n =
+          let
+            x : Int
+            y = 1
+            x = n
+          in
+          x
+    "#};
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &HashMap::from([basics_interface()]));
+    assert!(errors.is_empty(), "got {:?}", errors);
+    let canonical::ExpressionKind::Let(bindings, _) = &body_of(&module, "f").kind else {
+        panic!("expected a `let`");
+    };
+    let canonical::LetBinding::Value(x) = &bindings[0] else {
+        panic!("expected `x`, got {:?}", bindings[0]);
+    };
+    assert_eq!(
+        ranges(x.spans()),
+        vec![range_of(source, "x : Int"), range_of(source, "x = n")]
+    );
 }
 
 /// Two failed chunks naming one value are kept as two spans, in source order, and the
@@ -9972,7 +10182,7 @@ fn two_failed_chunks_naming_one_value_are_kept_apart() {
     let [broken] = module.broken.as_slice() else {
         panic!("expected `f` alone to be broken, got {:?}", module.broken);
     };
-    assert!(broken.span.span().is_none(), "got {:?}", broken.span);
+    assert!(broken.spans.runs().is_empty(), "got {:?}", broken.spans);
 
     let first = source
         .find("f = = 1")
@@ -14482,14 +14692,14 @@ fn every_node_of_a_generated_member_is_blamed_on_the_word_derived() {
     fn of_value(value: &canonical::Value, into: &mut Vec<Option<std::ops::Range<usize>>>) {
         let canonical::Value::Value {
             body,
-            span,
+            spans: written,
             patterns,
             ..
         } = value
         else {
             panic!("a generated value has no annotation");
         };
-        into.push(span.span().map(|span| span.to_range()));
+        into.push(written.first().to_range());
         into.extend(
             patterns
                 .iter()

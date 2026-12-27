@@ -21,7 +21,7 @@ pub mod layout;
 pub mod tokenizer;
 
 use crate::name::Name;
-use crate::position::{BytePos, NodeSpan, Position, Span, Spanned};
+use crate::position::{BytePos, DeclarationSpans, NodeSpan, Position, Span, Spanned};
 use crate::tuple::Tuple;
 pub use error::Error;
 use lalrpop_util::ParseError;
@@ -729,18 +729,16 @@ pub struct Module {
 #[derive(Default)]
 struct FunctionParts {
     /// The first annotation read for the name. A repeated one is not kept: only where
-    /// it was written is, in `repeated_annotations`, and the merged `span` below covers
-    /// it too.
+    /// it was written is, in `repeated_annotations` and among the `pieces` below.
     annotation: Option<FunType>,
     /// Where each annotation after the first was written, in source order.
     repeated_annotations: Vec<NodeSpan>,
     bindings: Vec<Match>,
     /// Where in the module's declarations the annotation and each binding were read.
     positions: Positions,
-    /// The annotations and every binding read, merged into one span. `merge`
-    /// tolerates a missing half, which is what an annotation with no body (a
-    /// `module foreign` facade) needs.
-    span: NodeSpan,
+    /// Every annotation and binding read, in source order: the index of its declaration,
+    /// as [`Positions`] counts it, and where it was written.
+    pieces: Vec<(usize, NodeSpan)>,
 }
 
 /// The parts gathered so far for `name`, added after every name already read if this is
@@ -866,12 +864,12 @@ impl Module {
 
         // The declarations that make one function were parsed independently, so
         // each is bucketed under its name as it is read: the annotation in one
-        // slot, the bindings in another, both merged into one span.
+        // slot, the bindings in another, and where each was written in a third.
         for (position, declaration) in declarations.into_iter().enumerate() {
             match declaration {
                 Declaration::Function(binding) => {
                     let parts = function_parts(&mut function_index, &mut functions, &binding.name);
-                    parts.span = parts.span.merge(binding.span);
+                    parts.pieces.push((position, binding.span));
                     if parts.positions.bindings.is_empty() {
                         parts.positions.placement.first_binding = binding.span;
                     }
@@ -881,7 +879,7 @@ impl Module {
                 Declaration::FunctionType(annotation) => {
                     let parts =
                         function_parts(&mut function_index, &mut functions, &annotation.name);
-                    parts.span = parts.span.merge(annotation.span);
+                    parts.pieces.push((position, annotation.span));
                     if parts.annotation.is_some() {
                         // Reported by canonicalization, which has an error to report it
                         // with; the first annotation is the one kept.
@@ -899,6 +897,7 @@ impl Module {
             }
         }
 
+        let chunks: Vec<Span<BytePos>> = failed.iter().map(|failed| failed.span).collect();
         let functions = functions
             .into_iter()
             .map(|(name, parts)| {
@@ -907,19 +906,19 @@ impl Module {
                     repeated_annotations,
                     bindings,
                     mut positions,
-                    span,
+                    pieces,
                 } = parts;
+                let spans = DeclarationSpans::gather(&pieces, &chunks);
 
                 if let Some(annotation) = &annotation {
                     positions.placement.annotation_directly_above =
                         text.directly_above(annotation.span, positions.placement.first_binding);
                 }
 
-                // `annotation_span` is the annotation on its own, kept beside the
-                // merged span because a type error points at the annotation to say
-                // where the expected type came from. It is `none` for a function
-                // with no annotation, and the merged `span` then covers the
-                // bindings alone.
+                // `annotation_span` is the annotation on its own, kept beside `spans`
+                // because a type error points at the annotation to say where the
+                // expected type came from. It is `none` for a function with no
+                // annotation, and `spans` then holds the bindings alone.
                 match annotation {
                     Some(FunType {
                         tpe,
@@ -934,7 +933,7 @@ impl Module {
                         marked_unsafe,
                         bindings,
                         positions,
-                        span,
+                        spans,
                         annotation_span,
                         repeated_annotations,
                     },
@@ -945,7 +944,7 @@ impl Module {
                         marked_unsafe: false,
                         bindings,
                         positions,
-                        span,
+                        spans,
                         annotation_span: NodeSpan::none(),
                         repeated_annotations,
                     },
@@ -1001,18 +1000,17 @@ pub struct Function {
     /// Where the annotation and each binding stood among the module's declarations; see
     /// [`Positions`].
     pub positions: Positions,
-    /// The annotation and every binding, merged into one span.
+    /// Where the annotations and the bindings were written.
     ///
-    /// A `Function` is assembled in `Module::from_declarations` out of
-    /// declarations the grammar saw separately, so this covers the annotation
-    /// *and* the body rather than either alone — which is what a type mismatch
-    /// between the two is actually about.
-    pub span: NodeSpan,
+    /// A `Function` is assembled in `Module::from_declarations` out of declarations the
+    /// grammar saw separately and the source may have written apart, so this can hold
+    /// several spans; none of them covers another declaration.
+    pub spans: DeclarationSpans,
     /// Where the `name : Type` annotation alone was written, or
     /// [`NodeSpan::none`] when the function has no annotation.
     ///
-    /// The merged `span` above cannot answer "where does the expected type come
-    /// from", because it also covers the body that contradicts it. A type error
+    /// `spans` above cannot answer "where does the expected type come from",
+    /// because it also covers the body that contradicts it. A type error
     /// draws its secondary label — *expected because of this type annotation* —
     /// here.
     pub annotation_span: NodeSpan,

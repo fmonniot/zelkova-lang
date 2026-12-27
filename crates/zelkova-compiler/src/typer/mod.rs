@@ -49,7 +49,7 @@ use crate::{Interface, ModuleName, PhaseError, SpanLabel};
 use log::debug;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use zelkova_syntax::position::NodeSpan;
+use zelkova_syntax::position::{DeclarationSpans, NodeSpan};
 use zelkova_syntax::tuple::Tuple;
 
 // ── Provenance ────────────────────────────────────────────────────────────────
@@ -1761,7 +1761,7 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
                         value: term,
                     });
                     names.push(name);
-                    spans.push(value.span());
+                    spans.push(value.spans().clone());
                 }
                 // Nothing was checked, and the error says why rather than the declaration
                 // going missing: see [`ErrorKind::NotInReach`]. The rest of its group
@@ -1950,7 +1950,7 @@ enum GroupFailure {
 /// leaves here has a constraint.
 fn infer_group(
     group: Vec<LetTerm>,
-    spans: &[NodeSpan],
+    spans: &[DeclarationSpans],
     global: &HashMap<String, Scheme>,
     table: &classes::ClassTable,
 ) -> Result<Vec<TypedTerm>, GroupFailure> {
@@ -2063,16 +2063,10 @@ fn infer_group(
 
 /// The position in `spans` of the declaration `kind` is written in, or the first when it
 /// says no place.
-fn blamed(spans: &[NodeSpan], kind: &ErrorKind) -> usize {
+fn blamed(spans: &[DeclarationSpans], kind: &ErrorKind) -> usize {
     kind.span()
         .span()
-        .and_then(|at| {
-            spans.iter().position(|span| {
-                span.span().is_some_and(|declaration| {
-                    declaration.start.0 <= at.start.0 && at.end.0 <= declaration.end.0
-                })
-            })
-        })
+        .and_then(|at| spans.iter().position(|written| written.enclose(at)))
         .unwrap_or(0)
 }
 
@@ -2410,7 +2404,7 @@ impl DerivationCheck<'_> {
                         member: derivation.member.clone(),
                         binding: Unchecked {
                             name: binding.clone(),
-                            span: value.span(),
+                            spans: value.spans().clone(),
                             failed_chunks: Vec::new(),
                             reported: true,
                         },
@@ -5473,6 +5467,31 @@ fn infer_annotated(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An error is blamed on the declaration that holds it in any of the places it is
+    /// written, and not on one whose places it stands between.
+    ///
+    /// Mutation-checked by making `DeclarationSpans::enclose` ask the first run alone: the
+    /// error in the second place of the second declaration is blamed on the first.
+    #[test]
+    fn an_error_in_a_later_place_of_a_declaration_is_blamed_on_it() {
+        use zelkova_syntax::position::BytePos;
+
+        let at = |start, end| NodeSpan::new(BytePos(start), BytePos(end));
+        let spans = [
+            DeclarationSpans::gather(&[(0, at(0, 10)), (3, at(60, 70))], &[]),
+            DeclarationSpans::gather(&[(1, at(20, 30)), (2, at(40, 50))], &[]),
+            DeclarationSpans::gather(&[(4, at(80, 90)), (6, at(100, 110))], &[]),
+        ];
+        let blame = |span| {
+            let name = "x".to_string();
+            blamed(&spans, &ErrorKind::UnboundVariable { name, span })
+        };
+
+        assert_eq!(blame(at(62, 65)), 0);
+        assert_eq!(blame(at(42, 45)), 1);
+        assert_eq!(blame(at(102, 105)), 2);
+    }
 
     /// `TypeLiteral::declaration` and `scalar_literal` are two hand-written tables;
     /// this is what ties them together: each literal's declaration reads back as that

@@ -232,7 +232,7 @@ pub(super) fn build(
                 kind: expression.kind,
             },
         }),
-        span: derivation.span,
+        spans: derivation.span.into(),
     })
 }
 

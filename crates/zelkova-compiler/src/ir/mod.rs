@@ -128,7 +128,7 @@ use super::canonical::{self, HeadName};
 use super::name::{Name, QualName};
 use super::typer::{Type, TypeVariable};
 use super::{ModuleName, PackageName};
-use zelkova_syntax::position::NodeSpan;
+use zelkova_syntax::position::{DeclarationSpans, NodeSpan};
 use zelkova_syntax::tuple::Tuple;
 
 mod decision;
@@ -364,8 +364,9 @@ pub struct Declaration {
     /// `zelkova_js::emit` reads the signature
     /// instead.
     pub body: Option<Body>,
-    /// Where the declaration was written, annotation and body together.
-    pub span: NodeSpan,
+    /// Where the declaration was written, annotation and body together:
+    /// [`canonical::Value::spans`]. None of them covers another declaration.
+    pub spans: DeclarationSpans,
 }
 
 /// A declaration's parameters and the expression they are in scope over.
@@ -393,11 +394,11 @@ pub struct Body {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unchecked {
     pub name: Name,
-    /// Where what parsed of the declaration was written; `NodeSpan::none()` when
-    /// nothing of it did. A copy of [`canonical::Broken::span`], which says what it
-    /// covers and what it can still enclose, for a declaration canonicalization recorded
-    /// as broken.
-    pub span: NodeSpan,
+    /// Where what parsed of the declaration was written; empty when nothing of it did.
+    /// A declaration written in several places has several spans, none of which covers
+    /// another declaration. A copy of [`canonical::Broken::spans`] for a declaration
+    /// canonicalization recorded as broken, and of [`canonical::Value::spans`] otherwise.
+    pub spans: DeclarationSpans,
     /// Where each chunk that failed to parse and would have declared this name was
     /// written, each on its own and in source order; empty for every entry but a
     /// [`canonical::Broken`] one a failed chunk names. A copy of
@@ -534,7 +535,7 @@ pub struct Specialisation {
     pub origin: ModuleName,
     /// The copy: the declaring declaration's name and parameters, its type and every type in
     /// its body with the key applied, an empty [`context`](Declaration::context), and
-    /// [`Declaration::arity`] and [`Declaration::span`] as it was written.
+    /// [`Declaration::arity`] and [`Declaration::spans`] as it was written.
     pub declaration: Declaration,
 }
 
@@ -1377,7 +1378,7 @@ pub fn build(
     // error behind it — canonicalization's, or a syntax error — is the caller's to report.
     unchecked.extend(module.broken.iter().map(|broken| Unchecked {
         name: broken.name.clone(),
-        span: broken.span,
+        spans: broken.spans.clone(),
         failed_chunks: broken.failed_chunks.clone(),
         reported: true,
     }));
@@ -1486,10 +1487,10 @@ fn declare(
     entry: Option<Solved>,
     counter: &mut u32,
 ) -> Result<Declaration, Unchecked> {
-    let span = value.span();
+    let spans = value.spans();
     let unchecked = |reported| Unchecked {
         name: name.clone(),
-        span,
+        spans: spans.clone(),
         failed_chunks: Vec::new(),
         reported,
     };
@@ -1508,7 +1509,7 @@ fn declare(
                     parameters,
                     expression,
                 }),
-                span,
+                spans: spans.clone(),
             })
         }
         // A facade signature: the type is the one canonicalization recorded, and the
@@ -1522,7 +1523,7 @@ fn declare(
                 tpe,
                 context: Vec::new(),
                 body: None,
-                span,
+                spans: spans.clone(),
             }),
             None => Err(unchecked(false)),
         },

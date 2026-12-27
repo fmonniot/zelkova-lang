@@ -29,7 +29,7 @@ fn module(body: Expression) -> Module {
                 bindings: vec![0],
                 placement: Placement::default(),
             },
-            span: no_span(),
+            spans: no_span().into(),
             annotation_span: no_span(),
             repeated_annotations: vec![],
         }],

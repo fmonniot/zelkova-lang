@@ -8272,7 +8272,7 @@ fn a_caller_of_a_broken_declaration_is_checked_against_its_annotation() {
 }
 
 /// An unchecked declaration a failed chunk names carries the chunk's span beside the
-/// span of what parsed, the two as `canonical::Broken` has them: `f`'s `span` is its
+/// span of what parsed, the two as `canonical::Broken` has them: `f`'s `spans` is its
 /// annotation alone and `failed_chunks` holds its failed binding, with `g` between them
 /// inside neither.
 ///
@@ -8313,8 +8313,12 @@ fn an_unchecked_declaration_a_failed_chunk_names_carries_the_chunk_apart() {
     assert_eq!(f.name, Name::from("f"));
     let annotation = source.find("f : Int -> Int").expect("source annotates `f`");
     assert_eq!(
-        f.span.to_range(),
-        Some(annotation..annotation + "f : Int -> Int".len())
+        f.spans
+            .runs()
+            .iter()
+            .map(|run| run.to_range())
+            .collect::<Vec<_>>(),
+        vec![annotation..annotation + "f : Int -> Int".len()]
     );
     let binding = source.find("f x = = x").expect("source binds `f`");
     assert_eq!(
@@ -8323,6 +8327,74 @@ fn an_unchecked_declaration_a_failed_chunk_names_carries_the_chunk_apart() {
             .map(|chunk| chunk.to_range().map(|range| range.start))
             .collect::<Vec<_>>(),
         vec![Some(binding)]
+    );
+}
+
+/// `TOOL-15`: an unchecked declaration written in two places carries a span for each, as
+/// `canonical::Broken` has them, and a sound one with a failed chunk between its clauses
+/// carries two in the IR as well.
+///
+/// Mutation-checked twice: building the `Unchecked` of a `Broken` from the first of its
+/// spans alone, and the `Declaration` of a value from `value.span()`, each turns its own
+/// assertion red.
+#[test]
+fn the_ir_keeps_a_span_for_each_place_a_declaration_is_written() {
+    use codespan_reporting::files::SimpleFile;
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (h)
+
+        f : Int -> Int
+
+        g : Int
+        g = 1
+
+        f x = x
+
+        h : Int -> Int
+        h 0 = 1
+
+        k = = 1
+
+        h y = y
+    "#};
+    let file = SimpleFile::new("Test.zel".to_string(), source.to_string());
+    let parsed = zelkova_syntax::parser::parse_recovering(&file);
+    let parsed = parsed.module.expect("the header parses");
+    let interfaces = HashMap::from([basics_interface()]);
+
+    let module = match check_module_recovering(&test_package(), &interfaces, &parsed) {
+        dependencies::Outcome::Module(module, _) => module,
+        dependencies::Outcome::Failed(error) => {
+            panic!("expected a module beside its errors, got {:?}", error)
+        }
+    };
+
+    let written = |spans: &zelkova_syntax::position::DeclarationSpans| -> Vec<&str> {
+        spans
+            .runs()
+            .iter()
+            .map(|run| &source[run.to_range()])
+            .collect()
+    };
+
+    let f = module
+        .ir
+        .unchecked
+        .iter()
+        .find(|unchecked| unchecked.name == Name::from("f"))
+        .expect("`f` is broken");
+    assert_eq!(written(&f.spans), vec!["f : Int -> Int", "f x = x"]);
+
+    let h = module
+        .ir
+        .declarations
+        .iter()
+        .find(|declaration| declaration.name == Name::from("h"))
+        .expect("`h` is sound");
+    assert_eq!(
+        written(&h.spans),
+        vec!["h : Int -> Int\nh 0 = 1", "h y = y"]
     );
 }
 

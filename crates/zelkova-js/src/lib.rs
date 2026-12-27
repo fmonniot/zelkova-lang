@@ -1549,14 +1549,9 @@ pub fn emit(
             // annotation, not at the binding the syntax error is about. A declaration
             // nothing of which parsed has no span of its own: point at the first chunk
             // that would have declared it.
-            span: if unchecked.span.span().is_some() {
-                unchecked.span
-            } else {
-                unchecked
-                    .failed_chunks
-                    .first()
-                    .copied()
-                    .unwrap_or(unchecked.span)
+            span: match unchecked.failed_chunks.first() {
+                Some(chunk) if unchecked.spans.runs().is_empty() => *chunk,
+                _ => unchecked.spans.first(),
             },
         })
         .collect();
@@ -1568,7 +1563,7 @@ pub fn emit(
                 class: unchecked.class.clone(),
                 member: unchecked.member.clone(),
                 binding: unchecked.binding.name.clone(),
-                span: unchecked.binding.span,
+                span: unchecked.binding.spans.first(),
             }),
     );
 
@@ -1583,7 +1578,7 @@ pub fn emit(
         }
         errors.extend(instance.unchecked.iter().map(|unchecked| Error::Unchecked {
             name: unchecked.name.clone(),
-            span: unchecked.span,
+            span: unchecked.spans.first(),
         }));
     }
 
@@ -3163,7 +3158,7 @@ impl Emitter {
             _ => {
                 self.errors.push(Error::NoSignature {
                     name: declaration.name.clone(),
-                    span: declaration.span,
+                    span: declaration.spans.first(),
                 });
                 return;
             }
@@ -3181,7 +3176,7 @@ impl Emitter {
                 None => {
                     self.errors.push(Error::NotAnEffect {
                         name: declaration.name.clone(),
-                        span: declaration.span,
+                        span: declaration.spans.first(),
                     });
                     return;
                 }
@@ -3222,7 +3217,7 @@ impl Emitter {
                     let (found, constructor) = *no_predicate;
                     self.errors.push(Error::NoPredicate {
                         name: declaration.name.clone(),
-                        span: declaration.span,
+                        span: declaration.spans.first(),
                         found,
                         constructor,
                     });

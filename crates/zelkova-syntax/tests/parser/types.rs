@@ -53,7 +53,7 @@ fn module_constrained_function_type(
                 bindings: vec![],
                 placement: Placement::default(),
             },
-            span: no_span(),
+            spans: no_span().into(),
             annotation_span: no_span(),
             repeated_annotations: vec![],
         }],

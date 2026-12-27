@@ -80,12 +80,11 @@ pub(super) fn import_clashes(env: &RootEnvironment, source: &parser::Module) -> 
     let mut seen: HashSet<(ClashKind, &Name)> = HashSet::new();
 
     let values = source.functions.iter().map(|function| {
-        // The annotation says more about the name than the whole declaration does, and a
-        // function without one has only the merged span.
+        // The annotation says more about the name than the whole declaration does.
         let span = if function.annotation_span.span().is_some() {
             function.annotation_span
         } else {
-            function.span
+            function.spans.first()
         };
         (&function.name, span)
     });

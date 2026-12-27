@@ -357,7 +357,7 @@ mod tests {
                 ],
                 expression: call,
             }),
-            span: NodeSpan::none(),
+            spans: NodeSpan::none().into(),
         }
     }
 
