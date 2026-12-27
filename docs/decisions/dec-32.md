@@ -112,8 +112,8 @@ reserved as aliases. The rule is stated in
 
 ## 13 — A `let` binding's annotation stands directly above it
 
-It is the top-level rule, so a reader finds an annotation in the same place in a `let` and out of
-it. [`SPEC-45`](../tickets/README.md) moves the chapter.
+The rule is [*`let … in`*](../spec/expressions.md#let--in). It is the top-level rule, so a
+reader finds an annotation in the same place in a `let` and out of it.
 
 ## 14 — A doc comment links to the published spec by absolute URL
 
