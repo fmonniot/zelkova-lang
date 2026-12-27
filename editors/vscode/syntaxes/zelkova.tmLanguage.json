@@ -12,6 +12,7 @@
     { "include": "#numbers" },
     { "include": "#identifiers" },
     { "include": "#operators" },
+    { "include": "#lambda" },
     { "include": "#punctuation" }
   ],
   "repository": {
@@ -62,6 +63,14 @@
         {
           "comment": "left, right, non: the associativity of an infix declaration.",
           "match": "^(infix)(\\s+)(left|right|non)\\b",
+          "captures": {
+            "1": { "name": "keyword.control.zelkova" },
+            "3": { "name": "keyword.other.soft.zelkova" }
+          }
+        },
+        {
+          "comment": "alias: after type, opening a type alias.",
+          "match": "^(type)(\\s+)(alias)(?![\\p{L}\\p{N}_])",
           "captures": {
             "1": { "name": "keyword.control.zelkova" },
             "3": { "name": "keyword.other.soft.zelkova" }
@@ -156,7 +165,12 @@
     "operators": {
       "comment": "A run of operator characters; `--` starts a comment, so no operator contains it.",
       "name": "keyword.operator.zelkova",
-      "match": "(?:(?!--)[!#$%&*+\\-./<=>?@\\\\^|~:])+"
+      "match": "(?:(?!--)[!#$%&*+\\-./<=>?@^|~:])+"
+    },
+    "lambda": {
+      "comment": "The `\\` that opens a lambda, which is in no operator.",
+      "name": "keyword.other.lambda.zelkova",
+      "match": "\\\\"
     },
     "punctuation": {
       "patterns": [

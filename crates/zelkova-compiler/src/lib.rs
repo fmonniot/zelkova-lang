@@ -312,8 +312,10 @@ pub struct Interface {
     /// [`canonical::Module::to_interface`] fills it. A hand-built interface that leaves
     /// it empty declares an opaque union with no constructors to every phase.
     pub opaque_declarations: HashMap<Name, canonical::UnionType>,
-    // TODO type aliases
-    //aliases: HashMap<Name, >
+    /// Every type alias the module exposes, each with the type it names. That type is
+    /// canonical, so every name in it means in an importer what it means in the declaring
+    /// module, a type that module does not expose included.
+    pub aliases: HashMap<Name, canonical::TypeAlias>,
     /// infixes is a map from the operator symbol to its information
     pub infixes: HashMap<Name, canonical::Infix>,
     /// The signature of an exposed infix's own backing function, keyed by that
@@ -410,6 +412,7 @@ impl Interface {
             unions: HashMap::new(),
             opaque_unions: HashSet::new(),
             opaque_declarations: HashMap::new(),
+            aliases: HashMap::new(),
             infixes: HashMap::new(),
             infix_functions: HashMap::new(),
             classes: HashMap::new(),
@@ -708,8 +711,8 @@ pub enum CompilationError {
     Canonical(Vec<canonical::Error>, Name),
     /// Type checking failed for the named module.
     Type(Vec<typer::Error>, Name),
-    /// Exhaustiveness checking failed for the named module: a `case` whose branches do
-    /// not cover the type it matches.
+    /// Exhaustiveness checking failed for the named module: a `case` whose branches,
+    /// or a binding whose clauses, do not cover the type they match.
     Exhaustiveness(Vec<exhaustiveness::Error>, Name),
     /// The named module is its package's `main`, checked, and is not fit to be a
     /// program's entry point ([`program`]).
@@ -2154,12 +2157,13 @@ pub fn check_module_recovering(
         errors.push(CompilationError::Type(type_errors, source.name.clone()));
     }
 
-    // verify that the branches of each `case` cover the type it matches.
+    // verify that the branches of each `case`, and the clauses of each binding, cover the
+    // type they match.
     //
-    // A `case` in a declaration the typer rejected is left to that error: what its
-    // branches cover is a question about the type of its scrutinee, and the typer has just
-    // said that type was never settled. Asked anyway, it would tell the user to add a
-    // branch to a `case` that is ill-typed. A binding of an instance or of a derivation is
+    // A `case` in a declaration the typer rejected is left to that error, and so are the
+    // declaration's clauses: what a `case`'s branches cover is a question about the type of
+    // its scrutinee, and the typer has just said that type was never settled. Asked anyway,
+    // it would tell the user to add a branch to a `case` that is ill-typed. A binding of an instance or of a derivation is
     // known by the member it defines, so a rejected binding also drops what is found in a
     // declaration of the same name; the typer's error is beside it either way.
     if let Err(mut exhaustiveness_errors) = exhaustiveness::check(&canonical, interfaces) {
@@ -2386,6 +2390,7 @@ mod tests {
         let error = CompilationError::Exhaustiveness(
             vec![exhaustiveness::Error::NonExhaustiveMatch {
                 value: "describe".into(),
+                position: exhaustiveness::Position::Case,
                 span: zelkova_syntax::position::NodeSpan::none(),
                 missing: vec!["Square".into(), "Triangle _".into()],
             }],

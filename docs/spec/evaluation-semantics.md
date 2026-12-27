@@ -16,7 +16,7 @@ somewhere earlier or somewhere else:
 
 | What would otherwise fail | Where it goes instead |
 |---|---|
-| A `case` with no branch for the value | [Coverage](patterns.md#a-pattern-that-can-fail-and-one-that-cannot) is checked, so no such `case` compiles |
+| A `case` with no branch for the value, or a declaration with no clause for its arguments | [Coverage](patterns.md#a-pattern-that-can-fail-and-one-that-cannot) is checked, so neither compiles |
 | A name that is not in scope | [Name resolution](name-resolution.md#unresolved-names) |
 | Applying a value that is not a function | Type checking |
 | Integer division by zero | [Defined below](#an-operation-with-no-answer) to be `0`, because no `Int` value means *no answer* |
@@ -63,6 +63,7 @@ module Example exposing ()
 
 infix left 6 (+) = add
 
+add : a -> b -> a
 add a b =
   a
 
@@ -109,6 +110,7 @@ type Bool
 
 infix right 3 (&&) = and
 
+and : Basics.Bool -> Bool -> Bool
 and a b =
   if a then b else False
 
@@ -389,6 +391,7 @@ type Bool
 
 infix non 4 (==) = eq
 
+eq : a -> b -> Bool
 eq a b =
   True
 
@@ -609,6 +612,7 @@ module Example exposing ()
 
 infix left 7 (//) = idiv
 
+idiv : a -> b -> a
 idiv a b =
   a
 
@@ -623,9 +627,6 @@ result afterwards.
 
 **An `Int` raised to a negative exponent is `0`**, whatever the base. A `Float` one has an answer
 and gives it: `2.0 ^ -1.0` is `0.5`.
-
-**Known gap:** an `Int` raised to a negative exponent aborts
-([`docs/tickets/lang-66.md`](../tickets/lang-66.md)).
 
 ### Converting a `Float` to an `Int`
 
@@ -730,9 +731,6 @@ Nothing about `Task` is built into the language beyond the name and
 [running one](#running-a-task). Core writes its sequencing the way any module writes a function
 over a type it declares, and which shape it picks is core's: a program outside core cannot
 observe the difference.
-
-**Not implemented:** `zelkova-core` exports `succeed` and `map` and no `andThen`
-([`LANG-78`](../tickets/lang-78.md)).
 
 ### Running a `Task`
 

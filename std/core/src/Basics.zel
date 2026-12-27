@@ -158,6 +158,12 @@ So you can do things like this:
     3^2 == 9
     3^3 == 27
 
+An `Int` raised to a negative exponent is `0`, whatever the base. A `Float` one
+has an answer and gives it.
+
+    pow 2 (-1) == 0
+    pow 2.0 (-1.0) == 0.5
+
 `negate` and `abs` are members, and not functions over the other four, because
 neither can be written without a zero, and [a literal is never of this
 class](docs/spec/type-classes.md#numeric-literals): `1` is an `Int` and `1.5` a

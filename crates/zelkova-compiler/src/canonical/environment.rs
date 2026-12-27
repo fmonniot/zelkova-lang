@@ -1,7 +1,9 @@
 //! env module
 
 use super::{ClassSignature, PublishedInstance};
-use super::{Infix, Interface, ModuleName, Name, QualName, Type, TypeConstructor, UnionType};
+use super::{
+    Infix, Interface, ModuleName, Name, QualName, Type, TypeAlias, TypeConstructor, UnionType,
+};
 use super::{Pattern, PatternKind, parser};
 use crate::default_imports;
 use crate::scalars;
@@ -278,12 +280,9 @@ impl InfixDeclaration {
 ///
 /// `variables` is the declaration's own type variables, in the order the `type`
 /// line wrote them — its length is the arity a written application is checked
-/// against in `Type::from_parser_type`. The names themselves are not needed for
-/// that check (a union type has no body to substitute them into — see
-/// `TypeConstructor::type_parameters`, which each variant carries directly and
-/// already recorded independently), but keeping them rather than a bare count is
-/// what the entry would need were a form with a body — a type alias — to reuse this
-/// same map.
+/// against in `Type::from_parser_type`, and a type alias's are what its arguments
+/// are substituted for. A union has no body to substitute into: each variant carries
+/// `TypeConstructor::type_parameters` itself.
 ///
 /// Nothing on the entry says whether the module under check declared the type or an
 /// import brought it in, because `name` already does: it is the declaration's own, so
@@ -299,6 +298,9 @@ impl InfixDeclaration {
 pub(crate) struct TypeArity {
     pub name: QualName,
     pub variables: Vec<Name>,
+    /// The type a type alias names, over [`variables`](Self::variables), and `None` for a
+    /// union.
+    pub alias: Option<Type>,
 }
 
 impl TypeArity {
@@ -612,6 +614,7 @@ pub(crate) fn new_environment(
                     TypeArity {
                         name: declared,
                         variables: vec![],
+                        alias: None,
                     },
                     provider,
                 ),
@@ -932,6 +935,11 @@ fn process_import(
         insert_foreign_union_type(env, Some(prefix), interface, union_name, union, origin);
     }
 
+    for (alias_name, alias) in &interface.aliases {
+        let spelled = alias_name.clone().qualify_with(prefix.to_string());
+        insert_foreign_alias(env, spelled, interface, alias_name, alias, origin);
+    }
+
     // TODO Infix ?
 
     // Then we insert unqualified values/types
@@ -963,6 +971,11 @@ fn process_import(
             // We need to insert the type without any qualifier, including variants
             for (union_name, union) in &interface.unions {
                 insert_foreign_union_type(env, None, interface, union_name, union, origin);
+            }
+
+            for (alias_name, alias) in &interface.aliases {
+                let spelled = alias_name.clone();
+                insert_foreign_alias(env, spelled, interface, alias_name, alias, origin);
             }
         }
 
@@ -1026,6 +1039,13 @@ fn process_import(
                         // A bare uppercase name may also be a class, which brings its
                         // members along unqualified.
                         let Some(union) = interface.unions.get(type_name) else {
+                            if let Some(alias) = interface.aliases.get(type_name) {
+                                let spelled = type_name.clone();
+                                insert_foreign_alias(
+                                    env, spelled, interface, type_name, alias, origin,
+                                );
+                                return Ok(());
+                            }
                             if let Some(signature) = interface.classes.get(type_name) {
                                 insert_foreign_class(
                                     env, imported, None, interface, type_name, signature, origin,
@@ -1035,8 +1055,14 @@ fn process_import(
                             if interface.incomplete {
                                 return Ok(());
                             }
-                            let suggestion =
-                                suggest_name(type_name, interface.unions.keys().cloned());
+                            let suggestion = suggest_name(
+                                type_name,
+                                interface
+                                    .unions
+                                    .keys()
+                                    .chain(interface.aliases.keys())
+                                    .cloned(),
+                            );
                             return Err(EnvError::UnionNotFound(
                                 type_name.clone(),
                                 exposed.span,
@@ -1055,6 +1081,7 @@ fn process_import(
                             TypeArity {
                                 name: interface.module_name.qualify_name(type_name),
                                 variables: union.variables.clone(),
+                                alias: None,
                             },
                             (
                                 interface.module_name.clone(),
@@ -1072,11 +1099,26 @@ fn process_import(
                                     exposed.span,
                                 ));
                             }
+                            // An alias has no constructors for `(..)` to bring in.
+                            if interface.aliases.contains_key(type_name) {
+                                return Err(EnvError::ConstructorsNotExposed(
+                                    type_name.clone(),
+                                    imported_module_name.clone(),
+                                    exposed.span,
+                                    NoConstructors::Alias,
+                                ));
+                            }
                             if interface.incomplete {
                                 return Ok(());
                             }
-                            let suggestion =
-                                suggest_name(type_name, interface.unions.keys().cloned());
+                            let suggestion = suggest_name(
+                                type_name,
+                                interface
+                                    .unions
+                                    .keys()
+                                    .chain(interface.aliases.keys())
+                                    .cloned(),
+                            );
                             return Err(EnvError::UnionNotFound(
                                 type_name.clone(),
                                 exposed.span,
@@ -1092,6 +1134,7 @@ fn process_import(
                                 type_name.clone(),
                                 imported_module_name.clone(),
                                 exposed.span,
+                                NoConstructors::Opaque,
                             ));
                         }
 
@@ -1220,6 +1263,7 @@ fn insert_foreign_union_type(
         TypeArity {
             name: interface.module_name.qualify_name(union_name),
             variables: union.variables.clone(),
+            alias: None,
         },
         candidate(),
     );
@@ -1233,6 +1277,32 @@ fn insert_foreign_union_type(
             candidate(),
         );
     }
+}
+
+/// Register a type alias `interface` exposes under the spelling `spelled`, as
+/// [`insert_foreign_union_type`] registers a union.
+fn insert_foreign_alias(
+    env: &mut RootEnvironment,
+    spelled: Name,
+    interface: &Interface,
+    alias_name: &Name,
+    alias: &TypeAlias,
+    origin: ImportOrigin,
+) {
+    insert_imported(
+        &mut env.types,
+        spelled,
+        TypeArity {
+            name: interface.module_name.qualify_name(alias_name),
+            variables: alias.variables.clone(),
+            alias: Some(alias.tpe.clone()),
+        },
+        (
+            interface.module_name.clone(),
+            interface.source_span(alias.span),
+            origin,
+        ),
+    );
 }
 
 /// Register an operator `interface` exposes, which an `exposing` list brings in unqualified
@@ -1372,6 +1442,15 @@ fn insert_foreign_value(
     }
 }
 
+/// Why an imported type has no constructors for a `(..)` entry to bring in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoConstructors {
+    /// The declaring module exposes the type and withholds its constructors.
+    Opaque,
+    /// The name is a type alias, which declares none.
+    Alias,
+}
+
 #[derive(Debug)]
 pub enum EnvError {
     /// No module of that name was available to import, where the `import` was
@@ -1386,7 +1465,7 @@ pub enum EnvError {
     /// exposes only opaquely — a bare `TypeIdent` in its own header — so the
     /// constructors it asks for are not there to import. Carries the type's name,
     /// the module name as the `import` wrote it, and where the entry was written.
-    ConstructorsNotExposed(Name, Name, NodeSpan),
+    ConstructorsNotExposed(Name, Name, NodeSpan, NoConstructors),
     /// An `(op)` in an `exposing` list naming an infix the imported module does not
     /// declare, where that name was written (`ERR-9`), and an optional "did you
     /// mean …?" suggestion (`ERR-7`).
@@ -1451,10 +1530,16 @@ impl PhaseError for EnvError {
                     name
                 )
             }
-            EnvError::ConstructorsNotExposed(name, module, _) => format!(
-                "`{}` exposes the type `{}` but not its constructors",
-                module, name
-            ),
+            EnvError::ConstructorsNotExposed(name, module, _, why) => match why {
+                NoConstructors::Opaque => format!(
+                    "`{}` exposes the type `{}` but not its constructors",
+                    module, name
+                ),
+                NoConstructors::Alias => format!(
+                    "`{}` is a type alias of `{}`, and an alias has no constructors",
+                    name, module
+                ),
+            },
             EnvError::InfixNotFound(name, _, _) => format!(
                 "the imported module does not expose an infix operator named `{}`",
                 name
@@ -1531,12 +1616,20 @@ impl PhaseError for EnvError {
                     suggestion_suffix(suggestion)
                 ),
             ),
-            EnvError::ConstructorsNotExposed(name, module, span) => primary(
+            EnvError::ConstructorsNotExposed(name, module, span, why) => primary(
                 span,
-                format!(
-                    "`{}(..)` asks for constructors `{}` does not expose",
-                    name, module
-                ),
+                match why {
+                    NoConstructors::Opaque => format!(
+                        "`{}(..)` asks for constructors `{}` does not expose",
+                        name, module
+                    ),
+                    NoConstructors::Alias => {
+                        format!(
+                            "`{}(..)` asks for constructors an alias does not have",
+                            name
+                        )
+                    }
+                },
             ),
             EnvError::InfixNotFound(name, span, suggestion) => primary(
                 span,
@@ -1602,7 +1695,7 @@ impl PhaseError for EnvError {
                 [only] => only.notes(),
                 many => many.iter().flat_map(|e| e.message_and_notes()).collect(),
             },
-            EnvError::ConstructorsNotExposed(name, _, _) => vec![format!(
+            EnvError::ConstructorsNotExposed(name, _, _, _) => vec![format!(
                 "write `{}` without `(..)` to import the type alone",
                 name
             )],
@@ -1730,8 +1823,27 @@ impl RootEnvironment {
             Provided::Own(TypeArity {
                 name: qualified,
                 variables,
+                alias: None,
             }),
         );
+    }
+
+    /// Register a `type alias` of the module under check, with the type it names.
+    pub(crate) fn insert_alias(&mut self, name: &Name, variables: Vec<Name>, body: Type) {
+        let qualified = self.module_name.qualify_name(name);
+        self.types.insert(
+            name.clone(),
+            Provided::Own(TypeArity {
+                name: qualified,
+                variables,
+                alias: Some(body),
+            }),
+        );
+    }
+
+    /// Take the type `name` out of scope.
+    pub(crate) fn remove_type(&mut self, name: &Name) {
+        self.types.remove(name);
     }
 
     /// Register the name of a `class` declaration of the module under check, before
@@ -2158,6 +2270,7 @@ mod tests {
             values,
             unions,
             opaque_declarations: Default::default(),
+            aliases: Default::default(),
             opaque_unions: Default::default(),
             infixes: HashMap::new(),
             infix_functions: HashMap::new(),
@@ -2280,6 +2393,7 @@ mod tests {
                     values,
                     unions,
                     opaque_declarations: Default::default(),
+                    aliases: Default::default(),
                     opaque_unions: Default::default(),
                     infixes: HashMap::new(),
                     infix_functions: HashMap::new(),
@@ -2788,6 +2902,7 @@ mod tests {
             values: HashMap::new(),
             unions: HashMap::new(),
             opaque_declarations: Default::default(),
+            aliases: Default::default(),
             opaque_unions: Default::default(),
             infixes,
             infix_functions: HashMap::new(),
@@ -3011,7 +3126,7 @@ mod tests {
         assert_eq!(inner.len(), 1, "got {:?}", inner);
 
         match &inner[0] {
-            EnvError::ConstructorsNotExposed(name, module, span) => {
+            EnvError::ConstructorsNotExposed(name, module, span, _) => {
                 assert_eq!(name, &Name::from("Maybe"));
                 assert_eq!(module, &Name::from("Maybe"));
                 assert_eq!(span.span(), entry_span.span());

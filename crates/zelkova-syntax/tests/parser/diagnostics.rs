@@ -78,7 +78,7 @@ fn an_expected_keyword_is_quoted_as_written() {
 #[test]
 fn an_expected_class_of_token_is_described() {
     assert_eq!(
-        rejection_notes("type alias Pair = Int\n"),
+        rejection_notes("import alias\n"),
         vec!["we were expecting one of the following tokens: an uppercase name".to_owned()]
     );
 }
@@ -95,7 +95,7 @@ fn the_start_of_an_expression_is_listed_in_the_users_words() {
         vec![
             "we were expecting one of the following tokens: a lowercase name, an uppercase \
              name, an integer, a decimal number, a character literal, a string literal, `(`, \
-             `{`, `[`, a `.name` accessor, `-`, `case`, `if`, `let`"
+             `{`, `[`, a `.name` accessor, `\\`, `-`, `case`, `if`, `let`"
                 .to_owned()
         ]
     );
@@ -122,7 +122,7 @@ fn an_expected_operator_is_described_not_named() {
         vec![
             "we were expecting one of the following tokens: a lowercase name, an uppercase \
              name, an integer, a decimal number, a character literal, a string literal, an \
-             operator, `(`, `)`, `{`, `[`, a `.name` accessor, `-`, `case`, `if`, `let`"
+             operator, `(`, `)`, `{`, `[`, a `.name` accessor, `\\`, `-`, `case`, `if`, `let`"
                 .to_owned()
         ]
     );
@@ -169,7 +169,7 @@ fn no_diagnostic_names_a_grammar_terminal() {
         "f =\n",
         "f = case x of\n",
         "f : (Int, Int, Int, Int)\nf = 1\n",
-        "type alias Pair = Int\n",
+        "type pair = Int\n",
         "f = (1 2\n",
         "f = if x then",
         "f = (",

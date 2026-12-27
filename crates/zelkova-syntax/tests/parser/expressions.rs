@@ -11,6 +11,7 @@ fn module(body: Expression) -> Module {
         imports: vec![],
         infixes: vec![],
         types: vec![],
+        aliases: vec![],
         classes: vec![],
         instances: vec![],
         functions: vec![Function {
@@ -302,6 +303,20 @@ fn a_run_ending_in_an_if_spans_to_the_end_of_the_if() {
     "#};
 
     assert_eq!(body_text(source), "1 + if c then 2 else 3");
+}
+
+/// A run ending in a `let` spans from its first operand to the end of the `let`'s body.
+///
+/// Mutation-checked as `a_run_ending_in_an_if_spans_to_the_end_of_the_if` is.
+#[test]
+fn a_run_ending_in_a_let_spans_to_the_end_of_its_body() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (..)
+
+        main = 1 + let y = 2 in y
+    "#};
+
+    assert_eq!(body_text(source), "1 + let y = 2 in y");
 }
 
 /// A run ending in a `case`, as the last declaration of the file, ends at the end of the
@@ -968,7 +983,7 @@ fn trailing_comma_record_is_rejected_at_the_close_brace_as_written() {
 }
 
 /// `ERR-18`: a stray `,`, and a soft keyword's word in a position that wants a type name
-/// (`type alias ...`, where `alias` is an ordinary lowercase name), print their text.
+/// (`type derived ...`, where `derived` is an ordinary lowercase name), print their text.
 #[test]
 fn stray_comma_and_name_are_named_as_written() {
     assert_eq!(
@@ -976,8 +991,8 @@ fn stray_comma_and_name_are_named_as_written() {
         "unexpected token: `,`"
     );
     assert_eq!(
-        rejection_message("module Main exposing (..)\n\ntype alias Pair = Int\n"),
-        "unexpected token: `alias`"
+        rejection_message("module Main exposing (..)\n\ntype derived Pair = Int\n"),
+        "unexpected token: `derived`"
     );
 }
 

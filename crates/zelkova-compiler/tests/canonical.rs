@@ -1685,10 +1685,13 @@ fn exposed_operator_with_annotated_function_is_accepted() {
     assert!(interface.infix_functions.contains_key(&"add".into()));
 }
 
-/// An operator and an unannotated function that nothing exposes stay private: the
-/// `exposing` list is the only thing the annotation rule reads.
+/// An operator the module keeps to itself needs its function annotated too: one error,
+/// labelled on the function and on the `infix` declaration. The operator is kept.
+///
+/// Mutation-checked by not pushing `InfixFunctionNotAnnotated` in `do_infixes`: no error
+/// is reported and the pattern fails.
 #[test]
-fn private_operator_with_unannotated_function_compiles() {
+fn private_operator_with_unannotated_function_is_an_error() {
     let source = indoc::indoc! {r#"
         module Test exposing (answer)
 
@@ -1697,12 +1700,123 @@ fn private_operator_with_unannotated_function_compiles() {
         infix left 6 (+++) = add
 
         answer : Int
-        answer = 1
+        answer = 1 +++ 2
+    "#};
+
+    let canonical::Canonicalized { module, errors } =
+        canonicalize_recovering_with_interfaces(source, &scalar_interfaces());
+    let [error @ canonical::Error::InfixFunctionNotAnnotated(operator, function, ..)] =
+        errors.as_slice()
+    else {
+        panic!("expected one InfixFunctionNotAnnotated, got {:?}", errors);
+    };
+    assert_eq!(operator.as_str(), "+++");
+    assert_eq!(function.as_str(), "add");
+    assert_eq!(
+        label_ranges(error),
+        vec![
+            (true, range_of(source, "add a b = a")),
+            (false, range_of(source, "infix left 6 (+++) = add")),
+        ]
+    );
+    assert!(module.infixes.contains_key(&"+++".into()));
+}
+
+/// A function of fewer than two arguments cannot be an operator's: the error is on the
+/// annotation, the operator is dropped, and a use of it adds no second error.
+///
+/// Mutation-checked by changing `arguments < 2` in `do_infixes` to `arguments < 0`, which
+/// reports nothing, and by calling `env.insert_local_infix` before the error is returned,
+/// which lets the header export `(+)`.
+#[test]
+fn an_operator_over_a_function_of_fewer_than_two_arguments_is_an_error() {
+    for (annotation, takes) in [("Flag", "none"), ("Flag -> Flag", "one")] {
+        let source = format!(
+            "module Test exposing ((+))\n\ntype Flag\n  = On\n\ninfix left 6 (+) = zero\n\n\
+             zero : {annotation}\nzero = On\n\nuse = On + On\n"
+        );
+
+        let canonical::Canonicalized { module, errors } =
+            canonicalize_recovering_with_interfaces(&source, &HashMap::new());
+        let [error @ canonical::Error::InfixFunctionNotBinary(..)] = errors.as_slice() else {
+            panic!("expected one InfixFunctionNotBinary, got {:?}", errors);
+        };
+        use zelkova_compiler::PhaseError;
+        assert_eq!(
+            error.message(),
+            format!(
+                "the infix operator `+` needs a function of two arguments, \
+                 but the type of `zero` takes {takes}"
+            )
+        );
+        assert_eq!(
+            label_ranges(error),
+            vec![
+                (true, range_of(&source, &format!("zero : {annotation}"))),
+                (false, range_of(&source, "infix left 6 (+) = zero")),
+            ]
+        );
+        assert!(module.infixes.is_empty());
+        let canonical::Exports::Specifics(exports) = &module.exports else {
+            panic!("the header lists what it exposes");
+        };
+        assert!(exports.is_empty(), "got {:?}", exports);
+    }
+}
+
+/// A member of a class is judged by its signature in the class body.
+///
+/// Mutation-checked by dropping the `member` branch of `do_infixes`' `annotation`: the
+/// member then has no annotation and nothing is reported.
+#[test]
+fn an_operator_over_a_member_of_fewer_than_two_arguments_is_an_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        class Zero a where
+          zero : a -> a
+
+        infix left 6 (+) = zero
     "#};
 
     let canonical::Canonicalized { errors, .. } =
-        canonicalize_recovering_with_interfaces(source, &scalar_interfaces());
-    assert!(errors.is_empty(), "got {:?}", errors);
+        canonicalize_recovering_with_interfaces(source, &HashMap::new());
+    let [error @ canonical::Error::InfixFunctionNotBinary(_, _, 1, ..)] = errors.as_slice() else {
+        panic!("expected one InfixFunctionNotBinary, got {:?}", errors);
+    };
+    assert_eq!(
+        label_ranges(error),
+        vec![
+            (true, range_of(source, "zero : a -> a")),
+            (false, range_of(source, "infix left 6 (+) = zero")),
+        ]
+    );
+}
+
+/// A function whose annotation did not parse is not also reported as having none.
+///
+/// Mutation-checked by dropping the `unparsed` test before `InfixFunctionNotAnnotated` is
+/// pushed: it is then reported for `add`.
+#[test]
+fn a_function_with_an_unparsed_annotation_is_not_reported_as_unannotated() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        infix left 6 (+) = add
+
+        add : ->
+        add a b = a
+    "#};
+
+    let canonical::Canonicalized { errors, .. } =
+        canonicalize_partly_parsed(source, &HashMap::new());
+    assert!(
+        !errors
+            .iter()
+            .any(|error| matches!(error, canonical::Error::InfixFunctionNotAnnotated(..))),
+        "got {:?}",
+        errors
+    );
 }
 
 /// `exposing (..)` reaches the same function through `values`, which the `Open` arm
@@ -5059,9 +5173,11 @@ fn an_operator_declared_twice_is_an_error_under_the_second_with_the_first_labell
 
         infix right 7 (+) = mul
 
+        add : a -> b -> a
         add a b =
           a
 
+        mul : a -> b -> a
         mul a b =
           a
     "#};
@@ -5116,9 +5232,11 @@ fn every_repeated_infix_declaration_is_reported() {
         infix right 7 (*) = mul
         infix non 6 (+) = add
 
+        add : a -> b -> a
         add a b =
           a
 
+        mul : a -> b -> a
         mul a b =
           a
     "#};
@@ -5180,6 +5298,7 @@ fn a_first_infix_declaration_naming_a_missing_function_still_counts_as_the_first
 
         infix right 7 (+) = mul
 
+        mul : a -> b -> a
         mul a b =
           a
     "#};
@@ -5237,9 +5356,11 @@ fn an_expression_using_a_repeated_operator_groups_by_the_first_declaration() {
 
         infix right 7 (+) = mul
 
+        add : a -> b -> a
         add a b =
           a
 
+        mul : a -> b -> a
         mul a b =
           a
 
@@ -5284,6 +5405,7 @@ fn a_repeated_infix_declaration_does_not_hide_an_unrelated_not_found() {
 
         infix right 7 (+) = add
 
+        add : a -> b -> a
         add a b =
           a
 
@@ -6119,8 +6241,11 @@ const ADD_SUB_MUL: &str = indoc::indoc! {r#"
     infix left 6 (-) = sub
     infix left 7 (*) = mul
 
+    add : a -> b -> a
     add a b = a
+    sub : a -> b -> a
     sub a b = a
+    mul : a -> b -> a
     mul a b = a
 "#};
 
@@ -6179,6 +6304,7 @@ fn infix_right_groups_rightward() {
     let preamble = indoc::indoc! {r#"
         infix right 5 (++) = append
 
+        append : a -> b -> a
         append a b = a
     "#};
     assert_eq!(
@@ -6201,6 +6327,7 @@ fn infix_non_chained_with_itself_is_an_ambiguous_precedence_error() {
 
         infix non 4 (==) = eq
 
+        eq : a -> b -> a
         eq a b = a
 
         chain a b c =
@@ -6248,8 +6375,10 @@ fn infix_left_against_infix_right_at_equal_precedence_is_rejected() {
 
         infix right 9 (>>) = composeR
 
+        composeL : a -> b -> a
         composeL a b = a
 
+        composeR : a -> b -> a
         composeR a b = a
 
         chain a b c =
@@ -6276,8 +6405,10 @@ fn two_different_infix_non_operators_are_rejected_and_say_why() {
 
         infix non 4 (>) = gt
 
+        lt : a -> b -> a
         lt a b = a
 
+        gt : a -> b -> a
         gt a b = a
 
         chain a b c =
@@ -7173,6 +7304,7 @@ fn widgets_task_interface() -> (zelkova_compiler::name::Name, Interface) {
         values: HashMap::new(),
         unions,
         opaque_declarations: Default::default(),
+        aliases: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
@@ -9139,6 +9271,7 @@ fn lib_interface(incomplete: bool) -> HashMap<zelkova_compiler::name::Name, Inte
         values: HashMap::new(),
         unions: HashMap::new(),
         opaque_declarations: Default::default(),
+        aliases: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
@@ -15043,10 +15176,10 @@ fn a_let_annotation_of_a_pattern_variable_is_rejected_as_such() {
     .expect("an annotation need not be beside its binding");
 }
 
-/// An annotation on a `let` binding is folded into its value; one naming a type variable
-/// is rejected.
+/// An annotation on a `let` binding is folded into its value, a type variable it writes
+/// kept as written; one with a context is rejected.
 ///
-/// Neutralised by dropping the `written_variables` test in `let_value`: the second source
+/// Neutralised by dropping the `context.is_some()` arm in `let_value`: the third source
 /// then canonicalizes.
 #[test]
 fn a_let_annotation_is_read_with_its_binding() {
@@ -15069,7 +15202,7 @@ fn a_let_annotation_is_read_with_its_binding() {
         bindings
     );
 
-    let errors = canonicalize_with_scalars(indoc::indoc! {"
+    canonicalize_with_scalars(indoc::indoc! {"
         module Test exposing ()
 
         f n =
@@ -15079,9 +15212,21 @@ fn a_let_annotation_is_read_with_its_binding() {
           in
           g n
     "})
-    .expect_err("a let annotation may not name a type variable");
+    .expect("a let annotation may name a type variable");
+
+    let errors = canonicalize_with_scalars(indoc::indoc! {"
+        module Test exposing ()
+
+        f n =
+          let
+            g : Eq a => a -> a
+            g m = m
+          in
+          g n
+    "})
+    .expect_err("a let annotation may not have a context");
     assert!(
-        matches!(errors.as_slice(), [canonical::Error::LetAnnotationVariable(name, _)] if name.as_str() == "g"),
+        matches!(errors.as_slice(), [canonical::Error::LetAnnotationContext(name, _)] if name.as_str() == "g"),
         "{:?}",
         errors
     );
@@ -17508,6 +17653,7 @@ fn a_list_literal_is_not_reported_when_the_list_module_is_what_failed() {
         values: HashMap::new(),
         unions: HashMap::new(),
         opaque_declarations: Default::default(),
+        aliases: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
@@ -17922,6 +18068,7 @@ fn a_list_pattern_is_not_reported_when_the_list_module_is_what_failed() {
         values: HashMap::new(),
         unions: HashMap::new(),
         opaque_declarations: Default::default(),
+        aliases: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
@@ -18344,6 +18491,7 @@ fn prefix_negation_is_not_reported_when_basics_is_what_failed() {
         values: HashMap::new(),
         unions: HashMap::new(),
         opaque_declarations: Default::default(),
+        aliases: Default::default(),
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
@@ -18387,4 +18535,996 @@ fn prefix_negation_is_not_reported_when_basics_is_what_failed() {
         errors
     );
     assert!(module.incomplete);
+}
+
+// ── Lambdas (LANG-34) ─────────────────────────────────────────────────────────
+
+/// The names and the kinds of name in `f`'s body, a lambda of `depth` parameters.
+fn lambda_body(module: &canonical::Module, depth: usize) -> &canonical::Expression {
+    let mut body = value_body(module, "f");
+    for _ in 0..depth {
+        let canonical::ExpressionKind::Lambda(_, inner) = &body.kind else {
+            panic!("expected a lambda, got {:?}", body.kind);
+        };
+        body = inner;
+    }
+    body
+}
+
+/// A lambda's parameter is a local in its body, whatever else has its name: a top-level
+/// declaration, a declaration's parameter, or an outer lambda's, which a second parameter of
+/// one spelling is.
+///
+/// Neutralised by dropping `scoped.expose_pattern` from the `Lambda` arm of
+/// `Expression::from_parser`: `g` is then the top-level function.
+#[test]
+fn a_lambdas_parameter_shadows_what_encloses_it() {
+    for (source, depth) in [
+        ("module Test exposing ()\n\ng = 1\n\nf = \\g -> g\n", 1),
+        ("module Test exposing ()\n\nf g = \\g -> g\n", 1),
+        ("module Test exposing ()\n\nf = \\g g -> g\n", 2),
+        ("module Test exposing ()\n\nf = \\(_, g) -> g\n", 1),
+    ] {
+        let module = canonicalize_standalone(source).expect(source);
+        assert!(
+            matches!(
+                &lambda_body(&module, depth).kind,
+                canonical::ExpressionKind::VarLocal(name) if name.as_str() == "g"
+            ),
+            "{source}"
+        );
+    }
+}
+
+/// The parameter is no name outside the body.
+///
+/// Neutralised by dropping `scoped.expose_pattern` from the `Lambda` arm: the first `x` is
+/// then an error beside the second.
+#[test]
+fn a_lambdas_parameter_is_not_in_scope_outside_it() {
+    let source = "module Test exposing ()\n\nf = (\\x -> x, x)\n";
+    let errors = canonicalize_standalone(source).expect_err("`x` is bound in the lambda alone");
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+}
+
+/// A parameter that can fail, and one binding a name twice, are each an error at the part of
+/// the pattern that is wrong, and the body is read all the same: `gone` is reported beside it.
+///
+/// Neutralised by dropping, one at a time, the two `unresolved.extend` of the `Lambda` arm of
+/// `Expression::from_parser`: only `gone` is then reported.
+#[test]
+fn a_lambdas_parameter_cannot_fail_and_binds_a_name_once() {
+    use zelkova_compiler::PhaseError;
+
+    for (parameter, at, message) in [
+        (
+            "(a, 1)",
+            "1",
+            "the pattern of this lambda's parameter can fail to match",
+        ),
+        (
+            "(a, a)",
+            "a",
+            "`a` is bound more than once in one binding position",
+        ),
+    ] {
+        let source = format!("module Test exposing ()\n\nf = \\{parameter} -> gone a\n");
+        let errors = canonicalize_standalone(&source).expect_err("the parameter is wrong");
+        let error = errors
+            .iter()
+            .find(|error| error.message() == message)
+            .unwrap_or_else(|| {
+                panic!(
+                    "no {message:?} in {:?}",
+                    errors.iter().map(|e| e.message()).collect::<Vec<_>>()
+                )
+            });
+
+        assert_eq!(errors.len(), 2, "got {:?}", errors);
+        let label = error
+            .labels()
+            .into_iter()
+            .find(|label| label.primary)
+            .expect("the error has a caret");
+        assert_eq!(&source[label.span.to_range()], at);
+    }
+}
+
+/// What a lambda's body names counts as named by the declaration it is in, so a parameterless
+/// binding that names itself in one is a cycle, and a function that does is not.
+///
+/// Neutralised by dropping the `Lambda` arm's walk in `collect_top_level_refs`: the binding
+/// is accepted.
+#[test]
+fn a_binding_that_names_itself_in_a_lambda_depends_on_itself() {
+    let errors = canonicalize_standalone("module Test exposing ()\n\nf = \\x -> f x\n")
+        .expect_err("`f` is evaluated from itself");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::SelfDependency(..)]),
+        "got {:?}",
+        errors
+    );
+
+    canonicalize_standalone("module Test exposing ()\n\nf y = \\x -> f x\n")
+        .expect("a function may name itself");
+}
+
+/// A `let` binding reached from a lambda's body is a dependency of the binding the lambda is
+/// in, unless the lambda's parameter has its name.
+///
+/// Neutralised two ways in the `Lambda` arm of `local_references`: walking nothing accepts
+/// the first source, and walking the body under the names unchanged refuses the second.
+#[test]
+fn a_let_binding_named_in_a_lambda_is_a_dependency() {
+    let source = |parameter: &str| {
+        format!(
+            "module Test exposing ()\n\nf =\n  let\n    a = \\{parameter} -> b\n    b = a\n  in\n  a\n"
+        )
+    };
+
+    canonicalize_standalone(&source("x")).expect_err("`a` and `b` are each made from the other");
+    canonicalize_standalone(&source("b")).expect("the `b` of the lambda is its parameter");
+}
+
+// ── Type aliases (LANG-86) ───────────────────────────────────────────────────
+
+/// [`scalar_interfaces`], beside the interface of the module `lib`.
+fn interfaces_with_alias_lib(lib: &str) -> HashMap<zelkova_compiler::name::Name, Interface> {
+    let mut interfaces = scalar_interfaces();
+    let module = canonicalize_with_scalars(lib)
+        .unwrap_or_else(|errors| panic!("expected the library to canonicalize, got {:?}", errors));
+    interfaces.insert(module.name.name().clone(), module.to_interface(None));
+    interfaces
+}
+
+/// The canonical type the declaration `name` of `module` is annotated with.
+fn annotated_type<'a>(module: &'a canonical::Module, name: &str) -> &'a canonical::Type {
+    match module.values.get(&name.into()) {
+        Some(canonical::Value::TypedValue { tpe, .. }) => tpe,
+        other => panic!("expected an annotated `{}`, got {:?}", name, other),
+    }
+}
+
+/// Assert that every annotation of `module` named in `names` is the one `same` carries.
+fn assert_same_type(module: &canonical::Module, names: &[&str]) {
+    for name in names {
+        assert_eq!(
+            annotated_type(module, name),
+            annotated_type(module, "same"),
+            "`{}`",
+            name
+        );
+    }
+}
+
+/// An alias is replaced by the type it names, its arguments substituted for its
+/// parameters all at once, over another alias and whichever is declared first.
+///
+/// Mutation-checked by returning `body.clone()` from the `Type::Variable` arm of
+/// `aliases::expand`, and by not ordering `do_aliases` by dependency (`Outer` is then
+/// built before `Pair` exists).
+#[test]
+fn an_alias_is_expanded_with_its_arguments() {
+    let module = canonicalize_with_scalars(indoc::indoc! {r#"
+        module Test exposing ()
+
+        type alias Outer a = Pair a Bool
+
+        type alias Pair a b = (b, a)
+
+        type alias Size = Int
+
+        aliased : Outer Size -> Int
+        aliased pair = 1
+
+        same : (Bool, Int) -> Int
+        same pair = 1
+    "#})
+    .expect("should canonicalize");
+
+    assert_same_type(&module, &["aliased"]);
+}
+
+/// An alias is read in every place a type is written: a constructor's argument, a record
+/// field, a class member's signature and a `let` annotation.
+///
+/// Mutation-checked by returning `Type::Type` for an alias in `Type::from_parser_type`.
+#[test]
+fn an_alias_is_expanded_wherever_a_type_is_written() {
+    let module = canonicalize_with_scalars(indoc::indoc! {r#"
+        module Test exposing ()
+
+        type alias Size = Int
+
+        type Box = Box Size
+
+        type alias Named = { size : Size }
+
+        class Sized a where
+          size : a -> Size
+
+        aliased : Named -> Int
+        aliased named =
+          let
+            copy : Size
+            copy = 1
+          in copy
+
+        same : { size : Int } -> Int
+        same named = 1
+    "#})
+    .expect("should canonicalize");
+
+    assert_same_type(&module, &["aliased"]);
+    let int = int_t();
+    assert_eq!(
+        module.types[&"Box".into()].variants[0].type_parameters,
+        vec![int.clone()]
+    );
+    let member = &module.classes[&"Sized".into()].signature.members[0];
+    assert_eq!(
+        member.tpe,
+        canonical::Type::Arrow(
+            Box::new(canonical::Type::Variable("a".into())),
+            Box::new(int)
+        )
+    );
+}
+
+/// A head written through an alias is the instance for the type it names, and is held to
+/// the head rule as that type is.
+///
+/// Mutation-checked by judging the head as written in `instance_head_type`.
+#[test]
+fn an_instance_head_and_a_context_are_read_through_an_alias() {
+    let module = canonicalize_with_scalars(indoc::indoc! {r#"
+        module Test exposing ()
+
+        class Same a where
+          same : a -> a -> Bool
+
+        type alias Pair a b = (a, b)
+
+        type alias Id a = a
+
+        instance Same (Id a) => Same (Pair a b) where
+          same x y = True
+    "#})
+    .expect("should canonicalize");
+
+    let instance = &module.instances[0].signature;
+    assert_eq!(
+        instance.head,
+        canonical::InstanceHead::Tuple(Tuple::two("a".into(), "b".into()))
+    );
+    assert_eq!(instance.context.len(), 1);
+    assert_eq!(instance.context[0].variable.as_str(), "a");
+
+    for (head, problem) in [
+        (
+            "Twice a",
+            canonical::InstanceHeadProblem::RepeatedVariable("a".into()),
+        ),
+        ("Full", canonical::InstanceHeadProblem::ArgumentNotVariable),
+    ] {
+        let source = format!(
+            "module Test exposing ()\n\nclass Same a where\n  same : a -> a -> Bool\n\n\
+             type Box a = Box a\n\ntype alias Twice a = (a, a)\n\ntype alias Full = Box Int\n\n\
+             instance Same ({head}) where\n  same x y = True\n"
+        );
+        let errors = canonicalize_with_scalars(&source).expect_err("the head is refused");
+        assert!(
+            matches!(
+                errors.as_slice(),
+                [canonical::Error::InvalidInstanceHead(found, _)] if *found == problem
+            ),
+            "{head}: got {:?}",
+            errors
+        );
+    }
+}
+
+/// A constraint on a variable an alias drops is on a variable the type does not mention.
+///
+/// Mutation-checked by holding the context to the variables as written in `annotation`.
+#[test]
+fn a_variable_an_alias_drops_is_not_mentioned() {
+    let errors = canonicalize_with_scalars(indoc::indoc! {r#"
+        module Test exposing ()
+
+        class Same a where
+          same : a -> a -> Bool
+
+        type alias Const a = Int
+
+        f : Same a => Const a -> Int
+        f x = 1
+    "#})
+    .expect_err("the constraint is on a dropped variable");
+
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::ConstraintVariableNotInType(..)]
+        ),
+        "got {:?}",
+        errors
+    );
+}
+
+/// Mutation-checked by walking only the parser's arrows in `argument_count`.
+#[test]
+fn an_alias_for_a_function_type_counts_its_arguments() {
+    canonicalize_with_scalars(indoc::indoc! {r#"
+        module Test exposing ((+++))
+
+        type alias Op = Int -> Int -> Int
+
+        type alias Rest = Int -> Int
+
+        infix left 6 (+++) = first
+
+        infix left 6 (++) = second
+
+        first : Op
+        first a b = a
+
+        second : Int -> Rest
+        second a b = a
+    "#})
+    .expect("both functions take two arguments");
+}
+
+/// Mutation-checked by neutralising the arity guard's `TypeArityMismatch` arm, or giving
+/// an alias no parameters in `insert_alias`.
+#[test]
+fn an_alias_is_applied_to_all_its_parameters() {
+    for (written, count) in [("Pair", 0), ("Pair Int Int", 2)] {
+        let source = format!(
+            "module Test exposing ()\n\ntype alias Pair a = (a, a)\n\n\
+             f : {written} -> Int\nf x = 1\n"
+        );
+        let errors = canonicalize_with_scalars(&source).expect_err("the arity is wrong");
+        assert!(
+            matches!(
+                errors.as_slice(),
+                [canonical::Error::TypeArityMismatch(name, 1, found, _)]
+                    if name.as_str() == "Pair" && *found == count
+            ),
+            "{written}: got {:?}",
+            errors
+        );
+    }
+}
+
+/// An alias naming itself, or two naming each other, are one error with a caret on each,
+/// and nothing that uses them says anything more.
+///
+/// Mutation-checked by dropping the self-edge test of `do_aliases` (`Forever` then
+/// reports a missing type) and by dropping the `RecursiveAlias` push.
+#[test]
+fn an_alias_that_names_itself_is_an_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Forever, f)
+
+        type alias Forever = (Forever, Forever)
+
+        f : Forever -> Int
+        f x = 1
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("the alias names itself");
+    let [error @ canonical::Error::RecursiveAlias(members)] = errors.as_slice() else {
+        panic!("expected one RecursiveAlias, got {:?}", errors);
+    };
+    assert_eq!(members.len(), 1);
+    assert_eq!(
+        label_ranges(error),
+        vec![(
+            true,
+            range_of(source, "type alias Forever = (Forever, Forever)")
+        )]
+    );
+
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        type alias Here = There -> Int
+
+        type Box a = Box a
+
+        type alias There = Box Here
+
+        type alias Uses = Here
+
+        f : Uses -> Int
+        f x = 1
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("the aliases name each other");
+    let [error @ canonical::Error::RecursiveAlias(_)] = errors.as_slice() else {
+        panic!("expected one RecursiveAlias, got {:?}", errors);
+    };
+    assert_eq!(
+        label_ranges(error),
+        vec![
+            (true, range_of(source, "type alias Here = There -> Int")),
+            (true, range_of(source, "type alias There = Box Here")),
+        ]
+    );
+}
+
+/// An error in what an alias names is reported at the alias, and its uses, another
+/// alias's among them, add none.
+///
+/// Mutation-checked by leaving a failed alias registered, and by dropping the `restates`
+/// term of `do_aliases`.
+#[test]
+fn an_error_in_an_alias_is_reported_once() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Bad, f)
+
+        type alias Outer = (Bad, Int)
+
+        type alias Bad = Missing
+
+        infix left 6 (+) = g
+
+        g : Bad
+        g = 1
+
+        f : Outer -> Bad
+        f x = 1
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("`Missing` is no type");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::TypeNotFound(name, ..)] if name.as_str() == "Missing"
+        ),
+        "got {:?}",
+        errors
+    );
+}
+
+/// Mutation-checked by dropping the unbound-variable filter of `do_aliases`.
+#[test]
+fn a_variable_an_alias_does_not_bind_is_an_error() {
+    let errors = canonicalize_with_scalars(indoc::indoc! {r#"
+        module Test exposing ()
+
+        type alias Pair a = (a, b)
+    "#})
+    .expect_err("`b` is not a parameter");
+
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::AliasVariableUnbound(variable, alias, _)]
+                if variable.as_str() == "b" && alias.as_str() == "Pair"
+        ),
+        "got {:?}",
+        errors
+    );
+}
+
+/// An alias and a union of one name collide, whichever is written first; the second is
+/// the one reported.
+///
+/// Mutation-checked by skipping the `first_of_each` test in `do_types`, and the one in
+/// `do_aliases`.
+#[test]
+fn an_alias_and_a_union_of_one_name_collide() {
+    for (first, second) in [
+        ("type alias Size = Int", "type Size = Small"),
+        ("type Size = Small", "type alias Size = Int"),
+    ] {
+        let source = format!("module Test exposing ()\n\n{first}\n\n{second}\n");
+        let errors = canonicalize_with_scalars(&source).expect_err("the names collide");
+        let [error @ canonical::Error::TypeDeclaredTwice(..)] = errors.as_slice() else {
+            panic!("expected one TypeDeclaredTwice, got {:?}", errors);
+        };
+        assert_eq!(
+            label_ranges(error),
+            vec![
+                (true, range_of(&source, second)),
+                (false, range_of(&source, first))
+            ]
+        );
+    }
+}
+
+/// Mutation-checked by dropping the aliases from the lists `declare_classes` and
+/// `import_clashes` read.
+#[test]
+fn an_alias_clashes_with_a_class_and_with_an_import() {
+    let errors = canonicalize_with_scalars(indoc::indoc! {r#"
+        module Test exposing ()
+
+        type alias Same = Int
+
+        class Same a where
+          same : a -> a
+    "#})
+    .expect_err("a class and an alias of one name");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::ClassNameTaken(..)]),
+        "got {:?}",
+        errors
+    );
+
+    let interfaces =
+        interfaces_with_alias_lib("module Lib exposing (Size)\n\ntype alias Size = Int\n");
+    let errors = canonicalize_with_interfaces(
+        "module Test exposing ()\n\nimport Lib exposing (Size)\n\ntype alias Size = Bool\n",
+        &interfaces,
+    )
+    .expect_err("the module declares an imported name");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::DeclarationClashesWithImport { .. }]
+        ),
+        "got {:?}",
+        errors
+    );
+}
+
+/// An alias the header leaves out is not importable, and one it names is, qualified and
+/// not, even when it names a type the module keeps to itself.
+///
+/// Mutation-checked by publishing every alias in `to_interface`, and by dropping each of
+/// the two `insert_foreign_alias` loops of `process_import`.
+#[test]
+fn an_alias_is_imported_only_when_exposed() {
+    let interfaces = interfaces_with_alias_lib(indoc::indoc! {r#"
+        module Lib exposing (Shown)
+
+        type Hidden = Hidden
+
+        type alias Shown = Hidden
+
+        type alias Kept = Int
+    "#});
+
+    let module = canonicalize_with_interfaces(
+        indoc::indoc! {r#"
+            module Test exposing ()
+
+            import Lib exposing (Shown)
+
+            bare : Shown -> Shown
+            bare x = x
+
+            qualified : Lib.Shown -> Lib.Shown
+            qualified x = x
+        "#},
+        &interfaces,
+    )
+    .expect("the exposed alias is importable");
+    assert_eq!(
+        annotated_type(&module, "bare"),
+        annotated_type(&module, "qualified")
+    );
+    let hidden = canonical::Type::Type(qual_in(&test_package(), "Lib.Hidden"), vec![]);
+    assert_eq!(
+        annotated_type(&module, "bare"),
+        &canonical::Type::Arrow(Box::new(hidden.clone()), Box::new(hidden))
+    );
+
+    canonicalize_with_interfaces(
+        "module Test exposing ()\n\nimport Lib exposing (..)\n\nf : Shown -> Int\nf x = 1\n",
+        &interfaces,
+    )
+    .expect("`exposing (..)` brings the alias in");
+
+    let errors = canonicalize_with_interfaces(
+        "module Test exposing ()\n\nimport Lib exposing (Kept)\n",
+        &interfaces,
+    )
+    .expect_err("`Kept` is private");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [canonical::Error::EnvironmentErrors(inner)]
+                if format!("{:?}", inner).contains("UnionNotFound")
+        ),
+        "got {:?}",
+        errors
+    );
+}
+
+/// Mutation-checked by exposing an alias as `UnionPublic` in `do_exports`, and by
+/// dropping the alias test of the `(..)` arm of `process_import`.
+#[test]
+fn an_alias_has_no_constructors_to_expose_or_import() {
+    use zelkova_compiler::PhaseError;
+
+    let source = "module Test exposing (Size(..))\n\ntype alias Size = Int\n";
+    let errors = canonicalize_with_scalars(source).expect_err("an alias has no constructors");
+    let [error @ canonical::Error::AliasExposedWithConstructors(..)] = errors.as_slice() else {
+        panic!("expected AliasExposedWithConstructors, got {:?}", errors);
+    };
+    assert_eq!(
+        label_ranges(error),
+        vec![(true, range_of(source, "Size(..)"))]
+    );
+
+    let interfaces =
+        interfaces_with_alias_lib("module Lib exposing (Size)\n\ntype alias Size = Int\n");
+    let errors = canonicalize_with_interfaces(
+        "module Test exposing ()\n\nimport Lib exposing (Size(..))\n",
+        &interfaces,
+    )
+    .expect_err("an alias has no constructors");
+    assert_eq!(errors.len(), 1, "got {:?}", errors);
+    assert_eq!(
+        errors[0].message(),
+        "`Size` is a type alias of `Lib`, and an alias has no constructors"
+    );
+}
+
+/// A facade signature written through an alias is judged as the type the alias names.
+///
+/// Mutation-checked by not expanding aliases in `Type::from_parser_type`, which refuses
+/// `ok` and admits the other two.
+#[test]
+fn a_facade_signature_is_judged_as_what_its_aliases_name() {
+    let mut interfaces = effect_interfaces();
+    let lib = canonicalize_with_interfaces(
+        indoc::indoc! {r#"
+            module Lib exposing (Effect, Plain, Op, Id)
+
+            import Task exposing (Task, Failure)
+            import Result exposing (Result)
+
+            type alias Effect a = Task (Result Failure a)
+
+            type alias Plain = Int -> Int -> Int
+
+            type alias Op = Int -> Int
+
+            type alias Id a = a
+        "#},
+        &interfaces,
+    )
+    .expect("the library canonicalizes");
+    interfaces.insert(lib.name.name().clone(), lib.to_interface(None));
+
+    canonicalize_with_interfaces(
+        indoc::indoc! {r#"
+            module foreign Test exposing (ok, add)
+
+            import Lib exposing (Effect, Plain)
+
+            ok : Int -> Effect Int
+
+            unsafe add : Plain
+        "#},
+        &interfaces,
+    )
+    .expect("the expansions are admitted");
+
+    for (signature, kind) in [
+        (
+            "unsafe f : Op -> Int",
+            canonical::FacadeRejectedKind::Function,
+        ),
+        (
+            "unsafe f : Id a -> Int",
+            canonical::FacadeRejectedKind::Variable,
+        ),
+    ] {
+        let source = format!(
+            "module foreign Test exposing (f)\n\nimport Lib exposing (Op, Id)\n\n{signature}\n"
+        );
+        let errors = canonicalize_with_interfaces(&source, &interfaces)
+            .expect_err("the alias hides a type that may not cross");
+        assert!(
+            matches!(
+                errors.as_slice(),
+                [canonical::Error::FacadeTypeNotAdmitted(_, found, _)] if *found == kind
+            ),
+            "{signature}: got {:?}",
+            errors
+        );
+    }
+}
+
+/// A head is judged as what it expands to, an alias among its arguments or elements
+/// included, and its context through the same aliases.
+///
+/// Mutation-checked by judging the head as written in `instance_head_type`.
+#[test]
+fn an_instance_head_is_read_through_an_alias_at_any_depth() {
+    let interfaces = interfaces_with_alias_lib(indoc::indoc! {r#"
+        module Lib exposing (Id, Keep)
+
+        type alias Id a = a
+
+        type alias Keep a b = a
+    "#});
+
+    for (head, expected) in [
+        (
+            "Box (Id a)",
+            canonical::InstanceHead::Type(test_qual("Test.Box"), vec!["a".into()]),
+        ),
+        (
+            "Box (Keep a Int)",
+            canonical::InstanceHead::Type(test_qual("Test.Box"), vec!["a".into()]),
+        ),
+        (
+            "Box (Keep (Id a) (a -> {x : Int}))",
+            canonical::InstanceHead::Type(test_qual("Test.Box"), vec!["a".into()]),
+        ),
+        (
+            "(Id a, Keep b a)",
+            canonical::InstanceHead::Tuple(Tuple::two("a".into(), "b".into())),
+        ),
+        ("Keep (Id ()) a", canonical::InstanceHead::Unit),
+    ] {
+        let source = format!(
+            "module Test exposing ()\n\nimport Lib exposing (Id, Keep)\n\n\
+             class Same a where\n  same : a -> a -> Bool\n\ntype Box a = Box a\n\n\
+             instance Same ({head}) where\n  same x y = True\n"
+        );
+        let module = canonicalize_with_interfaces(&source, &interfaces)
+            .unwrap_or_else(|errors| panic!("{head}: {:?}", errors));
+        assert_eq!(module.instances[0].signature.head, expected, "{head}");
+    }
+}
+
+/// A head an alias is written inside is refused as its expansion is, under the argument it
+/// is written in, or under the whole head when the head is the alias.
+///
+/// Mutation-checked by judging the head as written in `instance_head_type`, by dropping its
+/// `is_alias` guard, and by giving `distinct_variables` no spans.
+#[test]
+fn an_instance_head_through_a_nested_alias_gets_the_errors_of_its_expansion() {
+    use canonical::InstanceHeadProblem::*;
+
+    for (head, problem, at) in [
+        ("Box (Id Int)", ArgumentNotVariable, "Id Int"),
+        ("Box (Fn a)", ArgumentNotVariable, "Fn a"),
+        ("Box (Rec a)", ArgumentNotVariable, "Rec a"),
+        ("Pair (Id a) a", RepeatedVariable("a".into()), "a"),
+        ("(Id a, a)", RepeatedVariable("a".into()), "a"),
+        ("(a, Keep a b)", RepeatedVariable("a".into()), "Keep a b"),
+        ("Id (a -> a)", Function, "Id (a -> a)"),
+        ("Id {x : a}", Record, "Id {x : a}"),
+        ("Id a", Variable("a".into()), "Id a"),
+        // The head is the alias, so no written argument stands for one of the expansion's.
+        ("Sw a a", RepeatedVariable("a".into()), "Sw a a"),
+        ("Sw a Int", ArgumentNotVariable, "Sw a Int"),
+    ] {
+        let source = format!(
+            "module Test exposing ()\n\nclass Same a where\n  same : a -> a -> Bool\n\n\
+             type Box a = Box a\n\ntype Pair a b = Pair a b\n\ntype alias Id a = a\n\n\
+             type alias Keep a b = a\n\ntype alias Fn a = a -> a\n\n\
+             type alias Rec a = {{x : a}}\n\ntype alias Sw a b = Pair b a\n\n\
+             instance Same ({head}) where\n  same x y = True\n"
+        );
+        let errors = canonicalize_with_scalars(&source).expect_err("the head is refused");
+        let [error @ canonical::Error::InvalidInstanceHead(found, _)] = errors.as_slice() else {
+            panic!("{head}: got {:?}", errors);
+        };
+        assert_eq!(*found, problem, "{head}");
+        let start = source.find(&format!("Same ({head})")).expect("the head") + "Same (".len();
+        let end = start + head.len();
+        let offset = start + source[start..end].rfind(at).expect("in the head");
+        assert_eq!(sole_label(error), offset..offset + at.len(), "{head}");
+    }
+}
+
+/// Two heads that expand to one type are one instance declared twice, and a head that
+/// expands to another module's type is as much an orphan as that type.
+///
+/// Mutation-checked by judging the head as written in `instance_head_type`.
+#[test]
+fn a_nested_alias_head_is_held_to_duplicates_and_orphans() {
+    let errors = canonicalize_with_scalars(indoc::indoc! {r#"
+        module Test exposing ()
+
+        class Same a where
+          same : a -> a -> Bool
+
+        type Box a = Box a
+
+        type alias Id a = a
+
+        instance Same (Box a) where
+          same x y = True
+
+        instance Same (Box (Id a)) where
+          same x y = True
+    "#})
+    .expect_err("one instance twice");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::DuplicateInstance(..)]),
+        "got {:?}",
+        errors
+    );
+
+    let mut interfaces = scalar_interfaces();
+    publish(
+        "module Lib exposing (Box, Same)\n\ntype Box a = Box a\n\n\
+         class Same a where\n  same : a -> a -> Bool\n",
+        &mut interfaces,
+    );
+    let errors = canonicalize_with_interfaces(
+        indoc::indoc! {r#"
+            module Test exposing ()
+
+            import Lib exposing (Box, Same)
+
+            type alias Id a = a
+
+            instance Same (Box (Id a)) where
+              same x y = True
+        "#},
+        &interfaces,
+    )
+    .expect_err("neither the class nor the type is declared here");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::OrphanInstance(..)]),
+        "got {:?}",
+        errors
+    );
+}
+
+/// A failed alias is reported once, wherever a head or a constraint uses it.
+///
+/// Mutation-checked by reading only a known alias through `from_parser_type` in
+/// `constrained_variable`, and by judging the head as written in `instance_head_type`.
+#[test]
+fn a_failed_alias_in_a_head_or_a_context_adds_no_error() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        class Same a where
+          same : a -> a -> Bool
+
+        type Box a = Box a
+
+        type alias Bad a = Bad a
+
+        instance Same (Bad a) => Same (Box (Bad a)) where
+          same x y = True
+
+        f : Same (Bad a) => a -> a
+        f x = x
+    "#};
+    let errors = canonicalize_with_scalars(source).expect_err("the alias names itself");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::RecursiveAlias(_)]),
+        "got {:?}",
+        errors
+    );
+
+    // Across modules: the library's alias failed, so its interface does not carry it.
+    let canonical::Canonicalized {
+        errors,
+        module: library,
+    } = canonicalize_recovering_with_interfaces(
+        "module Lib exposing (Id)\n\ntype alias Id a = (a, Nope)\n",
+        &scalar_interfaces(),
+    );
+    assert_eq!(errors.len(), 1, "{:?}", errors);
+    let mut interfaces = scalar_interfaces();
+    interfaces.insert(library.name.name().clone(), library.to_interface(None));
+    canonicalize_with_interfaces(
+        indoc::indoc! {r#"
+            module Test exposing ()
+
+            import Lib exposing (Id)
+
+            class Same a where
+              same : a -> a -> Bool
+
+            type Box a = Box a
+
+            instance Same (Box (Id a)) where
+              same x y = True
+
+            f : Same (Id a) => a -> a
+            f x = x
+        "#},
+        &interfaces,
+    )
+    .map(|_| ())
+    .expect("the importer says nothing about an alias its library has reported");
+}
+
+/// An operator over an annotation that applies an alias wrongly is not also judged for its
+/// argument count.
+///
+/// Mutation-checked by counting the written arrows when `argument_count` cannot resolve the
+/// result.
+#[test]
+fn an_alias_applied_wrongly_in_an_infix_annotation_is_one_error() {
+    for annotation in ["F", "Int -> F Int Int"] {
+        let source = format!(
+            "module Test exposing ()\n\ntype alias F a = a -> a -> Int\n\n\
+             infix left 5 (+++) = op\n\nop : {annotation}\nop a b = a\n"
+        );
+        let errors = canonicalize_with_scalars(&source).expect_err("the arity is wrong");
+        assert!(
+            matches!(errors.as_slice(), [canonical::Error::TypeArityMismatch(..)]),
+            "{annotation}: got {:?}",
+            errors
+        );
+    }
+}
+
+/// A failed alias does not hide an `infix` declaration naming no function.
+///
+/// Mutation-checked by filtering the infix errors with the flag as it stands after the
+/// aliases.
+#[test]
+fn a_failed_alias_does_not_hide_an_infix_error() {
+    let errors = canonicalize_with_scalars(indoc::indoc! {r#"
+        module Test exposing ()
+
+        type alias Bad = Nope
+
+        infix left 5 (+++) = missing
+    "#})
+    .expect_err("both are wrong");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [
+                canonical::Error::TypeNotFound(..),
+                canonical::Error::InfixReferenceInvalidValue(..),
+            ]
+        ),
+        "got {:?}",
+        errors
+    );
+}
+
+/// The errors of the aliases come in the order the aliases are declared, though `Outer` is
+/// read after `Inner`.
+///
+/// Mutation-checked by removing the sort of `do_aliases`.
+#[test]
+fn alias_errors_are_in_declaration_order() {
+    let errors = canonicalize_with_scalars(indoc::indoc! {r#"
+        module Test exposing ()
+
+        type alias Outer = (Inner, z)
+
+        type alias Inner = Nope
+    "#})
+    .expect_err("both are wrong");
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [
+                canonical::Error::AliasVariableUnbound(..),
+                canonical::Error::TypeNotFound(..),
+            ]
+        ),
+        "got {:?}",
+        errors
+    );
+}
+
+/// A facade's alias is refused once, whether it is then exposed or used.
+///
+/// Mutation-checked by leaving the aliases out of the facade's incomplete test.
+#[test]
+fn an_alias_in_a_facade_is_one_error() {
+    let errors = canonicalize_with_scalars(indoc::indoc! {r#"
+        module foreign Test exposing (Size, f)
+
+        type alias Size = Int
+
+        unsafe f : Size -> Int
+    "#})
+    .expect_err("a facade declares no alias");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::TypeDeclared(..)]),
+        "got {:?}",
+        errors
+    );
 }

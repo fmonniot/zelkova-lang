@@ -74,7 +74,7 @@ the question out, and the language has no such type.
 
 Both hold in a character literal and in a string. Six digits are enough for every scalar value,
 and it is the limit Rust has. Accepting any number of leading zeroes would add spellings
-and no characters. [`LANG-80`](../tickets/README.md) moves the chapter.
+and no characters. The rule is in [*Characters*](../spec/lexical-structure.md#characters).
 
 ## 9 — A type variable in a `let` annotation is the enclosing annotation's when that names one
 

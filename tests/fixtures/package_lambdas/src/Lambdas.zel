@@ -1,0 +1,155 @@
+-- A lambda in every place one may stand.
+module Lambdas exposing (..)
+
+import Basics exposing (..)
+import List exposing (List, (::))
+import Maybe exposing (Maybe(..))
+
+
+type Point
+  = Point Int Int
+
+
+type Step
+  = Step (Int -> Int)
+
+
+-- Returned from a function, capturing its parameter.
+adder : Int -> Int -> Int
+adder n =
+  \x -> x + n
+
+
+-- A parameterless binding, whose value is a function of three parameters.
+digits : Int -> Int -> Int -> Int
+digits =
+  \a b c -> a * 100 + b * 10 + c
+
+
+twice : (Int -> Int) -> Int -> Int
+twice f x =
+  f (f x)
+
+
+-- Stored in a constructor and in a record.
+step : Int -> Step
+step n =
+  Step (\x -> x * n)
+
+
+run : Step -> Int -> Int
+run (Step f) x =
+  f x
+
+
+held : { apply : Int -> Int }
+held =
+  { apply = \x -> x - 1 }
+
+
+-- Capturing a name a `case` branch binds.
+orAdd : Maybe Int -> Int -> Int
+orAdd m =
+  case m of
+    Just n -> \x -> x + n
+    Nothing -> \x -> x
+
+
+-- Its parameter shadows the declaration's, an outer lambda's and a top-level name.
+shadowed : Int -> Int
+shadowed x =
+  (\x -> x + 1) (x * 10)
+
+
+inner : Int -> Int -> Int
+inner =
+  \x x -> x
+
+
+digitsHidden : Int -> Int
+digitsHidden =
+  \digits -> digits + 1
+
+
+-- A parameter written as a pattern: a constructor, a tuple, a record, a wildcard, and two
+-- one after the other under a declaration's own.
+sumPoint : Point -> Int
+sumPoint =
+  \(Point x y) -> x + y
+
+
+swap : (Int, Int) -> (Int, Int)
+swap =
+  \(a, b) -> (b, a)
+
+
+name : { size : Int, label : Int } -> Int
+name =
+  \{ size, label = l } -> size - l
+
+
+second : Int -> Int -> Int
+second =
+  \_ _ -> 2
+
+
+nested : Point -> Point -> (Int, Int) -> Int
+nested (Point a b) =
+  \(Point c d) (e, f) -> a * 100000 + b * 10000 + c * 1000 + d * 100 + e * 10 + f
+
+
+-- Bodies that run to the right as far as they can, and one that is a record.
+piped : Int -> Int
+piped n =
+  n |> \x -> x * 2 + 1
+
+
+choose : Bool -> Int -> Int
+choose b =
+  \x -> if b then x else 0 - x
+
+
+unwrap : Maybe Int -> Int
+unwrap =
+  \m -> case m of _ -> orAdd m 5
+
+
+boxed : Int -> { value : Int }
+boxed =
+  \n -> { value = n }
+
+
+-- A class member and a constrained function, inside a lambda.
+sameAs : Eq a => a -> a -> Bool
+sameAs x =
+  \y -> x == y
+
+
+different : Eq a => a -> a -> Bool
+different =
+  \x y -> not (sameAs x y)
+
+
+-- Self tail calls: each lambda keeps the values of the iteration that made it.
+adders : Int -> List (Int -> Int) -> List (Int -> Int)
+adders n acc =
+  if n == 0 then acc else adders (n - 1) ((\x -> x + n) :: acc)
+
+
+sumAt : Int -> Int -> List (Int -> Int) -> Int
+sumAt x acc fs =
+  case fs of
+    [] -> acc
+    f :: rest -> sumAt x (acc * 10 + f x) rest
+
+
+continued : Int -> (Int -> Int) -> Int
+continued n k =
+  case n of
+    0 -> k 0
+    _ -> continued (n - 1) (\r -> k (r * 10 + n))
+
+
+firstAbove : Int -> Point -> Int -> Int
+firstAbove limit (Point low step) =
+  if low > limit then \x -> x * low else firstAbove limit (Point (low + step) step)

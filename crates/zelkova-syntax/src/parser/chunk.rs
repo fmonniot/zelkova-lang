@@ -47,6 +47,7 @@ pub(crate) fn can_start_declaration(token: &Token) -> bool {
             | Token::Unsafe
             | Token::Where
             | Token::Derived
+            | Token::Alias
             | Token::Class
             | Token::Instance
             | Token::Type
@@ -415,6 +416,7 @@ mod tests {
             ("unsafe", Token::Unsafe),
             ("where", Token::Where),
             ("derived", Token::Derived),
+            ("alias", Token::Alias),
             ("type", Token::Type),
             ("import", Token::Import),
             ("infix", Token::Infix),

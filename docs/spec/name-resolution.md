@@ -94,8 +94,9 @@ look anything up in.
 A name is resolved in the scopes enclosing the place it is written, innermost first. There are
 two kinds, and no more:
 
-1. **A binding position** — a declaration's parameters, a `case` branch's pattern, or the
-   bindings of a [`let … in`](expressions.md#let--in). Each binds its names for the extent of
+1. **A binding position** — a declaration's parameters, a [lambda](expressions.md#lambdas)'s
+   parameter, a `case` branch's pattern, or the bindings of a
+   [`let … in`](expressions.md#let--in). Each binds its names for the extent of
    one body — a `let` binds its own for its bindings and the expression after `in` — and these
    nest: a `case` inside a `case` branch is inside that branch's scope.
 2. **The module's top level** — everything the module declares, plus every name its imports
@@ -106,10 +107,6 @@ imports it, and being declared in a neighbouring module — or in a dependency �
 scope. The [default imports](modules.md#the-default-imports) are the one thing a module gets
 without writing anything, and they are imports like any other, except that [a declaration may
 replace a name only they supply](#a-top-level-name-comes-from-exactly-one-place).
-
-**Not implemented:** [lambdas](expressions.md#lambdas)
-([`docs/tickets/lang-34.md`](../tickets/lang-34.md)) add a binding position of the same kind:
-parameters visible in one body, invisible outside it. The construct does not exist yet.
 
 An inner binding **shadows** an outer name of the same spelling — [Patterns](patterns.md#variable-patterns)
 carries that rule and its consequences — and it applies to imported names exactly as it does to
@@ -156,6 +153,28 @@ size =
 f : (Size, Size)
 f =
   (let size = Large in size, size)
+```
+
+A lambda's parameter shadows a top-level name in the lambda's body, and nowhere else. The
+`size` after `->` is the parameter, which the annotation makes a `Colour`, and the one outside
+the parentheses is the top-level `Size`:
+
+```zel expect=ok
+module Example exposing (f)
+
+type Size
+  = Small
+
+type Colour
+  = Red
+
+size : Size
+size =
+  Small
+
+f : (Colour -> Colour, Size)
+f =
+  ((\size -> size), size)
 ```
 
 ### A qualified name cannot be shadowed

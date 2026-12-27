@@ -50,6 +50,10 @@ commonest state a file is in while it is being typed, and it costs the typer not
 what the typer already does to a caller of any unannotated top-level value, broken or healthy:
 `Solved::UnboundName`, no error, no IR. So the floor adds no mechanism to the typer.
 
+*Since then* the typer infers a healthy unannotated declaration and checks its callers against
+the type it found. The decision stands for a broken one, and for one that does not type check:
+there is no type to check a caller against, and the error is already reported.
+
 The alternative considered for the declaration as a whole was a *hole*: a canonical value with
 a placeholder body, which the typer gives a fresh type variable. It was not chosen for a whole
 declaration because it gives a broken unannotated value more than a healthy unannotated one

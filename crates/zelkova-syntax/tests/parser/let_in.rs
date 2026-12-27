@@ -387,3 +387,193 @@ fn an_in_after_a_binding_on_a_later_line_is_rejected() {
         error
     );
 }
+
+// A `let` as an operator's last right operand, which starts in the middle of a line, so
+// that the columns of its bindings and `in` are measured from a keyword no line opens on.
+
+/// The tree of `expr` with every run of operators and every `let` in parentheses, which
+/// says what is inside what.
+fn grouping(expr: &Expression) -> String {
+    match &expr.kind {
+        ExpressionKind::Lit(Literal::Int(n)) => n.to_string(),
+        ExpressionKind::Variable(v) => v.as_str().to_owned(),
+        ExpressionKind::Negate(_, operand) => format!("-{}", grouping(operand)),
+        ExpressionKind::InfixChain(first, rest) => {
+            let rest: String = rest
+                .iter()
+                .map(|(op, _, operand)| format!(" {} {}", op.as_str(), grouping(operand)))
+                .collect();
+            format!("({}{})", grouping(first), rest)
+        }
+        ExpressionKind::Let(bindings, body) => {
+            let bindings: Vec<String> = bindings
+                .iter()
+                .map(|binding| match binding {
+                    LetBinding::Function(f) => {
+                        format!("{}={}", f.name.as_str(), grouping(&f.pattern.body))
+                    }
+                    other => panic!("expected a function binding, got {:?}", other),
+                })
+                .collect();
+            format!("(let {} in {})", bindings.join("; "), grouping(body))
+        }
+        ExpressionKind::Case(scrutinee, branches) => {
+            let branches: Vec<String> = branches
+                .iter()
+                .map(|branch| grouping(&branch.expression))
+                .collect();
+            format!("(case {} of {})", grouping(scrutinee), branches.join(" | "))
+        }
+        other => panic!("`grouping` has no rendering for {:?}", other),
+    }
+}
+
+/// The grouping of the body of `f`, in a module whose lines after the header are `source`.
+fn grouping_of(source: &str) -> String {
+    grouping(&body_of(&format!(
+        "module Example exposing (f)\n\n{source}"
+    )))
+}
+
+// Deleting `LetExpr` from `TailExpr` in the grammar turns every test below red but
+// `a_negated_let_is_rejected`: the `let` after the operator is an unexpected token.
+
+/// A `let` ends a run of operators and takes everything after its `in`, whichever
+/// operators the run holds and whatever stands before the last of them.
+#[test]
+fn a_let_ends_each_kind_of_run() {
+    for (source, expected) in [
+        ("f = 1 + let y = 2 in y + 3\n", "(1 + (let y=2 in (y + 3)))"),
+        ("f = a + b * let y = 2 in y\n", "(a + b * (let y=2 in y))"),
+        ("f = a - let y = 2 in y\n", "(a - (let y=2 in y))"),
+        ("f = a - -b + let y = 2 in y\n", "(a - -b + (let y=2 in y))"),
+        ("f = -a ^ let y = 2 in y\n", "(-a ^ (let y=2 in y))"),
+        (
+            "f = a :: b :: let y = c in y\n",
+            "(a :: b :: (let y=c in y))",
+        ),
+        (
+            "f = a |> g <| let y = 2 in y\n",
+            "(a |> g <| (let y=2 in y))",
+        ),
+        (
+            "f = 1 + let x = 2 in x + let y = x in y\n",
+            "(1 + (let x=2 in (x + (let y=x in y))))",
+        ),
+        ("f =\n  1 +\n    let y = 2 in y\n", "(1 + (let y=2 in y))"),
+    ] {
+        assert_eq!(grouping_of(source), expected, "{source}");
+    }
+}
+
+/// The first binding shares the line of a `let` that no line opens on, and the next one
+/// is on its column, on the line below.
+#[test]
+fn a_mid_line_let_takes_bindings_below_its_first() {
+    let source = indoc::indoc! {"
+        f =
+          1 + let y = 2
+                  z = y
+          in z
+    "};
+
+    assert_eq!(grouping_of(source), "(1 + (let y=2; z=y in z))");
+}
+
+/// The bindings of a mid-line `let` may all be on the lines below it, right of the
+/// keyword, with `in` on a line of its own anywhere from the keyword's column back to the
+/// declaration's.
+#[test]
+fn a_mid_line_let_takes_bindings_and_in_on_following_lines() {
+    for source in [
+        "f =\n  1 + let\n        y = 2\n        z = y\n      in\n      z\n",
+        "f =\n  1 + let\n        y = 2\n        z = y\n  in z\n",
+    ] {
+        assert_eq!(grouping_of(source), "(1 + (let y=2; z=y in z))", "{source}");
+    }
+}
+
+/// An `in` of its own line right of a mid-line `let` is as misplaced as right of any
+/// other, so the keyword's own column is the bound and not the line's indentation.
+///
+/// Also neutralised by dropping `start.column <= let_column` from `placed` in `let_step`.
+#[test]
+fn an_in_right_of_a_mid_line_let_is_rejected() {
+    let (error, _) = layout_error(indoc::indoc! {"
+        module Example exposing (f)
+
+        f =
+          1 + let y = 2
+                in y
+    "});
+
+    assert!(
+        matches!(error, LayoutError::MisplacedIn { let_column: 7, .. }),
+        "{:?}",
+        error
+    );
+}
+
+/// In a `case` branch the block around the `let` is the branch, and the next branch
+/// still follows the `let`'s body.
+#[test]
+fn a_mid_line_let_nests_in_a_case_branch() {
+    let source = indoc::indoc! {"
+        f n =
+          case n of
+            10 -> 1 + let y = 2
+                          z = y
+              in z
+
+            _ ->
+              n * let
+                    w = n
+                  in
+                  w
+    "};
+
+    assert_eq!(
+        grouping_of(source),
+        "(case n of (1 + (let y=2; z=y in z)) | (n * (let w=n in w)))"
+    );
+}
+
+/// Inside another `let`'s binding the block around the `let` is that binding, and the
+/// outer `let`'s next binding and `in` are read as its own.
+#[test]
+fn a_mid_line_let_nests_in_a_let_binding() {
+    let source = indoc::indoc! {"
+        f =
+          let
+            a =
+              1 + let
+                    b = 2
+                  in
+                  b
+
+            c = a + let d = a
+                        e = d
+              in e
+          in
+          c + let g = c in g
+    "};
+
+    assert_eq!(
+        grouping_of(source),
+        "(let a=(1 + (let b=2 in b)); c=(a + (let d=a; e=d in e)) in (c + (let g=c in g)))"
+    );
+}
+
+/// A negation takes one application, so a `let` cannot follow its `-` unparenthesised.
+///
+/// Neutralised by giving `TailExpr` an alternative `"-" LetExpr`: the source then parses.
+#[test]
+fn a_negated_let_is_rejected() {
+    let file = SimpleFile::new(
+        "test".to_owned(),
+        "module Example exposing (f)\n\nf = 1 + -let y = 2 in y\n".to_owned(),
+    );
+
+    let error = format!("{:?}", parse(&file).expect_err("`-let` must not parse"));
+    assert!(error.contains("UnexpectedToken"), "{error}");
+}

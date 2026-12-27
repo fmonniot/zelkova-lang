@@ -53,19 +53,15 @@ export function fdiv(a, b) { return a / b }
 // base: `3 ^ 64` is not a multiple of `2^64`, which is why this is not a
 // short-circuit on a large exponent.
 //
-// A negative `Int` exponent is not handled here. `2 ^ -1` has a real answer
-// (`0.5`) that `Int` has no room for — unlike `n // 0`
-// (docs/spec/evaluation-semantics.md#an-operation-with-no-answer), no value
-// has been chosen to stand in for it, and choosing one is `LANG-66`. `**`
-// itself throws on a negative `BigInt` exponent, so `pow` still throws on
-// that case until `LANG-66` settles it.
+// A negative `Int` exponent answers `0`, whatever the base
+// (docs/spec/evaluation-semantics.md#an-operation-with-no-answer). The guard
+// comes first: `**` throws on a negative `BigInt` exponent.
 function pow(a, b) {
   if (typeof a !== 'bigint') {
     return Math.pow(a, b);
   }
   if (b < 0n) {
-    // `**` throws here; see above.
-    return BigInt.asIntN(64, a ** b);
+    return 0n;
   }
   let result = 1n;
   let base = BigInt.asIntN(64, a);

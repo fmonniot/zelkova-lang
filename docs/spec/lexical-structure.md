@@ -247,9 +247,6 @@ alias = 7
 where = 8
 ```
 
-**Not implemented:** `alias` is an ordinary identifier in every position today: nothing reads it
-after `type` ([`LANG-86`](../tickets/lang-86.md)).
-
 `unsafe` does not get the plain-name fallback the other seven soft keywords get. `left`,
 `right`, `non` and `foreign` are ordinary identifiers anywhere outside their one keyword
 position, with no dedicated rejection for using them elsewhere — a stray one just misparses.
@@ -394,7 +391,12 @@ directly, except a backslash, which begins an escape sequence. The escape sequen
 | `\\` | backslash |
 | `\'` | single quote |
 | `\"` | double quote |
-| `\u{H…}` | the character with the given hexadecimal code point |
+| `\u{H…}` | the character whose code point is the hexadecimal number `H…` |
+
+In `\u{H…}`, `H…` is one to six ASCII hexadecimal digits, of either case, that name a [Unicode
+scalar value](types.md#scalar-types). Any other number of digits is an error, as is a surrogate
+or a number above U+10FFFF. A `\` that begins none of these sequences is an error. A character
+literal and a [string](#strings) follow the same escape rules.
 
 ```zel expect=ok
 module Example exposing ()
@@ -433,13 +435,28 @@ module Example exposing ()
 backslash = '\'
 ```
 
-A character literal holds one [Unicode scalar value](types.md#scalar-types). `'\u{1F600}'` is a
-single character.
+A character literal holds one Unicode scalar value. `'\u{1F600}'` is a single character.
+
+An unknown escape is rejected:
+
+```zel expect=parse-error:InvalidEscape
+module Example exposing ()
+
+letter = '\q'
+```
+
+So is a surrogate:
+
+```zel expect=parse-error:UnicodeError
+module Example exposing ()
+
+surrogate = '\u{D800}'
+```
 
 ### Strings
 
 A string literal is a run of characters between double quotes, using the same escapes as
-character literals.
+[character literals](#characters).
 
 ```zel expect=ok
 module Example exposing ()
@@ -449,8 +466,24 @@ greeting = "hello"
 quoted = "she said \"hi\"\n\u{1F600}"
 ```
 
-A string may not contain an unescaped line ending: one reached before the closing quote leaves
-the string unclosed.
+A backslash that is to stand for itself is written `\\`, so `"C:\docs"` is an error:
+
+```zel expect=parse-error:InvalidEscape
+module Example exposing ()
+
+path = "C:\docs"
+```
+
+The six-digit limit of `\u{H…}` counts leading zeroes, so a seventh digit is an error here:
+
+```zel expect=parse-error:UnicodeError
+module Example exposing ()
+
+letter = "\u{0000041}"
+```
+
+A string may not contain a line ending, even after a backslash: one reached before the closing
+quote leaves the string unclosed.
 
 ```zel expect=parse-error:StringNotClosedError
 module Example exposing ()
@@ -488,14 +521,12 @@ and an operator only ends where a character outside that set begins. Two consecu
 start a comment, so no operator may contain `--`. `\` opens a
 [lambda](expressions.md#lambdas) and is not an operator character.
 
-**Known gap:** the compiler still reads `\` as an operator character, so it accepts an operator
-spelled with one ([`docs/tickets/lang-34.md`](../tickets/lang-34.md)):
-
-```zel expect=ok
+```zel expect=parse-error:UnexpectedToken
 module Example exposing ()
 
 infix left 5 (/\) = both
 
+both : a -> b -> a
 both a b =
   a
 ```
@@ -522,6 +553,7 @@ module Example exposing ()
 
 infix left 6 (|+|) = combine
 
+combine : a -> b -> a
 combine a b =
   a
 ```
@@ -607,12 +639,10 @@ A `.` that no digit follows is not part of the literal. `1.name` is the literal 
 [field access](records.md#reading-a-field), and `1.5.name` is the literal `1.5` followed by one; a
 number is not a record, so each is a type error.
 
-**Known gap:** the second is rejected as a malformed number, before the type checker sees it
-([`docs/tickets/err-29.md`](../tickets/err-29.md)):
-
-```zel expect=parse-error:MultipleDecimalPoints
+```zel expect=type-error:NotARecord
 module Example exposing ()
 
+f : Int
 f = 1.5.name
 ```
 

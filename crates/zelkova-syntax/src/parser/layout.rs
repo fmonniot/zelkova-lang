@@ -1,7 +1,7 @@
 //! Simplify the indentation manager for the parser
 //! by doing it in before the token iterator is passed to the parser.
 
-use super::chunk::can_start_declaration;
+use super::chunk::{RawToken, can_start_declaration};
 use super::error::Error;
 use super::tokenizer::Token;
 use crate::position::{BytePos, Position, Span, Spanned, spanned};
@@ -25,8 +25,9 @@ pub enum LayoutError {
     /// continuation on its own — `module M exposing` followed by an indented
     /// `(f)` is one — so it only records the first token of each top-level
     /// continuation line, and `Layout::explain` raises this error once the
-    /// grammar has rejected that line. `token` is the line's first token, and
-    /// `declaration_line` is the line the declaration above began on.
+    /// grammar has rejected that line, or in place of a `LambdaSpansLines` for it. `token`
+    /// is the line's first token, and `declaration_line` is the line the declaration above
+    /// began on.
     IndentedDeclaration {
         token: Spanned<Position, Token>,
         declaration_line: usize,
@@ -57,6 +58,36 @@ pub enum LayoutError {
         token: Spanned<Position, Token>,
         member_column: usize,
     },
+    /// The first token of a `case` branch that starts right of `branch_column`, the column
+    /// the first branch of its `case` fixed. `docs/spec/layout.md`, *The first branch fixes
+    /// the column for all of them*, has the rule.
+    ///
+    /// The layout pass reads such a line as more of the branch above it, which any deeper
+    /// line may be, so `Layout::explain` raises this once the line is known to be in error.
+    MisalignedBranch {
+        token: Spanned<Position, Token>,
+        branch_column: usize,
+        /// Set when the line also ended a `case` in the branch body above, whose branches
+        /// start on this column: the line may have been meant for either `case`.
+        nested_column: Option<usize>,
+    },
+    /// A token of a lambda that sits on a later line than the lambda's `\`, which is on
+    /// `lambda_line`. `docs/spec/expressions.md`, *Lambdas*, has the rule: a lambda is
+    /// written on one line. The layout pass's `lambda_step` says where a lambda ends.
+    ///
+    /// `token` is the first token of a later line. `operator_follows` is set when it is an
+    /// operator and the text before it could have been the end of an expression: what the
+    /// lambda sits in may then have been meant to go on, as in a pipeline, so the lambda
+    /// wants parentheses. It is clear when the lambda's body goes on, or may.
+    ///
+    /// `Layout::explain` turns this error into [`LayoutError::IndentedDeclaration`] when
+    /// `token` opens an indented declaration, and into [`LayoutError::MisalignedBranch`] when
+    /// it opens a misindented `case` branch.
+    LambdaSpansLines {
+        token: Spanned<Position, Token>,
+        lambda_line: usize,
+        operator_follows: bool,
+    },
     /// The first token of the file does not start in column 1: something, in practice
     /// spaces, comes before it on its line. `docs/spec/layout.md`, *A file starts at
     /// column 1*, has the rule. `token` is that first token, and its start column is how
@@ -71,6 +102,57 @@ enum MembersStep {
     Emit(Spanned<Position, Token>),
     /// The token, handed back for the rest of `handle_next_token` to read.
     Pass(Spanned<Position, Token>),
+}
+
+/// Whether the line `first` starts reads as a top-level declaration rather than as more of
+/// an expression: it opens on a reserved word only a declaration has, or on a name, with an
+/// `=` or a `:` later on the line that no bracket and no `let` of the line holds.
+fn opens_a_declaration(first: &Spanned<Position, Token>, tokens: &[RawToken]) -> bool {
+    if matches!(
+        first.value,
+        Token::Type | Token::Import | Token::Infix | Token::Class | Token::Instance
+    ) {
+        return true;
+    }
+
+    if !can_start_declaration(&first.value) {
+        return false;
+    }
+
+    let line = tokens
+        .iter()
+        .filter_map(|item| item.as_ref().ok())
+        .skip_while(|token| token.span.start.absolute.0 < first.span.start.absolute.0)
+        .take_while(|token| token.span.start.line == first.span.start.line);
+    let mut brackets = 0usize;
+
+    for token in line {
+        match token.value {
+            Token::LPar | Token::LBracket | Token::LBrace => brackets += 1,
+            Token::RPar | Token::RBracket | Token::RBrace => brackets = brackets.saturating_sub(1),
+            Token::Let => return false,
+            Token::Equal | Token::Colon if brackets == 0 => return true,
+            _ => (),
+        }
+    }
+
+    false
+}
+
+/// Whether the last lambda opened before `position` has a token of its body before it: the
+/// closest `\` or `->` going back from there is an `->`, and not the very last token.
+fn lambda_body_begun(tokens: &[RawToken], position: Position) -> bool {
+    let before: Vec<&Token> = tokens
+        .iter()
+        .filter_map(|item| item.as_ref().ok())
+        .take_while(|token| token.span.start.absolute.0 < position.absolute.0)
+        .map(|token| &token.value)
+        .collect();
+
+    before
+        .iter()
+        .rposition(|token| matches!(token, Token::Backslash | Token::Arrow))
+        .is_some_and(|last| *before[last] == Token::Arrow && last + 1 < before.len())
 }
 
 /// Apply the offside rule to a token stream, injecting `OpenBlock`/`CloseBlock`
@@ -276,6 +358,30 @@ impl Contexts {
     }
 }
 
+/// A lambda whose end has not been read, and what was open around it when its `\` was:
+/// what [`Layout::lambda_step`] tells its end by.
+#[derive(Debug, Clone, Copy)]
+struct OpenLambda {
+    /// The line its `\` is on.
+    line: usize,
+    /// How many contexts were open.
+    contexts: usize,
+    /// How many brackets were open.
+    brackets: usize,
+    /// How many `if`s were still to reach their `else`.
+    ifs: usize,
+}
+
+/// A line continuing the body of a `case` branch, as [`Layout::misaligned_branch`] reads it.
+struct BranchContinuation {
+    /// The line's first token.
+    first: Spanned<Position, Token>,
+    /// The column the branches of that `case` start on.
+    branch_column: usize,
+    /// The column of the branches of a `case` in the body above that this line ended.
+    nested_column: Option<usize>,
+}
+
 /// The Layout struct is an iterator over a serie of Spanned tokens
 /// which is managing some indentation rules.
 ///
@@ -337,6 +443,14 @@ pub(crate) struct Layout<I> {
     /// `LayoutError::IndentedDeclaration` — and the line the declaration it
     /// continues began on. Read only by `explain`.
     top_level_continuation: Option<(Spanned<Position, Token>, usize)>,
+    /// The first token of the most recent line that continues the body of a `case` branch,
+    /// and the column the branches of that `case` start on. A line inside a bracket the body
+    /// opened, or inside a `let` it holds, continues that instead and is not recorded. Read
+    /// only by `explain`.
+    branch_continuation: Option<BranchContinuation>,
+    /// The token that last closed a block of `case` branches by where it stands, and the
+    /// column those branches start on. A token closing several leaves the outermost.
+    closed_case: Option<(Position, usize)>,
     /// Set while the declaration this `Layout` is reading has opened on `class` or
     /// `instance` and has not yet reached its `where`. The `where` that clears it opens the
     /// declaration's [`Context::Members`]; a `where` met when it is not set is an ordinary
@@ -358,6 +472,14 @@ pub(crate) struct Layout<I> {
     /// and the second time the context on top may be the scrutinee of an enclosing
     /// `case` — `case (case v of …) of` — which it must not close as well.
     of_closed_scrutinee: bool,
+    /// The lambdas being read, innermost last. See [`lambda_step`](Self::lambda_step).
+    lambdas: Vec<OpenLambda>,
+    /// How many `if`s have been read whose `else` has not. Only `lambda_step` reads it, to
+    /// tell a `then` or an `else` of an `if` inside a lambda from one the lambda is inside.
+    open_ifs: usize,
+    /// Whether the last written token leaves an expression unfinished, so that what
+    /// follows it has to be part of that expression. Only `lambda_step` reads it.
+    unfinished: bool,
     /// Where the input ends. The blocks still open when `tokens` runs out are
     /// closed here, so a declaration left unfinished is reported where its text
     /// stops rather than at the start of the file.
@@ -380,21 +502,33 @@ where
             last_read: None,
             line_start: None,
             top_level_continuation: None,
+            branch_continuation: None,
+            closed_case: None,
             awaiting_where: false,
             in_class: false,
             after_derived: false,
             brackets: vec![],
             of_closed_scrutinee: false,
+            lambdas: vec![],
+            open_ifs: 0,
+            unfinished: false,
             end,
         }
     }
 
     /// Turn the grammar's rejection of a top-level continuation line into
-    /// `LayoutError::IndentedDeclaration`, and hand every other error back as it
-    /// came. `parser::parse_recovering` calls this on a chunk's `Layout` once the
-    /// grammar has stopped pulling that chunk's tokens.
+    /// `LayoutError::IndentedDeclaration`, and of a `case` branch right of its siblings into
+    /// `LayoutError::MisalignedBranch` ([`misaligned_branch`](Self::misaligned_branch)), and
+    /// hand every other error back as it came, but for the one below.
+    /// `parser::parse_recovering` calls this on a chunk's `Layout` once the grammar has
+    /// stopped pulling that chunk's tokens, with those tokens.
     ///
-    /// Three things have to hold, and each rules out a misreading the others
+    /// A `LayoutError::LambdaSpansLines` is raised by this pass at the first token of the
+    /// line, before the grammar could reject anything on it, so it is turned into an
+    /// `IndentedDeclaration` when that token is the recorded continuation line's, the
+    /// line reads as a declaration (`opens_a_declaration`) and `complete_before` holds.
+    ///
+    /// For the grammar's own rejection, three things have to hold, and each rules out a misreading the others
     /// leave open:
     ///
     /// - The line's first token is one a declaration can start with: a
@@ -428,8 +562,31 @@ where
     pub(crate) fn explain(
         &self,
         error: Error,
+        tokens: &[RawToken],
         complete_before: impl FnOnce(Position) -> bool,
+        branch_arrow: impl FnOnce(Position, usize) -> Option<BytePos>,
     ) -> Error {
+        if let Some(misaligned) = self.misaligned_branch(&error, tokens, branch_arrow) {
+            return misaligned.into();
+        }
+
+        if let Error::Layout(LayoutError::LambdaSpansLines { token, .. }) = &error {
+            return match &self.top_level_continuation {
+                Some((first, declaration_line))
+                    if first == token
+                        && opens_a_declaration(first, tokens)
+                        && complete_before(first.span.start) =>
+                {
+                    LayoutError::IndentedDeclaration {
+                        token: first.clone(),
+                        declaration_line: *declaration_line,
+                    }
+                    .into()
+                }
+                _ => error,
+            };
+        }
+
         let Error::UnexpectedToken { token, expected } = error else {
             return error;
         };
@@ -461,6 +618,64 @@ where
             Some(error) => error.into(),
             None => Error::UnexpectedToken { token, expected },
         }
+    }
+
+    /// The `LayoutError::MisalignedBranch` that `error` is a consequence of, if any.
+    ///
+    /// The line in question is the recorded continuation of a branch body, and it has to
+    /// open the way a branch does. `branch_arrow` says whether it does: given where the line
+    /// starts and the column of the branches, it answers where the `->` after its pattern
+    /// begins. No expression contains an `->` outside a lambda, so such a line is never a
+    /// valid continuation, and `error` is about it in one of two ways:
+    ///
+    /// - The grammar rejected a token of the pattern (`_` is no expression) or its `->`. An
+    ///   error anywhere else is some other mistake.
+    /// - The branch above ends in a lambda, and this pass raised `LambdaSpansLines` at the
+    ///   line's first token. The lambda then has to be inside that branch and to have begun
+    ///   its own body, or the line is as likely to be the lambda's: the `x -> x` after a
+    ///   `\` that ends its line is one.
+    fn misaligned_branch(
+        &self,
+        error: &Error,
+        tokens: &[RawToken],
+        branch_arrow: impl FnOnce(Position, usize) -> Option<BytePos>,
+    ) -> Option<LayoutError> {
+        let BranchContinuation {
+            first,
+            branch_column,
+            nested_column,
+        } = self.branch_continuation.as_ref()?;
+        let line_start = first.span.start;
+
+        match error {
+            Error::UnexpectedToken { token, .. } => {
+                let rejected = token.span.start;
+
+                if !token.value.is_written()
+                    || rejected.0 > branch_arrow(line_start, *branch_column)?.0
+                {
+                    return None;
+                }
+            }
+            Error::Layout(LayoutError::LambdaSpansLines { token, .. }) => {
+                let inside_the_branch = self
+                    .lambdas
+                    .first()
+                    .is_some_and(|lambda| lambda.contexts >= self.contexts.stack.len());
+
+                if token != first || !inside_the_branch || !lambda_body_begun(tokens, line_start) {
+                    return None;
+                }
+                branch_arrow(line_start, *branch_column)?;
+            }
+            _ => return None,
+        }
+
+        Some(LayoutError::MisalignedBranch {
+            token: first.clone(),
+            branch_column: *branch_column,
+            nested_column: *nested_column,
+        })
     }
 
     /// What the lists of members do with `token`, if anything: the block token they emit
@@ -783,6 +998,7 @@ where
     /// first read, because a block token may be emitted before it is.
     fn handle_next_token(&mut self) -> Result<Spanned<Position, Token>, Error> {
         let emitted = self.layout_token()?;
+        self.lambda_step(&emitted)?;
 
         match emitted.value {
             Token::LPar | Token::LBracket | Token::LBrace => {
@@ -795,6 +1011,93 @@ where
         }
 
         Ok(emitted)
+    }
+
+    /// Hold every lambda to one line (`docs/spec/expressions.md`, *Lambdas*): `emitted`, the
+    /// token about to leave this pass, is an error when it belongs to a lambda whose `\` is
+    /// on an earlier line.
+    ///
+    /// A lambda's body runs to the right as far as it can, so what ends one is something it
+    /// sits in going on, and each of these is read off what was open when its `\` was:
+    ///
+    /// - the block it is in is closed, which this pass emits a `CloseBlock` for. That is how
+    ///   the next declaration, `case` branch or `let` binding ends it, and an `of` or an `in`;
+    /// - the bracket it is in is closed, or goes on with a `,` or an update's `|`;
+    /// - the `if` it is in reaches its `then` or its `else`.
+    ///
+    /// Any other token continues the lambda, whether or not the grammar will accept it
+    /// there.
+    fn lambda_step(&mut self, emitted: &Spanned<Position, Token>) -> Result<(), Error> {
+        let contexts = self.contexts.stack.len();
+        let brackets = self.brackets.len();
+        let open_ifs = self.open_ifs;
+
+        while self
+            .lambdas
+            .last()
+            .is_some_and(|lambda| match emitted.value {
+                Token::CloseBlock => contexts < lambda.contexts,
+                Token::RPar | Token::RBracket | Token::RBrace | Token::Comma | Token::Pipe => {
+                    brackets <= lambda.brackets
+                }
+                Token::Then | Token::Else => open_ifs <= lambda.ifs,
+                _ => false,
+            })
+        {
+            self.lambdas.pop();
+        }
+
+        // The tokens this pass makes up are on whichever line the next real one is.
+        if !emitted.value.is_written() {
+            return Ok(());
+        }
+
+        let line = emitted.start().line;
+        if let Some(lambda) = self.lambdas.last().filter(|lambda| lambda.line < line) {
+            let operator = matches!(emitted.value, Token::Operator(_) | Token::Minus);
+
+            return Err(LayoutError::LambdaSpansLines {
+                token: emitted.clone(),
+                lambda_line: lambda.line,
+                operator_follows: operator && !self.unfinished,
+            }
+            .into());
+        }
+
+        match emitted.value {
+            Token::Backslash => self.lambdas.push(OpenLambda {
+                line,
+                contexts,
+                brackets,
+                ifs: open_ifs,
+            }),
+            Token::If => self.open_ifs += 1,
+            Token::Else => self.open_ifs = open_ifs.saturating_sub(1),
+            _ => (),
+        }
+
+        self.unfinished = matches!(
+            emitted.value,
+            Token::Arrow
+                | Token::Operator(_)
+                | Token::Minus
+                | Token::Backslash
+                | Token::Equal
+                | Token::LPar
+                | Token::LBracket
+                | Token::LBrace
+                | Token::Comma
+                | Token::Pipe
+                | Token::If
+                | Token::Then
+                | Token::Else
+                | Token::Case
+                | Token::Of
+                | Token::Let
+                | Token::In
+        );
+
+        Ok(())
     }
 
     /// Whether `token` ends the `case` blocks that were opened inside the innermost
@@ -1053,6 +1356,9 @@ where
                     // context, so we close that context.
                     let Span { start, end } = token.span;
 
+                    if let Context::CaseBlock(Some(column)) = offside.context {
+                        self.closed_case = Some((start, column));
+                    }
                     self.contexts.pop();
                     self.reprocess_tokens.push(token);
                     return Ok(spanned(start, end, Token::CloseBlock));
@@ -1092,13 +1398,31 @@ where
         // only one: `members_step` refuses a line that left such a list and is
         // still indented, before it gets here.
         let start = token.span.start;
+        let first_of_its_line = self.line_start.map(|first| first.absolute) == Some(start.absolute)
+            && !matches!(token.value, Token::OpenBlock | Token::CloseBlock);
         if offside.context == Context::TopLevelDeclaration
             && start.line > offside.line
             && start.column > 1
-            && self.line_start.map(|first| first.absolute) == Some(start.absolute)
-            && !matches!(token.value, Token::OpenBlock | Token::CloseBlock)
+            && first_of_its_line
         {
             self.top_level_continuation = Some((token.clone(), offside.line));
+        }
+
+        // The same for a line that continues a branch body, unless a bracket the body
+        // opened is what it continues. A branch's `indent` is one past its pattern's column.
+        let depth = self.contexts.stack.len();
+        if offside.context == Context::CaseBranch
+            && first_of_its_line
+            && self.brackets.last().is_none_or(|opened| *opened < depth)
+        {
+            self.branch_continuation = Some(BranchContinuation {
+                first: token.clone(),
+                branch_column: offside.indent.saturating_sub(1),
+                nested_column: self
+                    .closed_case
+                    .filter(|(closed_by, _)| closed_by.absolute == start.absolute)
+                    .map(|(_, column)| column),
+            });
         }
 
         // Third, we create new tokens, new contexts and emit block tokens as required

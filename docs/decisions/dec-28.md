@@ -89,6 +89,6 @@ and Swift draw the line in the same place.
 answer the chapter does not give, and the answer would differ by target.
 
 The cost is a pass over every string that crosses the JavaScript boundary. The literal side was
-already there: the tokenizer rejects `"\u{D800}"`, and [`LANG-80`](../tickets/lang-80.md) writes
-that rejection into the lexical chapter. The boundary check is `isWellFormed` in the predicate
-the JavaScript backend emits for a `String` and for a `Char`.
+already there: the tokenizer rejects `"\u{D800}"`, as [the lexical
+chapter](../spec/lexical-structure.md#characters) requires. The boundary check is `isWellFormed`
+in the predicate the JavaScript backend emits for a `String` and for a `Char`.

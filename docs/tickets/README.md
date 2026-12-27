@@ -159,8 +159,11 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-52 | bug | low | closed 2026-12-16 | A class derivation binding the typer answers `UnboundName` for is accepted unchecked, with nothing recorded |
 | BUG-53 | bug | low | closed 2026-12-13 | A repeated `type` declaration marks the module incomplete and hides an unrelated not-found error |
 | BUG-54 | bug | low | closed 2026-12-16 | A module's functions are canonicalized in `HashMap` order, so independent diagnostics come out in a different order on each run |
-| [BUG-55](bug-55.md) | bug | medium | open | A declaration that refers to an unannotated declaration of its own module is never type checked |
+| BUG-55 | bug | medium | closed 2026-12-26 | A declaration that refers to an unannotated declaration of its own module is never type checked |
 | [BUG-56](bug-56.md) | bug | low | open | A trailing space after an annotation is reported as an annotation standing apart |
+| [BUG-57](bug-57.md) | bug | medium | open | A diagnostic in a file with `\r\n` line endings underlines the wrong text |
+| [BUG-58](bug-58.md) | bug | medium | open | A derived instance in another module cannot reach a declaration its class's derivation names and the class's module does not expose |
+| [BUG-59](bug-59.md) | bug | low | open | A `case` branch one column right of its siblings is accepted |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |
@@ -170,7 +173,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-8](err-8.md) | task | — | open | Let a phase report a warning |
 | ERR-9 | task | — | closed 2026-08-28 | Span `parser::Exposed`, so an exposing list can be underlined |
 | [ERR-10](err-10.md) | task | — | open | Give a phase its first real warning: unused imports in canonicalization |
-| [ERR-11](err-11.md) | task | — | open | A `case` branch indented deeper than its siblings is absorbed, and the error names the wrong token |
+| ERR-11 | task | — | closed 2026-12-26 | A `case` branch indented deeper than its siblings is absorbed, and the error names the wrong token |
 | ERR-12 | task | — | closed 2026-12-15 | Leading indentation before `module` is rejected only by accident, and the caret lands on an unrelated line |
 | ERR-13 | task | — | closed 2026-10-03 | A type error spells the numeric-literal type `number`, which the language reads as an ordinary type variable |
 | ERR-14 | task | — | closed 2026-12-12 | A qualified name whose module is not imported is reported as a missing value |
@@ -188,7 +191,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-26 | task | — | closed 2026-12-13 | A qualified type whose module is not imported is reported as a missing type |
 | ERR-27 | task | — | closed 2026-12-13 | A name collision's labels blame the file that matches its path when the other one does not |
 | ERR-28 | task | — | closed 2026-12-13 | A module-name mismatch's "declare `module X`" note suggests a name no module can have |
-| [ERR-29](err-29.md) | task | — | open | A field access on a number is rejected by the typer for `1.name` and by the tokenizer for `1.5.name` |
+| ERR-29 | task | — | closed 2026-12-26 | A field access on a number is rejected by the typer for `1.name` and by the tokenizer for `1.5.name` |
 | ERR-30 | task | — | closed 2026-12-13 | An exposed name that two imports both brought in is reported with no "imported from" note |
 | ERR-31 | task | — | closed 2026-12-13 | A declaration-versus-import note advises a qualified spelling the module's own name cannot give when the import is aliased |
 | ERR-32 | task | — | closed 2026-12-20 | An unexpected-token error's "expected" note lists the grammar's terminal names, `Debug`-quoted |
@@ -202,6 +205,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-40 | task | — | closed 2026-12-21 | An unexpected-token note lists seven soft keywords bare beside "a lowercase name" |
 | [ERR-41](err-41.md) | task | — | open | The soft-keyword fold hides the keyword role of `derived` and `unsafe` |
 | [ERR-42](err-42.md) | task | — | open | A list literal that disagrees with its context as a whole is blamed under its first element, as "this element" |
+| [ERR-43](err-43.md) | task | — | open | An exhaustiveness error suggests a constructor by a name the module cannot use |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |
@@ -245,6 +249,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | SPEC-41 | task | — | closed 2026-12-12 | No chapter says whether an exposed operator's backing function must be annotated |
 | [SPEC-42](spec-42.md) | task | — | open | The spec's tagged blocks are used as a test suite, and no convention says when a chapter needs one |
 | [SPEC-43](spec-43.md) | task | — | open | Whether the constant-stack guarantee covers an instance binding that recurses through its class member |
+| [SPEC-47](spec-47.md) | task | — | open | No chapter says how general an unannotated declaration is, or what a cycle of them gets |
 | SPEC-44 | task | — | closed 2026-12-26 | Whether an alias spelled like an auto-imported module should shadow it, rather than collide with it |
 | SPEC-45 | task | — | closed 2026-12-26 | Whether a `let` binding's annotation must stand directly above it, as a declaration's must |
 | SPEC-46 | task | — | closed 2026-12-26 | The spec does not say which `negate` a prefix negation applies |
@@ -275,13 +280,13 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-25 | task | — | closed 2026-12-13 | A declaration may not name fewer parameters than its annotation has arrows |
 | LANG-26 | task | — | closed 2026-12-15 | A declaration's clauses need not stand together |
 | LANG-27 | task | — | closed 2026-12-12 | An operator may carry more than one `infix` declaration, and the last silently wins |
-| [LANG-28](lang-28.md) | task | — | open | An `infix` declaration's function is never checked to take two arguments |
+| LANG-28 | task | — | closed 2026-12-26 | An `infix` declaration's function is never checked to take two arguments |
 | LANG-29 | task | — | closed 2026-12-13 | A top-level declaration silently shadows a name imported unqualified |
 | LANG-30 | task | — | closed 2026-12-13 | Ambiguity is detected for values only; a type, constructor or operator is taken from the last import |
 | LANG-31 | task | — | closed 2026-12-12 | A variant may use a type variable its declaration does not bind |
 | LANG-32 | task | — | closed 2026-12-12 | A module may declare one type twice, and the second silently replaces the first |
 | LANG-33 | task | — | closed 2026-12-09 | There is no `let … in` production, so a local binding cannot be written |
-| [LANG-34](lang-34.md) | task | — | open | There is no lambda production, so `\x -> x` is read as an operator |
+| LANG-34 | task | — | closed 2026-12-26 | There is no lambda production, so `\x -> x` is read as an operator |
 | LANG-35 | task | — | closed 2026-09-20 | A parameterless binding may depend on itself, and nothing notices |
 | LANG-36 | task | — | closed 2026-12-12 | `std/core`'s `Basics` documents three semantics the language does not have |
 | LANG-37 | task | — | closed 2026-09-27 | A type annotation may carry a constraint context, written `Class a =>` |
@@ -313,7 +318,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-63 | task | — | closed 2026-09-27 | Nothing declares `Test`, and nothing finds a package's tests |
 | LANG-64 | task | — | closed 2026-09-20 | A shift count is clamped into `0 .. 64` |
 | LANG-65 | task | — | closed 2026-09-21 | Three more `std/core` JavaScript functions still read an `Int` as a number |
-| [LANG-66](lang-66.md) | task | — | open | What a negative `Int` exponent means for `pow` is undecided |
+| LANG-66 | task | — | closed 2026-12-26 | What a negative `Int` exponent means for `pow` is undecided |
 | LANG-67 | task | — | closed 2026-12-14 | `pow`'s `bigint` branch can materialize an astronomically large intermediate before masking |
 | LANG-68 | task | — | closed 2026-09-28 | An unmarked facade signature is not held to the `Task (Result Failure a)` result shape |
 | LANG-69 | task | — | closed 2026-09-27 | There is no `zelkova test`: nothing runs a package's tests |
@@ -325,26 +330,26 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-75 | task | — | closed 2026-09-29 | The manifest's `main` is read, and nothing checks what it names |
 | LANG-76 | task | — | closed 2026-09-29 | A `Test` cannot hold a `Task`, so no effectful check can be a test |
 | LANG-77 | task | — | closed 2026-09-30 | String literals are specified but not tokenized |
-| [LANG-78](lang-78.md) | task | — | open | `std/core`'s `Task` has no `andThen` |
+| LANG-78 | task | — | closed 2026-12-26 | `std/core`'s `Task` has no `andThen` |
 | [LANG-79](lang-79.md) | task | — | open | Multi-line `"""` string literals are specified but not tokenized |
-| [LANG-80](lang-80.md) | task | — | open | The spec does not settle a string's unknown escape, surrogate escape or `\u{…}` digit count |
+| LANG-80 | task | — | closed 2026-12-26 | The spec does not settle a string's unknown escape, surrogate escape or `\u{…}` digit count |
 | LANG-81 | task | — | closed 2026-10-06 | A `Float` or `String` literal pattern is not checked by the typer and not emitted |
 | LANG-82 | task | — | closed 2026-12-13 | A character literal recognises no escape sequence |
 | LANG-83 | task | — | closed 2026-10-04 | A derivation is not checked, and a `derived` instance has no members |
 | LANG-84 | task | — | closed 2026-10-02 | A record pattern is not type checked |
 | LANG-85 | task | — | closed 2026-12-20 | An obligation at a record type is never discharged, so no derivation walks a record |
-| [LANG-86](lang-86.md) | task | — | open | There is no `type alias` production, so a type cannot be given a second name |
+| LANG-86 | task | — | closed 2026-12-26 | There is no `type alias` production, so a type cannot be given a second name |
 | LANG-87 | task | — | closed 2026-12-15 | A derivation binding written with more parameters than the walk supplies is rejected |
 | [LANG-88](lang-88.md) | task | — | open | A derived member's size is exponential in a constructor's arity when `combine` names its second parameter more than once |
 | LANG-89 | task | — | closed 2026-12-13 | A tuple pattern's element and a record pattern's entry reject a bare applied constructor |
 | LANG-90 | task | — | closed 2026-10-06 | A context written on a `derived` instance is rejected, where the chapter makes it the instance's context |
 | LANG-91 | task | — | closed 2026-12-16 | A lone surrogate passes the `Char` and `String` boundary checks, and `Comparable` misorders it |
-| [LANG-92](lang-92.md) | task | — | open | A `let` binding's annotation may not name a type variable or a context |
-| [LANG-93](lang-93.md) | task | — | open | A declaration's head patterns are never checked for coverage |
+| LANG-92 | task | — | closed 2026-12-26 | A `let` binding's annotation may not name a type variable or a context |
+| LANG-93 | task | — | closed 2026-12-26 | A declaration's head patterns are never checked for coverage |
 | LANG-94 | task | — | closed 2026-12-15 | An alias that collides with a default import's module name is not rejected |
 | LANG-95 | task | — | closed 2026-12-13 | Two imports exposing one class are not reported as ambiguous; the last import wins |
 | LANG-96 | task | — | closed 2026-12-13 | A declared constructor, operator or class silently replaces an import's |
-| [LANG-97](lang-97.md) | task | — | open | Whether a `let … in` may be an operator's right operand is unsettled |
+| LANG-97 | task | — | closed 2026-12-26 | Whether a `let … in` may be an operator's right operand is unsettled |
 | [LANG-98](lang-98.md) | task | — | open | A type error in a multi-clause declaration speaks of a `case` and a tuple the source never wrote |
 | LANG-99 | task | — | closed 2026-12-16 | The clauses of a `let` binding may stand apart, where the chapter makes them an error |
 | [LANG-100](lang-100.md) | task | — | open | A record pattern in a multi-clause head is read after the body, so a body's misuse of its binding is blamed on the pattern |
@@ -381,7 +386,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [GEN-27](gen-27.md) | task | — | open | A `let` expression is not emitted |
 | GEN-28 | task | — | closed 2026-12-26 | A companion module that throws as it loads does not abort naming its export |
 | [GEN-29](gen-29.md) | task | — | open | A list crosses the JavaScript facade boundary as a `Cons` chain, not as an array |
-| [GEN-30](gen-30.md) | task | — | open | A record walked by a function-answering derivation is an anonymous function the backend refuses |
+| GEN-30 | task | — | closed 2026-12-26 | A record walked by a function-answering derivation is an anonymous function the backend refuses |
 | AST-1 | task | — | closed 2026-08-25 | Remove `Box<Vec<_>>` from the parser AST |
 | AST-2 | task | — | closed 2026-08-26 | Unify the tuple representation across the parser and canonical ASTs |
 | AST-3 | task | — | closed 2026-08-26 | Unify the typer's tuple representation with `Tuple<T>` |

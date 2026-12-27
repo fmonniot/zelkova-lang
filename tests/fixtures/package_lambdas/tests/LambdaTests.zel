@@ -1,0 +1,159 @@
+-- A lambda, judged by the value it computes.
+module LambdaTests exposing (..)
+
+import Basics exposing (..)
+import Lambdas exposing (..)
+import List exposing ((::))
+import Maybe exposing (Maybe(..))
+import Test exposing (Test)
+import Walks exposing (..)
+
+
+aReturnedLambdaCapturesAParameter : Test
+aReturnedLambdaCapturesAParameter =
+  Test.equal (adder 3 4) 7
+
+
+severalParametersAreTakenInOrder : Test
+severalParametersAreTakenInOrder =
+  Test.equal (digits 1 2 3) 123
+
+
+aLambdaIsPassedToAFunction : Test
+aLambdaIsPassedToAFunction =
+  Test.equal (twice (\x -> x * 3) 2) 18
+
+
+aPartlyAppliedLambdaWaitsForTheRest : Test
+aPartlyAppliedLambdaWaitsForTheRest =
+  Test.equal (twice (digits 0 1) 2) 22
+
+
+aLambdaInPlaceIsPartlyApplied : Test
+aLambdaInPlaceIsPartlyApplied =
+  Test.equal (twice ((\x y -> x * 10 + y) 1) 2) 22
+
+
+aLambdaAnswersALambdaItIsOverAppliedTo : Test
+aLambdaAnswersALambdaItIsOverAppliedTo =
+  Test.equal ((\f -> f 1) (\x y z -> x * 100 + y * 10 + z) 2 3) 123
+
+
+aConstructorHoldsALambda : Test
+aConstructorHoldsALambda =
+  Test.equal (run (step 5) 4) 20
+
+
+aRecordHoldsALambda : Test
+aRecordHoldsALambda =
+  Test.equal (held.apply 4) 3
+
+
+aCaseBinderIsCaptured : Test
+aCaseBinderIsCaptured =
+  Test.equal (orAdd (Just 5) 1) 6
+
+
+theOtherBranchCapturesNothing : Test
+theOtherBranchCapturesNothing =
+  Test.equal (orAdd Nothing 1) 1
+
+
+aParameterShadowsTheDeclarations : Test
+aParameterShadowsTheDeclarations =
+  Test.equal (shadowed 4) 41
+
+
+aLaterParameterShadowsAnEarlierOne : Test
+aLaterParameterShadowsAnEarlierOne =
+  Test.equal (inner 1 2) 2
+
+
+aParameterShadowsATopLevelName : Test
+aParameterShadowsATopLevelName =
+  Test.equal (digitsHidden 4) 5
+
+
+aConstructorPatternIsTakenApart : Test
+aConstructorPatternIsTakenApart =
+  Test.equal (sumPoint (Point 3 4)) 7
+
+
+aTuplePatternIsTakenApart : Test
+aTuplePatternIsTakenApart =
+  Test.equal (swap (1, 2)) (2, 1)
+
+
+aRecordPatternIsTakenApart : Test
+aRecordPatternIsTakenApart =
+  Test.equal (name { size = 9, label = 2 }) 7
+
+
+wildcardsTakeAnArgumentEach : Test
+wildcardsTakeAnArgumentEach =
+  Test.equal (second 0 0) 2
+
+
+patternsUnderADeclarationsPatternKeepTheirOwn : Test
+patternsUnderADeclarationsPatternKeepTheirOwn =
+  Test.equal (nested (Point 1 2) (Point 3 4) (5, 6)) 123456
+
+
+aBodyRunsToTheEndOfAnOperatorChain : Test
+aBodyRunsToTheEndOfAnOperatorChain =
+  Test.equal (piped 5) 11
+
+
+anIfIsABody : Test
+anIfIsABody =
+  Test.equal (choose False 5 + choose True 7) 2
+
+
+aCaseIsABody : Test
+aCaseIsABody =
+  Test.equal (unwrap (Just 6)) 11
+
+
+aRecordIsABody : Test
+aRecordIsABody =
+  Test.equal ((boxed 3).value) 3
+
+
+aRecordReadAtOnceIsABody : Test
+aRecordReadAtOnceIsABody =
+  Test.equal ((\n -> { value = n }.value) 3) 3
+
+
+aLambdaUsesAClassMember : Test
+aLambdaUsesAClassMember =
+  Test.equal (sameAs 'a' 'a') True
+
+
+aLambdaUsesAConstrainedFunction : Test
+aLambdaUsesAConstrainedFunction =
+  Test.equal (different (1, 'a') (1, 'b')) True
+
+
+eachIterationsLambdaKeepsItsParameter : Test
+eachIterationsLambdaKeepsItsParameter =
+  Test.equal (sumAt 1 0 (adders 3 [])) 234
+
+
+aContinuationKeepsTheOneItWraps : Test
+aContinuationKeepsTheOneItWraps =
+  Test.equal (continued 4 (\r -> r)) 1234
+
+
+aLoopAnswersALambda : Test
+aLoopAnswersALambda =
+  Test.equal (firstAbove 5 (Point 1 2) 10) 70
+
+
+aWalkedRecordBuildsAFunctionForEachField : Test
+aWalkedRecordBuildsAFunctionForEachField =
+  Test.equal (hashed { a = 1, b = 2, c = 3 }) 321
+
+
+aDerivationsLambdaIsPlacedWithNamesOfItsOwn : Test
+aDerivationsLambdaIsPlacedWithNamesOfItsOwn =
+  Test.equal (hash (Three 1 2 3) 0) 321

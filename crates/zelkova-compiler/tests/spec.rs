@@ -18,19 +18,11 @@
 //!   contradicts its own annotation is not an example of anything the language allows,
 //!   and leaving it green meant a chapter's **Known gap:** about the type checker had
 //!   to be deleted by hand on the day its ticket landed instead of going red on its
-//!   own. What the tag does *not* promise is that every declaration was checked:
-//!   [`typer::type_check`] raises no error for one that hits an
-//!   `ErrorKind::UnboundVariable` — every reference to another module's value does — or
-//!   any `binding_foreign` module whole. It marks each of those in the types it returns —
-//!   an `ir::Solved` that is not `Typed` — and this harness reads only the errors, so the
-//!   distinction does not reach a verdict. Across `docs/spec/` that is about one in nine
-//!   of the declarations with a body (27 of 246, counting each `Typed` and `UnboundName`
-//!   entry `spec_chapters_pass` returns), each of them reaching an
-//!   unannotated declaration. So a green
-//!   `expect=ok` block may still hold an annotation its body contradicts —
-//!   `docs/spec/conventions.md`'s row carries the same caveat for chapter authors.
+//!   own. [`typer::type_check`] checks every declaration that has a body, annotated or
+//!   not. A `binding_foreign` module has none: each of its signatures comes back an
+//!   `ir::Solved::NoBody`, and this harness reads only the errors.
 //!   [`exhaustiveness::check`] is run, on a block the typer accepted, so an `expect=ok`
-//!   block cannot hold a `case` that does not cover its type; `expect=exhaustiveness-error`
+//!   block cannot hold a `case` or clauses that do not cover their type; `expect=exhaustiveness-error`
 //!   is the tag for one that does.
 //!   In a `package=` group a block that imports from a failing block of the group does
 //!   not pass either, even with no error of its own: the errors it would raise against
@@ -58,8 +50,8 @@
 //!   the rule it is claiming.
 //! - `zel expect=exhaustiveness-error` — parses, canonicalizes and type checks with no
 //!   errors, and then [`exhaustiveness::check`] returns at least one: a `case` has no
-//!   branch for some value of the type it matches. A block an earlier phase rejects fails
-//!   the tag rather than satisfying it, as with `type-error`. No variant is pinned, because
+//!   branch, or a declaration no clause, for some value of the type it matches. A block an
+//!   earlier phase rejects fails the tag rather than satisfying it, as with `type-error`. No variant is pinned, because
 //!   that phase has the one error.
 //! - `zel expect=unimplemented` — must fail somewhere in parse-or-canonicalize, but
 //!   deliberately does not pin which error: pinning would wire tokenizer/grammar
@@ -293,8 +285,8 @@ fn judge_exhaustiveness_error(
     }
     if cover_errors.is_empty() {
         return Verdict::Fail(
-            "expected `expect=exhaustiveness-error`, but every `case` of the module covers \
-             the type it matches"
+            "expected `expect=exhaustiveness-error`, but every `case` and every \
+             declaration of the module covers the type it matches"
                 .to_string(),
         );
     }
@@ -328,6 +320,8 @@ fn error_kind_names(errors: &[typer::Error]) -> Vec<&'static str> {
             typer::ErrorKind::ConstraintNeedsAnnotation { .. } => "ConstraintNeedsAnnotation",
             typer::ErrorKind::UndeterminedConstraint { .. } => "UndeterminedConstraint",
             typer::ErrorKind::NotInReach { .. } => "NotInReach",
+            typer::ErrorKind::LetVariableEscapes { .. } => "LetVariableEscapes",
+            typer::ErrorKind::LetVariableConstrained { .. } => "LetVariableConstrained",
         })
         .collect()
 }
@@ -517,15 +511,21 @@ fn variant_names(errors: &[canonical::Error]) -> Vec<&'static str> {
             VariantVariableUnbound(..) => vec!["VariantVariableUnbound"],
             InvalidScalarDeclaration(..) => vec!["InvalidScalarDeclaration"],
             TypeDeclaredTwice(..) => vec!["TypeDeclaredTwice"],
+            RecursiveAlias(..) => vec!["RecursiveAlias"],
+            AliasVariableUnbound(..) => vec!["AliasVariableUnbound"],
+            AliasExposedWithConstructors(..) => vec!["AliasExposedWithConstructors"],
             DeclarationClashesWithImport { .. } => vec!["DeclarationClashesWithImport"],
             InfixDeclaredTwice(..) => vec!["InfixDeclaredTwice"],
+            InfixFunctionNotAnnotated(..) => vec!["InfixFunctionNotAnnotated"],
+            InfixFunctionNotBinary(..) => vec!["InfixFunctionNotBinary"],
             InvalidConstraint(..) => vec!["InvalidConstraint"],
             RepeatedLabel(..) => vec!["RepeatedLabel"],
             SelfDependency(..) => vec!["SelfDependency"],
             LetNameRepeated(..) => vec!["LetNameRepeated"],
             PatternNameRepeated(..) => vec!["PatternNameRepeated"],
             RefutableLetPattern(..) => vec!["RefutableLetPattern"],
-            LetAnnotationVariable(..) => vec!["LetAnnotationVariable"],
+            RefutableLambdaPattern(..) => vec!["RefutableLambdaPattern"],
+            LetAnnotationContext(..) => vec!["LetAnnotationContext"],
             LetAnnotationOfPatternVariable(..) => vec!["LetAnnotationOfPatternVariable"],
         }
     }
@@ -2149,8 +2149,8 @@ fn a_type_error_does_not_withhold_the_modules_interface() {
 /// `expect=parse-error:<reason>` must check the reason, not just that the parse failed.
 ///
 /// This is what lets a chapter describe a *known-bad* diagnostic in prose and be forced
-/// to update that prose when the diagnostic improves — see `ERR-11`, whose
-/// block in `docs/spec/layout.md` pins the wrong-but-current error deliberately. Without
+/// to update that prose when the diagnostic improves (`docs/spec/conventions.md`, *Tag
+/// every claim the chapter makes*). Without
 /// the reason check, both the bad and the improved diagnostic satisfy a bare
 /// `parse-error`, and the stale sentence survives.
 ///

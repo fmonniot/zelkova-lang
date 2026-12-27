@@ -126,7 +126,7 @@ use std::collections::HashMap;
 
 use super::canonical::{self, HeadName};
 use super::name::{Name, QualName};
-use super::typer::Type;
+use super::typer::{Type, TypeVariable};
 use super::{ModuleName, PackageName};
 use zelkova_syntax::position::NodeSpan;
 use zelkova_syntax::tuple::Tuple;
@@ -383,14 +383,13 @@ pub struct Body {
 /// Why is decided in [`build`]. Canonicalization recorded it as broken
 /// ([`canonical::Module::broken`]), or inference reported an error for it
 /// ([`Solved::Rejected`]) or could not read it ([`ErrorKind::NotInReach`](crate::typer::ErrorKind::NotInReach)),
-/// and that error is reported; or the typer walked past
-/// it: a name the typer's environment does not hold
-/// ([`Solved::UnboundName`]), or a facade declaration with no signature to read. The
-/// second kind is not a mistake in the user's source and not an error, but a gap in
-/// today's typer — unless the declaration also holds a hole, whose error stands behind
-/// it. [`reported`](Self::reported) is the one distinction carried this far,
-/// so that `ERR-8`'s warning about a gap is not also given to a declaration the user has
-/// already been shown an error for.
+/// and that error is reported; or the typer walked past it, because it names a declaration
+/// that has no type ([`Solved::UnboundName`]), whose error is reported when it is one of
+/// this module's; or it is a facade declaration with no signature to read. What no error
+/// stands behind is a gap in today's compiler and not a mistake in the user's source.
+/// [`reported`](Self::reported) is the one distinction carried this far, so that `ERR-8`'s
+/// warning about a gap is not also given to a declaration the user has already been shown
+/// an error for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unchecked {
     pub name: Name,
@@ -406,9 +405,9 @@ pub struct Unchecked {
     pub failed_chunks: Vec<NodeSpan>,
     /// Whether an error stands behind this entry: `true` for a declaration
     /// canonicalization recorded as broken or inference rejected, and for one the typer
-    /// walked past whose body holds a hole (a name that did not resolve, with its error
-    /// reported or standing in the failure that made the scope incomplete); `false` for
-    /// one the typer walked past with no hole in it.
+    /// walked past for naming a declaration of this module, whose error it is, or whose body
+    /// holds a hole (a name that did not resolve, with its error reported or standing in the
+    /// failure that made the scope incomplete); `false` for any other the typer walked past.
     pub reported: bool,
 }
 
@@ -416,8 +415,8 @@ pub struct Unchecked {
 /// class, which member the derivation is for, and the binding as an [`Unchecked`] entry.
 ///
 /// The typer decides the entry where it checks the binding, by the rule [`build`] applies
-/// to a declaration: [`reported`](Unchecked::reported) for a binding whose check reported
-/// an error, and for one the typer walked past whose body holds a hole.
+/// to a declaration: it is [`reported`](Unchecked::reported), whether its own check
+/// reported an error or the typer walked past it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UncheckedDerivation {
     /// The class, as the module declares it.
@@ -750,10 +749,11 @@ pub enum TermKind {
         false_branch: Box<Term>,
     },
     /// A [`let`](../../docs/spec/expressions.md#let--in): its bindings in the groups
-    /// [`canonical::let_groups`] orders them in, every
-    /// group after the ones it names, and the expression after `in`. A group is one
-    /// binding, or bindings that name each other in a cycle; inference generalises one
-    /// group at a time, in this order.
+    /// [`canonical::let_groups`] orders them in, and the expression after `in`. A group is
+    /// one binding, or unannotated bindings that name each other in a cycle; inference
+    /// generalises one group at a time, in this order. A cycle that holds an annotated
+    /// binding is broken there: its unannotated bindings' groups come first, then each
+    /// annotated one alone, so a group may name an annotated binding of a later group.
     ///
     /// Every binding binds one name. A destructuring binding is several: the value under
     /// a name `destructured_value` gives it, then each variable of the pattern as a
@@ -817,9 +817,9 @@ pub struct Field<T> {
 
 /// What the source wrote that a `Case` term was built from.
 ///
-/// A parameter written as a pattern — `first (x, _) = x` — is a match like any other,
-/// and it is translated as one: the parameter becomes a plain one named by
-/// `pattern_parameter`, and the declaration's body a single-branch `Case` on it. So a
+/// A parameter written as a pattern — `first (x, _) = x`, or a lambda's — is a match like any
+/// other, and it is translated as one: the parameter becomes a plain one named by
+/// `pattern_parameter`, and the body under it a single-branch `Case` on it. So a
 /// backend lowers a pattern in either position the same way, and the term language keeps
 /// one binding construct, [`TermKind::Fun`], that only ever binds a name.
 ///
@@ -834,6 +834,9 @@ pub enum CaseForm {
     /// A parameter the declaration wrote as a pattern. The `Case` has exactly one
     /// branch, and its scrutinee is the local reference `pattern_parameter` names.
     Parameter,
+    /// The parameter of a lambda written as a pattern, a [`Parameter`](Self::Parameter) in
+    /// every way but whose it is. Canonicalization has rejected a pattern that can fail here.
+    LambdaParameter,
     /// One variable of a destructuring `let` binding. The `Case` has exactly one branch,
     /// the binding's pattern, whose body is the variable; its scrutinee is the local
     /// reference `destructured_value` names.
@@ -856,7 +859,10 @@ pub(crate) fn destructured_value(serial: u32) -> String {
 /// It is the scrutinee of the [`CaseForm::Parameter`] match the parameter becomes, and
 /// nothing else refers to it. It cannot meet a name the source wrote, because a Zelkova
 /// identifier never contains a `$`, and it cannot meet another parameter's, because two
-/// parameters of one declaration never share a position. A declaration's parameters are
+/// parameters of one declaration never share a position. A lambda's parameter is at position
+/// nought whatever it is written inside, so its `$0` may shadow the declaration's or an outer
+/// lambda's, which nothing under it reads: each is read by its own match alone, and those
+/// are outside the body the lambda is in. A declaration's parameters are
 /// the only names its body is in scope of besides the ones a pattern binds, which are
 /// source names, so that is every name it could meet — but for the parameters of a
 /// declaration written as several clauses, which are not this function's: they are named
@@ -1019,10 +1025,21 @@ pub enum LiteralValue {
 #[derive(Debug, Clone)]
 pub struct LetTerm {
     pub name: String,
-    /// The annotation's type and where the annotation was written. The type names no
-    /// variable: canonicalization rejects one that does in a `let`.
-    pub annotation: Option<(Type, NodeSpan)>,
+    pub annotation: Option<LetAnnotation>,
     pub value: Term,
+}
+
+/// The type annotation of a `let` binding, as the type checker reads it.
+#[derive(Debug, Clone)]
+pub struct LetAnnotation {
+    /// The annotated type. Each of its variables is rigid: one an enclosing annotation
+    /// wrote by the same name, or one of this annotation's own.
+    pub tpe: Type,
+    /// Where the annotation was written.
+    pub span: NodeSpan,
+    /// The variables of [`tpe`](Self::tpe) that are the binding's own, which each use of
+    /// the binding instantiates.
+    pub own: Vec<TypeVariable>,
 }
 
 /// One binding of a [`TypedTermKind::Let`]: its binder and its value, and where its
@@ -1202,13 +1219,20 @@ pub enum Solved {
     /// Inference reached a name the typer's environment does not hold, and nothing
     /// about the declaration was checked.
     ///
-    /// That environment holds a declared type for every value in reach that has one: the
-    /// values and constructors every imported interface exposes, and this module's own
-    /// constructors and annotated declarations. A declaration of this module
-    /// written without an annotation has no declared type, and a name reaching one
-    /// lands here. That is not a mistake in the source, which is why this is not an
-    /// [`Error`](crate::typer::Error) either. A name that genuinely does not
-    /// exist is caught earlier, by canonicalization, as
+    /// That environment holds a type for every value in reach: the values and constructors
+    /// every imported interface exposes, this module's own constructors and annotated
+    /// declarations, and the unannotated ones that checked. Two kinds of name it does not
+    /// hold are left:
+    ///
+    /// - An unannotated declaration of this module that has no type, because inference
+    ///   rejected it, or walked past it in turn, or canonicalization recorded it as broken.
+    ///   The error is that declaration's and is reported there, which is why this is not an
+    ///   [`Error`](crate::typer::Error) too.
+    /// - In a member generated for a `derived` instance, a declaration the class's module
+    ///   does not expose, which the class's derivation names. No error stands behind this one
+    ///   ([`BUG-58`](../../../docs/tickets/bug-58.md)).
+    ///
+    /// A name that does not exist is caught earlier, by canonicalization, as
     /// `canonical::Error::VariableNotFound`, with a caret under the name.
     UnboundName {
         /// The name as inference looked it up.
@@ -1230,7 +1254,8 @@ pub enum Solved {
     /// canonicalization reported for the class or the instance. So is a binding of a
     /// derived instance whose class's derivations were rejected: the error is the
     /// class's, and when the class is imported it is in the `TypeCheck` of the module
-    /// that declares it.
+    /// that declares it. So is an unannotated declaration that was inferred together with
+    /// one that was rejected, each naming the other.
     Rejected,
 }
 
@@ -1429,6 +1454,15 @@ fn class_derivations(
         .collect()
 }
 
+/// Whether `key`, a name the typer's environment did not hold, spells a value of `module`.
+fn declares(module: &canonical::Module, key: &str) -> bool {
+    module
+        .values
+        .keys()
+        .chain(module.broken.iter().map(|broken| &broken.name))
+        .any(|name| crate::typer::environment_key(&module.name.qualify_name(name)) == key)
+}
+
 /// One value of `module`, as the declaration a backend emits or the entry saying why it
 /// has none. `entry` is what the typer answered for it.
 fn declare(
@@ -1480,11 +1514,13 @@ fn declare(
         },
         // The error inference reported for it is the caller's to report.
         Some(Solved::Rejected) => Err(unchecked(true)),
-        // The typer walked past it. A name that did not resolve is a hole in the body,
-        // and its error stands behind the declaration whatever else kept the typer from
-        // typing it, so the entry is `reported` all the same
+        // The typer walked past it. When the name is one of this module's, or the body holds
+        // a hole, the error of that declaration or of that hole stands behind this one, so
+        // the entry is `reported` all the same
         // ([`DEC-23` decision 5](../../../docs/decisions/dec-23.md)).
-        Some(Solved::UnboundName { .. }) => Err(unchecked(value.holds_hole())),
+        Some(Solved::UnboundName { name, .. }) => {
+            Err(unchecked(value.holds_hole() || declares(module, &name)))
+        }
         // Impossible today, since the typer answers for every value it was given.
         None => Err(unchecked(false)),
     }
@@ -1570,8 +1606,9 @@ pub(crate) fn variants_of(union: &canonical::UnionType) -> Vec<Variant> {
 /// Split `arity` parameters off the front of a typed term.
 ///
 /// `value_to_term_and_annotation` wraps a declaration's body in one `Fun` per parameter,
-/// so the first `arity` nodes of the spine are exactly those parameters and nothing else
-/// builds a `Fun` — the language has no lambda. Stopping early on anything that is not a
+/// so the first `arity` nodes of the spine are exactly those parameters. A `Fun` past them is
+/// a lambda the body answers with, which stays in the body: `f x = \y -> y` has one
+/// parameter. Stopping early on anything that is not a
 /// `Fun` keeps a term that somehow disagreed with its declaration from being read past
 /// its end; the parameters handed back are the ones that were really there, which is why
 /// [`Declaration::arity`] is their count.

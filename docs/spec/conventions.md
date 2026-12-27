@@ -17,13 +17,13 @@ skip. When you add an example, tag it.
 
 | Tag | Meaning |
 |---|---|
-| `expect=ok` | Parses, canonicalizes, type checks and passes the exhaustiveness check with no errors. The typer checks the declarations it can reach and leaves the rest unchecked, raising no error for them: a reference to a declaration of the same module written without an annotation, and a `module foreign` block whole. So the tag promises that every declaration the typer *reached* honours its annotation, not that it reached every declaration — about one in nine of the declarations with a body across today's chapters is skipped, each of them for reaching an unannotated declaration. The exhaustiveness check runs on a block the typer accepted and reads `case` expressions only, so a block holding a `case` that does not cover its type does not pass. In a `package=` group, a block that imports from a failing block of the group does not pass either. |
+| `expect=ok` | Parses, canonicalizes, type checks and passes the exhaustiveness check with no errors. The typer checks every declaration that has a body, annotated or not; a `module foreign` block has none, so its signatures are read and nothing in it is inferred. The exhaustiveness check runs on a block the typer accepted and reads `case` expressions and declarations' clauses, so a block holding one that does not cover its type does not pass. In a `package=` group, a block that imports from a failing block of the group does not pass either. |
 | `expect=parse-error` | Fails somewhere in the parser (tokenizer, layout or grammar). Which specific error is not pinned. Use when the chapter claims only that the source is rejected. |
 | `expect=parse-error:Reason` | The same, and the reason must match. `Reason` is either the phase (`Tokenizer`, `Layout`) or one of the nineteen specific errors — `CharNotClosedError`, `StringNotClosedError`, `InvalidEscape`, `UnicodeError`, `IndentationError`, `TabError`, `UnrecognizedToken`, `IntegerOverflow`, `MultipleDecimalPoints`, `NonAsciiDigit`, `MalformedNumber` and `UnclosedBlockComment` from the tokenizer; `LayoutError` from layout; `InvalidToken`, `UnexpectedEOF`, `UnexpectedToken`, `ExtraToken`, `InfixPrecedenceOutOfRange` and `SpacedDot` from the grammar — matched against the real enums in `crates/zelkova-syntax/src/parser/`. Use whenever the chapter's prose describes the error the reader will see. One of the nineteen is unusable: `MalformedNumber` exists for a tokenizer defect, and no source reaches it. |
 | `expect=canonical-error:VariantName` | Parses, then canonicalization returns a `Vec<canonical::Error>` containing at least one error of variant `VariantName` — matched against the real variant names in `crates/zelkova-compiler/src/canonical/mod.rs`'s `Error` enum. |
 | `expect=type-error` | Parses and canonicalizes, and then the type checker returns at least one error. Which one is not pinned. Use when the chapter claims only that the declaration is a type error. |
 | `expect=type-error:Kind` | The same, and the kind must match — `Kind` is one of the variant names of `ErrorKind` in `crates/zelkova-compiler/src/typer/mod.rs`, matched against the real enum. Use whenever the chapter's prose describes the error the reader will see. A block the parser or canonicalization rejects fails both of these tags rather than satisfying them: the tag names the phase that decides the rule being claimed. |
-| `expect=exhaustiveness-error` | Parses, canonicalizes and type checks with no errors, and then the exhaustiveness check returns at least one: a `case` has no branch for some value of the type it matches. A block an earlier phase rejects fails this tag rather than satisfying it, as with `expect=type-error`. No variant is pinned, because that phase reports one kind of error. |
+| `expect=exhaustiveness-error` | Parses, canonicalizes and type checks with no errors, and then the exhaustiveness check returns at least one: a `case` has no branch, or a declaration no clause, for some value of the type it matches. A block an earlier phase rejects fails this tag rather than satisfying it, as with `expect=type-error`. No variant is pinned, because that phase reports one kind of error. |
 | `expect=unimplemented` | Must fail somewhere in parse, canonicalize, type check or the exhaustiveness check, but deliberately does not pin *which* error: pinning would wire tokenizer/grammar internals into a prose document, and the tag's whole job is to go red the day the feature is actually implemented. On an expected failure the test run prints the error it observed, so a reviewer can eyeball that the block failed for the reason the chapter intends. |
 | `expect=dependency-error` | The block's *package* (see below) has no valid module order — its imports form a cycle — so nothing in it is canonicalized at all. The one expectation that belongs to a group rather than to a module: every block of the package carries it, or none does. |
 | `expect=fragment` | An illustrative fragment, deliberately not executed. The only opt-out, and it must be written explicitly — there is no implicit skip. |
@@ -90,19 +90,19 @@ different lifetimes. The rule — *this source is rejected* — is permanent. Th
 describing today's error is temporary, and it becomes false the moment someone improves
 the diagnostic.
 
-The Layout chapter has one of these: a `case` branch indented deeper than its siblings
-([ERR-11](../tickets/err-11.md)). Rejection is the intended behaviour *and* what happens
-today, so a bare `expect=parse-error` stays green straight through that fix — and the
-prose explaining that the grammar "trips on the second `->`" would quietly become a lie.
+The Layout chapter had one of these: a `case` branch indented deeper than its siblings
+([ERR-11](../tickets/README.md)). Rejection was the intended behaviour *and* what happened,
+so a bare `expect=parse-error` would have stayed green straight through that fix — and the
+prose explaining that the grammar "trips on the second `->`" would quietly have become a lie.
 
-So pin the reason: that block is tagged `expect=parse-error:UnexpectedToken`, naming
-the wrong-but-current error deliberately. When ERR-11 lands and the error becomes a proper
-`LayoutError`, that block goes **red**, and whoever fixed the diagnostic has to update the
-paragraph describing it in the same change.
+So pin the reason: that block was tagged `expect=parse-error:UnexpectedToken`, naming the
+wrong error deliberately. When ERR-11 made the error a proper `LayoutError`, the block went
+**red**, and whoever fixed the diagnostic had to update the paragraph describing it in the
+same change.
 
 Two consequences, both deliberate. **First**, this reads as being in tension with *A spec
 change and a semantics change do not share a diff*, below — pinning the reason
-guarantees that whoever fixes ERR-11 edits `docs/spec/layout.md` in the same PR to get
+guarantees that whoever fixes the diagnostic edits the chapter in the same PR to get
 green. That is the wanted outcome and not the shape that rule is aimed at. What it forces
 is a small, prose-only edit, written by the one person who has just read the code the
 paragraph describes; what the rule forbids is deciding what the language *is* inside the
@@ -110,7 +110,7 @@ diff that changes what the compiler *does*. A red block is the mechanism that ma
 first happen; the rule is what stops it becoming the second.
 
 **Second**, the guarantee is narrower than "the stale sentence cannot survive". The pin is
-on the error *variant* only, so an ERR-11 fix that produced a different but still
+on the error *variant* only, so a fix that produced a different but still
 `UnexpectedToken` error would leave the block green with the stale paragraph intact.
 Pinning the token as well is possible and is deliberately not done: wiring that much
 grammar detail into a prose document costs more than the residual risk is worth.

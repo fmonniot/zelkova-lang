@@ -302,6 +302,7 @@ module Example exposing ()
 
 infix left 6 (+) = add
 
+add : a -> b -> a
 add a b =
   a
 ```
@@ -383,9 +384,11 @@ infix left 9 (^) = pow
 
 infix left 0 (|>) = apply
 
+pow : a -> b -> a
 pow a b =
   a
 
+apply : a -> b -> a
 apply a b =
   a
 ```
@@ -436,11 +439,35 @@ parameters, names one, or names none — all three are ways of writing a functio
 
 The function must be annotated, whether or not the operator is
 [exposed](modules.md#an-exposed-operators-function-must-be-annotated), and the annotation is
-where its two arguments are read from.
+where its two arguments are read from. The function behind an operator that is kept to the
+module is rejected when it has no annotation:
 
-**Not implemented:** the `infix` declaration is accepted whatever the function's type and
-whether or not it is annotated, and so is every use of the operator
-([`docs/tickets/lang-28.md`](../tickets/lang-28.md)).
+```zel expect=canonical-error:InfixFunctionNotAnnotated
+module Example exposing ()
+
+infix left 6 (+) = add
+
+add a b =
+  a
+```
+
+A function whose annotation takes fewer than two arguments is rejected too:
+
+```zel expect=canonical-error:InfixFunctionNotBinary
+module Example exposing ()
+
+type Flag
+  = On
+
+infix left 6 (+) = zero
+
+zero : Flag
+zero =
+  On
+```
+
+A member of a class the module declares is annotated by its signature in the class body, and
+its two arguments are read from there.
 
 ### An operator has one `infix` declaration
 
@@ -454,9 +481,11 @@ infix left 6 (+) = add
 
 infix right 7 (+) = mul
 
+add : a -> b -> a
 add a b =
   a
 
+mul : a -> b -> a
 mul a b =
   a
 ```

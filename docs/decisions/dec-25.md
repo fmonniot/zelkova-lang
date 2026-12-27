@@ -1,6 +1,6 @@
 # DEC-25 · Type aliases: two decisions
 
-**Settled:** 2026-10-02, by the language owner, when [`LANG-86`](../tickets/lang-86.md) was
+**Settled:** 2026-10-02, by the language owner, when [`LANG-86`](../tickets/README.md) was
 filed and could not be started on the three paragraphs the chapter had.
 **Status:** live.
 **Where the rule lives:** [Types](../spec/types.md#type-aliases), with

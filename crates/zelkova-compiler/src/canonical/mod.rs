@@ -28,6 +28,7 @@ use std::collections::BinaryHeap;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use zelkova_syntax::parser;
 
+mod aliases;
 mod clashes;
 mod classes;
 pub use classes::{
@@ -57,6 +58,7 @@ use environment::{
 // Some elements which are common to both AST
 use crate::name::{Name, QualName};
 use crate::source::files::SourceFileId;
+pub use aliases::TypeAlias;
 pub use parser::Associativity;
 use zelkova_syntax::position::NodeSpan;
 use zelkova_syntax::tuple::Tuple;
@@ -74,6 +76,10 @@ pub struct Module {
     /// Operator name to infix details
     pub infixes: HashMap<Name, Infix>,
     pub types: HashMap<Name, UnionType>,
+    /// Every `type alias` declaration that canonicalized, by name. Nothing after
+    /// canonicalization reads one but [`to_interface`](Self::to_interface): every use has
+    /// been replaced by the type it names.
+    pub aliases: HashMap<Name, TypeAlias>,
     /// Every `class` declaration that canonicalized, by name. A member is not in
     /// [`values`](Self::values): it has a signature and no body, and the class carries it.
     pub classes: HashMap<Name, Class>,
@@ -289,6 +295,9 @@ impl Module {
     ///   reads and the phases after canonicalization do
     ///   ([`DEC-30`](../../../docs/decisions/dec-30.md)).
     ///
+    /// A type alias reaches it when the header names it ([`ExportType::Alias`]), with the
+    /// type it names, which may be one the header does not expose.
+    ///
     /// A class reaches it, with every member and the derivations it carries, when the
     /// header names it ([`ExportType::Class`]).
     ///
@@ -352,6 +361,13 @@ impl Module {
             })
             .collect();
 
+        let aliases = self
+            .aliases
+            .iter()
+            .filter(|(name, _)| self.exports.exposes(name, &ExportType::Alias))
+            .map(|(name, alias)| (name.clone(), alias.clone()))
+            .collect();
+
         let infixes: HashMap<Name, Infix> = self
             .infixes
             .iter()
@@ -406,6 +422,7 @@ impl Module {
             unions,
             opaque_unions,
             opaque_declarations,
+            aliases,
             infixes,
             infix_functions,
             classes,
@@ -501,6 +518,7 @@ impl Exports {
                 Some(ExportType::Value)
                 | Some(ExportType::Infix)
                 | Some(ExportType::Class)
+                | Some(ExportType::Alias)
                 | None => UnionVisibility::Hidden,
             },
         }
@@ -529,6 +547,8 @@ pub enum ExportType {
     UnionPrivate,
     /// A class, named bare in the header, which exposes it with every member.
     Class,
+    /// A type alias, named bare in the header.
+    Alias,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -647,7 +667,6 @@ pub enum Type {
     /// find. Contrast the [`scalars`], which are declared in `std/core` and known by
     /// the qualified name of that declaration.
     Unit,
-    // Alias
 }
 
 impl Type {
@@ -683,7 +702,12 @@ impl Type {
                     Some(Provided::Own(declared) | Provided::One(declared, _))
                         if declared.arity() == args.len() =>
                     {
-                        Ok(Type::Type(declared.name.clone(), args))
+                        // An alias is replaced by the type it names, which is all any
+                        // later phase sees of it.
+                        Ok(match &declared.alias {
+                            Some(body) => aliases::expand(body, &declared.variables, &args),
+                            None => Type::Type(declared.name.clone(), args),
+                        })
                     }
                     Some(Provided::Own(declared) | Provided::One(declared, _)) => {
                         Err(Error::TypeArityMismatch(
@@ -915,6 +939,9 @@ fn expression_holds_hole(expr: &Expression) -> bool {
                     pattern_holds_hole(pattern) || expression_holds_hole(body)
                 }
             }) || expression_holds_hole(body)
+        }
+        ExpressionKind::Lambda(parameter, body) => {
+            pattern_holds_hole(parameter) || expression_holds_hole(body)
         }
         ExpressionKind::Tuple(tuple) => tuple.iter().any(expression_holds_hole),
         ExpressionKind::Record(fields) => fields
@@ -1232,7 +1259,6 @@ pub enum ExpressionKind {
     Int(i64),
     Float(f64),
     // List
-    // Lambda
     /// One argument applied to one function; `f a b` is `Apply(Apply(f, a), b)`. The
     /// [`ApplyForm`] says what the source wrote that this application was built from.
     Apply(Box<Expression>, Box<Expression>, ApplyForm),
@@ -1245,6 +1271,13 @@ pub enum ExpressionKind {
     /// binds is a [`VarLocal`](ExpressionKind::VarLocal) in every binding's body and in
     /// the expression, and nowhere outside the `let`.
     Let(Vec<LetBinding>, Box<Expression>),
+    /// A [lambda](../../docs/spec/expressions.md#lambdas), `\x -> e`: its one parameter and
+    /// its body, in which every variable of the parameter is a
+    /// [`VarLocal`](ExpressionKind::VarLocal). `\x y -> e` is two of these, nested.
+    ///
+    /// The parameter cannot fail: `Expression::from_parser` reports one that can as
+    /// [`Error::RefutableLambdaPattern`].
+    Lambda(Box<Pattern>, Box<Expression>),
     Case(Box<Expression>, Vec<CaseBranch>),
     /// An [accessor](../../docs/spec/records.md#the-accessor), `.name`, the function
     /// reading that field: the label, and where the label alone was written.
@@ -1477,7 +1510,8 @@ fn repeated_binders<'a>(patterns: impl IntoIterator<Item = &'a Pattern>) -> Vec<
 /// among groups with no path between them the one whose first binding was written first
 /// comes first, and a group lists its bindings in the order written.
 ///
-/// The type checker generalises one group at a time in this order, and
+/// The type checker generalises one group at a time in this order, splitting a cycle that
+/// holds an annotated binding, and
 /// `Expression::from_parser` rejects a cyclic group that holds a parameterless
 /// binding (`docs/spec/evaluation-semantics.md`, *`let` follows the same rule*).
 pub fn let_groups(bindings: &[LetBinding]) -> Vec<Vec<usize>> {
@@ -1546,8 +1580,8 @@ pub fn let_groups(bindings: &[LetBinding]) -> Vec<Vec<usize>> {
 }
 
 /// Every name of `names` that `expr` refers to as a local, skipping the places an inner
-/// binding position shadows it: a `case` branch's pattern, and an inner `let`'s
-/// bindings and their parameters.
+/// binding position shadows it: a `case` branch's pattern, a lambda's parameter, and an
+/// inner `let`'s bindings and their parameters.
 fn local_references(expr: &Expression, names: &HashSet<Name>, out: &mut HashSet<Name>) {
     let without = |shadowing: &[Name]| -> HashSet<Name> {
         let mut inner = names.clone();
@@ -1603,6 +1637,9 @@ fn local_references(expr: &Expression, names: &HashSet<Name>, out: &mut HashSet<
                 local_references(value, &scope, out);
             }
             local_references(body, &inner, out);
+        }
+        ExpressionKind::Lambda(parameter, body) => {
+            local_references(body, &without(&pattern_variables(parameter)), out);
         }
         ExpressionKind::Tuple(tuple) => tuple.iter().for_each(|e| local_references(e, names, out)),
         ExpressionKind::Record(fields) => fields
@@ -1910,6 +1947,21 @@ impl Expression {
             parser::ExpressionKind::Let(bindings, body) => {
                 canonicalize_let(bindings, body, env, unresolved)?
             }
+            // A parameter that can fail still binds its names, so the body is read whether or
+            // not there is an error for the pattern.
+            parser::ExpressionKind::Lambda(parameter, body) => {
+                let parameter = Pattern::from_parser(parameter, env, unresolved)?;
+                let mut scoped = env.new_scope();
+
+                unresolved.extend(repeated_binders([&parameter]));
+                unresolved
+                    .extend(refutable_part(&parameter, env).map(Error::RefutableLambdaPattern));
+                scoped.expose_pattern(&parameter);
+
+                let body = Expression::from_parser(body, &scoped, unresolved)?;
+
+                ExpressionKind::Lambda(Box::new(parameter), Box::new(body))
+            }
         };
 
         Ok(Expression::new(e.span, kind))
@@ -1948,9 +2000,10 @@ struct LetName<'a> {
 /// ([`Error::LetAnnotationOfPatternVariable`]); `unsafe` is a facade's
 /// word ([`Error::UnsafeOutsideFacade`]); a destructuring pattern cannot fail
 /// ([`Error::RefutableLetPattern`]); and a cycle among the bindings is an error when it
-/// holds a parameterless one ([`Error::SelfDependency`]). An annotation that names a type
-/// variable or writes a context is [`Error::LetAnnotationVariable`]: what such a
-/// variable means inside the declaration around the `let` is not settled.
+/// holds a parameterless one ([`Error::SelfDependency`]). An annotation that writes a
+/// context is [`Error::LetAnnotationContext`]. A type variable in one is left as written:
+/// which variable it is depends on the annotations around the `let`, which the type
+/// checker reads.
 fn canonicalize_let(
     bindings: &[parser::LetBinding],
     body: &parser::Expression,
@@ -2143,11 +2196,8 @@ fn let_value(
                 annotation.span,
             ));
         }
-        Some(annotation)
-            if annotation.context.is_some()
-                || !classes::written_variables(&annotation.tpe).is_empty() =>
-        {
-            return Err(Error::LetAnnotationVariable(
+        Some(annotation) if annotation.context.is_some() => {
+            return Err(Error::LetAnnotationContext(
                 entry.name.clone(),
                 annotation.span,
             ));
@@ -2191,8 +2241,8 @@ fn let_value(
 /// The part of `pattern` that can fail to match, when there is one: a literal, or a
 /// constructor of a union with more than one constructor in scope. `None` when the
 /// pattern matches every value of its type, which is what a destructuring `let`
-/// binding has to do (`docs/spec/patterns.md`, *A pattern that can fail, and one that
-/// cannot*).
+/// binding, and a lambda's parameter, has to do (`docs/spec/patterns.md`, *A pattern that can
+/// fail, and one that cannot*).
 ///
 /// A constructor is counted against the constructors `env` can name with the same type,
 /// each name once. A union whose other constructors are out of scope cannot be named in
@@ -2541,13 +2591,43 @@ pub struct CaseBranch {
     /// branch of one `case` has the same value.
     ///
     /// The `case` those clauses become is the canonical form's own: the source has no
-    /// `case` there, and a check that spoke of one — `exhaustiveness::check`'s message
-    /// says "the `case` expression in `f`", its witness is the tuple `pack` made of the
-    /// parameters — would speak of something the user did not write. Whether the clauses
-    /// cover their type is [`LANG-93`](../../docs/tickets/lang-93.md)'s, for one clause
-    /// and for several, so `exhaustiveness::check` reads no `case` whose branches are
-    /// clauses until it lands, and this marker is how it tells one apart.
+    /// `case` there, and a check that spoke of one, or of the tuple `pack` made of the
+    /// parameters, would speak of something the user did not write. This marker is how
+    /// `exhaustiveness::check` tells one apart: it reads such a `case` for the clauses'
+    /// own patterns ([`clause_patterns`](Self::clause_patterns)) and words its error as one
+    /// about the declaration.
     pub of_clause: bool,
+}
+
+impl CaseBranch {
+    /// The patterns of the clause this branch was built from, one for each of its
+    /// `arity` parameters: `pack` undone. `None` for a branch the source wrote under
+    /// `case … of`, or whose pattern does not have the shape `pack` gives `arity` of them.
+    pub fn clause_patterns(&self, arity: usize) -> Option<Vec<&Pattern>> {
+        if !self.of_clause {
+            return None;
+        }
+
+        let mut patterns = Vec::with_capacity(arity);
+        let mut packed = &self.pattern;
+        loop {
+            match (arity.checked_sub(patterns.len())?, &packed.kind) {
+                (1, _) => {
+                    patterns.push(packed);
+                    return Some(patterns);
+                }
+                (2, PatternKind::Tuple(Tuple::Two(first, second))) => {
+                    patterns.extend([&**first, &**second]);
+                    return Some(patterns);
+                }
+                (3.., PatternKind::Tuple(Tuple::Three(first, second, rest))) => {
+                    patterns.extend([&**first, &**second]);
+                    packed = rest;
+                }
+                _ => return None,
+            }
+        }
+    }
 }
 
 // end AST
@@ -2655,6 +2735,17 @@ pub enum Error {
     EnvironmentErrors(Vec<EnvError>),
     /// (infix, function), and where the `infix` declaration was written
     InfixReferenceInvalidValue(Name, Name, NodeSpan),
+    /// The function an `infix` declaration names has no type annotation
+    /// ([`docs/spec/declarations.md`'s *The function is declared in the same
+    /// module*](../../docs/spec/declarations.md#the-function-is-declared-in-the-same-module)):
+    /// the operator, the function, the `infix` declaration's span and the function's. Not
+    /// raised for a function the `exposing` header reaches, which is
+    /// [`ExportedValueNotAnnotated`](Error::ExportedValueNotAnnotated).
+    InfixFunctionNotAnnotated(Name, Name, NodeSpan, NodeSpan),
+    /// The declared type of the function an `infix` declaration names takes fewer than
+    /// two arguments: the operator, the function, the arguments it does take, the `infix`
+    /// declaration's span and the annotation's (a class member's signature).
+    InfixFunctionNotBinary(Name, Name, usize, NodeSpan, NodeSpan),
     /// A second `infix` declaration of one operator in a module
     /// ([`docs/spec/declarations.md`'s *An operator has one `infix`
     /// declaration*](../../docs/spec/declarations.md#an-operator-has-one-infix-declaration)):
@@ -3019,6 +3110,15 @@ pub enum Error {
     /// canonicalized. A name declared three times gives two of these, each naming the
     /// first.
     TypeDeclaredTwice(Name, NodeSpan, NodeSpan),
+    /// Type aliases that name themselves, directly or through each other: each one of the
+    /// cycle with where it was declared, in source order. Never empty.
+    RecursiveAlias(Vec<(Name, NodeSpan)>),
+    /// A type variable to the right of a type alias's `=` that the alias does not take:
+    /// the variable, the alias, and where the right-hand side was written.
+    AliasVariableUnbound(Name, Name, NodeSpan),
+    /// An `exposing` entry `T(..)` naming a type alias, which has no constructors: the
+    /// alias and the entry.
+    AliasExposedWithConstructors(Name, NodeSpan),
     /// A value, type, constructor, operator or class this module declares that one or more
     /// of its imports also bring in unqualified ([*A top-level name comes from exactly one
     /// place*](../../docs/spec/name-resolution.md#a-top-level-name-comes-from-exactly-one-place)):
@@ -3165,9 +3265,9 @@ pub enum Error {
     /// first were written.
     LetNameRepeated(Name, NodeSpan, NodeSpan),
     /// A name one binding position of a declaration or a `case` branch binds twice — within
-    /// one pattern, or across the parameters of one declaration — with where the repeat
-    /// and the first occurrence were written. One error per repeat, each naming the first,
-    /// so a name written three times is two.
+    /// one pattern, a lambda's parameter included, or across the parameters of one declaration —
+    /// with where the repeat and the first occurrence were written. One error per repeat, each
+    /// naming the first, so a name written three times is two.
     ///
     /// [Patterns](../../docs/spec/patterns.md#a-pattern-binds-each-name-once) makes every
     /// variable of one pattern position distinct, and a declaration's parameters one
@@ -3178,10 +3278,13 @@ pub enum Error {
     /// of it that can fail was written: a literal, or a constructor of a union with other
     /// constructors.
     RefutableLetPattern(NodeSpan),
-    /// An annotation on a `let` binding that names a type variable or writes a context,
-    /// and where it was written. Whether such a variable is the enclosing declaration's
-    /// or the binding's own is not decided, so neither reading is accepted.
-    LetAnnotationVariable(Name, NodeSpan),
+    /// A lambda's parameter whose pattern can fail to match, and where the part of it that
+    /// can fail was written, as in [`RefutableLetPattern`](Error::RefutableLetPattern).
+    RefutableLambdaPattern(NodeSpan),
+    /// An annotation on a `let` binding that writes a context, which it cannot have
+    /// ([*`let … in`*](../../docs/spec/expressions.md#let--in)), and where the annotation
+    /// was written. A type variable in one is accepted.
+    LetAnnotationContext(Name, NodeSpan),
     /// An annotation on a `let` binding, of a name that a destructuring pattern of the same
     /// `let` binds and no value or function binding does, with where the annotation was
     /// written and where the pattern was. A pattern's variables are not annotated one by one.
@@ -3375,6 +3478,16 @@ impl PhaseError for Error {
             Error::InfixReferenceInvalidValue(infix, function, _) => format!(
                 "the infix operator `{}` is declared as `{}`, which is not a value declared in this module",
                 infix, function
+            ),
+            Error::InfixFunctionNotAnnotated(operator, function, _, _) => format!(
+                "`{}` is declared as the function of the infix operator `{}` but has no type annotation",
+                function, operator
+            ),
+            Error::InfixFunctionNotBinary(operator, function, arguments, _, _) => format!(
+                "the infix operator `{}` needs a function of two arguments, but the type of `{}` takes {}",
+                operator,
+                function,
+                if *arguments == 0 { "none" } else { "one" }
             ),
             Error::InfixDeclaredTwice(operator, _, _) => {
                 format!("the infix operator `{}` is declared twice in this module", operator)
@@ -3758,6 +3871,25 @@ impl PhaseError for Error {
                 "the type variable `{}` is used by a variant of `{}`, but the declaration does not bind it",
                 variable, tpe
             ),
+            Error::RecursiveAlias(members) => match members.as_slice() {
+                [(name, _)] => format!("the type alias `{}` names itself", name),
+                members => format!(
+                    "the type aliases {} name each other",
+                    members
+                        .iter()
+                        .map(|(name, _)| format!("`{}`", name))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            },
+            Error::AliasVariableUnbound(variable, alias, _) => format!(
+                "the type variable `{}` is used by the type alias `{}`, but the declaration does not bind it",
+                variable, alias
+            ),
+            Error::AliasExposedWithConstructors(name, _) => format!(
+                "`{}` is a type alias, and an alias has no constructors to expose",
+                name
+            ),
             Error::TypeDeclaredTwice(name, _, _) => {
                 format!("the type `{}` is declared twice in this module", name)
             }
@@ -3894,8 +4026,11 @@ impl PhaseError for Error {
             Error::RefutableLetPattern(_) => {
                 "the pattern of this `let` binding can fail to match".to_owned()
             }
-            Error::LetAnnotationVariable(name, _) => format!(
-                "the annotation of `{}` names a type variable, which a `let` binding's annotation cannot do yet",
+            Error::RefutableLambdaPattern(_) => {
+                "the pattern of this lambda's parameter can fail to match".to_owned()
+            }
+            Error::LetAnnotationContext(name, _) => format!(
+                "the annotation of `{}` has a context, which a `let` binding's annotation cannot have",
                 name
             ),
             Error::LetAnnotationOfPatternVariable(name, _, _) => format!(
@@ -3985,6 +4120,28 @@ impl PhaseError for Error {
                 labels
             }
             Error::InfixReferenceInvalidValue(_, _, span) => primary(span, "declared here"),
+            Error::InfixFunctionNotAnnotated(operator, function, infix_span, declared_span) => {
+                let mut labels = primary(
+                    declared_span,
+                    &format!("`{}` needs a type annotation", function),
+                );
+                labels.extend(secondary(
+                    infix_span,
+                    format!("`{}` is declared as `{}` here", operator, function),
+                ));
+                labels
+            }
+            Error::InfixFunctionNotBinary(operator, function, _, infix_span, annotation_span) => {
+                let mut labels = primary(
+                    annotation_span,
+                    &format!("this type of `{}` takes fewer than two arguments", function),
+                );
+                labels.extend(secondary(
+                    infix_span,
+                    format!("`{}` is declared as `{}` here", operator, function),
+                ));
+                labels
+            }
             Error::InfixDeclaredTwice(operator, span, first) => {
                 let mut labels = primary(
                     span,
@@ -4401,6 +4558,17 @@ impl PhaseError for Error {
                 span,
                 &format!("`{}` is not a parameter of the declaration", variable),
             ),
+            Error::RecursiveAlias(members) => members
+                .iter()
+                .flat_map(|(name, span)| primary(span, &format!("`{}` is declared here", name)))
+                .collect(),
+            Error::AliasVariableUnbound(variable, _, span) => primary(
+                span,
+                &format!("`{}` is not a parameter of the alias", variable),
+            ),
+            Error::AliasExposedWithConstructors(_, span) => {
+                primary(span, "exposed with `(..)` here")
+            }
             Error::TypeDeclaredTwice(name, span, first) => {
                 let mut labels =
                     primary(span, &format!("`{}` is declared a second time here", name));
@@ -4564,11 +4732,11 @@ impl PhaseError for Error {
                 }));
                 labels
             }
-            Error::RefutableLetPattern(span) => primary(
+            Error::RefutableLetPattern(span) | Error::RefutableLambdaPattern(span) => primary(
                 span,
                 "this part of the pattern does not match every value of its type",
             ),
-            Error::LetAnnotationVariable(_, span) => primary(span, "annotated here"),
+            Error::LetAnnotationContext(_, span) => primary(span, "annotated here"),
             Error::LetAnnotationOfPatternVariable(name, annotation, pattern) => {
                 let mut labels = primary(annotation, "annotated here");
                 labels.extend(pattern.span().map(|s| SpanLabel {
@@ -4593,6 +4761,9 @@ impl PhaseError for Error {
                 name,
                 imported_from(imports)
             )],
+            Error::InfixFunctionNotBinary(..) => vec![
+                "an operator's function has a type of the shape `a -> b -> c`".to_owned(),
+            ],
             Error::VariantNotFound(name, _, _, true) => vec![format!(
                 "`{}` is an imported module, not a constructor; a name a module declares is written `{}.name`",
                 name.last_segment(),
@@ -4649,6 +4820,17 @@ impl PhaseError for Error {
                 "a facade signature may only name a type whose values a target can decide from the value alone, which admits the primitives, tuples, records and union types applied to admitted types"
                     .to_owned(),
             ],
+            Error::RecursiveAlias(_) => vec![
+                "an alias is another spelling of the type after its `=`; a recursive type is a `type` declaration, with a constructor"
+                    .to_owned(),
+            ],
+            Error::AliasVariableUnbound(variable, alias, _) => vec![format!(
+                "to use `{}`, add it to the parameters written after `{}`",
+                variable, alias
+            )],
+            Error::AliasExposedWithConstructors(name, _) => {
+                vec![format!("write `{}` without `(..)`", name)]
+            }
             Error::VariantVariableUnbound(variable, tpe, _) => vec![format!(
                 "a variant may use only the variables the declaration lists after the type's name; to use `{}`, add it to that list of `{}`",
                 variable, tpe
@@ -4764,8 +4946,12 @@ impl PhaseError for Error {
                 "a `let` has nowhere to go when its pattern does not match, so match on the value with `case … of` instead"
                     .to_owned(),
             ],
-            Error::LetAnnotationVariable(..) => vec![
-                "annotate it with types that name no variable, or leave the annotation out and let its type be inferred"
+            Error::RefutableLambdaPattern(..) => vec![
+                "a lambda has one body and nowhere to go when its parameter does not match, so take a variable and match on it with `case … of` in the body"
+                    .to_owned(),
+            ],
+            Error::LetAnnotationContext(..) => vec![
+                "remove the context, or move the binding to a declaration of its own, whose annotation can have one"
                     .to_owned(),
             ],
             Error::LetAnnotationOfPatternVariable(..) => vec![
@@ -4912,6 +5098,7 @@ fn export_type_noun(tpe: &ExportType) -> &'static str {
         ExportType::Infix => "infix operator",
         ExportType::UnionPublic | ExportType::UnionPrivate => "type",
         ExportType::Class => "class",
+        ExportType::Alias => "type",
     }
 }
 
@@ -5240,12 +5427,15 @@ pub fn canonicalize(
 /// 3](../../../docs/decisions/dec-23.md#3--an-error-that-restates-a-reported-failure-is-dropped-by-a-flag-on-the-scope)).
 /// Each sub-pass's errors are filtered by the flag as it stood **before** that sub-pass
 /// ran: a declaration's own failure is reported, and what it makes incomplete is
-/// everything after it. A failed `infix` declaration makes the scope incomplete for
+/// everything after it. A failed `type alias` declaration makes the scope incomplete for
+/// everything after the aliases but the `infix` declarations, which an alias supplies
+/// nothing to, a failed `infix` declaration for
 /// everything after the infixes, a failed `type` declaration for everything after the
 /// types, a failed `class` declaration for the values, the bindings of the classes and
 /// the instances, and the `exposing` list, a derivation that failed its checks for the
 /// instances, and the `exposing` list, and a failed `instance` declaration for the
-/// `exposing` list. A `module foreign` facade that declares a `type` or an `infix` is the
+/// `exposing` list. A `module foreign` facade that declares a `type`, a `type alias` or an
+/// `infix` is the
 /// exception to the order: the declaration is never registered, so the scope is incomplete
 /// from the facade's own signatures on. Dropping an error does not make
 /// its declaration sound. A declaration the dropped error broke is left out all the same;
@@ -5331,7 +5521,9 @@ pub fn canonicalize_recovering(
         }
     }
 
-    let (infixes, types, classes, instances, values, mut broken) = if source.binding_foreign {
+    let (infixes, types, aliases, classes, instances, values, mut broken) = if source
+        .binding_foreign
+    {
         // A `module foreign` facade runs a parallel canonicalization process as the constraints are a bit different:
         // - Only functions without bindings are authorized.
         // - Infixes and types are forbidden.
@@ -5358,7 +5550,13 @@ pub fn canonicalize_recovering(
         // names it would be reported missing: the scope is incomplete, which also reaches
         // the facade's interface and so its importers
         // ([`DEC-23` decision 3](../../../docs/decisions/dec-23.md)).
-        if !source.infixes.is_empty() || !source.types.is_empty() {
+        errors.extend(
+            source
+                .aliases
+                .iter()
+                .map(|a| Error::TypeDeclared(a.name.clone(), a.span)),
+        );
+        if !source.infixes.is_empty() || !source.types.is_empty() || !source.aliases.is_empty() {
             env.set_incomplete();
         }
         // Nor classes and instances: a facade holds signatures only.
@@ -5528,6 +5726,7 @@ pub fn canonicalize_recovering(
             HashMap::new(),
             HashMap::new(),
             HashMap::new(),
+            HashMap::new(),
             Vec::new(),
             values,
             broken,
@@ -5553,25 +5752,6 @@ pub fn canonicalize_recovering(
             })
             .collect();
 
-        let incomplete = env.is_incomplete();
-        let (infixes, infix_errors) = do_infixes(
-            &source.infixes,
-            &mut env,
-            &source.functions,
-            &members,
-            &unparsed,
-        );
-        if infix_errors
-            .iter()
-            .any(|error| !matches!(error, Error::InfixDeclaredTwice(..)))
-        {
-            // The operator the declaration would have named is missing from the scope.
-            // A repeat is no such error: the first declaration of its operator is kept, so
-            // nothing is missing, and setting the flag would drop an unrelated not-found.
-            env.set_incomplete();
-        }
-        errors.extend(without_restated(infix_errors, incomplete));
-
         // Every `type` declaration of this module is in scope for every one of
         // them, its own body included, so all of their names are registered
         // before any body is canonicalized. Doing it as `do_types` produced each
@@ -5583,16 +5763,47 @@ pub fn canonicalize_recovering(
         //
         // Only a name's first declaration is registered, the one `do_types` keeps: a
         // repeat's arity would otherwise replace the first's, and the first's own
-        // correct use of itself would be reported against the repeat's arity.
-        let mut registered: HashSet<&Name> = HashSet::new();
+        // correct use of itself would be reported against the repeat's arity. A `type
+        // alias` shares the namespace, so it can be that first declaration.
+        let first = aliases::first_declarations(source);
         for tpe in source.types.iter() {
-            if registered.insert(&tpe.name) {
+            if aliases::is_first(&first, &tpe.name, tpe.span) {
                 env.insert_declared_type(&tpe.name, tpe.type_arguments.clone());
             }
         }
 
+        // The aliases come before everything that reads a type, the `infix` check on a
+        // signature's arguments included: each use is replaced by what the alias names.
+        //
+        // The infixes are filtered by the flag as it stood before the aliases: an alias
+        // can supply no function, so one that failed restates none of their errors.
+        let before_aliases = env.is_incomplete();
+        let aliases::Aliases {
+            aliases,
+            errors: alias_errors,
+            failed,
+        } = aliases::do_aliases(&mut env, &source.aliases, &first);
+        if failed {
+            env.set_incomplete();
+        }
+        errors.extend(alias_errors);
+
+        let (infixes, infix_errors, unannotated) =
+            do_infixes(source, &mut env, &members, &unparsed);
+        if infix_errors
+            .iter()
+            .any(|error| !matches!(error, Error::InfixDeclaredTwice(..)))
+        {
+            // The operator the declaration would have named is missing from the scope.
+            // A repeat is no such error: the first declaration of its operator is kept, so
+            // nothing is missing, and setting the flag would drop an unrelated not-found.
+            env.set_incomplete();
+        }
+        errors.extend(without_restated(infix_errors, before_aliases));
+        errors.extend(unannotated);
+
         let incomplete = env.is_incomplete();
-        let (types, type_errors) = do_types(&env, &source.types);
+        let (types, type_errors) = do_types(&env, &source.types, &first);
         if type_errors
             .iter()
             .any(|error| !matches!(error, Error::TypeDeclaredTwice(..)))
@@ -5616,7 +5827,7 @@ pub fn canonicalize_recovering(
         // its members, and the instances of it, missing from the scope.
         let incomplete = env.is_incomplete();
         let (declared, mut class_errors) =
-            classes::declare_classes(&mut env, &source.classes, &source.types);
+            classes::declare_classes(&mut env, &source.classes, &first);
         let mut signatures = Vec::new();
         for (index, name, variable) in declared {
             let class = &source.classes[index];
@@ -5686,7 +5897,15 @@ pub fn canonicalize_recovering(
         binding_errors.extend(unresolved);
         errors.extend(without_restated(binding_errors, incomplete));
 
-        (infixes, types, canonical_classes, instances, values, broken)
+        (
+            infixes,
+            types,
+            aliases,
+            canonical_classes,
+            instances,
+            values,
+            broken,
+        )
     };
 
     // A value only a failed chunk declares has no `parser::Function` for either branch
@@ -5766,6 +5985,7 @@ pub fn canonicalize_recovering(
             exposing_span: source.exposing_span,
             infixes,
             types,
+            aliases,
             classes,
             instances,
             imported_instances: env.imported_instances().to_vec(),
@@ -6154,6 +6374,9 @@ fn collect_top_level_refs(expr: &Expression, out: &mut Vec<Name>) {
             }
             collect_top_level_refs(body, out);
         }
+        // A lambda's body runs only when the lambda is applied, which code that was handed
+        // it can do, so its references are the enclosing body's (`dependency_graph`).
+        ExpressionKind::Lambda(_, body) => collect_top_level_refs(body, out),
         ExpressionKind::Tuple(tuple) => {
             for e in tuple.iter() {
                 collect_top_level_refs(e, out);
@@ -6190,9 +6413,10 @@ fn collect_top_level_refs(expr: &Expression, out: &mut Vec<Name>) {
 /// A body that mentions `v` twice gives one edge.
 ///
 /// Shared by [`check_self_dependency`], which asks which strongly-connected components hold
-/// a parameterless binding and a cycle, and [`initialisation_order`] (`GEN-7`), which
-/// orders the components — one edge set read by two passes, rather than two graphs built
-/// from the same rule.
+/// a parameterless binding and a cycle, [`initialisation_order`] (`GEN-7`), which orders
+/// the components, and [`inference_groups`], which asks for the components of the
+/// unannotated declarations alone — one edge set read by three passes, rather than three
+/// graphs built from the same rule.
 ///
 /// Nodes are added in name-sorted order, not `values`' raw `HashMap` iteration order, so
 /// node indices — and everything `petgraph` derives from them, such as the order
@@ -6230,6 +6454,33 @@ fn dependency_graph(values: &HashMap<Name, Value>) -> DiGraph<(&Name, &Value), (
     }
 
     graph
+}
+
+/// The declarations of `values` written without an annotation, grouped and ordered the way
+/// their types are inferred: one group per strongly-connected component of
+/// [`dependency_graph`] with the annotated declarations taken out, every group after the
+/// groups it mentions. A group is one declaration unless declarations name each other in
+/// a cycle, and lists its members by name.
+///
+/// An annotated declaration is no part of it because a reference to one reads its
+/// annotation: it has a type before any body is read, so a cycle through it is no cycle
+/// here. This is [`let_groups`]' question asked of a module.
+pub(crate) fn inference_groups(values: &HashMap<Name, Value>) -> Vec<Vec<&Name>> {
+    let graph = dependency_graph(values).filter_map(
+        |_, &(name, value)| matches!(value, Value::Value { .. }).then_some(name),
+        |_, _| Some(()),
+    );
+
+    // `tarjan_scc` returns a component after every component it has an edge to, and an
+    // edge goes from a declaration to one it mentions.
+    petgraph::algo::tarjan_scc(&graph)
+        .into_iter()
+        .map(|component| {
+            let mut names: Vec<&Name> = component.into_iter().map(|idx| graph[idx]).collect();
+            names.sort();
+            names
+        })
+        .collect()
 }
 
 /// `LANG-35`: a strict, parameterless binding is evaluated once, before the program runs,
@@ -6598,14 +6849,21 @@ fn annotation(env: &RootEnvironment, function: &parser::Function) -> Annotation 
         return Annotation::Absent;
     };
 
+    let tpe = Type::from_parser_type(env, written);
+
+    // A variable an alias drops is not one the type mentions.
+    let mut mentioned = classes::written_variables(written);
+    if let Ok(tpe) = &tpe {
+        mentioned.retain(|variable| classes::mentions(tpe, variable));
+    }
     let context = classes::constraints(
         env,
         function.context.as_ref(),
-        &classes::written_variables(written),
+        &mentioned,
         Error::ConstraintVariableNotInType,
     );
 
-    match (context, Type::from_parser_type(env, written)) {
+    match (context, tpe) {
         (Ok(context), Ok(tpe)) => Annotation::Canonical(tpe, context),
         (context, tpe) => {
             let mut errors = context.err().unwrap_or_default();
@@ -6782,8 +7040,8 @@ const CLAUSE_PARAMETER: &str = "$clause$";
 /// have to try a later clause when an earlier parameter's match fails further in — within
 /// the arities [`Tuple`] has.
 ///
-/// Each branch is marked [`CaseBranch::of_clause`], so that [`exhaustiveness::check`] leaves
-/// the `case` to the declaration's own coverage rule, which is `LANG-93`'s.
+/// Each branch is marked [`CaseBranch::of_clause`], so that [`exhaustiveness::check`] speaks
+/// of the declaration's clauses rather than of a `case`.
 fn clauses_body(
     env: &dyn Environment,
     name: &Name,
@@ -6882,6 +7140,7 @@ fn clauses_body(
 /// `nodes` as the one node a `case` over a declaration's parameters matches, or has a
 /// branch match: `unit()` for none, the node itself for one, a tuple of two or three,
 /// and for more the first two with the packing of the rest as the third.
+/// [`CaseBranch::clause_patterns`] is the inverse.
 fn pack<T>(nodes: Vec<T>, unit: &dyn Fn() -> T, tuple: &dyn Fn(Tuple<T>) -> T) -> T {
     let mut nodes = nodes.into_iter();
 
@@ -7029,19 +7288,18 @@ fn one_or_many(mut errors: Vec<Error>) -> Error {
 fn do_types(
     env: &dyn Environment,
     types: &[parser::UnionType],
+    first_of_each: &HashMap<&Name, NodeSpan>,
 ) -> (HashMap<Name, UnionType>, Vec<Error>) {
-    // Each name's first declaration, so a second one can say where the first was.
-    let mut declared: HashMap<Name, NodeSpan> = HashMap::new();
-
     let iter = types.iter().map(|tpe| {
         let tpe_name = tpe.name.clone();
 
         // The first declaration of a name is the one the module keeps: the second would
         // otherwise replace it in the map this returns, taking its constructors with it.
-        if let Some(first) = declared.get(&tpe_name) {
+        if let Some(first) = first_of_each.get(&tpe_name)
+            && !aliases::is_first(first_of_each, &tpe_name, tpe.span)
+        {
             return Err(Error::TypeDeclaredTwice(tpe_name, tpe.span, *first));
         }
-        declared.insert(tpe_name.clone(), tpe.span);
 
         // The declaration is this module's, so this is where its variants learn
         // which module the type they build belongs to (`AST-4`).
@@ -7170,20 +7428,27 @@ fn do_types(
 }
 
 /// Canonicalize every `infix` declaration of a module, registering each one that names a
-/// function this module declares, beside the errors of those that do not. A function
-/// `unparsed` names is declared, though nothing of it parsed, and so is a member of one of
-/// the module's classes, `members`.
+/// function this module declares, or a member of one of its classes, `members`, whose
+/// declared type takes two arguments or more. A function `unparsed` names is declared,
+/// though nothing of it parsed. Beside them come the errors of the declarations that are
+/// not registered, and then those of the registered ones whose function has no
+/// annotation.
+///
+/// An unannotated function's operator is registered, since the operator works with the
+/// type inferred for it. An operator over a function of fewer than two arguments is not,
+/// so its uses are not reported a second time. A function the `exposing` header reaches is
+/// left to `do_exports`, which reports the missing annotation itself.
 fn do_infixes(
-    infixes: &[parser::Infix],
+    source: &parser::Module,
     env: &mut RootEnvironment,
-    functions: &[parser::Function],
     members: &[(&Name, &Name, NodeSpan)],
     unparsed: &HashMap<Name, Vec<NodeSpan>>,
-) -> (HashMap<Name, Infix>, Vec<Error>) {
+) -> (HashMap<Name, Infix>, Vec<Error>, Vec<Error>) {
     // Each operator's first declaration, so a second one can say where the first was.
     let mut declared: HashMap<Name, NodeSpan> = HashMap::new();
+    let mut unannotated = Vec::new();
 
-    let iter = infixes.iter().map(|infix| {
+    let iter = source.infixes.iter().map(|infix| {
         let op_name = infix.operator.clone();
         let function_name = infix.function_name.clone();
 
@@ -7195,33 +7460,111 @@ fn do_infixes(
         }
         declared.insert(op_name.clone(), infix.span);
 
-        let function_exist = functions.iter().any(|f| f.name == infix.function_name)
-            || unparsed.contains_key(&infix.function_name)
-            || members
-                .iter()
-                .any(|(member, _, _)| **member == infix.function_name);
+        // A member's type is its class's signature, whatever else is declared under
+        // its name.
+        let member = members.iter().any(|(name, _, _)| **name == function_name);
+        let function = source.functions.iter().find(|f| f.name == function_name);
 
-        if function_exist {
-            let infix = Infix {
-                associativity: infix.associativity,
-                precedence: infix.precedence,
-                function_name,
-                span: infix.span,
-            };
-
-            env.insert_local_infix(op_name.clone(), infix.clone());
-
-            Ok((op_name, infix))
-        } else {
-            Err(Error::InfixReferenceInvalidValue(
+        if !member && function.is_none() && !unparsed.contains_key(&function_name) {
+            return Err(Error::InfixReferenceInvalidValue(
                 op_name,
                 function_name,
                 infix.span,
-            ))
+            ));
         }
+
+        let annotation = if member {
+            member_signature(&source.classes, &function_name)
+                .map(|signature| (&signature.tpe, signature.span))
+        } else {
+            function.and_then(|f| f.tpe.as_ref().map(|tpe| (tpe, f.annotation_span)))
+        };
+
+        match annotation {
+            Some((tpe, annotation_span)) => {
+                if let Some(arguments) = argument_count(env, tpe)
+                    && arguments < 2
+                {
+                    return Err(Error::InfixFunctionNotBinary(
+                        op_name,
+                        function_name,
+                        arguments,
+                        infix.span,
+                        annotation_span,
+                    ));
+                }
+            }
+            // The annotation of a function a failed chunk names may be that chunk.
+            None => {
+                if let Some(function) = function
+                    && !unparsed.contains_key(&function_name)
+                    && !exposing_reaches(&source.exposing, &op_name, &function_name)
+                {
+                    unannotated.push(Error::InfixFunctionNotAnnotated(
+                        op_name.clone(),
+                        function_name.clone(),
+                        infix.span,
+                        function.span,
+                    ));
+                }
+            }
+        }
+
+        let infix = Infix {
+            associativity: infix.associativity,
+            precedence: infix.precedence,
+            function_name,
+            span: infix.span,
+        };
+
+        env.insert_local_infix(op_name.clone(), infix.clone());
+
+        Ok((op_name, infix))
     });
 
-    collect_partial(iter)
+    let (infixes, errors) = collect_partial(iter);
+    (infixes, errors, unannotated)
+}
+
+/// The signature the first class of `classes` to declare the member `name` gives it.
+fn member_signature<'a>(
+    classes: &'a [parser::ClassDecl],
+    name: &Name,
+) -> Option<&'a parser::FunType> {
+    classes
+        .iter()
+        .flat_map(|class| class.members.iter())
+        .find_map(|member| match member {
+            parser::ClassMember::Signature(signature) if signature.name == *name => Some(signature),
+            _ => None,
+        })
+}
+
+/// How many arguments the type `tpe` takes: the arrows written, and the ones a type alias
+/// after the last of them names. `None` when that last type does not resolve, so the count is
+/// not known; the annotation that holds it is what reports why.
+fn argument_count(env: &dyn Environment, tpe: &parser::Type) -> Option<usize> {
+    let mut tpe = tpe;
+    let mut count = 0;
+    while let parser::TypeKind::Arrow(_, result) = &tpe.kind {
+        count += 1;
+        tpe = result;
+    }
+    Type::from_parser_type(env, tpe)
+        .ok()
+        .map(|result| count + result.arrow_count())
+}
+
+/// Whether the module header exposes `function`, by its own name or through `operator`.
+fn exposing_reaches(exposing: &parser::Exposing, operator: &Name, function: &Name) -> bool {
+    match exposing {
+        parser::Exposing::Open => true,
+        parser::Exposing::Explicit(entries) => entries.iter().any(|entry| match &entry.kind {
+            parser::ExposedKind::Lower(name) => name == function,
+            parser::ExposedKind::Operator(name) => name == operator,
+            parser::ExposedKind::Upper(..) => false,
+        }),
+    }
 }
 
 // The `Lower`, `Upper` and `Operator` arms below check that the name they name is one this
@@ -7341,7 +7684,14 @@ fn do_exports(
                 // report on success differs.
                 parser::ExposedKind::Upper(name, parser::Privacy::Public) => {
                     if declares_type(env, name) {
-                        Ok((name.clone(), ExportType::UnionPublic))
+                        if declares_alias(env, name) {
+                            Err(Error::AliasExposedWithConstructors(
+                                name.clone(),
+                                exposed.span,
+                            ))
+                        } else {
+                            Ok((name.clone(), ExportType::UnionPublic))
+                        }
                     } else if env.find_class(name).is_some() {
                         Err(Error::ClassExposedWithConstructors(
                             name.clone(),
@@ -7358,7 +7708,11 @@ fn do_exports(
                 }
                 parser::ExposedKind::Upper(name, parser::Privacy::Private) => {
                     if declares_type(env, name) {
-                        Ok((name.clone(), ExportType::UnionPrivate))
+                        if declares_alias(env, name) {
+                            Ok((name.clone(), ExportType::Alias))
+                        } else {
+                            Ok((name.clone(), ExportType::UnionPrivate))
+                        }
                     } else if let Some(provided) = env.find_class(name) {
                         // A class an import brought into scope is one this module
                         // may not re-export
@@ -7432,6 +7786,13 @@ fn declares_type(env: &RootEnvironment, name: &Name) -> bool {
     env.find_type(name)
         .and_then(Provided::single)
         .is_some_and(|declared| classes::declaring_module(&declared.name) == *env.module_name())
+}
+
+/// Whether the type `name` in scope is a type alias.
+fn declares_alias(env: &RootEnvironment, name: &Name) -> bool {
+    env.find_type(name)
+        .and_then(Provided::single)
+        .is_some_and(|declared| declared.alias.is_some())
 }
 
 /// The imports that took the value `name` in, for the note on the `ExportNotFound` that

@@ -664,14 +664,17 @@ fn independent_parameterless_bindings_come_back_in_name_sorted_order() {
 ///
 /// A backend handed only the declarations that worked cannot tell a module it may emit
 /// whole from one that quietly lost a declaration, which is the mistake `DEC-18`'s first
-/// decision is about. `helper` below calls `lift`, which has no annotation, so the typer
-/// holds no type for it and checks nothing of `helper`: it is exactly such a declaration.
+/// decision is about. `helper` below calls `lift`, whose body does not check, so `lift` has
+/// no type and nothing of `helper` is checked: it is exactly such a declaration. The error
+/// is `lift`'s, and it stands behind both entries.
 ///
 /// Mutation-checked by dropping the `unchecked.push` in `ir::build`'s catch-all arm:
-/// `helper` then goes missing from both lists and the count assertion goes red.
+/// `helper` then goes missing from both lists and the count assertion goes red; and by
+/// answering `false` from `declares`: `helper` is no longer `reported`.
 #[test]
 fn a_declaration_with_no_ir_is_named_rather_than_dropped() {
-    let module = ir_of(indoc! {r#"
+    let interfaces = HashMap::from([basics_interface(), char_interface()]);
+    let source = parse_source(indoc! {r#"
         module Test exposing (answer)
 
         answer : Int
@@ -679,20 +682,26 @@ fn a_declaration_with_no_ir_is_named_rather_than_dropped() {
           1
 
         lift x =
-          x
+          if 1 then x else x
 
         helper : Int
         helper =
           lift 1
     "#});
+    let module = match check_module_recovering(&test_package(), &interfaces, &source) {
+        zelkova_compiler::dependencies::Outcome::Module(module, _) => module.ir,
+        zelkova_compiler::dependencies::Outcome::Failed(error) => {
+            panic!("expected a module beside its errors, got {:?}", error)
+        }
+    };
 
     assert_eq!(
         module
             .unchecked
             .iter()
-            .map(|entry| entry.name.as_str().to_string())
+            .map(|entry| (entry.name.as_str().to_string(), entry.reported))
             .collect::<Vec<_>>(),
-        vec!["helper".to_string()],
+        vec![("helper".to_string(), true), ("lift".to_string(), true)],
     );
     assert_eq!(
         module
@@ -700,7 +709,7 @@ fn a_declaration_with_no_ir_is_named_rather_than_dropped() {
             .iter()
             .map(|entry| entry.name.as_str().to_string())
             .collect::<Vec<_>>(),
-        vec!["answer".to_string(), "lift".to_string()],
+        vec!["answer".to_string()],
     );
 }
 
@@ -1901,6 +1910,13 @@ fn walk<'a>(term: &'a TypedTerm, into: &mut Vec<&'a TypedTerm>) {
                 walk(branch, into);
             }
         }
+        TypedTermKind::Fun { body, .. } => walk(body, into),
+        TypedTermKind::Let { groups, body } => {
+            for binding in groups.iter().flatten() {
+                walk(&binding.value, into);
+            }
+            walk(body, into);
+        }
         TypedTermKind::Tuple(tuple) => tuple.iter().for_each(|element| walk(element, into)),
         _ => {}
     }
@@ -2609,6 +2625,46 @@ fn a_use_at_the_functions_own_variable_is_resolved_in_the_copy() {
     let classes = module_named(&modules, "Classes");
     let same = declaration(&classes.ir, "same");
     assert_eq!(use_context(body(same, "same")), same.context.as_slice());
+}
+
+/// A `let` binding annotated with the declaration's constrained variable is at that
+/// variable: its use of `same` is answered by the declaration's context, and is resolved
+/// in the copy of the declaration as a use in the declaration's own body is.
+///
+/// Mutation-checked by translating each annotation from an empty map in
+/// `value_to_term_and_annotation`: `a` is then the binding's own and the module does not
+/// check.
+#[test]
+fn a_use_in_a_let_binding_at_the_functions_variable_is_resolved_in_the_copy() {
+    let main = indoc! {r#"
+        module Main exposing (..)
+
+        import Classes exposing (..)
+
+        outer : Eq a => a -> Bool
+        outer v =
+          let
+            against : a -> Bool
+            against x =
+              same x v
+          in
+          against v
+
+        use : Bool
+        use =
+          outer 1
+    "#};
+    let modules = specialised_package(&[SPECIALISED_CLASSES, main]);
+
+    assert_eq!(
+        specs(&modules, "Main"),
+        vec!["outer [Int]".to_string(), "same [Int]".to_string()]
+    );
+    let outer = &module_named(&modules, "Main").ir.specialisations[0];
+    assert_eq!(
+        resolutions(&outer.declaration.body.as_ref().unwrap().expression),
+        vec!["spec 1".to_string()]
+    );
 }
 
 /// A use through an instance with a context asks for the member at the type the instance's
@@ -4471,7 +4527,7 @@ fn the_body_of_a_let_in_tail_position_is_a_self_tail_call() {
 ///
 /// Mutation-checked by passing `tail` instead of `false` to both a `Fun`'s body and a `let`
 /// binding's value in `Walk::term`: `count acc x` is marked. Either change alone leaves it
-/// green, since each rule hides the other's mistake while the language has no lambda: the
+/// green, since each rule hides the other's mistake for a binding written this way: the
 /// `let` arm already hands the `Fun` a false bit, and the `Fun` arm already hands its body one.
 #[test]
 fn a_self_call_inside_a_let_bound_function_is_not_a_self_tail_call() {
@@ -5173,5 +5229,81 @@ fn every_role_takes_the_parameters_the_answer_has_arrows() {
          Nil -> case $right of { \
          Nil -> case $p1 of { n -> n }; \
          (Pair _ _) -> case Position 1 of { i -> case Position 0 of { j -> case $p1 of { n -> n } } } } }"
+    );
+}
+
+// ── LANG-34: what a lambda is ─────────────────────────────────────────────────
+
+/// A lambda is a `Fun` in the body, one per parameter, and never one of the declaration's own
+/// parameters, whose number is what the source wrote before the `=`. One written as a pattern
+/// is a match on `$0`, whichever parameter it is.
+///
+/// Mutation-checked by peeling every leading `Fun` off a declaration in `ir::build`, with no
+/// regard to its arity: `keepFirst` loses the lambda.
+#[test]
+fn a_lambda_is_a_function_in_the_body() {
+    let module = ir_of(indoc! {r#"
+        module Test exposing (..)
+
+        keepFirst : Int -> Int -> Int -> Int
+        keepFirst a =
+          \b (c) -> a
+
+        second : (Int, Int) -> Int
+        second =
+          \(_, b) -> b
+    "#});
+
+    let keep_first = declaration(&module, "keepFirst");
+    assert_eq!(keep_first.arity, 1);
+    assert_eq!(shown(body(keep_first, "keepFirst")), "fun b -> fun c -> a");
+
+    let second = declaration(&module, "second");
+    assert_eq!(second.arity, 0);
+    assert_eq!(
+        shown(body(second, "second")),
+        "fun $0 -> case $0 of { (_, b) -> b }"
+    );
+}
+
+/// A member and a constrained function used in a lambda are resolved as anywhere else, inside
+/// a declaration that is itself copied as in one that is not.
+///
+/// Mutation-checked by making the `Fun` arm of `ir::specialise`'s reader read nothing: the
+/// uses in the lambdas stay as they were written.
+#[test]
+fn a_class_is_resolved_inside_a_lambda() {
+    let main = indoc! {r#"
+        module Main exposing (..)
+
+        import Classes exposing (..)
+
+        member : Int -> Bool
+        member =
+          \n -> eq n 1
+
+        differs : Eq a => a -> a -> Bool
+        differs x =
+          \y -> same x y
+
+        use : Bool
+        use =
+          differs True False
+    "#};
+    let modules = specialised_package(&[SPECIALISED_CLASSES, main]);
+    let main = module_named(&modules, "Main");
+
+    assert_eq!(
+        resolutions(body(declaration(&main.ir, "member"), "member")),
+        vec!["Eq@Int.eq of Classes".to_string()]
+    );
+    assert_eq!(
+        specs(&modules, "Main"),
+        vec!["differs [Bool]".to_string(), "same [Bool]".to_string()]
+    );
+    let differs = &main.ir.specialisations[0].declaration;
+    assert_eq!(
+        resolutions(body(differs, "differs")),
+        vec!["spec 1".to_string()]
     );
 }

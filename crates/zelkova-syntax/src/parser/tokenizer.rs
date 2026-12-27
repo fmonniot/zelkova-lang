@@ -67,6 +67,10 @@ pub enum Token {
     /// has the reason this is a token of its own.
     SpacedDot,
     DotDot,
+    /// `\`, which opens a lambda, `\x -> x`. It is one character with one job: no
+    /// operator name holds it (`docs/decisions/dec-32.md`, decision 6), so an operator
+    /// written against it ends where it stands and `<\x` is `<` and then a lambda.
+    Backslash,
     Underscore,
     Colon,
     Pipe,
@@ -104,6 +108,7 @@ pub enum Token {
     Unsafe,
     Where,
     Derived,
+    Alias,
 
     // Layout
     OpenBlock,
@@ -163,6 +168,7 @@ impl fmt::Display for Token {
             Token::FatArrow => f.write_str("=>"),
             Token::Dot | Token::AccessorDot | Token::SpacedDot => f.write_str("."),
             Token::DotDot => f.write_str(".."),
+            Token::Backslash => f.write_str("\\"),
             Token::Underscore => f.write_str("_"),
             Token::Colon => f.write_str(":"),
             Token::Pipe => f.write_str("|"),
@@ -190,6 +196,7 @@ impl fmt::Display for Token {
             Token::Unsafe => f.write_str("unsafe"),
             Token::Where => f.write_str("where"),
             Token::Derived => f.write_str("derived"),
+            Token::Alias => f.write_str("alias"),
             Token::OpenBlock => f.write_str("the start of an indented block"),
             Token::CloseBlock => f.write_str("the end of the block"),
         }
@@ -241,6 +248,7 @@ impl Token {
                 | Token::Unsafe
                 | Token::Where
                 | Token::Derived
+                | Token::Alias
         )
     }
 
@@ -290,6 +298,7 @@ impl Token {
             // Both are a `.` the user writes; what follows it is what tells them apart.
             "." => "`.` followed by a name".to_owned(),
             "accessor dot" => "a `.name` accessor".to_owned(),
+            "backslash" => "`\\`".to_owned(),
             // No production accepts it, so no list holds it; it is described all the same
             // so that the grammar's every terminal is.
             "spaced dot" => "a `.` with a space beside it".to_owned(),
@@ -325,6 +334,7 @@ impl Token {
             | Token::AccessorDot
             | Token::SpacedDot
             | Token::DotDot
+            | Token::Backslash
             | Token::Underscore
             | Token::Colon
             | Token::Pipe
@@ -351,7 +361,8 @@ impl Token {
             | Token::Foreign
             | Token::Unsafe
             | Token::Where
-            | Token::Derived => true,
+            | Token::Derived
+            | Token::Alias => true,
         }
     }
 
@@ -377,6 +388,7 @@ impl Token {
             | Token::Unsafe
             | Token::Where
             | Token::Derived
+            | Token::Alias
             | Token::Integer { .. }
             | Token::Float { .. }
             | Token::Char { .. }
@@ -397,6 +409,7 @@ impl Token {
             | Token::AccessorDot
             | Token::SpacedDot
             | Token::DotDot
+            | Token::Backslash
             | Token::Underscore
             | Token::Colon
             | Token::Pipe
@@ -453,6 +466,7 @@ fn keyword(s: &str) -> Option<Token> {
         "unsafe" => Some(Token::Unsafe),
         "where" => Some(Token::Where),
         "derived" => Some(Token::Derived),
+        "alias" => Some(Token::Alias),
 
         _ => None,
     }
@@ -475,7 +489,6 @@ fn is_operator_char(c: char) -> bool {
             | '>'
             | '?'
             | '@'
-            | '\\'
             | '^'
             | '|'
             | '~'
@@ -531,8 +544,8 @@ pub enum TokenizerErrorType {
     /// *Integers* in `docs/spec/lexical-structure.md` makes a literal outside that range
     /// an error. `docs/decisions/dec-16.md` is the argument for that width.
     IntegerOverflow,
-    /// A numeric literal (`consume_number`) contains a second `.` — `1.2.3` — which no
-    /// float grammar accepts. Raised as soon as the second point is seen, rather than
+    /// A numeric literal (`consume_number`) contains a second `.` that a digit follows —
+    /// `1.2.3` — which no float grammar accepts. Raised as soon as the second point is seen, rather than
     /// handed to `f64::from_str` on a buffer no error message could describe precisely
     /// (`BUG-12`).
     MultipleDecimalPoints,
@@ -1068,6 +1081,10 @@ where
                     let spanned = self.skip_char_as(Token::Comma);
                     self.processed_tokens.push(spanned);
                 }
+                '\\' => {
+                    let spanned = self.skip_char_as(Token::Backslash);
+                    self.processed_tokens.push(spanned);
+                }
                 '_' => {
                     let spanned = self.skip_char_as(Token::Underscore);
                     self.processed_tokens.push(spanned);
@@ -1274,7 +1291,7 @@ where
     ///
     /// Every character between the quotes is taken as written, except a `\`, which
     /// begins an escape sequence ([`consume_escape`](#method.consume_escape)). A string
-    /// may not contain an unescaped line ending, so meeting one — or the end of the file
+    /// may not contain a line ending, so meeting one — or the end of the file
     /// — before the closing quote is a `StringNotClosedError`; the line ending itself is
     /// left unconsumed, and the next poll resumes from it. A horizontal tab and a
     /// carriage return are rejected inside a string exactly as they are anywhere else
@@ -1572,7 +1589,10 @@ where
     ///
     /// The accumulation loop only ever puts ASCII digits and at most one `.` into
     /// `buf`, and a `.` only when an ASCII digit follows it, so `buf` never ends in
-    /// one (`docs/spec/lexical-structure.md`, *Floats*). Rust's float grammar accepts
+    /// one (`docs/spec/lexical-structure.md`, *Floats*). A second `.` that an ASCII
+    /// digit follows is [`TokenizerErrorType::MultipleDecimalPoints`]; a `.` that
+    /// none follows ends the literal (*Numeric literals that are rejected*, in the
+    /// same chapter). Rust's float grammar accepts
     /// every such string, so `f64::from_str` cannot fail on it; `i64::from_str` still
     /// can, on sheer magnitude. Both `from_str` calls at the end nevertheless report their failure
     /// as an error: before this tightened the loop to `is_ascii_digit`,
@@ -1596,10 +1616,11 @@ where
             if c.is_ascii_digit() {
                 buf.push(c);
             } else if c == '.' {
-                // A float has a digit on each side of its point. Without one after
-                // it the `.` is not part of this literal: it is left in the input
-                // as punctuation, and the integer ends here.
-                if !is_float && !self.lookahead.1.is_some_and(|next| next.is_ascii_digit()) {
+                // A `.` continues the literal only when a digit follows it, before
+                // the fraction and after it alike. Otherwise it is not part of this
+                // literal: it is left in the input as punctuation, and the number
+                // ends here.
+                if !self.lookahead.1.is_some_and(|next| next.is_ascii_digit()) {
                     break;
                 }
                 if is_float {
@@ -1750,6 +1771,7 @@ mod tests {
             Token::FatArrow => "=>".to_string(),
             Token::Dot | Token::AccessorDot | Token::SpacedDot => ".".to_string(),
             Token::DotDot => "..".to_string(),
+            Token::Backslash => "\\".to_string(),
             Token::Underscore => "_".to_string(),
             Token::Colon => ":".to_string(),
             Token::Pipe => "|".to_string(),
@@ -1777,6 +1799,7 @@ mod tests {
             Token::Unsafe => "unsafe".to_string(),
             Token::Where => "where".to_string(),
             Token::Derived => "derived".to_string(),
+            Token::Alias => "alias".to_string(),
             Token::OpenBlock => "the start of an indented block".to_string(),
             Token::CloseBlock => "the end of the block".to_string(),
         }
@@ -1812,6 +1835,7 @@ mod tests {
             Token::AccessorDot,
             Token::SpacedDot,
             Token::DotDot,
+            Token::Backslash,
             Token::Underscore,
             Token::Colon,
             Token::Pipe,
@@ -1839,6 +1863,7 @@ mod tests {
             Token::Unsafe,
             Token::Where,
             Token::Derived,
+            Token::Alias,
             Token::OpenBlock,
             Token::CloseBlock,
         ];
@@ -2006,7 +2031,7 @@ mod tests {
         assert_eq!(
             soft,
             [
-                "left", "right", "non", "foreign", "unsafe", "where", "derived"
+                "left", "right", "non", "foreign", "unsafe", "where", "derived", "alias"
             ]
         );
     }
@@ -2261,18 +2286,13 @@ mod tests {
         }
     }
 
-    /// Neighbouring spellings of a point after an integer, which the rule above decides
-    /// without anyone having asked (`LANG-3`): the guard looks only at the character
-    /// after the *first* `.`, so `1.name` is the integer `1`, a [`Token::Dot`] and `name`
-    /// (the grammar then reads a field access on a literal), and `1..2` is `1`, `..` and
-    /// `2` rather than a `MultipleDecimalPoints` error. `1.5.name` is untouched: the
-    /// guard has already let its first `.` through, so the second still ends in
-    /// `MultipleDecimalPoints`.
+    /// A `.` that no digit follows is not part of the literal before it, so `1.name` is the
+    /// integer `1`, a [`Token::Dot`] and `name` (the grammar then reads a field access on a
+    /// literal), and `1..2` is `1`, `..` and `2` rather than a `MultipleDecimalPoints` error.
     ///
     /// Verified to fail by deleting the `lookahead.1` guard at the top of
     /// `consume_number`'s `'.'` arm: `1.name` then reads as `Float { value: 1.0 }` and
-    /// `name`, and the first assertion goes red. The `1.5.name` assertion pins behaviour
-    /// the guard does not touch, so it is not affected by that mutation.
+    /// `name`, and the first assertion goes red.
     #[test]
     fn point_after_an_integer_is_decided_by_the_next_character() {
         assert_eq!(
@@ -2283,17 +2303,25 @@ mod tests {
             tokenize("1..2"),
             vec![int_token(1), Token::DotDot, int_token(2)]
         );
+    }
 
-        let items = drain_capped("1.5.name", 20);
+    /// The same rule after a fraction: the literal ends at a second `.` that no digit
+    /// follows, so `1.5.name` reads a field off `1.5` as `1.name` reads one off `1`, `1.5.`
+    /// is a float and a [`Token::SpacedDot`], and `1.5..2` is a float, `..` and `2`.
+    ///
+    /// Verified to fail by restoring the `!is_float &&` condition to the `lookahead.1`
+    /// guard in `consume_number`'s `'.'` arm: each of the three is then a
+    /// `MultipleDecimalPoints`.
+    #[test]
+    fn point_after_a_fraction_is_decided_by_the_next_character() {
         assert_eq!(
-            errors_of(&items),
-            vec![&TokenizerError::new(
-                BytePos(0),
-                BytePos(4),
-                TokenizerErrorType::MultipleDecimalPoints
-            )],
-            "got {:?}",
-            items
+            tokenize("1.5.name"),
+            vec![float_token(1.5), Token::Dot, ident_token("name")]
+        );
+        assert_eq!(tokenize("1.5."), vec![float_token(1.5), Token::SpacedDot]);
+        assert_eq!(
+            tokenize("1.5..2"),
+            vec![float_token(1.5), Token::DotDot, int_token(2)]
         );
     }
 
@@ -2452,6 +2480,26 @@ mod tests {
         assert_eq!(
             tokenize(r"f '\n' '\''"),
             vec![ident_token("f"), char_token('\n'), char_token('\'')]
+        );
+    }
+
+    /// `\` is a token of its own and in no operator: one written against it ends where it
+    /// stands (`docs/decisions/dec-32.md`, decision 6).
+    ///
+    /// Verified to fail by putting `'\\'` back in `is_operator_char` and dropping its own arm
+    /// in `consume_character`.
+    #[test]
+    fn a_backslash_is_no_operator_character() {
+        let operator = |spelling: &str| Token::Operator(spelling.to_owned());
+
+        assert_eq!(tokenize(r"\x"), vec![Token::Backslash, ident_token("x")]);
+        assert_eq!(
+            tokenize(r"<\x"),
+            vec![operator("<"), Token::Backslash, ident_token("x")]
+        );
+        assert_eq!(
+            tokenize(r"/\+"),
+            vec![operator("/"), Token::Backslash, operator("+")]
         );
     }
 

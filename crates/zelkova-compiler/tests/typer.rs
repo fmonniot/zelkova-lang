@@ -11,9 +11,12 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use zelkova_compiler::dependencies::Outcome;
 use zelkova_compiler::ir::{Solved, TypedTerm, TypedTermKind};
 use zelkova_compiler::name::Name;
-use zelkova_compiler::{CompilationError, PhaseError, SpanLabel, check_module, typer};
+use zelkova_compiler::{
+    CompilationError, PhaseError, SpanLabel, check_module, check_module_recovering, typer,
+};
 
 mod support;
 
@@ -1306,42 +1309,417 @@ fn a_typed_declaration_carries_the_types_of_its_interior() {
     assert_eq!(format!("{}", cond.tpe), "Bool");
 }
 
-/// A declaration whose body reaches a name the typer's environment does not hold is
-/// present in what comes back, marked as un-typed.
+/// A declaration that mentions one that does not type check is present in what comes back,
+/// marked as un-typed, and is not blamed: the one error is the helper's.
 ///
-/// `helper` carries no annotation, so the typer's first pass — which registers the
-/// module's *annotated* values — never puts it in the environment, and `answer`'s body
-/// cannot be inferred. Neither is a mistake in the source, so neither is an error; what
-/// it may not be is missing, because a backend handed a map without `answer` in it
-/// cannot tell that from a declaration that checked.
+/// `helper` has no annotation and its body does not check, so it has no type. `answer` also
+/// holds a mistake of its own, `'c'` where its annotation says `Int`, which is not reported
+/// either: nothing about it was checked. What `answer` may not be is missing, or typed,
+/// because a backend would take either for a declaration that checked. `through` mentions
+/// it only by way of `between`, which is walked past in its turn.
 ///
-/// `helper` itself is asserted typed, so this cannot pass by the whole map being empty.
-///
-/// Mutation-checked by restoring the bare `continue` on the
-/// `Err(ErrorKind::UnboundVariable { .. })` arm of `type_check`: `answer` goes missing
-/// and the lookup panics.
+/// Mutation-checked by putting a rejected declaration in the environment at a fresh
+/// variable: `answer` is then checked and reports its `'c'`.
 #[test]
-fn a_declaration_the_typer_cannot_resolve_comes_back_marked() {
+fn a_declaration_naming_one_that_does_not_check_comes_back_marked() {
     let source = indoc::indoc! {r#"
-        module Test exposing (answer)
-        helper = 1
+        module Test exposing (answer, through)
+        helper = if 1 then 2 else 3
         answer : Int
-        answer = helper
+        answer = if True then helper else 'c'
+        between = helper
+        through : Int
+        through = between
     "#};
 
+    let interfaces = HashMap::from([basics_interface(), char_interface()]);
+    let canonical = canonicalize_with_interfaces(source, &interfaces)
+        .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
+    let typer::TypeCheck { solved, errors, .. } =
+        typer::type_check_recovering(&canonical, &interfaces);
+
+    match errors.as_slice() {
+        [error] => assert_eq!(error.declaration.as_str(), "helper"),
+        other => panic!("expected `helper`'s error alone, got {:?}", other),
+    }
+    assert!(matches!(
+        solved.get(&Name::new("helper")),
+        Some(Solved::Rejected)
+    ));
+    for (user, named) in [
+        ("answer", "test-project:Test.helper"),
+        ("between", "test-project:Test.helper"),
+        ("through", "test-project:Test.between"),
+    ] {
+        match solved.get(&Name::new(user)) {
+            Some(Solved::UnboundName { name, .. }) => assert_eq!(name, named),
+            other => panic!("expected `{}` to be marked un-typed, got {:?}", user, other),
+        }
+    }
+}
+
+// ── BUG-55: declarations written without an annotation ───────────────────────
+
+/// A declaration that uses an unannotated helper of its own module is checked: the mistake
+/// in it is reported, under `Just` in `a + Just 2`, with the annotation that asked for the
+/// `Int` as its explanation.
+///
+/// Mutation-checked by not inserting an inferred declaration's type in the environment: `f`
+/// is then `Solved::UnboundName` and the module checks.
+#[test]
+fn a_mistake_beside_an_unannotated_helper_is_reported() {
+    let source = indoc::indoc! {r#"
+        module Main exposing (f)
+
+        import Maybe exposing (Maybe(..))
+
+        k a b =
+          a
+
+        f : Int -> Int
+        f a =
+          k (a + Just 2) a
+    "#};
+    let mut interfaces = core_interfaces();
+    let (name, maybe) = maybe_interface();
+    interfaces.insert(name, maybe);
+
+    let errors = match check_module(&test_package(), &interfaces, &parse_source(source)) {
+        Err(CompilationError::Type(errors, _)) => errors,
+        other => panic!("expected a type error, got {:?}", other),
+    };
+    let [error] = errors.as_slice() else {
+        panic!("expected one type error, got {:?}", errors);
+    };
+    assert!(
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "{:?}",
+        error.kind
+    );
+    assert_eq!(error.declaration.as_str(), "f");
+    assert_eq!(
+        ranges(&error.labels()),
+        vec![
+            range_within(source, "a + Just 2", "Just"),
+            range_of(source, "f : Int -> Int"),
+        ]
+    );
+}
+
+/// An unannotated helper is as general as its body allows, so one declaration may use it at
+/// two types, and it is inferred before the helpers that use it whatever their names: `a`
+/// needs `b`'s type and `b` needs `c`'s.
+///
+/// Mutation-checked by reversing the groups `inference_groups` returns (`a` is inferred
+/// first and is `UnboundName`), and by checking each use at the inferred type itself instead
+/// of an instance of it, which `Types::by_name` does for a binder.
+#[test]
+fn an_unannotated_helper_is_general_and_inferred_before_its_users() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (both)
+        a x = b x
+        b x = c x
+        c x = x
+        both : Int -> Bool -> (Int, Bool)
+        both n p = (a n, a p)
+    "#};
     let solved = solved(source);
 
-    match solved.get(&Name::new("answer")) {
-        Some(Solved::UnboundName { name, .. }) => {
-            assert_eq!(name, "test-project:Test.helper")
+    for helper in ["a", "b", "c"] {
+        match &typed_declaration(&solved, helper).tpe {
+            typer::Type::Fun {
+                param_tpe,
+                return_tpe,
+            } => {
+                assert!(matches!(**param_tpe, typer::Type::Variable(_)));
+                assert_eq!(param_tpe, return_tpe, "`{}`", helper);
+            }
+            other => panic!("expected `{}` to be a function, got {}", helper, other),
         }
-        other => panic!("expected `answer` to be marked un-typed, got {:?}", other),
     }
+    typed_declaration(&solved, "both");
+}
+
+/// Unannotated declarations that mention each other are inferred together, so a use of one
+/// is held to what the other's body says: `odd` is a function of an `Int` only because `even`
+/// passes it one.
+///
+/// Mutation-checked by inferring each member of a group on its own: `even` is then
+/// `UnboundName`, and so is `f`.
+#[test]
+fn unannotated_declarations_that_mention_each_other_are_inferred_together() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        even n p = if p then 0 else odd n p
+        odd n p = if p then n else even n p
+        f : Bool -> Int
+        f b =
+          odd 'c' b
+    "#};
+    let error = one_type_error(source);
+
+    assert_eq!(error.declaration.as_str(), "f");
+    assert_eq!(ranges(&error.labels())[0], range_of(source, "'c'"));
+}
+
+/// Two members of one group that disagree are one error, at the member whose text the
+/// failing constraint is about, and none of the group has a type.
+///
+/// Mutation-checked by blaming the group's first member for every such error: the
+/// declaration named is `p`.
+#[test]
+fn a_disagreement_inside_a_group_is_blamed_on_one_member() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        p b = if b then 1 else q b
+        q b = if b then p b else 'c'
+        f : Bool -> Bool
+        f b = p b
+    "#};
+    let error = one_type_error(source);
+
+    assert!(
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "{:?}",
+        error.kind
+    );
+    assert_eq!(error.declaration.as_str(), "q");
+    assert_eq!(ranges(&error.labels())[0], range_of(source, "'c'"));
+}
+
+/// Each member of a group with a mistake of its own is reported, in the order of the names,
+/// and one member's mistake does not hide another's.
+///
+/// Mutation-checked by returning at the first member `infer_group` finds an error in.
+#[test]
+fn every_member_of_a_group_with_a_mistake_is_reported() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+        p b = if 1 then b else q b
+        q b = if 2 then b else r b
+        r b = p b
+    "#};
+    let errors = type_errors(source);
 
     assert_eq!(
-        format!("{}", typed_declaration(&solved, "helper").tpe),
-        "Int"
+        errors
+            .iter()
+            .map(|error| error.declaration.as_str())
+            .collect::<Vec<_>>(),
+        vec!["p", "q"]
     );
+}
+
+/// The errors of a module's values come out in the order of their names, although the
+/// unannotated ones are checked first.
+///
+/// Mutation-checked by leaving out the sort in `type_check_recovering`: `z` comes first.
+#[test]
+fn errors_of_unannotated_and_annotated_declarations_are_in_name_order() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (a)
+        z = if 1 then 2 else 3
+        a : Int
+        a = 'c'
+    "#};
+
+    assert_eq!(
+        type_errors(source)
+            .iter()
+            .map(|error| error.declaration.as_str())
+            .collect::<Vec<_>>(),
+        vec!["a", "z"]
+    );
+}
+
+/// A reference to an annotated declaration reads its annotation, so a cycle through one is
+/// not a group: `h` is inferred alone, against `f : a -> Int`, and may use `f` at a type
+/// `f`'s own use of `h` does not.
+///
+/// Mutation-checked by keeping the annotated declarations in `inference_groups`' graph and
+/// dropping them from what it returns: `h` and `k` are then one group, `k` is one type
+/// throughout it, and `h`'s two uses of `k` disagree.
+#[test]
+fn an_annotated_declaration_breaks_a_cycle() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        h x = f (k 1, k 'c')
+        k x = if True then x else keep x (f x)
+        keep a b = a
+        f : a -> Int
+        f a = h (h a)
+    "#};
+
+    assert_eq!(
+        format!("{}", typed_declaration(&solved(source), "f").tpe.clone())
+            .split(" -> ")
+            .last(),
+        Some("Int")
+    );
+}
+
+/// A use of a declaration from another one does not supply its record type, members of one
+/// group included: `q` passes `p` a record, and `r.x` in `p` is an error all the same.
+///
+/// Mutation-checked by solving the group's members together only: `r` is then `{ x : Int }`
+/// and the module checks.
+#[test]
+fn a_member_of_a_group_does_not_supply_anothers_record_type() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (f)
+        p b r = if b then r.x else q b
+        q b = p b { x = 1 }
+        f : Bool -> Int
+        f b = q b
+    "#};
+    let error = one_type_error(source);
+
+    assert!(
+        matches!(error.kind, typer::ErrorKind::RecordTypeUnknown { .. }),
+        "{:?}",
+        error.kind
+    );
+    assert_eq!(error.declaration.as_str(), "p");
+    assert_eq!(ranges(&error.labels())[0], range_of(source, "r.x"));
+}
+
+/// The note for a record type a member of a group reads from another member says that an
+/// annotation breaks the cycle, which `rd : Int -> Int` does here.
+///
+/// Mutation-checked by leaving the supplier at `Body` in `infer_group`: the note then says
+/// no annotation on `rd` could supply the type.
+#[test]
+fn a_record_type_missing_in_a_cycle_says_an_annotation_breaks_it() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (o1)
+
+        mk n = if True then { x = 3 } else { x = rd n }
+
+        rd n = (mk n).x
+
+        o1 : Int
+        o1 = rd 3
+    "#};
+    let error = one_type_error(source);
+
+    assert_eq!(error.declaration.as_str(), "rd");
+    assert_eq!(ranges(&error.labels()), vec![range_of(source, "(mk n).x")]);
+    assert_eq!(
+        error.notes().last().map(String::as_str),
+        Some(
+            "`rd` is in a cycle of declarations without annotations, and none of them supplies the type of a record another one reads; a type annotation takes a declaration out of the cycle"
+        )
+    );
+}
+
+/// In a group, a record pattern's entry is read at its place among all the members'
+/// equations: what `p`, solved before `q`, says of `r` gives `x` its type before `q`'s
+/// branch is solved, so the disagreement is reported at `if x`.
+///
+/// Mutation-checked by not moving `read_at` along in `placed_after`: the entry of `q`, the
+/// second member, waits for the late read and the error is elsewhere.
+#[test]
+fn a_record_pattern_in_a_later_member_of_a_group_is_read_in_place() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (mk, same)
+        mk : a -> { x : a }
+        mk a = { x = a }
+        same : a -> a -> a
+        same a b = a
+        p b = q b (mk 'c')
+        q b r =
+          case r of
+            { x } -> if x then same r (mk x) else p b
+    "#};
+    let error = one_type_error(source);
+
+    assert_eq!(error.declaration.as_str(), "q");
+    assert_eq!(
+        ranges(&error.labels())[0],
+        range_within(source, "if x then", "x")
+    );
+}
+
+/// A constraint is not inferred for a helper another declaration uses: the helper is
+/// reported once, and neither the use that could have decided its type nor the one that is
+/// wrong adds an error.
+///
+/// Mutation-checked by not discharging a group's obligations: `same` then checks, and the
+/// error is `wrong`'s `'c'`.
+#[test]
+fn a_helper_needing_a_constraint_is_reported_once() {
+    let source = with_eq(indoc::indoc! {r#"
+        same x y = eq x y
+
+        right : Int -> Bool
+        right n = same n n
+
+        wrong : Int -> Bool
+        wrong n = same n 'c'
+    "#});
+    let error = one_type_error(&source);
+
+    assert!(
+        matches!(
+            error.kind,
+            typer::ErrorKind::ConstraintNeedsAnnotation { .. }
+        ),
+        "{:?}",
+        error.kind
+    );
+    assert_eq!(error.declaration.as_str(), "same");
+}
+
+/// The class obligations of a group are read against what the whole group solved. `p`'s `eq`
+/// is on a variable its own body leaves open and `q` makes an `Int`, so nothing is left to
+/// ask an annotation for. In the second module nothing makes it anything, and the error is at
+/// `p`, whose `eq` it is, and not at `q`.
+///
+/// Mutation-checked by discharging each member's obligations against its own solution: the
+/// first module is rejected.
+#[test]
+fn a_groups_obligations_are_read_against_the_whole_group() {
+    let decided = with_eq(indoc::indoc! {r#"
+        p n m = if eq n m then True else q n m
+        q n m = if eq n 1 then True else p m n
+    "#});
+    assert!(run(&decided).is_ok(), "{:?}", run(&decided).err());
+
+    let open = with_eq(indoc::indoc! {r#"
+        p n m = if eq n m then True else q n m
+        q n m = p m n
+    "#});
+    let error = one_type_error(&open);
+    assert!(
+        matches!(
+            error.kind,
+            typer::ErrorKind::ConstraintNeedsAnnotation { .. }
+        ),
+        "{:?}",
+        error.kind
+    );
+    assert_eq!(error.declaration.as_str(), "p");
+}
+
+/// A name that did not resolve explains a field read from it in a group of several members
+/// as it does in one declaration, so the group reports nothing beside the name's own error.
+///
+/// Mutation-checked by handing the group's joint solve no holes: `missing.x` is then
+/// reported as a record type nothing supplies.
+#[test]
+fn a_hole_explains_a_field_read_from_it_in_a_group() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+        p b = if b then missing.x else q b
+        q b = p b
+    "#};
+    let interfaces = HashMap::from([basics_interface(), char_interface()]);
+    let zelkova_compiler::canonical::Canonicalized {
+        module: canonical, ..
+    } = canonicalize_recovering_with_interfaces(source, &interfaces);
+    let typer::TypeCheck { errors, .. } = typer::type_check_recovering(&canonical, &interfaces);
+
+    assert!(errors.is_empty(), "{:?}", errors);
 }
 
 /// A declaration the term language cannot express is an error, not a skip: it comes back
@@ -2307,19 +2685,22 @@ fn run_with_task(
     )
 }
 
-/// `Task.succeed` and `Task.map` have the types the
+/// `Task.succeed`, `Task.map` and `Task.andThen` have the types the
 /// [chapter](../docs/spec/evaluation-semantics.md#sequencing) writes, and a module with
 /// no `import` reaches `Task` through the default imports.
 ///
-/// Each annotation is the whole signature, so a `succeed` or `map` typed any more
-/// loosely or differently (`map` with its arguments swapped, say) would not unify with it.
+/// Each annotation is an instance of the whole signature, so a function whose type is
+/// narrower or of another shape (`map` with its arguments swapped, say) does not unify with
+/// it. One typed more loosely does, which is what
+/// [`and_then_gives_the_task_its_function_returns`] rules out for `andThen`.
 ///
 /// Mutation-checked by narrowing `map`'s annotation in `Task.zel` to
 /// `(a -> a) -> Task a -> Task a`, which keeps `Task.zel` itself valid: the `mapped` line
 /// below then fails to type. (Swapping `map`'s parameters instead breaks `Task.zel`, and
-/// every test here goes red at load.)
+/// every test here goes red at load.) Narrowing `andThen`'s annotation to
+/// `(a -> Task a) -> Task a -> Task a` makes the `sequenced` line fail the same way.
 #[test]
-fn task_succeed_and_map_have_the_documented_signatures() {
+fn task_functions_have_the_documented_signatures() {
     let source = indoc::indoc! {r#"
         module Test exposing (..)
         one : Task Int
@@ -2330,10 +2711,38 @@ fn task_succeed_and_map_have_the_documented_signatures() {
 
         mapped : (Int -> Bool) -> Task Int -> Task Bool
         mapped = Task.map
+
+        sequenced : (Int -> Task Bool) -> Task Int -> Task Bool
+        sequenced = Task.andThen
     "#};
 
     if let Err(error) = run_with_task(source) {
         panic!("expected the module to type check, got {:?}", error);
+    }
+}
+
+/// `Task.andThen`'s result is the `Task` its function returns, not the one it was handed: a
+/// function returning a `Task Bool`, handed a `Task Int`, does not give a `Task Int`.
+///
+/// Mutation-checked by annotating `andThen` in `Task.zel` as
+/// `(a -> Task b) -> Task a -> Task c`, with its helpers removed and a body that satisfies
+/// any `c`: the module then checks.
+#[test]
+fn and_then_gives_the_task_its_function_returns() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        yes : Int -> Task Bool
+        yes _ = Task.succeed True
+
+        sequenced : Task Int
+        sequenced = Task.andThen yes (Task.succeed 1)
+    "#};
+
+    match run_with_task(source) {
+        Err(CompilationError::Type(errors, _)) => {
+            assert_eq!(errors.len(), 1, "expected one type error, got {:?}", errors)
+        }
+        other => panic!("expected a type error, got {:?}", other.map(|_| ())),
     }
 }
 
@@ -6213,23 +6622,20 @@ fn a_derivation_that_shadows_a_binder_is_still_checked() {
     assert_eq!(ranges(&error.labels())[0], range_of(source, "1"),);
 }
 
-/// A derivation binding that names an unannotated value of its own module is one the typer
-/// walks past, as it walks past a declaration naming one: `helper` has no type in the typer's
-/// environment, so `combine` answers `UnboundName`. That is no error, and the binding is
-/// accounted for as unchecked rather than dropped, so a class nothing derives does not pass
-/// for one whose derivation checked. Annotated `helper : Int`, the same `combine` is a type
-/// error, which is what the record stands in for.
+/// A derivation binding is checked against the type inferred for an unannotated value it
+/// names, and one that names a value that does not check is walked past, as a declaration
+/// naming one is: the value's error is the only one, the class is not rejected for it, and
+/// the binding is accounted for as unchecked, with that error behind it, rather than dropped.
 ///
-/// Mutation-checked by answering `continue` for `Some(Ok(_)) | None` in `DerivationCheck::of`:
-/// nothing is recorded and the first `unchecked_derivations` assertion goes red; and by
-/// changing the `true` the `Some(Err(kind))` arm ends in to `continue`: the rejected binding is
-/// not recorded and the second goes red.
+/// Mutation-checked by answering `continue` for `Ok(_)` in `DerivationCheck::of`: nothing is
+/// recorded and the first `unchecked_derivations` assertion goes red; and by doing so at the
+/// end of the `Err(kind)` arm: the rejected binding is not recorded and the second goes red.
 #[test]
-fn a_derivation_binding_naming_an_unannotated_value_is_recorded_unchecked() {
+fn a_derivation_binding_naming_a_value_that_does_not_check_is_recorded_unchecked() {
     let source = indoc::indoc! {r#"
         module Test exposing ()
 
-        helper = 1
+        helper = if 1 then 2 else 3
 
         class Eq a where
           eq : a -> a -> Bool
@@ -6251,7 +6657,10 @@ fn a_derivation_binding_naming_an_unannotated_value_is_recorded_unchecked() {
         ..
     } = typer::type_check_recovering(&canonical, &interfaces);
 
-    assert!(errors.is_empty(), "{:?}", errors);
+    match errors.as_slice() {
+        [error] => assert_eq!(error.declaration.as_str(), "helper"),
+        other => panic!("expected `helper`'s error alone, got {:?}", other),
+    }
     assert!(
         rejected_derivations.is_empty(),
         "{:?}",
@@ -6262,7 +6671,7 @@ fn a_derivation_binding_naming_an_unannotated_value_is_recorded_unchecked() {
             assert_eq!(unchecked.class.as_str(), "Eq");
             assert_eq!(unchecked.member.as_str(), "eq");
             assert_eq!(unchecked.binding.name.as_str(), "combine");
-            assert!(!unchecked.binding.reported);
+            assert!(unchecked.binding.reported);
             assert_eq!(
                 unchecked
                     .binding
@@ -6275,10 +6684,10 @@ fn a_derivation_binding_naming_an_unannotated_value_is_recorded_unchecked() {
         other => panic!("expected `combine` alone to be unchecked, got {:?}", other),
     }
 
-    // Annotated `helper : Int`, `combine` is rejected, and a rejected binding is recorded
-    // too, with its error reported.
-    let annotated = source.replace("helper = 1", "helper : Int\nhelper = 1");
-    let canonical = canonicalize_with_interfaces(&annotated, &interfaces)
+    // With a `helper` that checks, `combine` is rejected for answering its `Int`, and a
+    // rejected binding is recorded too, with its error reported.
+    let sound = source.replace("helper = if 1 then 2 else 3", "helper = 1");
+    let canonical = canonicalize_with_interfaces(&sound, &interfaces)
         .unwrap_or_else(|errors| panic!("expected the module to canonicalize, got {:?}", errors));
     let typer::TypeCheck {
         errors,
@@ -6667,6 +7076,7 @@ fn one_uncovered_case(source: &str) -> (String, Range<usize>, Vec<String>) {
         value,
         span,
         missing,
+        ..
     } = &error;
     let range = span
         .span()
@@ -6689,59 +7099,6 @@ fn with_branches(prelude: &str, branches: &str) -> String {
         })
         .collect();
     format!("{}{}", prelude, indented)
-}
-
-/// The clauses of a declaration are not held to cover the type, whether there is one or
-/// several: the `case` they become is no `case` the source wrote, so an error about it would
-/// speak of one, and coverage of a declaration's clauses is
-/// [`LANG-93`](../../../docs/tickets/lang-93.md)'s. A `case` the source wrote inside a clause's
-/// body is still checked, which is what `check_case` leaving the clauses' own `case` alone
-/// must not take with it.
-///
-/// Mutation-checked in `exhaustiveness::Checker::check_case`: removing its `of_clause` early
-/// return makes the several-clause declarations report `next`'s missing `Amber` and
-/// `ignore`'s `(Off, Off)`, and the second assertion goes red; making `walk` not descend into
-/// a clause `case`'s branches drops the `case` of `pick`, and the last one goes red.
-#[test]
-fn the_clauses_of_a_declaration_are_not_checked_for_coverage() {
-    // One clause is a head, which is not read.
-    let source = indoc::indoc! {r#"
-        module Test exposing (..)
-        type Flag = On | Off
-        invert : Flag -> Flag
-        invert On = Off
-    "#};
-    assert!(coverage_errors(source).is_empty());
-
-    // Nor are several, however many parameters they match.
-    let source = indoc::indoc! {r#"
-        module Test exposing (..)
-        type Flag = On | Off
-        type Light = Red | Amber | Green
-        next : Light -> Light
-        next Red = Green
-        next Green = Amber
-        ignore : Flag -> Flag -> Flag
-        ignore On On = On
-        ignore On Off = On
-        ignore Off On = Off
-    "#};
-    assert!(coverage_errors(source).is_empty());
-
-    // A `case` a clause's body holds is the source's, and is held to coverage.
-    let source = indoc::indoc! {r#"
-        module Test exposing (..)
-        type Flag = On | Off
-        pick : Flag -> Flag -> Flag
-        pick On y =
-          case y of
-            On -> On
-        pick Off y = y
-    "#};
-    let (value, _, missing) = one_uncovered_case(source);
-
-    assert_eq!(value, "pick");
-    assert_eq!(missing, vec!["Off".to_owned()]);
 }
 
 /// A `case` is covered by its branches, and a branch the source does not have is a value
@@ -7834,6 +8191,499 @@ fn errors_come_back_in_the_order_the_declarations_were_written() {
     assert_eq!(found, names.map(String::from).to_vec());
 }
 
+// ── A declaration's clauses have to cover its parameters (`LANG-93`) ──────────
+
+/// Everything the one coverage error of `source` says: its message, its notes, its label's
+/// text and the range under it.
+fn one_coverage_diagnostic(source: &str) -> (String, Vec<String>, String, Range<usize>) {
+    let errors = coverage_errors(source);
+    let [error] = errors.as_slice() else {
+        panic!("expected one error, got {:?}", errors);
+    };
+    let labels = error.labels();
+    let [label] = labels.as_slice() else {
+        panic!("expected one label, got {:?}", labels);
+    };
+    assert!(label.primary);
+    (
+        error.message(),
+        error.notes(),
+        label.message.clone(),
+        label.span.to_range(),
+    )
+}
+
+/// What no clause matches in each error of `source`, in the order reported.
+fn uncovered(source: &str) -> Vec<Vec<String>> {
+    coverage_errors(source)
+        .into_iter()
+        .map(|error| {
+            let zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch { missing, .. } = error;
+            missing
+        })
+        .collect()
+}
+
+/// A declaration of one clause has to cover its type with its parameters alone. The error
+/// speaks of the declaration and its clause, writes `Off` as the call that has no value,
+/// and has its caret under the parameters of the head.
+///
+/// Mutation-checked by returning from `exhaustiveness::Checker::check_clauses` at its top:
+/// there is no error to read.
+#[test]
+fn a_head_that_leaves_a_value_out_is_not_exhaustive() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, ignoreHead)
+        type Flag = On | Off
+        ignoreHead : Flag -> Flag
+        ignoreHead On = Off
+    "#};
+
+    let (message, notes, label, range) = one_coverage_diagnostic(source);
+
+    assert_eq!(
+        message,
+        "the only clause of `ignoreHead` does not cover every value it can be called with"
+    );
+    assert_eq!(
+        notes,
+        vec![
+            "no clause matches: ignoreHead Off".to_string(),
+            "add a clause for what is missing, or a clause that matches anything, like `ignoreHead _ = …`"
+                .to_string(),
+        ]
+    );
+    assert_eq!(label, "some values match no clause");
+    assert_eq!(range, range_within(source, "ignoreHead On = Off", "On"));
+}
+
+/// Several clauses cover the type between them, and one error names every value they leave
+/// out. Its caret runs from the first clause's parameters to the end of the last clause.
+///
+/// Mutation-checked by keeping only the first of `check_clauses`' branches (`Red` alone is
+/// read, and `next Green` joins what is missing), and by giving the error the span of the
+/// first branch alone (the range goes red).
+#[test]
+fn clauses_that_leave_a_value_out_are_not_exhaustive() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Light, next)
+        type Light = Red | Amber | Green | Off
+        next : Light -> Light
+        next Red = Green
+        next Green = Amber
+    "#};
+
+    let (message, notes, label, range) = one_coverage_diagnostic(source);
+
+    assert_eq!(
+        message,
+        "the clauses of `next` do not cover every value it can be called with"
+    );
+    assert_eq!(notes[0], "no clause matches: next Amber, next Off");
+    assert_eq!(label, "some values match no clause");
+    assert_eq!(
+        range,
+        range_within(
+            source,
+            "Red = Green\nnext Green = Amber",
+            "Red = Green\nnext Green = Amber"
+        )
+    );
+}
+
+/// Clauses whose patterns cover each parameter on its own can still leave a combination
+/// out, which is written with an argument for each parameter, however many there are:
+/// canonicalization packs more than three parameters into nested tuples, and none of that
+/// shows. The clause that would match anything is suggested with as many wildcards.
+///
+/// Mutation-checked in `CaseBranch::clause_patterns` by dropping the last of the three
+/// elements of a tuple of three in place of reading on into it: every width from three on
+/// is declined and reports nothing.
+#[test]
+fn a_combination_no_clause_matches_is_written_as_a_call() {
+    // The first and the last parameter are the ones named, so that the witness has to reach
+    // the last one: `pick On _ On` and `pick Off _ Off`.
+    let source = |parameters: usize| {
+        let between = " _".repeat(parameters - 2);
+        format!(
+            "module Test exposing (Flag, pick)\ntype Flag = On | Off\npick : {}Flag\npick On{between} On = On\npick Off{between} Off = Off\n",
+            "Flag -> ".repeat(parameters),
+        )
+    };
+
+    for parameters in 2..=7 {
+        let (_, notes, _, _) = one_coverage_diagnostic(&source(parameters));
+        assert_eq!(
+            notes,
+            vec![
+                format!(
+                    "no clause matches: pick On{} Off",
+                    " _".repeat(parameters - 2)
+                ),
+                format!(
+                    "add a clause for what is missing, or a clause that matches anything, like `pick{} = …`",
+                    " _".repeat(parameters)
+                ),
+            ]
+        );
+    }
+
+    // One clause of two parameters is read as a whole too.
+    assert_eq!(
+        uncovered(indoc::indoc! {r#"
+            module Test exposing (Flag, both)
+            type Flag = On | Off
+            both : Flag -> Flag -> Flag
+            both x On = x
+        "#}),
+        vec![vec!["both _ Off".to_string()]]
+    );
+}
+
+/// A head is accepted when its patterns cover its parameters, by whatever means: a
+/// variable, a wildcard, a constructor with no siblings, a tuple, `()`, a record of
+/// shorthand entries, every constructor in its own clause, or a last clause that takes the
+/// rest. A declaration with no parameter has nothing to cover.
+///
+/// Mutation-checked by reading only the first clause of each declaration (`rest`, `each`
+/// and `overlapping` are reported).
+#[test]
+fn a_head_that_covers_its_parameters_is_exhaustive() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, none)
+        type Flag = On | Off
+        type Pair = Pair Flag Flag
+        none : Flag
+        none = On
+        variable : Flag -> Flag
+        variable x = x
+        wildcard : Flag -> Flag
+        wildcard _ = On
+        only : Pair -> Flag
+        only (Pair a _) = a
+        pair : (Flag, Flag) -> () -> Flag
+        pair (a, _) () = a
+        record : { on : Flag, off : Flag } -> Flag
+        record { on } = on
+        each : Flag -> Flag
+        each On = Off
+        each Off = On
+        rest : Int -> Flag -> Flag
+        rest 0 On = On
+        rest _ _ = Off
+        overlapping : Flag -> Flag -> Flag
+        overlapping On _ = On
+        overlapping _ On = On
+        overlapping Off Off = Off
+        unannotated On = Off
+        unannotated Off = On
+    "#};
+
+    assert_eq!(coverage_errors(source), vec![]);
+}
+
+/// Every form of pattern is read in a head as it is in a `case`, and the missing value is
+/// written as an argument is: a constructor with arguments of its own is parenthesised.
+///
+/// Mutation-checked by writing the witness's arguments with spaces between them and no
+/// parentheses, in place of a `Witness::Constructor` (the nested one goes red), and by
+/// returning from `check_clauses` at its top (all do).
+#[test]
+fn a_missing_argument_is_written_as_the_source_writes_one() {
+    let with = |declarations: &str| {
+        format!(
+            "module Test exposing (..)\nimport Maybe exposing (Maybe(..))\ntype Flag = On | Off\n{}",
+            declarations
+        )
+    };
+    let cases = [
+        ("f : Int -> Flag\nf 0 = On\nf 1 = Off\n", vec!["f _"]),
+        ("f : Char -> Flag\nf 'a' = On\n", vec!["f _"]),
+        (
+            "f : Int -> Flag -> Flag\nf 0 On = On\nf _ Off = On\n",
+            vec!["f _ On"],
+        ),
+        (
+            "f : (Flag, Flag) -> Flag\nf (On, _) = On\nf (_, On) = On\n",
+            vec!["f (Off, Off)"],
+        ),
+        (
+            "f : { on : Flag } -> Flag\nf { on = On } = On\n",
+            vec!["f { on = Off }"],
+        ),
+        (
+            "f : Maybe Flag -> Flag -> Flag\nf Nothing _ = On\nf (Just On) _ = On\n",
+            vec!["f (Just Off) _"],
+        ),
+        ("f : () -> Flag -> Flag\nf () On = On\n", vec!["f () Off"]),
+    ];
+    for (declarations, missing) in cases {
+        assert_eq!(
+            uncovered(&with(declarations)),
+            vec![missing],
+            "{}",
+            declarations
+        );
+    }
+
+    // A list, whose two constructors no program can name.
+    let lists = |clauses: &str| {
+        list_coverage(&format!(
+            "module Test exposing ()\n\nf : List Int -> Int\n{}",
+            clauses
+        ))
+    };
+    let f = |missing: &str| vec![("f".to_string(), vec![missing.to_string()])];
+    assert_eq!(lists("f [] = 0\n"), f("f (_ :: _)"));
+    assert_eq!(lists("f (x :: _) = x\n"), f("f []"));
+    assert_eq!(lists("f [] = 0\nf (x :: _) = x\n"), vec![]);
+}
+
+/// A function a `let` binds is a declaration of the same form and is held to the same rule,
+/// whether it has one clause or several and however deep the `let`. The error names the
+/// function and the declaration around it, and is that declaration's to the caller, which is
+/// what drops it when the typer rejected the declaration.
+///
+/// Mutation-checked by walking a `let` binding's body in `Checker::walk` without checking its
+/// clauses: every one is unreported.
+#[test]
+fn a_function_a_let_binds_has_to_cover_its_parameters() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (Flag, f)
+
+        type Flag = On | Off
+
+        f : Flag -> Flag
+        f flag =
+          let
+            one On = Off
+
+            several On On = Off
+            several Off _ = On
+
+            fine On = Off
+            fine Off = On
+
+            outer x =
+              let
+                inner Off = x
+              in
+              inner x
+          in
+          one (several flag (fine (outer flag)))
+    "#};
+
+    let errors = coverage_errors(source);
+    let said: Vec<(String, String)> = errors
+        .iter()
+        .map(|error| (error.message(), error.notes()[0].clone()))
+        .collect();
+    let expected = [
+        (
+            "the only clause of `one`, bound in `f`, does not cover every value it can be called with",
+            "no clause matches: one Off",
+        ),
+        (
+            "the clauses of `several`, bound in `f`, do not cover every value it can be called with",
+            "no clause matches: several On Off",
+        ),
+        (
+            "the only clause of `inner`, bound in `f`, does not cover every value it can be called with",
+            "no clause matches: inner On",
+        ),
+    ]
+    .map(|(message, note)| (message.to_string(), note.to_string()));
+    assert_eq!(said, expected.to_vec());
+
+    for error in &errors {
+        let zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch { value, .. } = error;
+        assert_eq!(value.as_str(), "f");
+    }
+}
+
+/// The binding of a member in an instance is held to the rule, and its error names the
+/// member and the instance. An instance binds a member once, so the way out is a `case` in
+/// the body and not a second clause.
+///
+/// Mutation-checked by passing `Owner::Module` for an instance's bindings in
+/// `exhaustiveness::check`: the instance is not named and a second clause is suggested.
+#[test]
+fn an_instances_binding_has_to_cover_its_parameters() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        type Box a = Box a | Empty
+        class Eq a where
+          eq : a -> a -> Bool
+        instance Eq Flag where
+          eq _ On = True
+        instance Eq a => Eq (Box a) where
+          eq (Box x) (Box y) = eq x y
+    "#};
+
+    let errors = coverage_errors(source);
+    let said: Vec<(String, Vec<String>)> = errors
+        .iter()
+        .map(|error| (error.message(), error.notes()))
+        .collect();
+
+    let message = "the only clause of `eq` does not cover every value it can be called with";
+    let way_out = "`eq` has one clause here, so name what it is given and match on it with a `case` in the body";
+    let expected = [
+        ("Eq Flag", "eq _ Off"),
+        ("Eq a => Eq (Box a)", "eq Empty _"),
+    ]
+    .map(|(instance, missing)| {
+        (
+            message.to_string(),
+            vec![
+                format!("in the binding of `eq` in the instance `{}`", instance),
+                format!("no clause matches: {}", missing),
+                way_out.to_string(),
+            ],
+        )
+    });
+    assert_eq!(said, expected.to_vec());
+}
+
+/// The binding of a derivation is held to the rule where it is written, and its error names
+/// the member the derivation is for. An instance derived from it, whose members are
+/// generated out of that binding and hold its patterns, reports nothing of its own.
+///
+/// Mutation-checked by reading the bindings of a `derived` instance in
+/// `exhaustiveness::check` too, and by passing `Owner::Module` for a derivation's.
+#[test]
+fn a_derivations_binding_has_to_cover_its_parameters() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        type Pair = Pair Flag Flag
+        class Eq a where
+          eq : a -> a -> Bool
+
+          derived eq
+            matched = True
+            differed _ _ = False
+            combine True y = y
+        instance Eq Flag where
+          derived
+        instance Eq Pair where
+          derived
+    "#};
+
+    let (message, notes, _, range) = one_coverage_diagnostic(source);
+
+    assert_eq!(
+        message,
+        "the only clause of `combine` does not cover every value it can be called with"
+    );
+    assert_eq!(
+        notes,
+        vec![
+            "in the binding `combine` of the derivation of `eq`".to_string(),
+            "no clause matches: combine False _".to_string(),
+            "`combine` has one clause here, so name what it is given and match on it with a `case` in the body"
+                .to_string(),
+        ]
+    );
+    assert_eq!(range, range_within(source, "combine True y = y", "True y"));
+}
+
+/// A `case` the source wrote in a clause's body is held to the rule, once, beside the
+/// clauses' own error and after it. A `case` that is the whole body of a one-clause
+/// declaration is not taken for that declaration's clauses.
+///
+/// Mutation-checked by making `walk` not descend into a clause `case`'s branches (the
+/// `case` of `pick` is unreported), by removing `check_case`'s `of_clause` early return (the
+/// clauses are reported a second time, as a `case`), and by having `check_clauses` read any
+/// `case` body as clauses (`flip`'s own head is declined).
+#[test]
+fn a_case_in_a_clauses_body_is_checked_once() {
+    use zelkova_compiler::exhaustiveness::{Error::NonExhaustiveMatch, Position};
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        pick : Flag -> Flag -> Flag
+        pick On y =
+          case y of
+            On -> On
+        pick Off On = On
+        flip : Flag -> Flag -> Flag
+        flip On y =
+          case y of
+            Off -> On
+    "#};
+
+    let found: Vec<(String, bool, Vec<String>)> = coverage_errors(source)
+        .into_iter()
+        .map(|error| {
+            let NonExhaustiveMatch {
+                value,
+                position,
+                missing,
+                ..
+            } = error;
+            (value.to_string(), position == Position::Case, missing)
+        })
+        .collect();
+
+    assert_eq!(
+        found,
+        vec![
+            ("pick".to_string(), false, vec!["pick Off Off".to_string()]),
+            ("pick".to_string(), true, vec!["Off".to_string()]),
+            ("flip".to_string(), false, vec!["flip Off _".to_string()]),
+            ("flip".to_string(), true, vec!["On".to_string()]),
+        ]
+    );
+}
+
+/// The clauses of a declaration another error is about are left to that error: one the typer
+/// rejected, one with a constructor that did not resolve in a head, and one with a clause
+/// that did not parse, whose absence is not a value left out.
+///
+/// Mutation-checked by dropping the `rejected` filter in `check_module_recovering`
+/// (`Nothing` is reported beside the type error), and by having `pattern_is_readable` accept
+/// a `PatternKind::Hole` while `Cell::shape` reads one as a literal (the second source is).
+#[test]
+fn clauses_another_error_is_about_are_not_a_second_error() {
+    let sources = [
+        "f : Flag -> Flag\nf (Just x) = x\n",
+        "f : Flag -> Flag\nf Nope = On\n",
+        "f : Flag -> Flag\nf On = On\nf Off = = On\n",
+    ];
+    for declarations in sources {
+        let source = format!(
+            "module Test exposing (..)\nimport Maybe exposing (Maybe(..))\ntype Flag = On | Off\n{}",
+            declarations
+        );
+        let file = codespan_reporting::files::SimpleFile::new("Test.zel".to_string(), source);
+        let parsed = zelkova_syntax::parser::parse_recovering(&file);
+        let module = parsed.module.expect("the header parses");
+        let interfaces = HashMap::from([basics_interface(), char_interface(), maybe_interface()]);
+        let zelkova_compiler::dependencies::Outcome::Module(_, errors) =
+            zelkova_compiler::check_module_recovering(&test_package(), &interfaces, &module)
+        else {
+            panic!("the module should come back");
+        };
+
+        assert!(
+            !parsed.failures.is_empty() || !errors.is_empty(),
+            "{}",
+            declarations
+        );
+        assert!(
+            !errors
+                .iter()
+                .any(|error| matches!(error, CompilationError::Exhaustiveness(..))),
+            "{}: {:?}",
+            declarations,
+            errors
+        );
+    }
+}
+
 // ── `let … in` ────────────────────────────────────────────────────────────────
 //
 // A `let` group is solved before the body is annotated and generalised over every
@@ -8054,6 +8904,451 @@ fn a_let_annotation_its_value_contradicts_is_an_error_at_the_annotation() {
         ranges(&error.labels()).contains(&range_of(source, "c : Char")),
         "{:?}",
         error.labels()
+    );
+}
+
+// ── A type variable in a `let` annotation ────────────────────────────────────
+
+/// A variable no enclosing annotation writes is the binding's own: the binding is used at
+/// two types.
+///
+/// Mutation-checked by leaving `own` empty in `translate_let`: the two uses then share one
+/// rigid variable and the module is rejected.
+#[test]
+fn an_annotated_let_binding_is_used_at_two_types() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : Int -> Char -> (Int, Char)
+        f n c =
+          let
+            same : a -> a
+            same x =
+              x
+          in
+          (same n, same c)
+    "#};
+
+    assert!(run(source).is_ok(), "{:?}", run(source).err());
+}
+
+/// A variable an enclosing annotation writes is that one, not the binding's own: `y` has
+/// the type of `x`, and a use of `g` cannot choose another type for it.
+///
+/// Mutation-checked by translating each annotation from an empty map in
+/// `value_to_term_and_annotation`: `y`'s `a` is then its own and `y = x` is an error.
+#[test]
+fn a_variable_of_the_enclosing_annotation_is_that_variable_in_a_let() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : a -> (a, a)
+        f x =
+          let
+            y : a
+            y = x
+
+            g : a -> a
+            g z = z
+          in
+          (y, g x)
+    "#};
+    assert!(run(source).is_ok(), "{:?}", run(source).err());
+
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : a -> Int
+        f x =
+          let
+            g : a -> a
+            g z = z
+          in
+          g 1
+    "#};
+    let error = one_type_error(source);
+    assert!(
+        matches!(&error.kind, typer::ErrorKind::RigidVariable { variable, .. } if variable == "a"),
+        "{:?}",
+        error
+    );
+}
+
+/// An inner annotation sees the variables of an outer `let` binding's annotation, the
+/// binding's own included, and the enclosing declaration needs no annotation for that.
+///
+/// Mutation-checked by translating a `let` binding's body with `enclosing` in place of
+/// `var_map` in `value_to_term_and_annotation`: the inner `b` is then another variable
+/// and `inner = y` is an error.
+#[test]
+fn an_inner_let_annotation_sees_an_outer_binding_s_own_variable() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        f n c =
+          let
+            outer : b -> b
+            outer y =
+              let
+                inner : b
+                inner = y
+              in
+              inner
+          in
+          (outer n, outer c)
+    "#};
+
+    assert!(run(source).is_ok(), "{:?}", run(source).err());
+}
+
+/// A variable of the binding's own cannot be the type of something around the binding: a
+/// parameter of the declaration here, annotated or not. The error names the variable as
+/// written and points at the annotation.
+///
+/// Mutation-checked by returning early from `Types::check_let_variables`, which turns
+/// the test red, and by dropping each of its calls after a whole declaration is solved,
+/// which the last two sources turn red. The fourth source alone turns red without the
+/// call in `generalise`: its error is then `RigidVariable`.
+#[test]
+fn a_let_annotation_s_own_variable_may_not_reach_the_enclosing_scope() {
+    for (annotation, source) in [
+        (
+            "g : a -> a",
+            indoc::indoc! {r#"
+            module Test exposing ()
+
+            f x =
+              let
+                g : a -> a
+                g y = x
+              in
+              g 1
+        "#},
+        ),
+        (
+            "k : a",
+            indoc::indoc! {r#"
+            module Test exposing ()
+
+            f : Int -> Int
+            f x =
+              let
+                g : a -> Int
+                g y = 1
+
+                h z =
+                  let
+                    k : a
+                    k = z
+                  in
+                  k
+              in
+              g x
+        "#},
+        ),
+        (
+            "g : a",
+            indoc::indoc! {r#"
+            module Test exposing ()
+
+            f x =
+              let
+                g : a
+                g = x
+              in
+              g
+        "#},
+        ),
+        // What escapes is a parameter of an annotated declaration. The check after the
+        // group names the escape; the declaration's own would say `a` is not `Int`.
+        (
+            "g : a -> a",
+            indoc::indoc! {r#"
+            module Test exposing ()
+
+            f : Int -> Int
+            f x =
+              let
+                g : a -> a
+                g y = x
+              in
+              g 1
+        "#},
+        ),
+        // Only the field read, after every equation, connects `a` to `r`.
+        (
+            "g : a -> a",
+            indoc::indoc! {r#"
+            module Test exposing ()
+
+            take : { v : b } -> b
+            take p = p.v
+
+            f r =
+              let
+                g : a -> a
+                g y = r.v
+              in
+              (g 1, take r)
+        "#},
+        ),
+        // The same, under a declaration that has an annotation.
+        (
+            "g : a -> a",
+            indoc::indoc! {r#"
+            module Test exposing ()
+
+            take : { v : b } -> b
+            take p = p.v
+
+            f : Int -> Int
+            f n =
+              let
+                k r =
+                  let
+                    g : a -> a
+                    g y = r.v
+                  in
+                  (g 1, take r)
+              in
+              n
+        "#},
+        ),
+    ] {
+        let errors = type_errors(source);
+        let error = &errors[0];
+        assert!(
+            matches!(&error.kind, typer::ErrorKind::LetVariableEscapes { variable, .. } if variable == "a"),
+            "{}\n{:?}",
+            source,
+            errors
+        );
+        assert!(
+            ranges(&error.labels()).contains(&range_of(source, annotation)),
+            "{}\n{:?}",
+            source,
+            error.labels()
+        );
+    }
+}
+
+/// A name that did not resolve could have resolved to a binding that works at any type,
+/// so the binding it is the value of does not make a variable escape: the missing name is
+/// the one error.
+///
+/// Mutation-checked by dropping `of_holes` from the filter in `check_let_variables`, and
+/// by not extending `Types::holes` in `generalise`: either way a type error joins the
+/// canonical one.
+#[test]
+fn a_name_that_did_not_resolve_makes_no_variable_escape() {
+    for value in ["missing", "missing x"] {
+        let source = indoc::formatdoc! {r#"
+            module Test exposing ()
+
+            f x =
+              let
+                m = {value}
+
+                g : a -> a
+                g y = m
+              in
+              x
+        "#};
+        let interfaces = HashMap::from([basics_interface(), char_interface()]);
+        let outcome = check_module_recovering(&test_package(), &interfaces, &parse_source(&source));
+        let Outcome::Module(_, errors) = outcome else {
+            panic!("expected a module");
+        };
+
+        assert!(
+            matches!(errors.as_slice(), [CompilationError::Canonical(errors, _)] if errors.len() == 1),
+            "{}\n{:?}",
+            source,
+            errors
+        );
+    }
+}
+
+/// An instance's head writes a variable a reader can see, so the note on an escape inside
+/// a binding of the instance says a head is not an annotation. It does not say what the
+/// annotation of a declaration must do, which is not what went wrong.
+///
+/// Mutation-checked by giving `Within::Binding` the empty `head`, and by dropping the
+/// `LetVariableEscapes` test ahead of the rule's note in `notes`.
+#[test]
+fn an_escape_in_an_instance_says_its_head_is_not_an_annotation() {
+    let source = with_eq(indoc::indoc! {r#"
+        type Wrap a = Wrap a
+
+        instance Eq a => Eq (Wrap a) where
+          eq (Wrap x) r =
+            let
+              z : a
+              z = x
+            in
+            True
+    "#});
+    let error = one_type_error(&source);
+    let notes = error.notes();
+
+    assert!(
+        matches!(error.kind, typer::ErrorKind::LetVariableEscapes { .. }),
+        "{:?}",
+        error
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.ends_with("an instance's head is not an annotation")),
+        "{:?}",
+        notes
+    );
+    assert!(
+        !notes
+            .iter()
+            .any(|note| note.contains("a declaration's body")),
+        "{:?}",
+        notes
+    );
+}
+
+/// An annotation more general than its body is an error at the annotation.
+///
+/// Mutation-checked by skipping `make_rigid` for a `let` binding's annotation in
+/// `value_to_term_and_annotation`: `a` is then solved to `Int`.
+#[test]
+fn a_let_annotation_more_general_than_its_body_is_rejected() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : Int
+        f =
+          let
+            g : a -> a
+            g x = 1
+          in
+          g 2
+    "#};
+    let error = one_type_error(source);
+
+    assert!(
+        matches!(&error.kind, typer::ErrorKind::RigidVariable { variable, .. } if variable == "a"),
+        "{:?}",
+        error
+    );
+    assert!(
+        ranges(&error.labels()).contains(&range_of(source, "g : a -> a")),
+        "{:?}",
+        error.labels()
+    );
+}
+
+/// An annotated binding is used at any type by its own body and by the bindings it is in a
+/// cycle with, as an annotated declaration is.
+///
+/// Mutation-checked by having `inference_order` return its group whole: `h` then takes
+/// `g`'s rigid `a`, and `g`'s variable reaches it. Neutralised also by adding an annotated
+/// binder with no quantified variable in `add_annotated_binder`.
+#[test]
+fn an_annotated_let_binding_is_polymorphic_within_its_cycle() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+
+        f : Int -> Int
+        f n =
+          let
+            g : Flag -> a -> a
+            g flag x =
+              case flag of
+                On -> x
+                Off -> h (g On x) (g On n)
+
+            h y m =
+              case g On m of
+                1 -> y
+                _ -> g Off y
+          in
+          h (g On n) n
+    "#};
+
+    assert!(run(source).is_ok(), "{:?}", run(source).err());
+}
+
+/// A class required of a variable of the binding's own has nowhere to be written.
+///
+/// Mutation-checked by dropping the `LetVariableConstrained` arm in `discharge`: the error
+/// is then `UndeterminedConstraint`.
+#[test]
+fn a_class_required_of_a_let_annotation_s_own_variable_is_an_error() {
+    let source = with_eq(indoc::indoc! {r#"
+        f : Colour -> Bool
+        f c =
+          let
+            same : a -> Bool
+            same x =
+              eq x x
+          in
+          same c
+    "#});
+    let error = one_type_error(&source);
+
+    assert!(
+        matches!(&error.kind, typer::ErrorKind::LetVariableConstrained { variable, .. } if variable == "a"),
+        "{:?}",
+        error
+    );
+}
+
+/// A constraint on the declaration's variable answers for a `let` binding annotated with
+/// that variable.
+///
+/// Mutation-checked as `a_variable_of_the_enclosing_annotation_is_that_variable_in_a_let`
+/// is: `b`'s `a` is then its own, and `eq` is required of it.
+#[test]
+fn a_declaration_s_constraint_holds_of_its_variable_inside_a_let() {
+    let source = with_eq(indoc::indoc! {r#"
+        f : Eq a => a -> Bool
+        f v =
+          let
+            same : a -> Bool
+            same x =
+              eq x v
+          in
+          same v
+    "#});
+
+    assert!(run(&source).is_ok(), "{:?}", run(&source).err());
+}
+
+/// A field read from a variable of the binding's own says so, and not that the
+/// declaration's annotation could supply the record type.
+///
+/// Mutation-checked by dropping the `is_rigid` arm in `unknown`: the supplier is `Body`.
+#[test]
+fn a_field_read_from_a_let_annotation_s_variable_names_that_annotation() {
+    let error = one_type_error(indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : Int
+        f =
+          let
+            get : a -> Int
+            get r = r.x
+          in
+          1
+    "#});
+
+    assert!(
+        matches!(
+            error.kind,
+            typer::ErrorKind::RecordTypeUnknown {
+                supplier: typer::Supplier::LetAnnotationVariable,
+                ..
+            }
+        ),
+        "{:?}",
+        error
     );
 }
 
@@ -8890,4 +10185,178 @@ fn negating_a_type_with_no_number_instance_is_an_instance_error_at_the_minus() {
     );
     let minus = range_of(source, "-x");
     assert_eq!(ranges(&error.labels()), vec![minus.start..minus.start + 1]);
+}
+
+// ── Lambdas (LANG-34) ─────────────────────────────────────────────────────────
+
+/// A lambda has a function type, one arrow per parameter, whether its parameter is a name, a
+/// pattern or nothing, and it is checked against the type wanted where it stands.
+///
+/// Mutation-checked by translating a `Lambda` as its body alone in `canonical_expr_to_term`:
+/// nothing checks.
+#[test]
+fn a_lambda_is_a_function_of_its_parameters() {
+    let solved = solved(indoc::indoc! {r#"
+        module Test exposing ()
+
+        pick : Int -> Bool -> Int
+        pick a b =
+          a
+
+        apply : (Int -> Bool) -> Int -> Bool
+        apply f x =
+          f x
+
+        first = \x y -> pick x y
+
+        swap = \(a, b) -> (b, pick a b)
+
+        used = apply (\_ -> True) 1
+    "#});
+
+    for (name, tpe) in [
+        ("first", "Int -> Bool -> Int"),
+        ("swap", "( Int, Bool ) -> ( Bool, Int )"),
+        ("used", "Bool"),
+    ] {
+        assert_eq!(
+            typed_declaration(&solved, name).tpe.to_string(),
+            tpe,
+            "{name}"
+        );
+    }
+}
+
+/// A mismatch under a lambda is blamed on what is wrong inside it: the pattern its parameter
+/// is written as, or its body, and neither is called a `case` or a declaration's.
+///
+/// Mutation-checked by translating a lambda's pattern under `CaseForm::Expression`, and under
+/// `CaseForm::Parameter`, in `canonical_expr_to_term`: the first speaks of a `case`, and the
+/// second of the declaration's body.
+#[test]
+fn a_mismatch_in_a_lambda_is_blamed_inside_it() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        apply : (Int -> Bool) -> Int -> Bool
+        apply f x =
+          f x
+
+        used = apply (\(a, b) -> True) 1
+    "#};
+    let error = one_type_error(source);
+    let labels = error.labels();
+    assert_eq!(labels[0].span.to_range(), range_of(source, "(a, b)"));
+    assert_eq!(labels[0].message, "this pattern");
+
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        type Wrapped
+          = Wrapped Int
+
+        only : (Wrapped -> Bool) -> Bool
+        only f =
+          f (Wrapped 1)
+
+        used = only (\(Wrapped a) -> a)
+    "#};
+    let labels = one_type_error(source).labels();
+    assert_eq!(
+        labels[0].span.to_range(),
+        range_within(source, "-> a)", "a")
+    );
+    assert_eq!(labels[0].message, "the body of this lambda");
+}
+
+/// The parameter of a lambda has one type in its body, so one applied to itself has none.
+///
+/// Mutation-checked with the first test above: the parameter is then no name at all.
+#[test]
+fn a_parameter_applied_to_itself_is_a_circular_type() {
+    let error = one_type_error("module Test exposing ()\n\nf = \\x -> x x\n");
+    assert!(
+        matches!(&error.kind, typer::ErrorKind::CircularType { .. }),
+        "got {:?}",
+        error.kind
+    );
+}
+
+/// A `case` in a lambda's body has to cover its type like any other.
+///
+/// Mutation-checked by making the `Lambda` arm of `exhaustiveness::Checker::walk` walk
+/// nothing: no error is found.
+#[test]
+fn a_case_in_a_lambda_is_checked_for_coverage() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+        type Flag = On | Off
+        invert : Flag -> Flag
+        invert = \flag -> case flag of On -> Off
+    "#};
+    let (value, range, missing) = one_uncovered_case(source);
+
+    assert_eq!(value, "invert");
+    assert_eq!(&source[range], "case flag of On -> Off");
+    assert_eq!(missing, vec!["Off".to_string()]);
+}
+
+/// A type alias introduces no new type: a value annotated with one is accepted where its
+/// expansion is wanted, and the reverse.
+///
+/// Mutation-checked by building `Type::Type` for an alias in `Type::from_parser_type`.
+#[test]
+fn an_alias_and_what_it_names_are_one_type() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        type alias Pair = (Int, Int)
+
+        aliased : Pair
+        aliased = (1, 2)
+
+        written : (Int, Int)
+        written = aliased
+
+        back : Pair
+        back = written
+
+        takes : Pair -> (Int, Int)
+        takes pair = pair
+
+        given : (Int, Int)
+        given = takes (3, 4)
+    "#};
+    run(source).expect("the alias and its expansion are interchangeable");
+
+    let error = one_type_error(indoc::indoc! {r#"
+        module Test exposing ()
+
+        type alias Size = Int
+
+        size : Size
+        size = 'a'
+    "#});
+    assert!(
+        matches!(error.kind, typer::ErrorKind::UnificationFailed { .. }),
+        "got {:?}",
+        error
+    );
+}
+
+/// The arguments of an alias replace its parameters all at once: `Swap b a` is `(a, b)`,
+/// where one parameter at a time would capture `b` and make it `(a, a)` or `(b, b)`.
+///
+/// Mutation-checked by substituting one parameter after the other in `aliases::expand`.
+#[test]
+fn an_alias_argument_is_not_captured_by_a_later_parameter() {
+    run(indoc::indoc! {r#"
+        module Test exposing ()
+
+        type alias Swap a b = (b, a)
+
+        keep : Swap b a -> (a, b)
+        keep pair = pair
+    "#})
+    .expect("`Swap b a` is `(a, b)`");
 }

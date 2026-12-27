@@ -13,8 +13,11 @@ use std::collections::HashMap;
 
 use indoc::indoc;
 use zelkova_compiler::canonical::Value;
+use zelkova_compiler::dependencies::Outcome;
 use zelkova_compiler::name::Name;
-use zelkova_compiler::{CheckedModule, Interface, PackageName, PhaseError, check_module};
+use zelkova_compiler::{
+    CheckedModule, Interface, PackageName, PhaseError, check_module, check_module_recovering,
+};
 use zelkova_js::{Construct, Error, Unions, Unpredicated};
 use zelkova_syntax::position::NodeSpan;
 
@@ -55,6 +58,25 @@ fn emitted(source: &str) -> String {
 /// The errors `source` fails to emit with, insisting that it fails.
 fn refused(source: &str) -> Vec<Error> {
     let module = checked(source);
+    match zelkova_js::emit(&module, true, &unions_of(&module)) {
+        Ok(text) => panic!("expected the module to be refused, got:\n{}", text),
+        Err(errors) => errors,
+    }
+}
+
+/// The errors the module of `source`, which does not check, is refused with. The driver
+/// emits no such module; `emit` holds the line on its own
+/// ([`DEC-23` decision 5](../../../docs/decisions/dec-23.md)).
+fn refused_with_errors(source: &str) -> Vec<Error> {
+    let interfaces = HashMap::from([basics_interface(), char_interface(), maybe_interface()]);
+    let module = match check_module_recovering(&test_package(), &interfaces, &parse_source(source))
+    {
+        Outcome::Module(module, errors) => {
+            assert!(!errors.is_empty(), "expected the module not to check");
+            module
+        }
+        Outcome::Failed(error) => panic!("expected a module beside its errors, got {:?}", error),
+    };
     match zelkova_js::emit(&module, true, &unions_of(&module)) {
         Ok(text) => panic!("expected the module to be refused, got:\n{}", text),
         Err(errors) => errors,
@@ -1358,20 +1380,22 @@ fn a_parameter_written_as_a_pattern_emits_as_a_single_branch_match() {
     );
 }
 
-/// A parameter written as a pattern can fail to match — `unwrap`'s parameter names only
-/// `Just`, so a `Nothing` reaches the same `Fail` leaf a `case` missing a branch would —
-/// and the `$abort` it calls describes itself as a parameter pattern, not a `case`, since
-/// that is what the source actually wrote ([`ir::CaseForm::Parameter`]).
+/// The tree of a parameter written as a pattern ends in the same `Fail` leaf a `case`'s
+/// does, which no value reaches, since a head has to cover its type. The `$abort` it calls
+/// describes itself as a parameter pattern, not a `case`, since that is what the source
+/// actually wrote ([`ir::CaseForm::Parameter`]).
 ///
 /// Mutation-checked by having `abort_description` ignore `form` and always build the
 /// `case`-worded message: the assertion below then looks for text that is not there.
 #[test]
-fn a_failing_parameter_pattern_describes_itself_as_a_parameter_not_a_case() {
+fn the_fall_through_of_a_parameter_pattern_speaks_of_a_parameter_not_a_case() {
     let text = emitted(indoc! {r#"
-        module Test exposing (unwrap)
+        module Test exposing (Box, unwrap)
 
-        unwrap : Maybe Int -> Int
-        unwrap (Just n) =
+        type Box = Box Int
+
+        unwrap : Box -> Int
+        unwrap (Box n) =
           n
     "#});
 
@@ -1384,15 +1408,16 @@ fn a_failing_parameter_pattern_describes_itself_as_a_parameter_not_a_case() {
 }
 
 /// A module holding a declaration the typer could not check is refused rather than
-/// emitted without it. `helper` calls `lift`, which has no annotation, so the typer's
-/// environment holds no type for it and nothing about `helper` is checked
-/// ([`Solved::UnboundName`](zelkova_compiler::typer::Solved::UnboundName)).
+/// emitted without it, whether the typer rejected the declaration or walked past it
+/// because it names one that was
+/// ([`Solved::UnboundName`](zelkova_compiler::typer::Solved::UnboundName)): `lift` does not
+/// check, and `helper` calls it.
 ///
 /// Mutation-checked by starting `emit`'s errors empty instead of from `ir.unchecked`:
 /// the module is then emitted with `helper` missing.
 #[test]
 fn a_declaration_with_no_ir_is_refused() {
-    let errors = refused(indoc! {r#"
+    let errors = refused_with_errors(indoc! {r#"
         module Test exposing (answer)
 
         answer : Int
@@ -1400,7 +1425,7 @@ fn a_declaration_with_no_ir_is_refused() {
           1
 
         lift x =
-          x
+          if 1 then x else x
 
         helper : Int
         helper =
@@ -1410,25 +1435,27 @@ fn a_declaration_with_no_ir_is_refused() {
     // `NodeSpan`'s equality ignores the span, so this compares the variant and the name.
     assert_eq!(
         errors,
-        vec![Error::Unchecked {
-            name: Name::new("helper"),
-            span: NodeSpan::none(),
-        }]
+        ["helper", "lift"]
+            .map(|name| Error::Unchecked {
+                name: Name::new(name),
+                span: NodeSpan::none(),
+            })
+            .to_vec()
     );
 }
 
 /// A module whose class has a derivation binding the typer could not check is refused, though
-/// nothing derives the class and a class emits no code. `combine` names `helper`, which has no
-/// annotation, so nothing about `combine` is checked.
+/// nothing derives the class and a class emits no code. `combine` names `helper`, which does
+/// not check, so nothing about `combine` is checked.
 ///
 /// Mutation-checked by not extending `emit`'s errors from `ir.unchecked_derivations`: the
-/// module is then emitted and `refused` panics.
+/// refusal then names `helper` alone.
 #[test]
 fn a_derivation_binding_the_typer_could_not_check_is_refused() {
     let source = indoc! {r#"
         module Test exposing ()
 
-        helper = 1
+        helper = if 1 then 2 else 3
 
         class Eq a where
           eq : a -> a -> Bool
@@ -1439,7 +1466,10 @@ fn a_derivation_binding_the_typer_could_not_check_is_refused() {
             combine x y =
               helper
     "#};
-    let errors = refused(source);
+    let errors: Vec<Error> = refused_with_errors(source)
+        .into_iter()
+        .filter(|error| !matches!(error, Error::Unchecked { .. }))
+        .collect();
 
     match errors.as_slice() {
         [
@@ -2202,17 +2232,18 @@ fn a_binding_named_undefined_is_mangled() {
     );
 }
 
-/// `std/core`'s `Task` module emits as it stands: `succeed` and `map` are exported, with the
-/// member of `Eq Failure`'s instance and nothing else (`Done`'s helpers and the `Task`
+/// `std/core`'s `Task` module emits as it stands: `succeed`, `map` and `andThen` are exported,
+/// with the member of `Eq Failure`'s instance and nothing else (`Done`'s helpers and the `Task`
 /// constructor stay inside), and each
 /// helper that would hand off to a run function or a continuation returns a `Bounce`
 /// of that call instead of making it.
 ///
-/// Whether the emitted chain *runs* is not checked here; that needs the runtime's loop
-/// (`$runTask`), which `runtime/js/tests/zelkovaChecks.mjs` checks.
+/// Whether the emitted chain *runs* is not checked here: `tests/js/SequencingChecks.mjs` runs
+/// `andThen`'s under `node`.
 ///
 /// Mutation-checked by making `Task.zel`'s `succeedRun` call `k a` directly instead of
-/// returning `Bounce (callWith k a)`: the `succeedRun` assertion goes red.
+/// returning `Bounce (callWith k a)`, and `andThenContinue` call `next k` directly: the
+/// assertion naming that helper goes red.
 #[test]
 fn std_cores_task_module_emits_with_every_handoff_a_bounce() {
     let source = include_str!("../../../std/core/src/Task.zel");
@@ -2232,12 +2263,19 @@ fn std_cores_task_module_emits_with_every_handoff_a_bounce() {
 
     assert!(
         text.contains(
-            "export { map, succeed, $instance$zelkova_core$Basics$Eq$zelkova_core$Task$Failure$eq };"
+            "export { andThen, map, succeed, $instance$zelkova_core$Basics$Eq$zelkova_core$Task$Failure$eq };"
         ),
-        "expected exactly `map`, `succeed` and the `Eq Failure` member exported, got:\n{}",
+        "expected exactly `andThen`, `map`, `succeed` and the `Eq Failure` member exported, got:\n{}",
         text
     );
-    for helper in ["succeedRun", "mapRun", "mapContinue"] {
+    let helpers = [
+        "succeedRun",
+        "mapRun",
+        "mapContinue",
+        "andThenRun",
+        "andThenContinue",
+    ];
+    for helper in helpers {
         let start = text
             .find(&format!("function {}(", helper))
             .unwrap_or_else(|| panic!("`{}` should be emitted, got:\n{}", helper, text));
@@ -4027,4 +4065,282 @@ fn mutual_tail_recursion_is_not_a_loop() {
     assert!(!text.contains("for (;;"), "got:\n{}", text);
     assert!(text.contains("return odd(m);"), "got:\n{}", text);
     assert!(text.contains("return even(m);"), "got:\n{}", text);
+}
+
+// ── Lambdas ───────────────────────────────────────────────────────────────────────────
+
+/// A lambda is an arrow function of one parameter, one for each it was written with, and one
+/// that is applied where it is written is parenthesised.
+///
+/// Mutation-checked by taking `Fun` out of `operand`'s parenthesised forms (`applied`), and by
+/// emitting the wildcard's name as it is written in the `Fun` arm (`second`).
+#[test]
+fn a_lambda_is_an_arrow_function_of_one_parameter() {
+    let text = emitted(indoc! {r#"
+        module Test exposing (first, second, applied, reserved)
+
+        first : Int -> Int -> Int
+        first =
+          \x y -> x
+
+        second : Int -> Int -> Int
+        second =
+          \_ _ -> 2
+
+        applied : Int -> Int
+        applied n =
+          (\x y -> x) n 1
+
+        reserved : Int -> Int
+        reserved =
+          \new -> new
+    "#});
+
+    for expected in [
+        "const first = (x) => (y) => x;",
+        "const second = ($_0) => ($_0) => 2n;",
+        "return ((x) => (y) => x)(n)(1n);",
+        "const reserved = ($new) => $new;",
+    ] {
+        assert!(text.contains(expected), "no `{}` in:\n{}", expected, text);
+    }
+}
+
+/// A body whose text begins with an object literal is parenthesised, since `=> {` opens a
+/// block.
+///
+/// Mutation-checked by dropping the `starts_with('{')` test from the `Fun` arm of
+/// `Emitter::expression`.
+#[test]
+fn a_lambda_answering_an_object_parenthesises_it() {
+    let text = emitted(indoc! {r#"
+        module Test exposing (boxed, unboxed, wrapped)
+
+        boxed : Int -> { value : Int }
+        boxed =
+          \n -> { value = n }
+
+        unboxed : Int -> Int
+        unboxed =
+          \n -> { value = n }.value
+
+        wrapped : Int -> Maybe Int
+        wrapped =
+          \n -> Just n
+    "#});
+
+    for expected in [
+        "(n) => ({value: n});",
+        "(n) => ({value: n}.value);",
+        "(n) => ({$: \"Just\", a: n});",
+    ] {
+        assert!(text.contains(expected), "no `{}` in:\n{}", expected, text);
+    }
+}
+
+/// A lambda's parameter written as a pattern is matched as a declaration's is.
+///
+/// Mutation-checked by translating the parameter under `CaseForm::Parameter`: the message is
+/// then the declaration's.
+#[test]
+fn a_lambdas_parameter_pattern_is_a_match_on_it() {
+    let text = emitted(indoc! {r#"
+        module Test exposing (first)
+
+        type Pair
+          = Pair Int Int
+
+        first : Pair -> Int
+        first =
+          \(Pair a _) -> a
+    "#});
+
+    assert!(
+        text.contains("const first = ($0) => (() => {"),
+        "got:\n{}",
+        text
+    );
+    assert!(
+        text.contains("$abort(\"a lambda's parameter pattern in `first` matched no value\")"),
+        "got:\n{}",
+        text
+    );
+}
+
+/// A loop whose body holds a lambda reassigns parameters of its own and declares the source's
+/// names inside each iteration, so that a lambda keeps the values of the iteration it was made
+/// in. `tests/js/LambdaChecks.mjs` runs one.
+///
+/// Mutation-checked by making `holds_lambda` answer `false`: the loop assigns `n` and `acc`.
+/// `a_declaration_with_a_self_tail_call_is_a_loop` goes red when it answers `true`.
+#[test]
+fn a_loop_holding_a_lambda_binds_its_parameters_in_each_iteration() {
+    let text = emitted(&format!(
+        indoc! {r#"
+            module Test exposing (wrap)
+
+            {}
+
+            wrap : Nat -> (Nat -> Nat) -> Nat -> Nat
+            wrap n k =
+              case n of
+                Zero ->
+                  k
+
+                Succ m ->
+                  wrap m (\r -> k n)
+        "#},
+        NAT
+    ));
+
+    assert_eq!(
+        function_of(&text, "wrap"),
+        indoc! {r#"
+            function wrap($loop0, $loop1) {
+              let $next0, $next1;
+              for (;; $loop0 = $next0, $loop1 = $next1) {
+                const n = $loop0, k = $loop1;
+                {
+                  const $scrutinee = n;
+                  if ($scrutinee.$ === "Zero") {
+                    {
+                      return k;
+                    }
+                  } else {
+                    if ($scrutinee.$ === "Succ") {
+                      {
+                        const m = $scrutinee.a;
+                        $next0 = m;
+                        $next1 = (r) => k(n);
+                        continue;
+                      }
+                    } else {
+                      return $abort("`wrap`'s case matched no branch");
+                    }
+                  }
+                }
+              }
+            }
+        "#}
+    );
+}
+
+/// A record walked by a class whose member answers with a function, and whose `combine` is
+/// written with that function's parameter, is a function for each part's answer.
+///
+/// Mutation-checked by emitting a `Fun` as its body alone in `Emitter::expression`.
+#[test]
+fn a_record_walked_into_a_function_emits() {
+    let package = emitted_package(&[indoc! {r#"
+        module Lib exposing (HashWith, run)
+
+        class HashWith a where
+          hashWith : a -> Int -> Int
+
+          derived hashWith
+            atConstructor p n =
+              n
+
+            combine x y n =
+              x (y n)
+
+        instance HashWith Int where
+          hashWith a n =
+            n
+
+        run : { a : Int, b : Int, c : Int } -> Int
+        run r =
+          hashWith r 1
+    "#}]);
+
+    let text = text_of(&package, "Lib");
+    assert_eq!(
+        function_of(text, "$spec$0$hashWith"),
+        indoc! {r#"
+            function $spec$0$hashWith($value, $p1) {
+              return (() => {
+              const $scrutinee = $curry($instance$test_project$Lib$HashWith$zelkova_core$Basics$Int$hashWith, 2)($value.a);
+              {
+                const $3$x = $scrutinee;
+                return (() => {
+              const $scrutinee = $p1;
+              {
+                const $4$n = $scrutinee;
+                return $3$x((($0$extra) => (() => {
+              const $scrutinee = $curry($instance$test_project$Lib$HashWith$zelkova_core$Basics$Int$hashWith, 2)($value.b);
+              {
+                const $1$x = $scrutinee;
+                return (() => {
+              const $scrutinee = $0$extra;
+              {
+                const $2$n = $scrutinee;
+                return $1$x($instance$test_project$Lib$HashWith$zelkova_core$Basics$Int$hashWith($value.c, $2$n));
+              }
+            })();
+              }
+            })())($4$n));
+              }
+            })();
+              }
+            })();
+            }
+        "#}
+    );
+}
+
+/// A facade signature written through an imported alias emits the boundary check of the
+/// type the alias names, effectful and `unsafe` alike.
+///
+/// Mutation-checked by building `Type::Type` for an alias in `Type::from_parser_type`: the
+/// aliased facade no longer canonicalizes.
+#[test]
+fn a_facade_behind_an_alias_emits_what_its_expansion_does() {
+    let mut interfaces = HashMap::from([
+        basics_interface(),
+        task_interface(),
+        result_interface(),
+        string_interface(),
+    ]);
+    let lib = checked_against(
+        indoc! {r#"
+            module Lib exposing (Effect, Pair)
+
+            import Task exposing (Task, Failure)
+            import Result exposing (Result)
+
+            type alias Effect a = Task (Result Failure a)
+
+            type alias Pair = (Int, Bool)
+        "#},
+        interfaces.clone(),
+    );
+    interfaces.insert(lib.canonical.name.name().clone(), lib.to_interface(None));
+
+    let aliased = checked_against(
+        indoc! {r#"
+            module foreign Test exposing (swap, run)
+
+            import Lib exposing (Effect, Pair)
+
+            unsafe swap : Pair -> Pair
+
+            run : Int -> Effect Pair
+        "#},
+        interfaces.clone(),
+    );
+    let written = checked_against(
+        indoc! {r#"
+            module foreign Test exposing (swap, run)
+
+            import Task exposing (Task, Failure)
+            import Result exposing (Result)
+
+            unsafe swap : (Int, Bool) -> (Int, Bool)
+
+            run : Int -> Task (Result Failure (Int, Bool))
+        "#},
+        interfaces,
+    );
+
+    assert_eq!(emit(&aliased), emit(&written));
 }

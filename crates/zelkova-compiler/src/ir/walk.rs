@@ -49,8 +49,8 @@
 //! A member whose answer `R` is a function type takes a parameter for each arrow, after the
 //! values it walks (`$p1`, `$p2`, …), and the walk ends in an answer that is handed them. An
 //! answer another part consumes is a function of its own when the binding that stands for it
-//! is written with parameters the walk does not supply, and the IR has a [`Fun`] for it where
-//! canonical code needs a `let`.
+//! is written with parameters the walk does not supply, and the IR has a [`Fun`] for it, where
+//! `canonical/derivation.rs` writes a `let`.
 //!
 //! Every application this builds is [`Partial`](Saturation::Partial), which is always safe: a
 //! call through a function value takes one argument at a time. A member's own applications are

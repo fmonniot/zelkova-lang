@@ -221,6 +221,7 @@ module Example exposing ()
 
 infix left 6 (+) = add
 
+add : a -> b -> a
 add a b =
   a
 
@@ -278,9 +279,11 @@ infix left 6 (+) = add
 
 infix left 7 (*) = mul
 
+add : a -> b -> a
 add a b =
   a
 
+mul : a -> b -> a
 mul a b =
   a
 
@@ -300,6 +303,7 @@ module Example exposing ((==), eq, chain)
 
 infix non 4 (==) = eq
 
+eq : a -> b -> a
 eq a b =
   a
 
@@ -321,9 +325,11 @@ infix non 4 (<) = lt
 
 infix non 4 (>) = gt
 
+lt : a -> b -> a
 lt a b =
   a
 
+gt : a -> b -> a
 gt a b =
   a
 
@@ -356,12 +362,15 @@ infix left 6 (-) = sub
 
 infix left 6 (+) = add
 
+sub : a -> b -> a
 sub a b =
   a
 
+add : a -> b -> a
 add a b =
   a
 
+f : Int -> Int -> Int
 f a b =
   a - -b
 ```
@@ -374,6 +383,7 @@ module Example exposing ()
 
 infix left 6 (-) = sub
 
+sub : a -> b -> a
 sub a b =
   a
 
@@ -395,12 +405,15 @@ infix left 6 (-) = sub
 
 infix left 6 (+) = add
 
+sub : a -> b -> a
 sub a b =
   a
 
+add : a -> b -> a
 add a b =
   a
 
+f : Int -> Int -> Int
 f a b =
   -a + b
 ```
@@ -507,6 +520,7 @@ module Example exposing ()
 
 infix left 6 (+) = add
 
+add : a -> b -> a
 add a b =
   a
 
@@ -602,6 +616,7 @@ type Flag
 
 infix left 6 (+) = add
 
+add : a -> b -> a
 add a b =
   a
 
@@ -650,6 +665,7 @@ type Flag
 
 infix left 6 (+) = add
 
+add : a -> b -> a
 add a b =
   a
 
@@ -882,10 +898,7 @@ A `let` may appear wherever an `if` may: parenthesised in argument position and 
 a [prefix negation](#prefix-negation), bare elsewhere. It extends rightward as far as it can. Used as an operator's right operand it
 swallows everything after it, so `1 + let y = 2 in y + 3` is `1 + (let y = 2 in (y + 3))`.
 
-**Not implemented:** a `let` is rejected as an operator's operand unless it is parenthesised
-([`docs/tickets/lang-97.md`](../tickets/lang-97.md)).
-
-```zel expect=unimplemented
+```zel expect=ok
 module Example exposing ()
 
 infix left 6 (+) = add
@@ -895,7 +908,22 @@ add a b =
   a
 
 f =
-  1 + let y = 2 in y
+  1 + let y = 2 in y + 3
+```
+
+As the operand of a prefix negation it needs its parentheses, so this is an error:
+
+```zel expect=parse-error:UnexpectedToken
+module Example exposing ()
+
+infix left 6 (+) = add
+
+add : Int -> Int -> Int
+add a b =
+  a
+
+f =
+  1 + -let y = 2 in y
 ```
 
 A binding written without an annotation is as general as its body allows, so one function a
@@ -942,10 +970,7 @@ binding annotated `y : a` has the type of `f`'s argument.
 A context on a `let` binding's annotation is an error; whether one should be allowed is
 [an open question](#open-questions).
 
-**Known gap:** an annotation on a `let` binding that names a type variable is rejected
-([`LANG-92`](../tickets/lang-92.md)):
-
-```zel expect=canonical-error:LetAnnotationVariable
+```zel expect=ok
 module Example exposing ()
 
 f n =
@@ -964,33 +989,62 @@ f n =
 [application](#application) and the [function arrow](types.md#the-function-arrow) already
 associate.
 
-```zel expect=unimplemented
-module Example exposing (f)
+```zel expect=ok
+module Example exposing (Flag, first)
 
-f =
-  \x y -> add x y
+type Flag
+  = On
+  | Off
+
+first : Flag -> Flag -> Flag
+first =
+  \x y -> x
 ```
 
-**Not implemented:** there is no lambda production — the compiler reads `\` as an operator character, so
-`\x -> x` is rejected as an operator in a position where an expression was wanted. Its
-parameters are meant to be the patterns a function declaration's parameters accept, for the
-same reason: a lambda has one body, so a pattern that can fail has nowhere to fall through to.
-Only [irrefutable patterns](patterns.md#a-pattern-that-can-fail-and-one-that-cannot) may
-appear.
+Each parameter is a [binding position](name-resolution.md#scopes) of its own, visible in the
+parameters' one body. The parameters of `\x x -> x` are two bindings, and the body names the
+second.
 
-```zel expect=unimplemented
-module Example exposing (Point, f)
+A parameter is a pattern, [parenthesised as an argument
+is](patterns.md#where-a-pattern-is-parenthesised). A lambda has one body, so a pattern that can
+fail has nowhere to fall through to: only
+[irrefutable patterns](patterns.md#a-pattern-that-can-fail-and-one-that-cannot) may appear.
+
+```zel expect=ok
+module Example exposing (Point, first)
 
 type Point a
   = Point a a
 
-f =
-  \(Point x y) -> add x y
+first : Point a -> a
+first =
+  \(Point x y) -> x
+```
+
+```zel expect=canonical-error:RefutableLambdaPattern
+module Example exposing (Maybe, get)
+
+type Maybe a
+  = Just a
+  | Nothing
+
+get : Maybe a -> a
+get =
+  \(Just x) -> x
 ```
 
 A lambda's body extends as far to the right as it can, so `\x -> f x y` is `\x -> (f x y)` and
 a lambda used as an argument is parenthesised like any other non-atomic expression. A lambda
-cannot span multiple lines.
+cannot span multiple lines: everything from its `\` to the end of its body is on one line.
+
+```zel expect=parse-error:LayoutError
+module Example exposing (identity)
+
+identity : a -> a
+identity =
+  \x ->
+    x
+```
 
 ## Forms specified in other chapters
 

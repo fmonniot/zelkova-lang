@@ -34,7 +34,7 @@ module foreign Js.BasicsChecks exposing
   , powAnswersAHugeExponentPromptly
   , powOfAnOddBaseWrapsPastExponent64
   , powComputesOnFloats
-  , powThrowsOnANegativeIntExponent
+  , powAnswersZeroOnANegativeIntExponent
   , negateOnIntsWrapsAt64Bits
   , absOnIntsWrapsAt64Bits
   , negateAndAbsOnFloatsFollowIEEE
@@ -74,7 +74,7 @@ powWrapsAt64Bits : Task (Result Failure ())
 powAnswersAHugeExponentPromptly : Task (Result Failure ())
 powOfAnOddBaseWrapsPastExponent64 : Task (Result Failure ())
 powComputesOnFloats : Task (Result Failure ())
-powThrowsOnANegativeIntExponent : Task (Result Failure ())
+powAnswersZeroOnANegativeIntExponent : Task (Result Failure ())
 negateOnIntsWrapsAt64Bits : Task (Result Failure ())
 absOnIntsWrapsAt64Bits : Task (Result Failure ())
 negateAndAbsOnFloatsFollowIEEE : Task (Result Failure ())
