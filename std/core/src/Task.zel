@@ -1,4 +1,4 @@
-module Task exposing (Task, Failure(..), succeed, map)
+module Task exposing (Task, Failure(..), succeed, map, andThen)
 
 {-| A `Task` describes work that produces a value when it is run. Building one
 performs nothing.
@@ -16,8 +16,8 @@ the facades that declare an effect.
 # Tasks
 @docs Task, Failure
 
-# Building and mapping
-@docs succeed, map
+# Building, mapping and sequencing
+@docs succeed, map, andThen
 -}
 
 
@@ -76,6 +76,13 @@ map f (Task run) =
   Task (mapRun f run)
 
 
+{-| Run a `Task`, hand what it produces to a function, and run the `Task` the function
+returns. -}
+andThen : (a -> Task b) -> Task a -> Task b
+andThen f (Task run) =
+  Task (andThenRun f run)
+
+
 -- Every helper below returns a `Bounce` of the call it would otherwise make: a
 -- run function and a continuation are both reached from the bottom of the loop.
 
@@ -98,3 +105,15 @@ mapRun f run k =
 mapContinue : (a -> b) -> (b -> Done) -> a -> Done
 mapContinue f k a =
   Bounce (callWith k (f a))
+
+
+andThenRun : (a -> Task b) -> ((a -> Done) -> Done) -> (b -> Done) -> Done
+andThenRun f run k =
+  Bounce (callWith run (andThenContinue f k))
+
+
+andThenContinue : (a -> Task b) -> (b -> Done) -> a -> Done
+andThenContinue f k a =
+  case f a of
+    Task next ->
+      Bounce (callWith next k)

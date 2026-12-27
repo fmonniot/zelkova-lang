@@ -732,9 +732,6 @@ Nothing about `Task` is built into the language beyond the name and
 over a type it declares, and which shape it picks is core's: a program outside core cannot
 observe the difference.
 
-**Not implemented:** `zelkova-core` exports `succeed` and `map` and no `andThen`
-([`LANG-78`](../tickets/lang-78.md)).
-
 ### Running a `Task`
 
 A program hands the runtime one `Task`, and running the program is running that `Task`. The

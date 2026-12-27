@@ -238,9 +238,9 @@ refuses it, `GEN-27`).
 Not implemented: multi-line `"""` string literals,
 negative literals, type aliases, a `List` API beyond `cons` and `::` (`std/core`'s `List.zel`
 declares the type and those two; its `.ignored` sibling is the unported rest), and a `Task` that
-does more than `succeed` and `map`
+does more than `succeed`, `map` and `andThen`
 (`std/core` declares `Task`,
-`Failure`, `succeed` and `map`; `zelkova run` runs a package's `main`, and `zelkova test` runs
+`Failure`, `succeed`, `map` and `andThen`; `zelkova run` runs a package's `main`, and `zelkova test` runs
 a `Test` that holds a `Task`).
 **Multi-clause function declarations** — a deliberate divergence from Elm — are
 canonicalized into one `case` over fresh parameters (`clauses_body` in `canonical/mod.rs`

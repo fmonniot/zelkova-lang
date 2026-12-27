@@ -2230,17 +2230,18 @@ fn a_binding_named_undefined_is_mangled() {
     );
 }
 
-/// `std/core`'s `Task` module emits as it stands: `succeed` and `map` are exported, with the
-/// member of `Eq Failure`'s instance and nothing else (`Done`'s helpers and the `Task`
+/// `std/core`'s `Task` module emits as it stands: `succeed`, `map` and `andThen` are exported,
+/// with the member of `Eq Failure`'s instance and nothing else (`Done`'s helpers and the `Task`
 /// constructor stay inside), and each
 /// helper that would hand off to a run function or a continuation returns a `Bounce`
 /// of that call instead of making it.
 ///
-/// Whether the emitted chain *runs* is not checked here; that needs the runtime's loop
-/// (`$runTask`), which `runtime/js/tests/zelkovaChecks.mjs` checks.
+/// Whether the emitted chain *runs* is not checked here: `tests/js/SequencingChecks.mjs` runs
+/// `andThen`'s under `node`.
 ///
 /// Mutation-checked by making `Task.zel`'s `succeedRun` call `k a` directly instead of
-/// returning `Bounce (callWith k a)`: the `succeedRun` assertion goes red.
+/// returning `Bounce (callWith k a)`, and `andThenContinue` call `next k` directly: the
+/// assertion naming that helper goes red.
 #[test]
 fn std_cores_task_module_emits_with_every_handoff_a_bounce() {
     let source = include_str!("../../../std/core/src/Task.zel");
@@ -2260,12 +2261,19 @@ fn std_cores_task_module_emits_with_every_handoff_a_bounce() {
 
     assert!(
         text.contains(
-            "export { map, succeed, $instance$zelkova_core$Basics$Eq$zelkova_core$Task$Failure$eq };"
+            "export { andThen, map, succeed, $instance$zelkova_core$Basics$Eq$zelkova_core$Task$Failure$eq };"
         ),
-        "expected exactly `map`, `succeed` and the `Eq Failure` member exported, got:\n{}",
+        "expected exactly `andThen`, `map`, `succeed` and the `Eq Failure` member exported, got:\n{}",
         text
     );
-    for helper in ["succeedRun", "mapRun", "mapContinue"] {
+    let helpers = [
+        "succeedRun",
+        "mapRun",
+        "mapContinue",
+        "andThenRun",
+        "andThenContinue",
+    ];
+    for helper in helpers {
         let start = text
             .find(&format!("function {}(", helper))
             .unwrap_or_else(|| panic!("`{}` should be emitted, got:\n{}", helper, text));
