@@ -6,7 +6,7 @@
   "publisher": "zelkova-lang",
   "license": "UNLICENSED",
   "private": true,
-  "engines": { "vscode": "^1.82.0" },
+  "engines": { "vscode": "^1.91.0" },
   "categories": ["Programming Languages"],
   "main": "./extension.js",
   "capabilities": {
@@ -46,7 +46,7 @@
     }
   },
   "dependencies": {
-    "vscode-languageclient": "9.0.1"
+    "vscode-languageclient": "12.0.0"
   },
   "devDependencies": {
     "vscode-tmgrammar-test": "0.1.3"

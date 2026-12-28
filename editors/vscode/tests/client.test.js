@@ -43,9 +43,9 @@ function load({ settings = {}, startError } = {}) {
 }
 
 test("the installed client library has a client for node", () => {
-  const library = path.dirname(require.resolve("vscode-languageclient/package.json"));
-  assert.ok(fs.existsSync(path.join(library, "node.js")));
-  const types = fs.readFileSync(path.join(library, "lib/node/main.d.ts"), "utf8");
+  // Resolved by the name `extension.js` requires: the library exports no other way in.
+  const entry = require.resolve("vscode-languageclient/node");
+  const types = fs.readFileSync(entry.replace(/\.js$/, ".d.ts"), "utf8");
   assert.match(types, /export declare class LanguageClient /);
 });
 
