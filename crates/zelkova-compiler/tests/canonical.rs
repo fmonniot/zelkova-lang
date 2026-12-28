@@ -13714,6 +13714,50 @@ fn pairs(constraints: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// An alias can name a type of a module this one does not import. Its constructors are then
+/// not in scope, and an instance derived for it is the same error as for an opaque type; with
+/// the module imported, it is derived.
+///
+/// Mutation-checked by answering no error in `plan` for a union that is not in reach: the
+/// instance is dropped with no error.
+#[test]
+fn a_derived_instance_for_a_type_only_an_alias_reaches_is_an_error() {
+    let mut interfaces = scalar_interfaces();
+    publish(
+        "module Colour exposing (Colour(..))\n\ntype Colour\n  = Red\n",
+        &mut interfaces,
+    );
+    publish(
+        "module Hue exposing (Hue)\n\nimport Colour exposing (Colour)\n\ntype alias Hue = Colour\n",
+        &mut interfaces,
+    );
+    let source = |import: &str| {
+        format!(
+            "module Test exposing (Eq)\n\nimport Hue exposing (Hue)\n{}\n{}instance Eq Hue where\n  derived\n",
+            import, EQ_DERIVED
+        )
+    };
+
+    let without = source("");
+    let errors = canonicalize_with_interfaces(&without, &interfaces)
+        .expect_err("expected the module to be rejected");
+    let [error @ canonical::Error::DerivedInstanceNoShape(problem, _)] = errors.as_slice() else {
+        panic!("expected one DerivedInstanceNoShape, got {:?}", errors);
+    };
+    assert_eq!(
+        *problem,
+        canonical::DerivedShapeProblem::NoConstructors("Colour".into())
+    );
+    assert_eq!(
+        label_ranges(error),
+        vec![(true, nth_range(&without, "derived", 1))]
+    );
+
+    let module = canonicalize_with_interfaces(&source("import Colour\n"), &interfaces)
+        .expect("a type whose module is imported is derived");
+    assert_eq!(module.instances.len(), 1);
+}
+
 /// `Int` has an `Eq` instance, written out, which a variant holding one needs.
 const EQ_INT: &str = indoc::indoc! {r#"
     instance Eq Int where
