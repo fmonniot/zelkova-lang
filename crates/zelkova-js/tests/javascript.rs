@@ -3576,6 +3576,213 @@ fn a_facade_record_holding_a_function_is_refused() {
     "#});
 }
 
+// ── A declaration a local hides ───────────────────────────────────────────────
+
+/// An operator stands for its function wherever it is written, so inside a parameter, a lambda's
+/// parameter, a pattern's variable or a `let` binding of the function's name the function is read
+/// by its second name, and the local by the one they share. The function is declared, exported
+/// and, where nothing hides it, called under its own.
+///
+/// Mutation-checked in `zelkova_js` by `Emitter::top_level` answering `mangle(name)` whatever is
+/// in scope, and by leaving each binder's names out of scope in turn: the parameters' in
+/// `Emitter::binding`, the lambda's in `Emitter::expression`, the leaf's in `Emitter::decision`,
+/// and the bindings' in `Emitter::let_statements`.
+#[test]
+fn an_operator_reads_its_function_through_a_local_of_its_name() {
+    let text = emitted(indoc! {r#"
+        module Test exposing (..)
+
+        import Basics exposing (Int)
+        import Maybe exposing (Maybe(..))
+
+        infix left 6 (<+>) = plus
+
+        plus : Int -> Int -> Int
+        plus a b =
+          a
+
+        parameter : Int -> Int
+        parameter plus =
+          plus <+> 1
+
+        lambda : Int -> Int
+        lambda =
+          \plus -> plus <+> 1
+
+        pattern : Maybe Int -> Int
+        pattern m =
+          case m of
+            Just plus -> plus <+> 1
+            Nothing -> 0 <+> 1
+
+        value : Int -> Int
+        value n =
+          let
+            plus = n <+> 1
+          in
+          plus
+
+        function : Int -> Int
+        function n =
+          let
+            plus a b = b
+          in
+          plus 1 (1 <+> n)
+    "#});
+
+    assert_eq!(
+        text,
+        indoc! {r#"
+            import { $abort } from "../zelkova.mjs";
+
+            function $function(n) {
+              {
+                function plus(a, b) {
+                  return b;
+                }
+                return plus(1n, $top$plus(1n, n));
+              }
+            }
+
+            function parameter(plus) {
+              return $top$plus(plus, 1n);
+            }
+
+            function pattern(m) {
+              return (() => {
+              const $scrutinee = m;
+              if ($scrutinee.$ === "Just") {
+                {
+                  const plus = $scrutinee.a;
+                  return $top$plus(plus, 1n);
+                }
+              } else {
+                if ($scrutinee.$ === "Nothing") {
+                  {
+                    return plus(0n, 1n);
+                  }
+                } else {
+                  return $abort("`pattern`'s case matched no branch");
+                }
+              }
+            })();
+            }
+
+            function plus(a, b) {
+              return a;
+            }
+
+            function value(n) {
+              {
+                const plus = $top$plus(n, 1n);
+                return plus;
+              }
+            }
+
+            const $top$plus = plus;
+            const lambda = (plus) => $top$plus(plus, 1n);
+
+            export { $function as function, lambda, parameter, pattern, plus, value };
+        "#}
+    );
+}
+
+/// An operator used as a value reaches its function the same way, a function named by one of
+/// JavaScript's reserved words keeps its second name apart from the word's own renaming, and the
+/// second name of a binding with no parameters follows the binding, ahead of one that reads it.
+///
+/// Mutation-checked in `emit` by writing every second name ahead of the parameterless bindings.
+#[test]
+fn a_second_name_is_initialised_after_the_binding_it_names() {
+    let text = emitted(indoc! {r#"
+        module Test exposing (start)
+
+        import Basics exposing (Int)
+
+        infix left 6 (<+>) = new
+        infix left 6 (<->) = held
+
+        new : Int -> Int -> Int
+        new a b =
+          a
+
+        held : Int -> Int -> Int
+        held =
+          \new -> (<+>) new
+
+        start : Int
+        start =
+          (\held -> held <-> 1) 2
+    "#});
+
+    assert_eq!(
+        text,
+        indoc! {r#"
+            import { $curry } from "../zelkova.mjs";
+
+            function $new(a, b) {
+              return a;
+            }
+
+            const $top$new = $new;
+            const held = ($new) => $curry($top$new, 2)($new);
+            const $top$held = held;
+            const start = ((held) => $top$held(held)(1n))(2n);
+
+            export { start };
+        "#}
+    );
+}
+
+/// A call to itself through the operator, under a parameter of the function's own name, is a
+/// jump, and a call of such a parameter in tail position is not.
+///
+/// Mutation-checked in `zelkova_compiler`'s `ir::tail` by `is_declaration` answering `false`: the
+/// call is then one, and there is no loop.
+#[test]
+fn a_self_tail_call_through_an_operator_is_a_jump_under_a_parameter_of_its_name() {
+    let text = emitted(indoc! {r#"
+        module Test exposing (count, apply)
+
+        import Basics exposing (Int, Bool(..))
+
+        infix left 6 (<#>) = count
+
+        count : Int -> Bool -> Int
+        count n count =
+          if count then n else n <#> True
+
+        apply : (Int -> Int -> Int) -> Int -> Int
+        apply apply n =
+          apply n n
+    "#});
+
+    assert!(
+        text.contains(indoc! {r#"
+            function count(n, count) {
+              let $next0, $next1;
+              for (;; n = $next0, count = $next1) {
+                if (count) {
+                  return n;
+                } else {
+                  $next0 = n;
+                  $next1 = true;
+                  continue;
+                }
+              }
+            }
+        "#}),
+        "{}",
+        text
+    );
+    assert!(
+        text.contains("function apply(apply, n) {\n  return apply(n)(n);\n}"),
+        "{}",
+        text
+    );
+    assert!(!text.contains("$top$"), "{}", text);
+}
+
 // ── Classes, instances and constrained functions ──────────────────────────────────────
 
 /// Every module of a package of `sources`, checked, specialised together and emitted: the name of

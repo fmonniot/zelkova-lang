@@ -1,0 +1,18 @@
+-- Uses a constrained function of another module, whose copy here binds a name this module
+-- declares and reaches, through an operator, the other module's declaration of it.
+module Reader exposing (..)
+
+import Basics exposing (..)
+import Ranking exposing (Colour(..), Shape(..), total)
+
+infix left 6 (<+>) = plus
+
+
+plus : Int -> Int -> Int
+plus a b =
+  a * 1000 + b
+
+
+copied : Int -> Int
+copied plus =
+  total (Line 1 Green) 1 <+> plus

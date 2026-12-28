@@ -1,0 +1,165 @@
+-- An operator under a local of its function's name, judged by the value it computes.
+module OperatorTests exposing (..)
+
+import Basics exposing (..)
+import List exposing (List)
+import Maybe exposing (Maybe(..))
+import Operators exposing (..)
+import Ranking exposing (Colour(..), Shape(..), rank, ranked)
+import Reader exposing (copied)
+import Test exposing (Test)
+
+
+sumOf : List Int -> Int
+sumOf xs =
+  case xs of
+    [] -> 0
+    x :: rest -> x + sumOf rest
+
+
+-- Each function of the list at nought, as the digits of one number.
+atNought : List (Int -> Int) -> Int
+atNought fs =
+  digits 0 fs
+
+
+digits : Int -> List (Int -> Int) -> Int
+digits acc fs =
+  case fs of
+    [] -> acc
+    f :: rest -> digits (acc * 10 + f 0) rest
+
+
+aParameter : Test
+aParameter =
+  Test.equal (parameter 5) 6
+
+
+aLambdasParameter : Test
+aLambdasParameter =
+  Test.equal (lambda 5) 6
+
+
+aPatternsVariable : Test
+aPatternsVariable =
+  Test.equal (pattern (Just 5)) 6
+
+
+aVariableOfAParameterPattern : Test
+aVariableOfAParameterPattern =
+  Test.equal (parameterPattern (2, 3)) 5
+
+
+aVariableOfARecordPattern : Test
+aVariableOfARecordPattern =
+  Test.equal (recordPattern { plus = 5 }) 6
+
+
+aClausesVariable : Test
+aClausesVariable =
+  Test.equal (clauses 0 5, clauses 2 3) (6, 5)
+
+
+aLetValue : Test
+aLetValue =
+  Test.equal (letValue 5) 6
+
+
+aLetFunction : Test
+aLetFunction =
+  Test.equal (letFunction 5) 6
+
+
+aLetFunctionInItsOwnBody : Test
+aLetFunctionInItsOwnBody =
+  Test.equal (letFunctionsOwnBody 5) 6
+
+
+aLetPatternsVariable : Test
+aLetPatternsVariable =
+  Test.equal (letPattern 5) 16
+
+
+aLetFunctionsParameter : Test
+aLetFunctionsParameter =
+  Test.equal (letFunctionParameter 5) 6
+
+
+aBinderInsideABinder : Test
+aBinderInsideABinder =
+  Test.equal (nested 5) 36
+
+
+theNameBesideTheLocal : Test
+theNameBesideTheLocal =
+  Test.equal (around 3) 21
+
+
+anOperatorAsAValue : Test
+anOperatorAsAValue =
+  Test.equal (asAValue 5) 10
+
+
+anOperatorAppliedToOneOperand : Test
+anOperatorAppliedToOneOperand =
+  Test.equal (oneOperand 5) 6
+
+
+aLocalThatIsAFunctionToo : Test
+aLocalThatIsAFunctionToo =
+  Test.equal (bothFunctions sub) 15
+
+
+aReservedWord : Test
+aReservedWord =
+  Test.equal (reserved 5) 4
+
+
+aConstrainedFunction : Test
+aConstrainedFunction =
+  Test.equal (constrained 1, constrained 2) (True, False)
+
+
+aBindingWithNoParametersAsTheModuleLoads : Test
+aBindingWithNoParametersAsTheModuleLoads =
+  Test.equal (atStart) 306
+
+
+aListLiteral : Test
+aListLiteral =
+  Test.equal (sumOf (listed 5)) 20
+
+
+aSelfTailCall : Test
+aSelfTailCall =
+  Test.equal (count 100000 0) 100000
+
+
+aSelfTailCallAroundALambda : Test
+aSelfTailCallAroundALambda =
+  Test.equal (atNought (gather 3 [])) 123
+
+
+aSelfCallThatIsNoTailCall : Test
+aSelfCallThatIsNoTailCall =
+  Test.equal (summed 3 10) 13
+
+
+anInstancesMember : Test
+anInstancesMember =
+  Test.equal (rank 5) 11
+
+
+aDerivedMember : Test
+aDerivedMember =
+  Test.equal (rank (Line 1 Green)) 51
+
+
+aCopyInItsOwnModule : Test
+aCopyInItsOwnModule =
+  Test.equal (ranked) (13, 53)
+
+
+aCopyInAModuleWithTheSameName : Test
+aCopyInAModuleWithTheSameName =
+  Test.equal (copied 4) 53004

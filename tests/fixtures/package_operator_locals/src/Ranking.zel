@@ -1,0 +1,57 @@
+-- An operator under a local of its function's name, in code the compiler copies or generates
+-- from: an instance's member, a derivation, and constrained functions.
+module Ranking exposing (Rank, Shape(..), Colour(..), ranked, total)
+
+import Basics exposing (..)
+
+infix left 6 (<+>) = plus
+
+
+plus : Int -> Int -> Int
+plus a b =
+  a * 2 + b
+
+
+class Rank a where
+  rank : a -> Int
+
+  derived rank
+    atConstructor plus =
+      if plus == plus then 7 <+> 1 else 0
+
+    combine plus b =
+      plus <+> b
+
+
+instance Rank Int where
+  rank plus =
+    plus <+> 1
+
+
+type Colour
+  = Red
+  | Green
+
+
+instance Rank Colour where
+  derived
+
+
+type Shape
+  = Dot
+  | Line Int Colour
+
+
+instance Rank Shape where
+  derived
+
+
+-- Copied into the module that uses it, which has a `plus` of its own.
+total : Rank a => a -> Int -> Int
+total a plus =
+  plus <+> rank a
+
+
+ranked : (Int, Int)
+ranked =
+  (total 5 1, total (Line 1 Green) 1)

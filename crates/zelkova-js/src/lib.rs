@@ -30,7 +30,9 @@
 //!    [`ir::Module::initialisation_order`], the members of an instance that take no
 //!    parameter and the specialisations that take none among them, so that each is
 //!    initialised after every other one it depends on — the ones it mentions, and the ones a
-//!    function it mentions reaches — and no `const` is read before it is initialised.
+//!    function it mentions reaches — and no `const` is read before it is initialised. A
+//!    second name for a declaration a local hides ([*A declaration a local
+//!    hides*](#a-declaration-a-local-hides)) is a `const` of this section too.
 //! 5. **Exports** — one `export { … }`, in two runs each in name order. The first is
 //!    each value the module has to export, by its Zelkova name: what the `exposing` header
 //!    names, and what a copy of the module's code placed in another module mentions
@@ -331,9 +333,8 @@
 //! immediately invoked arrow function, `(() => { … })()`. The bindings are never lifted into
 //! the enclosing scope, so a name one binds shadows what the source says it shadows: a
 //! JavaScript block's `const`s and functions are in scope through the whole of it, as a
-//! `let`'s bindings are. The exception is a name that is also the function an operator of this
-//! module stands for: it hides that function from the operator too, which is wrong of any
-//! local, a parameter included ([`BUG-60`](../../../docs/tickets/bug-60.md)).
+//! `let`'s bindings are. What it does not shadow is a function an operator reaches ([*A
+//! declaration a local hides*](#a-declaration-a-local-hides)).
 //!
 //! - **Functions first.** A binding whose value is a function, written with parameters or as
 //!   a lambda, is a `function` of the block. All of them stand ahead of every other binding,
@@ -352,7 +353,24 @@
 //!
 //! A `let`-bound function is n-ary like a declaration, and a call that supplies all of its
 //! arguments is a direct call; the IR records no arity for a local name, so the emitter keeps
-//! the ones in scope itself (`Emitter::local_arities`).
+//! the ones in scope itself (`Emitter::locals`).
+//!
+//! # A declaration a local hides
+//!
+//! A local of the source is emitted under its own name and so is a declaration of the module,
+//! and JavaScript's scoping between them is the source's for every name the source writes. An
+//! operator is no such name: it stands for the function its `infix` declaration gives, whatever
+//! is in scope where it is written, so with `infix left 6 (<+>) = plus` the parameter of
+//! `f plus = plus <+> 1` hides `plus` from `f` and not from `<+>`. A reference to a declaration
+//! of this module that stands inside a local of its name, whichever phase wrote it, is
+//! therefore emitted as `$top$plus`, and the module holds one `const $top$plus = plus;` for each
+//! declaration so reached (`Emitter::top_level`). The declaration and its export keep their
+//! names, every other mention of it is `plus`, and a module where no such reference stands has
+//! no such constant.
+//!
+//! The constant of a function stands ahead of every parameterless binding, since a `function`
+//! is in scope from the start of the module, and that of a parameterless binding right after it,
+//! so either is initialised before anything that runs can read it.
 //!
 //! # What is refused
 //!
@@ -839,6 +857,9 @@ const RESERVED: &[&str] = &[
 /// - a specialisation, [`specialisation_name`]: `$spec$`, a number and the declaration's name.
 ///   Its second segment is a number, which no module's name is, so it is not a hoisted
 ///   constructor, and it has more than one `$` after the first, so it is not a companion alias;
+/// - the second name of a declaration a local hides, [`unhidden`]: `$top$` and the declaration's
+///   name. It is a `$`, a word that is not in [`RESERVED`] and exactly one more `$`, as the
+///   companion alias is, so the word tells them apart;
 /// - a wildcard parameter, [`wildcard`]: `$_` and a number, and `_0`, `_1`, … are not in
 ///   [`RESERVED`];
 /// - a parameter written as a pattern, [`ir::pattern_parameter`]: `$` and a number,
@@ -1011,6 +1032,13 @@ fn instance_member_name(class: &QualName, head: &HeadName, member: &Name) -> Str
 /// item here can be.
 fn specialisation_name(index: usize, declaration: &Name) -> String {
     format!("$spec${}${}", index, declaration.as_str())
+}
+
+/// The second name of the declaration `name` of this module, which a reference inside a local
+/// of the same name reads it by: `$top$plus`. It is built from the source's name and not from
+/// [`mangle`]'s, so `new` is `$top$new`. See [`mangle`] for why it cannot meet another name.
+fn unhidden(name: &Name) -> String {
+    format!("$top${}", name.as_str())
 }
 
 /// The name of the field a constructor's argument at `index` is stored in: `a`, `b`, …
@@ -1515,7 +1543,8 @@ pub fn emit(
         errors,
         declaration: None,
         loop_parameters: 0,
-        local_arities: HashMap::new(),
+        locals: HashMap::new(),
+        hidden: BTreeSet::new(),
     };
 
     let mut functions = Vec::new();
@@ -1634,10 +1663,31 @@ pub fn emit(
         .chain(functions)
         .collect();
 
+    // The second names of the declarations a local hides: a function's ahead of every
+    // parameterless binding, and a binding's own with it, so that whatever is initialised after
+    // the binding can read either.
+    let mut ordered = Vec::new();
+    for (index, declaration) in ir.declarations.iter().enumerate() {
+        if !emitter.hidden.contains(&declaration.name) {
+            continue;
+        }
+        let second = format!(
+            "const {} = {};",
+            unhidden(&declaration.name),
+            mangle(declaration.name.as_str())
+        );
+        match constants.get_mut(&Item::Declaration(index)) {
+            Some(constant) => {
+                constant.push('\n');
+                constant.push_str(&second);
+            }
+            None => ordered.push(second),
+        }
+    }
+
     // The parameterless bindings, in the order they have to be initialised. Every one
     // of them is in that order; a binding that somehow was not would still be emitted,
     // after the rest and in the order the module holds them, rather than lost.
-    let mut ordered = Vec::new();
     for item in ir::initialisation_items(ir) {
         if let Some(constant) = constants.remove(&item) {
             ordered.push(constant);
@@ -2112,11 +2162,14 @@ struct Emitter {
     /// many arguments a marked call has to supply to be a `continue` (see
     /// [`Emitter::binding`]). Nought outside a declaration that loops.
     loop_parameters: usize,
-    /// How many parameters each `let`-bound function in scope is emitted with, by the name
-    /// the source gives it. A name that is not here is a value called one argument at a time,
-    /// which is what a parameter, a pattern's variable and any other `let` binding are, so
-    /// each of those takes the name out while it is in scope ([`Emitter::scoped`]).
-    local_arities: HashMap<String, usize>,
+    /// The locals in scope, by the name the IR gives each: a parameter, a pattern's variable
+    /// or a name a `let` binds, put here by [`Emitter::scoped`]. A `let`-bound function is here
+    /// with how many parameters it is emitted with, and any other local with `None`, since it
+    /// is a value called one argument at a time.
+    locals: HashMap<String, Option<usize>>,
+    /// The declarations of this module that the emitted text reads by their second name
+    /// ([`Emitter::top_level`]).
+    hidden: BTreeSet<Name>,
 }
 
 impl Emitter {
@@ -2249,9 +2302,14 @@ impl Emitter {
             .enumerate()
             .map(|(position, parameter)| parameter_name(position, &parameter.name))
             .collect();
+        let locals = body
+            .parameters
+            .iter()
+            .map(|parameter| (parameter.name.clone(), None))
+            .collect();
 
         if !has_tail_call(&body.expression) {
-            let statements = self.returned(&body.expression, 1);
+            let statements = self.scoped(locals, |emitter| emitter.returned(&body.expression, 1));
             functions.push(format!(
                 "function {}({}) {{\n{}\n}}",
                 name,
@@ -2262,7 +2320,7 @@ impl Emitter {
         }
 
         let outer = std::mem::replace(&mut self.loop_parameters, parameters.len());
-        let statements = self.tail(&body.expression, 2);
+        let statements = self.scoped(locals, |emitter| emitter.tail(&body.expression, 2));
         self.loop_parameters = outer;
 
         let temporaries: Vec<String> = (0..parameters.len()).map(next_argument).collect();
@@ -2479,28 +2537,33 @@ impl Emitter {
         names: Vec<(String, Option<usize>)>,
         emit: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let outer: Vec<(String, Option<usize>)> = names
+        let outer: Vec<(String, Option<Option<usize>>)> = names
             .into_iter()
             .map(|(name, arity)| {
-                let outer = self.bind_local(&name, arity);
+                let outer = self.locals.insert(name.clone(), arity);
                 (name, outer)
             })
             .collect();
         let emitted = emit(self);
         // Backwards, so that a name bound twice ends at what it was before the first.
-        for (name, arity) in outer.into_iter().rev() {
-            self.bind_local(&name, arity);
+        for (name, outer) in outer.into_iter().rev() {
+            match outer {
+                Some(arity) => self.locals.insert(name, arity),
+                None => self.locals.remove(&name),
+            };
         }
         emitted
     }
 
-    /// Make `name` a `let`-bound function of `arity` parameters, or no function at all, and
-    /// answer what it was.
-    fn bind_local(&mut self, name: &str, arity: Option<usize>) -> Option<usize> {
-        match arity {
-            Some(arity) => self.local_arities.insert(name.to_string(), arity),
-            None => self.local_arities.remove(name),
+    /// The name a reference to the declaration `name` of this module is emitted as: its own,
+    /// or its second one ([`unhidden`]) where a local of the same name is in scope and would be
+    /// what JavaScript reads. This module's *A declaration a local hides* section is the account.
+    fn top_level(&mut self, name: &Name) -> String {
+        if !self.locals.contains_key(name.as_str()) {
+            return mangle(name.as_str());
         }
+        self.hidden.insert(name.clone());
+        unhidden(name)
     }
 
     /// A marked call as the statements that start the next iteration: each argument into
@@ -2811,7 +2874,7 @@ impl Emitter {
     /// A name used as a value rather than called.
     fn value(&mut self, name: &str, kind: &ReferenceKind, span: NodeSpan) -> String {
         match kind {
-            ReferenceKind::Local => match self.local_arities.get(name).copied() {
+            ReferenceKind::Local => match self.locals.get(name).copied().flatten() {
                 Some(arity) if arity >= 2 => self.curry(&mangle(name), arity),
                 _ => mangle(name),
             },
@@ -2830,7 +2893,7 @@ impl Emitter {
             }
             ReferenceKind::TopLevel(qname) => {
                 let unqualified = qname.unqualified_name();
-                let local = mangle(unqualified.as_str());
+                let local = self.top_level(&unqualified);
                 match self.arities.get(&unqualified).copied() {
                     Some(arity) if arity >= 2 => self.curry(&local, arity),
                     _ => local,
@@ -2988,13 +3051,10 @@ impl Emitter {
                         )
                     }
                     ReferenceKind::TopLevel(qname) => {
+                        let local = self.top_level(&qname.unqualified_name());
                         let supplied = self.arguments(&arguments[..=last]);
                         (
-                            format!(
-                                "{}({})",
-                                mangle(qname.unqualified_name().as_str()),
-                                supplied.join(", ")
-                            ),
+                            format!("{}({})", local, supplied.join(", ")),
                             &arguments[last + 1..],
                         )
                     }
@@ -3038,7 +3098,7 @@ impl Emitter {
             TypedTermKind::Identifier { reference, .. }
                 if reference.kind == ReferenceKind::Local =>
             {
-                self.local_arities.get(&reference.name).copied()
+                self.locals.get(&reference.name).copied().flatten()
             }
             _ => None,
         }
