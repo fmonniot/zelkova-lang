@@ -9813,3 +9813,130 @@ fn an_error_beside_a_warning_fails_the_build_and_both_are_reported() {
     assert_eq!(accumulated(&error).len(), 1, "got {:?}", error);
     assert!(!app.join("build").exists());
 }
+
+// ── A binding that depends on itself through an instance ─────────────────────
+
+/// A package depending on `std/core` that holds `files`, each a path below it and its text.
+fn package_of(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+    let package = fresh_build_dir(name);
+    let manifest = format!(
+        "name = \"{}\"\nversion = \"0.1.0\"\nprivate-modules = []\n\n[dependencies.zelkova-core]\npath = \"{}\"\n\n[test-dependencies]\n",
+        name.replace('_', "-"),
+        std_package_root().display()
+    );
+    for (path, text) in [("zelkova.toml", manifest.as_str())].iter().chain(files) {
+        let path = package.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    package
+}
+
+/// `other` and `Pick Int`'s `pick` depending on each other, in the module `module`.
+fn instance_cycle(module: &str) -> String {
+    indoc::formatdoc! {r#"
+        module {module} exposing (other)
+
+        class Pick a where
+          pick : a
+
+        instance Pick Int where
+          pick =
+            other
+
+        other : Int
+        other =
+          pick
+    "#}
+}
+
+/// A cycle through an instance's binding fails the build with one `specialise` error,
+/// tagged with its file, and nothing is written.
+///
+/// Mutation-checked by removing the call of `World::cycles` in `ir::specialise`: the build
+/// succeeds.
+#[test]
+fn a_build_with_a_cycle_through_an_instance_writes_nothing() {
+    let package = package_of(
+        "a_build_with_a_cycle_through_an_instance",
+        &[("src/Cycle.zel", &instance_cycle("Cycle"))],
+    );
+    let build_dir = package.join("build");
+
+    let error =
+        zelkova::compile_package_into(&package, &build_dir).expect_err("`other` depends on itself");
+
+    let BuildError::Many(errors) = &error else {
+        panic!("expected Many, got {:?}", error);
+    };
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [BuildError::InFile(inner, _)]
+                if matches!(
+                    &**inner,
+                    BuildError::Specialise(found, module)
+                        if module.as_str() == "Cycle"
+                            && matches!(
+                                found.as_slice(),
+                                [zelkova_compiler::ir::SpecialiseError::SelfDependency { .. }]
+                            )
+                )
+        ),
+        "got {:?}",
+        errors
+    );
+    assert!(!build_dir.exists(), "got {:?}", files_under(&build_dir));
+}
+
+/// A cycle canonicalization reports among declarations is not reported a second time, even
+/// where an instance's binding is in it as well.
+///
+/// Mutation-checked by letting `compile_in_build` count a module with errors as checked,
+/// which hands it to `ir::specialise`: two errors.
+#[test]
+fn a_cycle_of_declarations_is_reported_once() {
+    let package = package_of(
+        "a_cycle_of_declarations_is_reported_once",
+        &[(
+            "src/Cycle.zel",
+            indoc::indoc! {r#"
+                module Cycle exposing ()
+
+                class Pick a where
+                  pick : a
+
+                instance Pick Int where
+                  pick =
+                    other
+
+                other : Int
+                other =
+                  first pick other
+
+                first : Int -> Int -> Int
+                first a b =
+                  a
+            "#},
+        )],
+    );
+    let build_dir = package.join("build");
+
+    let error =
+        zelkova::compile_package_into(&package, &build_dir).expect_err("`other` depends on itself");
+
+    let errors = many(&error);
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [CompilationError::InFile(inner, _)]
+                if matches!(**inner, CompilationError::Canonical(..))
+        ),
+        "got {:?}",
+        errors
+    );
+    let BuildError::Many(all) = &error else {
+        panic!("expected Many, got {:?}", error);
+    };
+    assert_eq!(all.len(), 1, "got {:?}", all);
+}

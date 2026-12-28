@@ -247,12 +247,9 @@ evaluating the binding applies it.
 
 An instance's binding written with no parameters is a parameterless binding too, and a mention of
 a class's member is a mention of the binding that the instance it resolves to gives it. `other`
-below depends on itself, through `Pick Int`'s `pick`.
+below depends on itself, through `Pick Int`'s `pick`, and is rejected.
 
-**Known gap:** a cycle that runs through an instance's binding is accepted, and the program fails
-as it loads ([`docs/tickets/bug-50.md`](../tickets/bug-50.md)):
-
-```zel expect=ok
+```zel expect=fragment
 module Example exposing ()
 
 class Pick a where

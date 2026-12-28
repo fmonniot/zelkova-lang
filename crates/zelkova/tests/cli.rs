@@ -594,3 +594,67 @@ fn a_warning_is_shown_and_leaves_the_exit_code_alone() {
         assert!(stderr.contains("missing"), "{}: {}", command, stderr);
     }
 }
+
+/// A cycle through an instance's binding fails `compile`, `run` and `test`, one under
+/// `tests/` failing `test` alone, each with a diagnostic naming the cycle and nothing
+/// written.
+///
+/// Mutation-checked by removing the call of `World::cycles` in `ir::specialise`: `compile`
+/// succeeds.
+#[cfg(unix)]
+#[test]
+fn a_cycle_through_an_instance_fails_compile_run_and_test() {
+    let std_core = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../std/core")
+        .canonicalize()
+        .expect("std/core");
+    let cycle = |module: &str| {
+        format!(
+            "module {module} exposing (main)\n\nclass Pick a where\n  pick : a\n\ninstance Pick Int where\n  pick =\n    main\n\nmain : Int\nmain =\n  pick\n"
+        )
+    };
+    let package = |name: &str, path: &str, module: &str| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("package-cycle-{}", name));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        std::fs::write(
+            dir.join("zelkova.toml"),
+            format!(
+                "name = \"cycle\"\nversion = \"0.1.0\"\nmain = \"App\"\nprivate-modules = []\n\n[dependencies.zelkova-core]\npath = \"{}\"\n\n[test-dependencies]\n",
+                std_core.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/App.zel"),
+            "module App exposing (main)\n\nmain : Task ()\nmain =\n  Task.succeed ()\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join(path), cycle(module)).unwrap();
+        dir
+    };
+    let in_src = package("src", "src/Cycle.zel", "Cycle");
+    let in_tests = package("tests", "tests/CycleTests.zel", "CycleTests");
+
+    for (dir, args, file) in [
+        (&in_src, &["compile"][..], "Cycle.zel"),
+        (&in_src, &["run"], "Cycle.zel"),
+        (&in_src, &["test"], "Cycle.zel"),
+        (&in_tests, &["test"], "CycleTests.zel"),
+    ] {
+        let output = run(dir, args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{:?}: {}", args, stderr);
+        assert!(
+            stderr.contains(
+                "`main` needs its own value before it has one: `main` and `pick` of the instance `Pick Int` depend on each other"
+            ),
+            "{:?}: {}",
+            args,
+            stderr
+        );
+        assert!(stderr.contains(file), "{:?}: {}", args, stderr);
+        assert!(!dir.join("build").exists(), "{:?}", args);
+    }
+}

@@ -154,7 +154,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-47 | bug | low | closed 2026-12-13 | A qualified name an imported module does not expose is reported as under the importing module |
 | BUG-48 | bug | medium | closed 2026-10-05 | `Js.Utils`'s structural equality throws a `ReferenceError` on a value nested more than a hundred deep |
 | BUG-49 | bug | medium | closed 2026-12-09 | A pattern variable that shadows an outer name drops the outer binder when its branch ends, so a valid declaration is left unchecked |
-| [BUG-50](bug-50.md) | bug | low | open | A cycle of parameterless bindings that runs through an instance member is accepted and fails when the module loads |
+| BUG-50 | bug | low | closed 2026-12-27 | A cycle of parameterless bindings that runs through an instance member is accepted and fails when the module loads |
 | BUG-51 | bug | medium | closed 2026-12-10 | `do_exports` accepts an exposed operator that resolves only through an import |
 | BUG-52 | bug | low | closed 2026-12-16 | A class derivation binding the typer answers `UnboundName` for is accepted unchecked, with nothing recorded |
 | BUG-53 | bug | low | closed 2026-12-13 | A repeated `type` declaration marks the module incomplete and hides an unrelated not-found error |
