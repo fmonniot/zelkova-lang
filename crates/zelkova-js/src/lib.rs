@@ -3132,8 +3132,8 @@ fn guarded_call(call: &str, binding: Option<&str>, export: &str) -> String {
 }
 
 /// The description a [`Decision::Fail`]'s `$abort` call carries: which declaration's
-/// `case` — or, for [`CaseForm::Parameter`] and [`CaseForm::LambdaParameter`], parameter
-/// pattern — matched no branch.
+/// `case` — or, for [`CaseForm::Clauses`], clauses, and for [`CaseForm::Parameter`] and
+/// [`CaseForm::LambdaParameter`], parameter pattern — matched no branch.
 /// [Coverage is checked](../docs/spec/evaluation-semantics.md#two-outcomes) for a `case`
 /// and for a declaration's clauses, and a lambda's parameter is irrefutable, so nothing
 /// reaches that leaf; it is emitted after the last test all the same, and reaching it
@@ -3144,6 +3144,9 @@ fn abort_description(declaration: &Name, form: CaseForm) -> String {
     match form {
         CaseForm::Expression => {
             format!("\"`{}`'s case matched no branch\"", declaration.as_str())
+        }
+        CaseForm::Clauses => {
+            format!("\"`{}`'s clauses matched no value\"", declaration.as_str())
         }
         CaseForm::Parameter => format!(
             "\"`{}`'s parameter pattern matched no branch\"",

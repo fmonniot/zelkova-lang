@@ -214,9 +214,13 @@ fn walk(term: &TypedTerm, out: &mut Constraints) {
             // A parameter written as a pattern is matched the way a `case` is, and a
             // mismatch there is reported as the parameter's rather than a `case`'s:
             // its pattern is the parameter's, and its one branch is the declaration's
-            // body.
+            // body. The clauses of a declaration are too, whatever packs their parameters:
+            // each parameter's position already has the parameter's type
+            // (`annotate::type_clause_parameters`), so the equation of the packed pattern
+            // always holds, and one that fails is a single parameter's.
             let (pattern_reason, branch_reason) = match form {
                 CaseForm::Expression => (Reason::CasePattern, Reason::CaseBranch),
+                CaseForm::Clauses => (Reason::ClausePattern, Reason::ClauseBody),
                 CaseForm::Parameter => (Reason::ParameterPattern, Reason::DeclarationBody),
                 CaseForm::LambdaParameter => (Reason::ParameterPattern, Reason::LambdaBody),
                 // The one branch's body is the variable the binding destructures to.

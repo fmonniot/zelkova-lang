@@ -831,6 +831,11 @@ pub struct Field<T> {
 pub enum CaseForm {
     /// A `case … of` expression.
     Expression,
+    /// The clauses of a declaration written as several, one branch each. Its scrutinee is
+    /// the declaration's parameters, and each branch's pattern the clause's, both packed as
+    /// `clauses_body` in `canonical/mod.rs` packs them: a tuple the source did not write,
+    /// for two parameters or more.
+    Clauses,
     /// A parameter the declaration wrote as a pattern. The `Case` has exactly one
     /// branch, and its scrutinee is the local reference `pattern_parameter` names.
     Parameter,

@@ -706,6 +706,447 @@ fn clauses_with_bodies_of_different_types_are_a_type_error() {
     );
 }
 
+/// The one type error of `source`, whose offending declaration is written as several
+/// clauses, once nothing it says names what the clauses are canonicalized into.
+fn one_clause_error(source: &str) -> typer::Error {
+    let error = one_type_error(source);
+    let said: Vec<String> = std::iter::once(error.message())
+        .chain(error.notes())
+        .chain(error.labels().into_iter().map(|label| label.message))
+        .collect();
+    for unwritten in ["case", "branch", "tuple", "$"] {
+        assert!(
+            !said.iter().any(|text| text.contains(unwritten)),
+            "`{}` is not in the source, got {:?} for {}",
+            unwritten,
+            said,
+            source
+        );
+    }
+    error
+}
+
+const CLAUSE_PATTERN_NOTE: &str =
+    "in every clause of a declaration, a parameter's pattern must match the type of that parameter";
+const CLAUSE_BODY_NOTE: &str =
+    "the body of every clause of a declaration must have the type the declaration returns";
+
+/// What the clause tests below write in front of their declaration.
+const CLAUSES_HEADER: &str = "module Test exposing ()\ntype Flag = On | Off\n";
+
+/// What [`clause_error`] reads off an error.
+type ClauseError = (typer::Reason, Vec<(Range<usize>, String)>, Vec<String>);
+
+/// The error of `clauses`, under [`CLAUSES_HEADER`]: its reason, its labels with ranges into
+/// `clauses`, and its notes past the first, which names the declaration.
+fn clause_error(clauses: &str) -> ClauseError {
+    let error = one_clause_error(&format!("{}{}\n", CLAUSES_HEADER, clauses));
+    let reason = match &error.kind {
+        typer::ErrorKind::UnificationFailed { origin, .. }
+        | typer::ErrorKind::RigidVariable { origin, .. }
+        | typer::ErrorKind::CircularType { origin, .. } => origin.reason,
+        other => panic!("expected two types to disagree, got {:?}", other),
+    };
+    let labels = error
+        .labels()
+        .into_iter()
+        .map(|label| {
+            let range = label.span.to_range();
+            let start = range.start - CLAUSES_HEADER.len();
+            (start..start + range.len(), label.message)
+        })
+        .collect();
+
+    (reason, labels, error.notes().split_off(1))
+}
+
+/// A clause's pattern that does not have its parameter's type is underlined itself, and what
+/// decided the parameter's type is the secondary label: the annotation, or the pattern of the
+/// earlier clause. The number of parameters and the place of the one that disagrees change
+/// nothing, past the three a tuple holds too.
+///
+/// Mutation-checked by not calling `annotate::type_clause_parameters`: the carets of two
+/// parameters and more leave the pattern.
+#[test]
+fn a_clauses_pattern_of_the_wrong_type_is_blamed_on_that_pattern() {
+    let by_annotation = "expected because of this type annotation";
+    let by_pattern = "expected because of this pattern";
+    // The clauses, the pattern that disagrees, what decided its parameter's type, and why.
+    let cases = [
+        (
+            "bad : Int -> Int\nbad 0 = 1\nbad On = 2",
+            "On",
+            "bad : Int -> Int",
+            by_annotation,
+        ),
+        ("bad On = 1\nbad 'x' = 2", "'x'", "On", by_pattern),
+        // The first clause is the one that disagrees with an annotation.
+        (
+            "bad : Int -> Flag -> Int\nbad On Off = 1\nbad 0 _ = 2",
+            "On",
+            "bad : Int -> Flag -> Int",
+            by_annotation,
+        ),
+        (
+            "bad : Int -> Flag -> Int\nbad 0 Off = 1\nbad 1 'x' = 2",
+            "'x'",
+            "bad : Int -> Flag -> Int",
+            by_annotation,
+        ),
+        ("bad 0 On = 1\nbad 1 'x' = 2", "'x'", "On", by_pattern),
+        ("bad 0 1 On = 1\nbad 2 3 'x' = 2", "'x'", "On", by_pattern),
+        (
+            "bad 0 1 2 On = 1\nbad 3 4 5 'x' = 2",
+            "'x'",
+            "On",
+            by_pattern,
+        ),
+        (
+            "bad 0 1 On 2 3 4 = 1\nbad 5 6 'x' 7 8 9 = 2",
+            "'x'",
+            "On",
+            by_pattern,
+        ),
+        (
+            "bad 0 1 2 3 4 On = 1\nbad 5 6 7 8 9 'x' = 2",
+            "'x'",
+            "On",
+            by_pattern,
+        ),
+        // A clause that names the parameter decides nothing about it, and is not blamed.
+        (
+            "bad x 0 = 1\nbad On 1 = 2\nbad 'x' 2 = 3",
+            "'x'",
+            "On",
+            by_pattern,
+        ),
+    ];
+
+    for (clauses, pattern, because, why) in cases {
+        assert_eq!(
+            clause_error(clauses),
+            (
+                typer::Reason::ClausePattern,
+                vec![
+                    (range_of(clauses, pattern), "this pattern".to_string()),
+                    (range_of(clauses, because), why.to_string()),
+                ],
+                vec![CLAUSE_PATTERN_NOTE.to_string()]
+            ),
+            "{}",
+            clauses
+        );
+    }
+}
+
+/// A clause's body that does not have the type the declaration returns is underlined, beside
+/// the annotation or the body of the earlier clause.
+///
+/// Mutation-checked by giving `CaseForm::Clauses` `Reason::CaseBranch` in
+/// `constraint::walk`: the label says "this branch of the `case`".
+#[test]
+fn a_clauses_body_of_the_wrong_type_is_blamed_on_that_body() {
+    let by_annotation = "expected because of this type annotation";
+    let by_body = "expected because of this clause's body";
+    let cases = [
+        (
+            "bad : Int -> Flag\nbad 0 = On\nbad _ = True",
+            "True",
+            "bad : Int -> Flag",
+            by_annotation,
+        ),
+        (
+            "bad : Int -> Int -> Flag\nbad 0 _ = On\nbad _ _ = True",
+            "True",
+            "bad : Int -> Int -> Flag",
+            by_annotation,
+        ),
+        ("bad 0 = On\nbad _ = True", "True", "On", by_body),
+        ("bad 0 1 = On\nbad _ _ = True", "True", "On", by_body),
+        (
+            "bad 0 1 2 3 = On\nbad _ _ _ _ = True",
+            "True",
+            "On",
+            by_body,
+        ),
+    ];
+
+    for (clauses, body, because, why) in cases {
+        assert_eq!(
+            clause_error(clauses),
+            (
+                typer::Reason::ClauseBody,
+                vec![
+                    (
+                        range_of(clauses, body),
+                        "the body of this clause".to_string()
+                    ),
+                    (range_of(clauses, because), why.to_string()),
+                ],
+                vec![CLAUSE_BODY_NOTE.to_string()]
+            ),
+            "{}",
+            clauses
+        );
+    }
+}
+
+/// Whatever error a declaration of several clauses has, it speaks of nothing the source did
+/// not write ([`one_clause_error`]), and its caret is under what it is about. Each clause
+/// here takes two parameters or more, so there is a packed tuple to be spoken of.
+///
+/// Mutation-checked by building the match of clauses as `CaseForm::Expression` in
+/// `canonical_expr_to_term`: the first error speaks of a `case`.
+#[test]
+fn no_error_about_clauses_speaks_of_what_they_become() {
+    type Expected = fn(&typer::ErrorKind) -> bool;
+    let cases: [(&str, &str, Expected); 12] = [
+        // A rigid variable needed to be a type, by a pattern and by a body.
+        (
+            "bad : a -> Int -> Int\nbad _ 0 = 1\nbad On _ = 2",
+            "On",
+            |kind| matches!(kind, typer::ErrorKind::RigidVariable { .. }),
+        ),
+        (
+            "bad : Int -> Int -> a\nbad 0 _ = On\nbad _ _ = Off",
+            "On",
+            |kind| matches!(kind, typer::ErrorKind::RigidVariable { .. }),
+        ),
+        // A parameter that would be its own argument.
+        ("bad 0 _ = 0\nbad n f = f f", "f", |kind| {
+            matches!(kind, typer::ErrorKind::CircularType { .. })
+        }),
+        ("bad 0 f = f\nbad n f = bad n", "bad", |kind| {
+            matches!(kind, typer::ErrorKind::CircularType { .. })
+        }),
+        // Records: no type, an absent label and no record.
+        ("bad { a } 0 = 0\nbad _ n = n", "{ a }", |kind| {
+            matches!(kind, typer::ErrorKind::RecordTypeUnknown { .. })
+        }),
+        (
+            "bad : { a : Int } -> Int -> Int\nbad { a } 0 = a\nbad { b } n = n",
+            "b",
+            |kind| matches!(kind, typer::ErrorKind::MissingField { .. }),
+        ),
+        (
+            "bad : { a : Int } -> Int -> Int\nbad _ 0 = 0\nbad r n = r.b",
+            "b",
+            |kind| matches!(kind, typer::ErrorKind::MissingField { .. }),
+        ),
+        (
+            "bad : Int -> Int -> Int\nbad 0 0 = 0\nbad { b } n = n",
+            "b",
+            |kind| matches!(kind, typer::ErrorKind::NotARecord { .. }),
+        ),
+        // A class: no instance, a constraint the annotation lacks, and one it needs.
+        (
+            "class Shown a where\n  shown : a -> Int\nbad : Flag -> Int -> Int\nbad _ 0 = 0\nbad f _ = shown f",
+            "shown",
+            |kind| matches!(kind, typer::ErrorKind::NoInstance { .. }),
+        ),
+        (
+            "class Shown a where\n  shown : a -> Int\nbad : a -> Int -> Int\nbad _ 0 = 0\nbad f _ = shown f",
+            "shown",
+            |kind| matches!(kind, typer::ErrorKind::MissingConstraint { .. }),
+        ),
+        (
+            "class Shown a where\n  shown : a -> Int\nbad _ 0 = 0\nbad f _ = shown f",
+            "shown",
+            |kind| matches!(kind, typer::ErrorKind::ConstraintNeedsAnnotation { .. }),
+        ),
+        // A clause that uses the declaration itself at another type.
+        ("bad 0 _ = On\nbad n _ = bad On n", "bad", |kind| {
+            matches!(kind, typer::ErrorKind::UnificationFailed { .. })
+        }),
+    ];
+
+    for (clauses, about, expected) in cases {
+        let error = one_clause_error(&format!("{}{}\n", CLAUSES_HEADER, clauses));
+        assert!(
+            expected(&error.kind),
+            "got {:?} for {}",
+            error.kind,
+            clauses
+        );
+        assert_eq!(
+            &format!("{}{}", CLAUSES_HEADER, clauses)[primary_range(&error)],
+            about,
+            "{}",
+            clauses
+        );
+    }
+}
+
+/// The clauses of a `let` function are worded as a declaration's are, wherever the `let` is:
+/// in a value, or in the binding of an instance.
+///
+/// Mutation-checked by building the match of clauses as `CaseForm::Expression` in
+/// `canonical_expr_to_term`: both speak of a `case`.
+#[test]
+fn an_error_in_a_let_functions_clauses_speaks_of_clauses() {
+    for source in [
+        indoc::indoc! {r#"
+            module Test exposing ()
+            type Flag = On | Off
+            outer =
+              let
+                inner 0 On = 1
+                inner 1 'x' = 2
+              in
+                inner 0
+        "#},
+        indoc::indoc! {r#"
+            module Test exposing ()
+            type Flag = On | Off
+            class Shown a where
+              shown : a -> Int
+            instance Shown Flag where
+              shown flag =
+                let
+                  inner 0 Off = 1
+                  inner 1 'x' = 2
+                in
+                  inner 0 flag
+        "#},
+    ] {
+        let error = one_clause_error(source);
+        let first = if source.contains("inner 0 On") {
+            range_within(source, "inner 0 On", "On")
+        } else {
+            range_within(source, "inner 0 Off", "Off")
+        };
+        assert_eq!(
+            ranges(&error.labels()),
+            vec![range_of(source, "'x'"), first],
+            "{}",
+            source
+        );
+        assert_eq!(error.notes()[1], CLAUSE_PATTERN_NOTE);
+    }
+}
+
+/// A tuple pattern the source wrote as a clause's parameter is one pattern, blamed as such
+/// and shown as the tuple type it has, and an element of it that disagrees is blamed alone.
+///
+/// Mutation-checked by not calling `annotate::type_clause_parameters`: the caret of the
+/// first leaves the pattern.
+#[test]
+fn a_tuple_pattern_in_a_clause_is_the_parameters_own() {
+    let whole = "bad : Int -> Int -> Int\nbad 0 0 = 1\nbad _ (a, 'x') = 2";
+    let (reason, labels, _) = clause_error(whole);
+    assert_eq!(reason, typer::Reason::ClausePattern);
+    assert_eq!(labels[0].0, range_of(whole, "(a, 'x')"));
+
+    // One parameter, whose tuple is the source's and not a packing.
+    for element in [
+        "bad (0, On) = 1\nbad (1, 'x') = 2",
+        "bad 0 (0, On) = 1\nbad 1 (1, 'x') = 2",
+    ] {
+        // What decided the parameter's type is the pattern before, whole.
+        let (reason, labels, _) = clause_error(element);
+        assert_eq!(reason, typer::Reason::ClausePattern);
+        assert_eq!(
+            labels
+                .into_iter()
+                .map(|(range, _)| range)
+                .collect::<Vec<_>>(),
+            vec![range_of(element, "'x'"), range_of(element, "(0, On)")]
+        );
+    }
+
+    // A tuple expression in a clause's body is the source's, and is spoken of as one.
+    let written = one_type_error(&format!(
+        "{}bad : Int -> Int -> Int\nbad 0 _ = 0\nbad a b = (a, b)\n",
+        CLAUSES_HEADER
+    ));
+    assert_eq!(written.labels()[0].message, "this tuple");
+}
+
+/// A `case` the source wrote keeps its wording, alone or in a clause's body.
+///
+/// Mutation-checked by building every match as `CaseForm::Clauses` in
+/// `canonical_expr_to_term`: both speak of clauses.
+#[test]
+fn a_case_the_source_wrote_is_still_spoken_of_as_one() {
+    let sources = [
+        "bad n =\n  case n of\n    0 -> On\n    {} -> {}\n",
+        "bad 0 m = On\nbad n m =\n  case (n, m) of\n    (0, 1) -> On\n    ({}, _) -> {}\n",
+    ];
+    for template in sources {
+        for (blamed, pattern, body, label, note) in [
+            (
+                "'x'",
+                "'x'",
+                "Off",
+                "this pattern",
+                "every pattern of a `case` must match the type of the expression it matches on",
+            ),
+            (
+                "True",
+                "3",
+                "True",
+                "this branch of the `case`",
+                "every branch of a `case` must have the same type",
+            ),
+        ] {
+            let source = format!(
+                "{}{}",
+                CLAUSES_HEADER,
+                template.replacen("{}", pattern, 1).replacen("{}", body, 1)
+            );
+            let error = one_type_error(&source);
+            assert_eq!(error.labels()[0].message, label, "{}", source);
+            assert_eq!(error.notes()[1], note, "{}", source);
+            assert_eq!(
+                primary_range(&error),
+                range_of(&source, blamed),
+                "{}",
+                source
+            );
+        }
+    }
+}
+
+/// Every arity types as the declaration it is, each name at its own parameter's type, with
+/// and without an annotation.
+///
+/// Mutation-checked in `annotate::type_clause_parameters` by giving each position the type of
+/// the first parameter: `two` is an error.
+#[test]
+fn clauses_of_any_arity_are_typed() {
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+        type Flag = On | Off
+        two On x = x
+        two Off y = 'y'
+        three 0 On x = x
+        three n _ _ = n
+        four On (a, b) 0 x = b
+        four _ ('c', b) n 1 = n
+        six On 1 x 'x' y z = y
+        six _ n 'c' _ 2 On = n
+        swap : a -> b -> Flag -> Int -> (a, b)
+        swap x y On 0 = (x, y)
+        swap x y _ _ = (x, y)
+    "#};
+    let solved = solved(source);
+
+    for (name, tpe) in [
+        ("two", "Flag -> Char -> Char"),
+        ("three", "Int -> Flag -> Int -> Int"),
+        ("four", "Flag -> ( Char, Int ) -> Int -> Int -> Int"),
+        ("six", "Flag -> Int -> Char -> Char -> Int -> Flag -> Int"),
+        ("swap", "a -> b -> Flag -> Int -> ( a, b )"),
+    ] {
+        assert_eq!(
+            typed_declaration(&solved, name).tpe.to_string(),
+            tpe,
+            "{}",
+            name
+        );
+    }
+}
+
 /// Clauses whose bodies share a type are well typed, whatever the number of parameters.
 #[test]
 fn clauses_with_bodies_of_one_type_type_check() {
@@ -4583,17 +5024,14 @@ fn a_pattern_against_a_non_record_is_reported_before_a_body_of_the_wrong_type() 
     );
 }
 
-/// A record pattern in the head of a declaration of several clauses is still read late.
-/// The clauses are one `case` over a tuple of the parameters, and the tuple's equation
-/// comes after the branches' patterns, so the record type is a variable where the entry
-/// sits even though the declaration is annotated. The body's use of `a` is then blamed on
-/// the pattern, with `RecordPatternBinding`, and not on the body as the one-clause form's
-/// is. `LANG-100` is the ticket for reading these entries early.
+/// A record pattern in the head of a declaration of several clauses is read at its place
+/// when the annotation says which record type it matches, as the one-clause form's is, so
+/// the body's use of `a` at another type is blamed on the body.
 ///
-/// Mutation-checked by making `unifier::unify_reading` read an entry whose record type is
-/// a variable as an error, `RecordTypeUnknown`: this test goes red.
+/// Mutation-checked by giving a record pattern's entry a `read_at` of `None` in
+/// `constraint::pattern_constraints`: the reason is then `RecordPatternBinding`.
 #[test]
-fn a_record_pattern_in_a_multi_clause_head_is_still_read_late() {
+fn a_record_pattern_in_a_multi_clause_head_is_read_at_its_place() {
     let source = indoc::indoc! {r#"
         module Test exposing ()
 
@@ -4604,14 +5042,20 @@ fn a_record_pattern_in_a_multi_clause_head_is_still_read_late() {
           a
     "#};
 
-    let error = one_type_error(source);
+    let error = one_clause_error(source);
     match &error.kind {
         typer::ErrorKind::UnificationFailed { origin, .. } => {
-            assert_eq!(origin.reason, typer::Reason::RecordPatternBinding);
+            assert_eq!(origin.reason, typer::Reason::ClauseBody);
         }
         other => panic!("expected a unification failure, got {:?}", other),
     }
-    assert_eq!(primary_range(&error), range_within(source, "{ a } n", "a"));
+    assert_eq!(
+        ranges(&error.labels()),
+        vec![
+            range_within(source, "=\n  a", "a"),
+            range_of(source, "f : { a : Char } -> Int -> Int"),
+        ]
+    );
 }
 
 /// An entry is read at its place only when its record type is known there. The scrutinee

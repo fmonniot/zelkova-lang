@@ -6,8 +6,9 @@
 //! below this point ever has to go looking for a position again.
 
 use super::{
-    ErrorKind, Field, LetTerm, Local, Term, TermKind, Type, TypeBinder, TypedLetTerm, TypedTerm,
-    TypedTermKind, Types, constraint, free_variables_in_order, unifier,
+    CaseForm, ErrorKind, Field, LetTerm, Local, Term, TermKind, TermPattern, TermPatternKind, Type,
+    TypeBinder, TypedLetTerm, TypedTerm, TypedTermKind, Types, constraint, free_variables_in_order,
+    unifier,
 };
 use zelkova_syntax::tuple::Tuple;
 
@@ -134,7 +135,10 @@ pub(super) fn annotate(term: Term, types: &mut Types) -> Result<TypedTerm, Error
         } => {
             let scrutinee = Box::new(annotate(*scrutinee, types)?);
             let mut typed_branches = Vec::new();
-            for (pattern, body) in branches {
+            for (mut pattern, body) in branches {
+                if form == CaseForm::Clauses {
+                    type_clause_parameters(&mut pattern, &scrutinee);
+                }
                 // Every name this pattern introduces, at any depth. A variable at the
                 // top binds the scrutinee's type variable; one inside a constructor or a
                 // tuple binds the type its position carries.
@@ -204,6 +208,25 @@ pub(super) fn annotate(term: Term, types: &mut Types) -> Result<TypedTerm, Error
     };
 
     Ok(TypedTerm { span, tpe, kind })
+}
+
+/// Give each parameter's position in a clause's packed `pattern` the type of the parameter
+/// itself, read off `scrutinee`, the parameters packed the same way.
+///
+/// A name a clause binds is then bound at its parameter's type directly, and each of the
+/// clause's patterns is held to that type, as a declaration's one parameter is. The packed
+/// pattern has the packed parameters' very type, so no error is about the packing.
+/// `scrutinee`'s leaves are the parameters' names, so a tuple pattern the source wrote as a
+/// parameter is met at a leaf and left alone.
+fn type_clause_parameters(pattern: &mut TermPattern, scrutinee: &TypedTerm) {
+    if let (TermPatternKind::Tuple { elements }, TypedTermKind::Tuple(parameters)) =
+        (&mut pattern.kind, &scrutinee.kind)
+    {
+        for (element, parameter) in elements.iter_mut().zip(parameters.iter()) {
+            element.tpe = parameter.tpe.clone();
+            type_clause_parameters(&mut element.pattern, parameter);
+        }
+    }
 }
 
 /// The fields of a record or an update, each value annotated, in the order written.

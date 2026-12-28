@@ -2595,7 +2595,8 @@ pub struct CaseBranch {
     /// parameters, would speak of something the user did not write. This marker is how
     /// `exhaustiveness::check` tells one apart: it reads such a `case` for the clauses'
     /// own patterns ([`clause_patterns`](Self::clause_patterns)) and words its error as one
-    /// about the declaration.
+    /// about the declaration. The typer turns it into
+    /// [`CaseForm::Clauses`](crate::ir::CaseForm::Clauses), for the same reason.
     pub of_clause: bool,
 }
 
@@ -7040,8 +7041,8 @@ const CLAUSE_PARAMETER: &str = "$clause$";
 /// have to try a later clause when an earlier parameter's match fails further in — within
 /// the arities [`Tuple`] has.
 ///
-/// Each branch is marked [`CaseBranch::of_clause`], so that [`exhaustiveness::check`] speaks
-/// of the declaration's clauses rather than of a `case`.
+/// Each branch is marked [`CaseBranch::of_clause`], so that [`exhaustiveness::check`] and the
+/// typer speak of the declaration's clauses rather than of a `case`.
 fn clauses_body(
     env: &dyn Environment,
     name: &Name,
