@@ -1,7 +1,6 @@
 -- A list pattern, judged by the value it computes.
 module ListTests exposing (..)
 
-import Basics exposing (..)
 import Lists exposing (..)
 import Test exposing (Test)
 

@@ -10,6 +10,7 @@ use crate::scalars;
 use crate::utils::{collect_accumulate, suggest};
 use crate::{PhaseError, SourceSpan, SpanLabel};
 use log::trace;
+use std::cell::{Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use zelkova_syntax::position::NodeSpan;
 
@@ -348,6 +349,12 @@ pub(crate) trait Environment<'parent>: std::fmt::Debug {
     /// environment's `constructors` and never carries duplicates.
     fn type_constructor_names(&self) -> Vec<Name>;
 
+    /// Every constructor in scope, once per spelling and per import that supplies it, in no
+    /// particular order. Unlike [`find_type_constructor`](Environment::find_type_constructor)
+    /// it records no [use](Uses): it answers a question about a type's constructors, and
+    /// nothing the source wrote.
+    fn constructors(&self) -> Vec<&TypeConstructor>;
+
     /// Same as [`value_names`](Environment::value_names), for type names: the
     /// keys `find_type` resolves, qualified spellings included. A scope never
     /// binds a type, so this is always the root environment's `types` and never
@@ -585,6 +592,7 @@ pub(crate) fn new_environment(
         instances: Vec::new(),
         import_prefixes: HashMap::new(),
         incomplete: false,
+        uses: RefCell::default(),
     };
     let mut errors = vec![];
     let mut imported = ImportedValues::default();
@@ -1760,9 +1768,64 @@ pub(crate) struct RootEnvironment {
     /// Whether a name could be missing from this scope for a reason already reported.
     /// See [`is_incomplete`](Self::is_incomplete).
     incomplete: bool,
+    /// What has been looked up so far. A lookup takes `&self`, through any number of
+    /// nested scopes, hence the cell; it is the root's because the root is what owns the
+    /// imports, so a use in a nested scope is recorded where one in none is.
+    uses: RefCell<Uses>,
+}
+
+/// Every name looked up in a [`RootEnvironment`], as spelled, and every module a
+/// declaration was read from by its own name. [`unused_imports`](super::unused_imports)
+/// compares a module's `import` lines with it.
+///
+/// A name is recorded whether or not the lookup found anything, and whoever supplied what
+/// it found: an import, the module itself or a default import. A spelling two of them share
+/// is an error or a declaration replacing a default, so a spelling found under a written
+/// import in a module with no error is that import's. What a local binding answers never
+/// reaches the root and is not recorded, and neither is what a scope answers whole
+/// ([`Environment::constructors`], the name lists a suggestion is drawn from).
+#[derive(Debug, Default)]
+pub(crate) struct Uses {
+    pub values: HashSet<Name>,
+    pub types: HashSet<Name>,
+    pub constructors: HashSet<Name>,
+    pub operators: HashSet<Name>,
+    pub classes: HashSet<Name>,
+    /// The module of each declaration the compiler read by its declaration's name rather
+    /// than by a spelling in scope: the `List` behind a list literal or pattern, the
+    /// `negate` behind a prefix `-`, a union a derived instance walks, a superclass.
+    pub modules: HashSet<ModuleName>,
+}
+
+impl Uses {
+    /// Whether a name was looked up under `qualifier`: a module's name, or its alias. An
+    /// operator has no qualified spelling and may hold a `.`, so none is read here.
+    pub(crate) fn qualified_by(&self, qualifier: &Name) -> bool {
+        [&self.values, &self.types, &self.constructors, &self.classes]
+            .into_iter()
+            .flatten()
+            .any(|name| {
+                name.as_str()
+                    .rsplit_once('.')
+                    .is_some_and(|(prefix, _)| prefix == qualifier.as_str())
+            })
+    }
 }
 
 impl RootEnvironment {
+    /// What has been looked up so far.
+    pub(crate) fn uses(&self) -> Ref<'_, Uses> {
+        self.uses.borrow()
+    }
+
+    /// Record that the declaration `name` was read by its own name.
+    fn record_declaration(&self, name: &QualName) {
+        self.uses
+            .borrow_mut()
+            .modules
+            .insert(super::classes::declaring_module(name));
+    }
+
     /// Whether a name could be missing from this scope for a reason that has already
     /// been reported: an import that did not resolve, an import of a module whose own
     /// [`Interface::incomplete`] is set, or, once `canonicalize_recovering` says so, a
@@ -1865,18 +1928,21 @@ impl RootEnvironment {
     /// [`Provided::single`] and raises [`Error::AmbiguousClasses`](super::Error::AmbiguousClasses)
     /// on the rest.
     pub(crate) fn find_class(&self, name: &Name) -> Option<&Provided<QualName>> {
+        self.uses.borrow_mut().classes.insert(name.clone());
         self.classes.get(name)
     }
 
     /// What the class `name` declares, when it is in scope and its declaration
     /// canonicalized.
     pub(crate) fn class_signature(&self, name: &QualName) -> Option<&ClassSignature> {
+        self.record_declaration(name);
         self.class_signatures.get(name)
     }
 
     /// The union `name` declares, when it is this module's own or an import's interface
     /// carries it. Its variants are empty when it was imported opaque.
     pub(crate) fn find_union(&self, name: &QualName) -> Option<&UnionType> {
+        self.record_declaration(name);
         self.unions.get(name)
     }
 
@@ -1917,6 +1983,7 @@ impl<'p> Environment<'p> for RootEnvironment {
     }
 
     fn find_type(&self, name: &Name) -> Option<&Provided<TypeArity>> {
+        self.uses.borrow_mut().types.insert(name.clone());
         self.types.get(name)
     }
 
@@ -1926,10 +1993,12 @@ impl<'p> Environment<'p> for RootEnvironment {
     /// from `Op`. Operators resolve through [`find_infix`](Environment::find_infix)
     /// and [`InfixFunction`] instead.
     fn find_value(&self, name: &Name) -> Option<&ValueType> {
+        self.uses.borrow_mut().values.insert(name.clone());
         self.variables.get(name)
     }
 
     fn find_type_constructor(&self, name: &Name) -> Option<&Provided<TypeConstructor>> {
+        self.uses.borrow_mut().constructors.insert(name.clone());
         self.constructors.get(name)
     }
 
@@ -1941,6 +2010,13 @@ impl<'p> Environment<'p> for RootEnvironment {
         self.constructors.keys().cloned().collect()
     }
 
+    fn constructors(&self) -> Vec<&TypeConstructor> {
+        self.constructors
+            .values()
+            .flat_map(Provided::entries)
+            .collect()
+    }
+
     fn type_names(&self) -> Vec<Name> {
         self.types.keys().cloned().collect()
     }
@@ -1950,6 +2026,7 @@ impl<'p> Environment<'p> for RootEnvironment {
     }
 
     fn declared_union(&self, name: &QualName) -> Option<&UnionType> {
+        self.record_declaration(name);
         self.declared_unions.get(name)
     }
 
@@ -1964,6 +2041,7 @@ impl<'p> Environment<'p> for RootEnvironment {
                 _ => None,
             };
         }
+        self.record_declaration(name);
         self.declared_values.get(name).map(DeclaredValue::Foreign)
     }
 
@@ -1985,6 +2063,7 @@ impl<'p> Environment<'p> for RootEnvironment {
     }
 
     fn find_infix(&self, name: &Name) -> Option<&Provided<InfixEntry>> {
+        self.uses.borrow_mut().operators.insert(name.clone());
         self.infixes.get(name)
     }
 
@@ -2028,9 +2107,12 @@ impl<'root, 'parent> Environment<'parent> for ScopedEnvironment<'root, 'parent> 
     /// lookup that lands on a *different* name than the one passed in, and
     /// nothing on this path does that. `self.variables` only ever holds
     /// [`ValueType::Local`] entries a pattern bound directly, under their own
-    /// name — see [`ScopedEnvironment::expose_pattern`]).
+    /// name — see [`ScopedEnvironment::expose_pattern`]). The parent is asked only when
+    /// this scope has no answer, since asking the root records a [use](Uses).
     fn find_value(&self, name: &Name) -> Option<&ValueType> {
-        self.variables.get(name).or(self.parent.find_value(name))
+        self.variables
+            .get(name)
+            .or_else(|| self.parent.find_value(name))
     }
 
     fn find_type_constructor(&self, name: &Name) -> Option<&Provided<TypeConstructor>> {
@@ -2047,6 +2129,10 @@ impl<'root, 'parent> Environment<'parent> for ScopedEnvironment<'root, 'parent> 
         // A scope never binds its own constructors — only patterns bind
         // values (`expose_pattern`) — so this always delegates.
         self.parent.type_constructor_names()
+    }
+
+    fn constructors(&self) -> Vec<&TypeConstructor> {
+        self.parent.constructors()
     }
 
     fn type_names(&self) -> Vec<Name> {

@@ -4,7 +4,7 @@
 //! [`zelkova_compiler::check_package`] and [`zelkova_compiler::check_package_with_tests`] check a package
 //! and every package it depends on, and print, write and render nothing. This module
 //! takes what they hand back and does the rest: it prints each status line to stderr,
-//! emits a build that checked and writes it, and renders every error to stderr.
+//! emits a build that checked and writes it, and renders every warning and error to stderr.
 //!
 //! # Emitting and writing
 //!
@@ -43,8 +43,8 @@ use zelkova_compiler::source::Overlay;
 use zelkova_compiler::source::files::SourceFileId;
 
 use zelkova_compiler::{
-    CheckedModule, CheckedSource, CompilationError, Interface, ModuleName, PackageCheck,
-    PhaseError, Status, phase_diagnostic, plain_diagnostic,
+    CheckedModule, CheckedSource, CompilationError, CompilationWarning, Interface, ModuleName,
+    PackageCheck, PhaseError, Status, phase_diagnostic, plain_diagnostic,
 };
 use zelkova_js::output;
 
@@ -198,7 +198,9 @@ impl From<CompilationError> for BuildError {
 ///
 /// The check itself is [`zelkova_compiler::check_package`]'s. This prints its status lines to stderr, emits
 /// and writes the build, and renders every error to stderr before returning it inside
-/// [`BuildError::Many`]. An error raised before any source is read — the manifest,
+/// [`BuildError::Many`]. The warnings about `package_dir`'s own modules
+/// ([`PackageCheck::warnings`]) are rendered before them, and change neither what is
+/// written nor what is returned. An error raised before any source is read — the manifest,
 /// the resolution — is returned bare and unrendered.
 pub fn compile_package(package_dir: &Path) -> Result<(), BuildError> {
     compile(
@@ -308,7 +310,8 @@ fn print_status(writer: &mut StandardStream, status: &Status) {
 
 /// The CLI half of every `compile_package` variant: check the package
 /// ([`zelkova_compiler::check_package`] or [`zelkova_compiler::check_package_with_tests`], as `tests`
-/// says), print its status lines, emit and write a build that checked, and render every error to stderr.
+/// says), print its status lines, emit and write a build that checked, and render every warning
+/// and every error to stderr.
 ///
 /// The status lines are printed once the check has finished rather than as each phase
 /// ends. For a check that returns, the bytes `compile_package` itself writes to stderr are
@@ -324,6 +327,7 @@ fn compile(
     let PackageCheck {
         package: root_package,
         errors,
+        warnings,
         sources,
         modules,
         test_dependency_modules,
@@ -501,17 +505,19 @@ fn compile(
         }
     }
 
-    // Report everything we accumulated, then let that accumulation decide the
-    // return value. Rendering the errors and returning `Ok` regardless was `BUG-1`.
-    for error in &errors {
+    // Report everything we accumulated, then let the accumulated *errors* decide the
+    // return value. Rendering the errors and returning `Ok` regardless was `BUG-1`. A
+    // warning is rendered and decides nothing: it is never in `errors`, so a build that
+    // found only warnings has emitted, been written and returns `Ok` like one that found
+    // nothing. The warnings come first, which leaves an error the last thing on screen.
+    let diagnostics = warnings
+        .iter()
+        .map(CompilationWarning::as_diagnostic)
+        .chain(errors.iter().map(BuildError::as_diagnostic));
+    for diagnostic in diagnostics {
         // A rendering failure must not mask the compilation failure we are about to
         // return, and there is nowhere left to report it to, so it is dropped.
-        let _ = term::emit_to_write_style(
-            &mut writer.lock(),
-            &config,
-            &sources,
-            &error.as_diagnostic(),
-        );
+        let _ = term::emit_to_write_style(&mut writer.lock(), &config, &sources, &diagnostic);
     }
 
     if errors.is_empty() {

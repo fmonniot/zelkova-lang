@@ -3,7 +3,6 @@ module LambdaTests exposing (..)
 
 import Basics exposing (..)
 import Lambdas exposing (..)
-import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Test exposing (Test)
 import Walks exposing (..)

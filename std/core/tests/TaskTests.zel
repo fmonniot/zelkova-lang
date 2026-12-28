@@ -6,7 +6,7 @@ module TaskTests exposing
 
 import Basics exposing (..)
 import Result exposing (Result(..))
-import Task exposing (Task)
+import Task
 import Test exposing (Test)
 
 

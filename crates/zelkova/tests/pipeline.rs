@@ -9219,3 +9219,136 @@ fn an_imported_alias_and_what_it_names_are_one_type() {
     let app = check_module(&pkg, &interfaces, &parse_source(app));
     assert!(app.is_ok(), "App should compile, got {:?}", app);
 }
+
+/// Write each file of `files`, a path relative to `root` and its text.
+fn write_files(root: &Path, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("a file is in a directory")).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+/// A package `app` with an unused import in two modules of `src/` and one of `tests/`,
+/// over a package `acme` with one of its own. Both sit in a directory of `test`'s own, and
+/// the answer is `app`'s.
+fn package_with_unused_imports(test: &str) -> std::path::PathBuf {
+    let root = fresh_build_dir(test);
+    write_files(
+        &root,
+        &[
+            (
+                "acme/zelkova.toml",
+                "name = \"acme\"\nversion = \"0.1.0\"\nprivate-modules = []\n\n[dependencies]\n\n[test-dependencies]\n",
+            ),
+            ("acme/src/Low.zel", "module Low exposing ()\n\nlow = 1\n"),
+            (
+                "acme/src/Size.zel",
+                "module Size exposing (Size(..))\n\nimport Low\n\ntype Size = Small\n",
+            ),
+            (
+                "app/zelkova.toml",
+                "name = \"app\"\nversion = \"0.1.0\"\nprivate-modules = []\n\n[dependencies.acme]\npath = \"../acme\"\n\n[test-dependencies]\n",
+            ),
+            // `Alpha` imports `Zulu`, so it is checked after it and read before it.
+            (
+                "app/src/Alpha.zel",
+                "module Alpha exposing ()\n\nimport Acme.Size\nimport Zulu exposing (Zulu(..))\n\nx = Zulu\n",
+            ),
+            (
+                "app/src/Zulu.zel",
+                "module Zulu exposing (Zulu(..))\n\nimport Acme.Size exposing (Size(..))\n\ntype Zulu = Zulu\n",
+            ),
+            (
+                "app/tests/AlphaTests.zel",
+                "module AlphaTests exposing ()\n\nimport Zulu\n\ny = 1\n",
+            ),
+        ],
+    );
+    root.join("app")
+}
+
+/// The module and message of each warning of `check`.
+fn warning_messages(check: &zelkova_compiler::PackageCheck) -> Vec<(&str, String)> {
+    check
+        .warnings
+        .iter()
+        .map(|warning| (warning.module.as_str(), warning.warning.message()))
+        .collect()
+}
+
+/// A build with nothing wrong but unused imports checks, emits and is written: a warning is
+/// in `PackageCheck::warnings` and never in `errors`. Each is about a module of the package
+/// that was asked for, its `tests/` included once they are checked, in the order the files
+/// are read; the dependency's own is not among them.
+///
+/// Mutation-checked by dropping the filter on the package in `root_warnings` (`Size`'s
+/// appears), by dropping its sort (`Zulu` comes first), and by leaving `test_modules` out of
+/// what it is handed.
+#[test]
+fn a_package_with_only_warnings_compiles_and_is_written() {
+    let app = package_with_unused_imports("warnings_only");
+    let alpha = (
+        "Alpha",
+        "the import of `Acme.Size` is never used".to_string(),
+    );
+    let zulu = (
+        "Zulu",
+        "the import of `Acme.Size` is never used".to_string(),
+    );
+
+    let check = check_package(&app, &Overlay::new()).expect("the build resolves");
+    assert!(check.errors.is_empty(), "got {:?}", check.errors);
+    assert_eq!(warning_messages(&check), vec![alpha.clone(), zulu.clone()]);
+
+    let with_tests = check_package_with_tests(&app, &Overlay::new()).expect("the build resolves");
+    assert_eq!(
+        warning_messages(&with_tests),
+        vec![
+            alpha,
+            zulu,
+            (
+                "AlphaTests",
+                "the import of `Zulu` is never used".to_string()
+            )
+        ]
+    );
+    // Its label points into the file that holds the line.
+    let label = &with_tests.warnings[2].as_diagnostic().labels[0];
+    assert_eq!(
+        label.file_id,
+        file_id_named(&with_tests.sources, "app:tests/AlphaTests.zel")
+    );
+
+    let result = compile_package(&app);
+    assert!(result.is_ok(), "expected Ok, got {:?}", result);
+    assert!(app.join("build/out/js/app/Alpha.mjs").is_file());
+}
+
+/// An error beside a warning still fails the build, and both are handed back: the warning is
+/// not dropped with the module that failed, and is no error.
+///
+/// Mutation-checked by leaving `failing` out of what `root_warnings` is handed.
+#[test]
+fn an_error_beside_a_warning_fails_the_build_and_both_are_reported() {
+    let app = package_with_unused_imports("warnings_beside_an_error");
+    write_files(
+        &app,
+        &[(
+            "src/Broken.zel",
+            "module Broken exposing ()\n\nimport Zulu\n\nx = missing\n",
+        )],
+    );
+
+    let check = check_package(&app, &Overlay::new()).expect("the build resolves");
+    assert_eq!(check.errors.len(), 1, "got {:?}", check.errors);
+    let modules: Vec<&str> = warning_messages(&check)
+        .iter()
+        .map(|(module, _)| *module)
+        .collect();
+    assert_eq!(modules, vec!["Alpha", "Zulu"]);
+
+    let error = compile_package(&app).expect_err("`missing` names nothing");
+    assert_eq!(accumulated(&error).len(), 1, "got {:?}", error);
+    assert!(!app.join("build").exists());
+}

@@ -387,9 +387,9 @@ pub struct Body {
 /// that has no type ([`Solved::UnboundName`]), whose error is reported when it is one of
 /// this module's; or it is a facade declaration with no signature to read. What no error
 /// stands behind is a gap in today's compiler and not a mistake in the user's source.
-/// [`reported`](Self::reported) is the one distinction carried this far, so that `ERR-8`'s
-/// warning about a gap is not also given to a declaration the user has already been shown
-/// an error for.
+/// [`reported`](Self::reported) is the one distinction carried this far, so that a
+/// warning about a gap, if one is ever given, is not also given to a declaration the user
+/// has already been shown an error for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unchecked {
     pub name: Name,

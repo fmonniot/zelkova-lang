@@ -183,6 +183,43 @@ impl DefaultImport {
         }
     }
 
+    /// Whether `written`, an `import` of this entry's module, leaves out of scope something
+    /// this entry would have brought in: the module's own name as a qualifier, which an
+    /// alias replaces, or a bare name. Writing such a line has an effect though nothing
+    /// uses it, and deleting it brings the names back.
+    pub(crate) fn is_narrowed_by(&self, written: &parser::Import) -> bool {
+        let exposes = |public: bool| match &written.exposing {
+            parser::Exposing::Open => true,
+            parser::Exposing::Explicit(entries) => entries.iter().any(|entry| {
+                matches!(
+                    &entry.kind,
+                    parser::ExposedKind::Upper(name, privacy)
+                        if *name == self.name()
+                            && (!public || *privacy == parser::Privacy::Public)
+                )
+            }),
+        };
+
+        written.alias.is_some()
+            || !match self.unqualified {
+                Unqualified::Everything => matches!(written.exposing, parser::Exposing::Open),
+                Unqualified::Type => exposes(false),
+                Unqualified::TypeAndVariants => exposes(true),
+                Unqualified::Nothing => true,
+            }
+    }
+
+    /// Whether `kind`, an entry of an `import` of this entry's module, is the type this
+    /// entry exposes by itself: the `Maybe(..)` of `import Maybe exposing (Maybe(..))`.
+    /// Taken off the line it is not merely gone, as any other name would be: the line still
+    /// replaces this entry, so a name the module had for free leaves its scope.
+    pub(crate) fn exposes_itself(&self, kind: &parser::ExposedKind) -> bool {
+        matches!(
+            self.unqualified,
+            Unqualified::Type | Unqualified::TypeAndVariants
+        ) && matches!(kind, parser::ExposedKind::Upper(name, _) if *name == self.name())
+    }
+
     /// Whether `interface` provides what this entry asks of it.
     ///
     /// An `exposing (Maybe(..))` entry against a module that declares no `Maybe`

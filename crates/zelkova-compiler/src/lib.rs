@@ -48,13 +48,14 @@
 //!    the module they came from, and `check_package` accumulates them across modules and
 //!    hands them back with the file database and every status line, printing nothing.
 //!    See the `PhaseError` trait for what a phase error owes the `Diagnostic` it renders
-//!    as.
+//!    as. A warning is not among them: canonicalization leaves it on the module, and
+//!    `check_package` hands back those of the package it was asked for in a list apart.
 //!
 //! Every step is `check_package`'s, which writes nothing anywhere. Emitting a build that
 //! checked, writing it and printing what the check found are the `driver` module's.
 //!
 
-use codespan_reporting::diagnostic::{Diagnostic, Label};
+use codespan_reporting::diagnostic::{Diagnostic, Label, Severity};
 use log::debug;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -872,6 +873,31 @@ impl From<Vec<resolve::Error>> for CompilationError {
     }
 }
 
+/// Something the check found worth telling the user that does not stop the package from
+/// checking: a [`canonical::Warning`], with the module it was found in and that module's
+/// file.
+///
+/// It is a type of its own, and not a severity on [`CompilationError`], so that no list of
+/// errors can hold one: whether a build failed stays the question of whether a list of
+/// errors is empty, and never of what is in it.
+#[derive(Debug, Clone)]
+pub struct CompilationWarning {
+    pub warning: canonical::Warning,
+    pub module: Name,
+    pub file: Option<SourceFileId>,
+}
+
+impl CompilationWarning {
+    /// Turn this warning into the diagnostic the user reads: what [`phase_diagnostic`]
+    /// makes of any phase's finding, at a warning's severity.
+    pub fn as_diagnostic(&self) -> Diagnostic<SourceFileId> {
+        let found = std::slice::from_ref(&self.warning);
+        let mut diagnostic = phase_diagnostic(&self.module, "canonical", found, self.file);
+        diagnostic.severity = Severity::Warning;
+        diagnostic
+    }
+}
+
 /// Which of the root package's source roots a build compiles.
 ///
 /// A package has two, `src/` and `tests/`, and only the first is ever compiled for a
@@ -929,6 +955,14 @@ pub struct PackageCheck {
     /// the build checked. Each renders through [`CompilationError::as_diagnostic`], whose
     /// labels index into [`sources`](PackageCheck::sources).
     pub errors: Vec<CompilationError>,
+    /// Every warning about a module of [`package`](PackageCheck::package), in the order
+    /// their files were read and, within a file, in source order. They say nothing about
+    /// whether the build checked: [`errors`](PackageCheck::errors) alone does.
+    ///
+    /// A dependency's modules have none here, a `test-dependency`'s included: whoever is
+    /// checking this package cannot act on one, and the check of that package itself
+    /// reports it. The root's `tests/` are its own, and are read when they are checked.
+    pub warnings: Vec<CompilationWarning>,
     /// The one file database of the build: every file of every package that was read,
     /// which is what every [`SourceFileId`] in [`errors`](PackageCheck::errors) and in the
     /// modules below indexes into.
@@ -1178,9 +1212,15 @@ fn check(
         );
     }
 
+    let warnings = root_warnings(
+        &root_package,
+        checked.iter().chain(&test_modules).chain(&failing),
+    );
+
     Ok(PackageCheck {
         package: root_package,
         errors,
+        warnings,
         sources,
         modules: checked,
         test_dependency_modules,
@@ -1188,6 +1228,28 @@ fn check(
         failing,
         status,
     })
+}
+
+/// The warnings [`PackageCheck::warnings`] holds: those of each module of `modules` that
+/// `root` declares, in the order it says.
+fn root_warnings<'a>(
+    root: &PackageName,
+    modules: impl Iterator<Item = &'a CheckedSource>,
+) -> Vec<CompilationWarning> {
+    let mut warnings: Vec<CompilationWarning> = modules
+        .filter(|source| source.module.canonical.name.package() == root)
+        .flat_map(|source| {
+            let canonical = &source.module.canonical;
+            canonical.warnings.iter().map(|warning| CompilationWarning {
+                warning: warning.clone(),
+                module: canonical.name.name().clone(),
+                file: source.file,
+            })
+        })
+        .collect();
+    // Stable, so one module's warnings stay in source order.
+    warnings.sort_by_key(|warning| warning.file);
+    warnings
 }
 
 /// Pair each checked module of one source root with the file it was read from and
@@ -2264,7 +2326,6 @@ impl Checked for CheckedModule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codespan_reporting::diagnostic::Severity;
 
     /// Every clause of the package-name rule, accepted and rejected side by side.
     ///

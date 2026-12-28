@@ -5,7 +5,7 @@ module TaskTest exposing
   )
 
 import Effects
-import Task exposing (Task, Failure(..))
+import Task exposing (Failure(..))
 import Test exposing (Test)
 
 

@@ -624,6 +624,7 @@ mod tests {
             broken: Vec::new(),
             binding_foreign: false,
             incomplete: false,
+            warnings: Vec::new(),
         };
         let ir = crate::ir::build(
             &canonical,

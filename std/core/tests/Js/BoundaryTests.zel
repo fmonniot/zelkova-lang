@@ -13,7 +13,7 @@ module Js.BoundaryTests exposing
 import Basics exposing (..)
 import Js.BoundaryChecks as Checks
 import Result exposing (Result(..))
-import Task exposing (Task, Failure(..))
+import Task exposing (Failure(..))
 import Test exposing (Test)
 
 

@@ -11,7 +11,7 @@ module EffectsTests exposing
 import Basics exposing (..)
 import Effects
 import Result exposing (Result(..))
-import Task exposing (Task, Failure(..))
+import Task exposing (Failure(..))
 import Test exposing (Test)
 
 

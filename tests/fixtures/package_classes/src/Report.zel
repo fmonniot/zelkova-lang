@@ -5,7 +5,7 @@ four declare.
 -}
 
 import Box exposing (Box(..))
-import Classes exposing (Same, Ranked, smaller, smallest, differs, sameWhenRanked)
+import Classes exposing (smaller, smallest, differs, sameWhenRanked)
 import Colour exposing (Colour(..))
 import Shapes exposing (Shape(..))
 

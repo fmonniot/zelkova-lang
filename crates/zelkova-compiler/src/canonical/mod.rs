@@ -55,6 +55,9 @@ use environment::{
     ValueType, new_environment, suggest_name, unimported_prefix,
 };
 
+mod unused_imports;
+pub use unused_imports::Warning;
+
 // Some elements which are common to both AST
 use crate::name::{Name, QualName};
 use crate::source::files::SourceFileId;
@@ -123,6 +126,14 @@ pub struct Module {
     /// [`to_interface`](Self::to_interface) while the module's own scope is whole.
     /// [`to_interface`](Self::to_interface) copies it to [`Interface::incomplete`].
     pub incomplete: bool,
+    /// What canonicalization found worth telling the user that is no error, in source
+    /// order. The module is as sound with one as without. Always empty beside an error of
+    /// canonicalization, since a name that did not resolve may be the use a warning would
+    /// say is missing; an error of a later phase leaves it alone.
+    ///
+    /// On the module, and not beside the errors in [`Canonicalized`], so that a list of
+    /// errors is never one that may hold something else.
+    pub warnings: Vec<Warning>,
 }
 
 /// A value declaration canonicalization rejected, recorded in [`Module::broken`].
@@ -2266,10 +2277,8 @@ fn refutable_part(pattern: &Pattern, env: &dyn Environment) -> Option<NodeSpan> 
         PatternKind::Record(fields) => fields.iter().find_map(|f| refutable_part(&f.pattern, env)),
         PatternKind::Constructor { ctor, args } => {
             let siblings: HashSet<Name> = env
-                .type_constructor_names()
-                .iter()
-                .filter_map(|name| env.find_type_constructor(name))
-                .flat_map(Provided::entries)
+                .constructors()
+                .into_iter()
                 .filter(|other| other.tpe == ctor.tpe)
                 .map(|other| other.name.clone())
                 .collect();
@@ -5980,6 +5989,12 @@ pub fn canonicalize_recovering(
             .iter()
             .any(|b| b.tpe.is_none() && unparsed.contains_key(&b.name));
 
+    let warnings = if errors.is_empty() && !env.is_incomplete() {
+        unused_imports::unused_imports(&env, interfaces, &source.imports)
+    } else {
+        Vec::new()
+    };
+
     Canonicalized {
         module: Module {
             name,
@@ -5995,6 +6010,7 @@ pub fn canonicalize_recovering(
             broken,
             binding_foreign: source.binding_foreign,
             incomplete: env.is_incomplete() || annotation_failed,
+            warnings,
         },
         errors,
     }
