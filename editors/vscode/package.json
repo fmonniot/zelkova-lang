@@ -1,15 +1,21 @@
 {
   "name": "zelkova",
   "displayName": "Zelkova",
-  "description": "Syntax highlighting for the Zelkova language (.zel)",
-  "version": "0.0.1",
+  "description": "Syntax highlighting and errors for the Zelkova language (.zel)",
+  "version": "0.0.2",
   "publisher": "zelkova-lang",
   "license": "UNLICENSED",
   "private": true,
-  "engines": { "vscode": "^1.75.0" },
+  "engines": { "vscode": "^1.82.0" },
   "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true }
+  },
   "scripts": {
-    "test": "vscode-tmgrammar-test -g syntaxes/zelkova.tmLanguage.json 'tests/**/*.zel'"
+    "test": "npm run test:grammar && npm run test:client",
+    "test:client": "node --test 'tests/**/*.test.js'",
+    "test:grammar": "vscode-tmgrammar-test -g syntaxes/zelkova.tmLanguage.json 'tests/**/*.zel'"
   },
   "contributes": {
     "languages": [
@@ -26,7 +32,21 @@
         "scopeName": "source.zelkova",
         "path": "./syntaxes/zelkova.tmLanguage.json"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Zelkova",
+      "properties": {
+        "zelkova.server.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "The full path of the zelkova-lsp program to run. Left empty, it is looked up on the PATH."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "9.0.1"
   },
   "devDependencies": {
     "vscode-tmgrammar-test": "0.1.3"

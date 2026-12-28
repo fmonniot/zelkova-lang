@@ -440,7 +440,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | TOOL-3 | task | — | closed 2026-10-01 | Checking a package always prints to stderr and writes JavaScript |
 | TOOL-4 | task | — | closed 2026-10-01 | A module's first syntax error is the only one reported |
 | TOOL-5 | task | — | closed 2026-10-01 | The compiler, its JavaScript backend and its command line are one crate |
-| [TOOL-6](tool-6.md) | task | — | open | There is no language server |
+| TOOL-6 | task | — | closed 2026-12-27 | There is no language server |
 | TOOL-7 | task | — | closed 2026-10-01 | The checking pipeline names its backend, its runners and the test package |
 | TOOL-8 | task | — | closed 2026-10-01 | A module that fails type checking hides itself from its importers and from the editor |
 | TOOL-9 | task | — | closed 2026-10-01 | A declaration that fails canonicalization takes its whole module with it |
@@ -450,3 +450,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | TOOL-13 | task | — | closed 2026-12-14 | A facade that declares a type is still reported for the type it declared |
 | TOOL-14 | task | — | closed 2026-12-20 | A declaration a failed chunk shares a name with is spanned over everything between them |
 | TOOL-15 | task | — | closed 2026-12-27 | A declaration's span is its annotation and bindings merged, and covers whatever stands between them |
+| [TOOL-16](tool-16.md) | task | — | open | Hovering over a name does not show its type |
+| [TOOL-17](tool-17.md) | task | — | open | An editor cannot go from a name to its definition |
+| [TOOL-18](tool-18.md) | task | — | open | Highlighting cannot tell a constructor from a type |
+| [TOOL-19](tool-19.md) | task | — | open | The language server does not show the errors a build finds after the check |

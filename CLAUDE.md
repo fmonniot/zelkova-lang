@@ -22,6 +22,7 @@ cargo build
 cargo run -- compile std/core  # compiles std/core — the de-facto smoke test
 cargo run -- test <dir>        # compiles a package and its tests, runs them under node
 cargo run -- run <dir>         # compiles a program and runs its `main` under node
+cargo run -p zelkova-lsp       # the language server, speaking the protocol on stdin and stdout
 cargo run -p spec-site -- --out site   # renders the site locally; open site/index.html
 cargo fmt --all
 cargo clippy --workspace --all-features --all-targets -- -D warnings
@@ -59,7 +60,7 @@ command under *Commands* is what it runs. Its toolchain floats on `stable`, so a
 adds a lint can turn `main` red without a commit. To reproduce the `rustdoc` job locally:
 
 ```sh
-RUSTFLAGS="-D warnings -W unreachable-pub" RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p zelkova-syntax -p zelkova-compiler -p zelkova-js -p zelkova-test-runner -p zelkova
+RUSTFLAGS="-D warnings -W unreachable-pub" RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p zelkova-syntax -p zelkova-compiler -p zelkova-js -p zelkova-test-runner -p zelkova -p zelkova-lsp
 ```
 
 ## Where work is tracked
@@ -98,7 +99,9 @@ them.
 
 The compiler is five crates under `crates/`, each depending only on those before it:
 `zelkova-syntax`, `zelkova-compiler`, `zelkova-js`, `zelkova-test-runner`, and `zelkova` (the
-driver and the binary). The root `Cargo.toml` is a virtual manifest.
+driver and the binary). `crates/zelkova-lsp`, the language server, stands beside them: it
+depends on `zelkova-compiler` alone, and `editors/vscode` is the extension that starts it. The
+root `Cargo.toml` is a virtual manifest.
 
 The pipeline is documented at the top of `crates/zelkova-compiler/src/lib.rs`. `check_package`
 is pointed at a package directory and checks that package and everything it depends on,

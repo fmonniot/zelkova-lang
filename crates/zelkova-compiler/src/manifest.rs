@@ -218,6 +218,25 @@ pub enum ManifestError {
     MainModuleNotFound { manifest_path: PathBuf, name: Name },
 }
 
+impl ManifestError {
+    /// The manifest this error was found in. For [`Missing`](ManifestError::Missing) it is
+    /// where one was looked for.
+    pub fn manifest_path(&self) -> &Path {
+        match self {
+            ManifestError::Missing { manifest_path }
+            | ManifestError::Unreadable { manifest_path, .. }
+            | ManifestError::Malformed { manifest_path, .. }
+            | ManifestError::InvalidName { manifest_path, .. }
+            | ManifestError::InvalidVersion { manifest_path, .. }
+            | ManifestError::InvalidDependencyName { manifest_path, .. }
+            | ManifestError::InvalidDependencyEntry { manifest_path, .. }
+            | ManifestError::DependencyListedTwice { manifest_path, .. }
+            | ManifestError::PrivateModuleNotFound { manifest_path, .. }
+            | ManifestError::MainModuleNotFound { manifest_path, .. } => manifest_path,
+        }
+    }
+}
+
 impl PhaseError for ManifestError {
     fn message(&self) -> String {
         match self {

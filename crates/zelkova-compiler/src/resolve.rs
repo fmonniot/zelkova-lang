@@ -340,6 +340,27 @@ pub enum Error {
     },
 }
 
+impl Error {
+    /// The manifest this error is about, for the variants that are about one of them.
+    ///
+    /// The others are about several manifests, about a package by name, or about a `.zel`
+    /// file, which their labels name.
+    pub fn manifest_path(&self) -> Option<&Path> {
+        match self {
+            Error::Manifest { error, .. } => Some(error.manifest_path()),
+            Error::UnsupportedSource { manifest_path, .. }
+            | Error::SourceUnreachable { manifest_path, .. }
+            | Error::NameMismatch { manifest_path, .. } => Some(manifest_path),
+            Error::ConflictingSources { .. }
+            | Error::Cycle(_)
+            | Error::DependencyNotCompiled { .. }
+            | Error::ModuleNameCollision { .. }
+            | Error::ModuleNameMismatch { .. }
+            | Error::ReservedModuleName { .. } => None,
+        }
+    }
+}
+
 impl PhaseError for Error {
     fn message(&self) -> String {
         match self {

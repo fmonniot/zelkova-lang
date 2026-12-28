@@ -6,6 +6,7 @@ members = [
     "crates/zelkova-js",
     "crates/zelkova-test-runner",
     "crates/zelkova",
+    "crates/zelkova-lsp",
     "tools/spec-doc",
     "tools/spec-site",
 ]
@@ -15,6 +16,7 @@ default-members = [
     "crates/zelkova-js",
     "crates/zelkova-test-runner",
     "crates/zelkova",
+    "crates/zelkova-lsp",
 ]
 
 [workspace.package]

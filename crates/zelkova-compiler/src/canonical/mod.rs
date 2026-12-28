@@ -5029,6 +5029,14 @@ impl PhaseError for Error {
             _ => Vec::new(),
         }
     }
+
+    fn members(&self) -> Vec<&dyn PhaseError> {
+        match self {
+            Error::EnvironmentErrors(errors) => errors.iter().map(|e| e as _).collect(),
+            Error::Many(errors) => errors.iter().map(|e| e as _).collect(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// `form`, which a facade signature may not name, as a message names it: `form` itself when
