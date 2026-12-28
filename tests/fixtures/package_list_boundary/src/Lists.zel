@@ -1,0 +1,39 @@
+module foreign Lists exposing
+  ( ints, units, nested, pairs, inTuple, inRecord, inMaybe, inResult
+  , bag, spine, tree, inPair, mixed, nest, own, tag, plainPair
+  , count, consume, fixed, doubled
+  , later, soon, waiting, badly
+  )
+
+import Own
+import Shapes exposing (Bag, Spine, Tree, Pair, Mixed, Nest, Tag)
+import Task exposing (Task, Failure)
+
+
+unsafe ints : List Int -> List Int
+unsafe units : List () -> List ()
+unsafe nested : List (List Int) -> List (List Int)
+unsafe pairs : List (Int, Int) -> List (Int, Int)
+unsafe inTuple : (Int, List Int) -> (Int, List Int)
+unsafe inRecord : { name : Int, items : List Int } -> { name : Int, items : List Int }
+unsafe inMaybe : Maybe (List Int) -> Maybe (List Int)
+unsafe inResult : Result (Int, Int) (List Int) -> Result (Int, Int) (List Int)
+unsafe bag : Bag -> Bag
+unsafe spine : Spine -> Spine
+unsafe tree : Tree -> Tree
+unsafe inPair : Pair Int { items : List Int } -> Pair Int { items : List Int }
+unsafe mixed : Mixed Int -> Mixed Int
+unsafe nest : Nest Int -> Nest Int
+unsafe own : Own.List Int -> Own.List Int
+unsafe tag : Tag (List Int) -> Tag (List Int)
+unsafe plainPair : Pair Int Int -> Pair Int Int
+
+unsafe count : Int -> List Int -> Int
+unsafe consume : List Int -> ()
+unsafe fixed : List Int
+unsafe doubled : List Int -> List Int
+
+later : List Int -> Task (Result Failure (List Int))
+soon : List Int -> Task (Result Failure (List Int))
+waiting : Task (Result Failure { items : List Int })
+badly : Int -> Task (Result Failure (List Int))

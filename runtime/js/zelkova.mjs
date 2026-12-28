@@ -35,10 +35,16 @@ encoding (docs/spec/interop.md#a-union-crosses-as-a-tagged-value), so the constr
 and order in `std/core/src/Task.zel` have to match the ones it reads. An exception raised while
 a continuation runs is an abort: the promise rejects with it, after a `Suspend` as well as before.
 
-`$effect(call, check, exported, k)` is the wrapper an effectful facade's `Task` is built over
+`$effect(call, check, exported, k, convert)` is the wrapper an effectful facade's `Task` is built over
 (docs/decisions/dec-22.md#4--the-wrapper-is-one-runtime-helper-and-a-synchronous-companion-continues-synchronously).
 Only it and `$runTask` know what `Done` looks like: emitted code hands it the companion call, the
-payload's predicate and the continuation, and never builds a `Bounce` or a `Suspend`.
+payload's predicate, the continuation and the conversion of the payload's lists, and never builds a `Bounce` or a `Suspend`.
+
+`$isArrayOf`, `$listToArray` and `$arrayToList` are how a list crosses to a companion and back
+(docs/spec/interop.md#which-types-may-cross-the-boundary): a list is a chain of `Cons` ending in
+`Nil` in the program and an array on the companion's side. They read and build the two
+constructors of `std/core/src/List.zel` by name, so the names and the order of `Cons`'s arguments
+have to match.
 
 Equality, comparison and arithmetic are deliberately absent from this file: those are ordinary
 functions behind the `Js/Basics` and `Js/Utils` facades (`std/core/src/Js/`), and a second copy
@@ -187,6 +193,41 @@ export function $runTask(task) {
   });
 }
 
+// LISTS
+
+// `$isArrayOf(value, check)` decides whether `value` is an array whose every element passes
+// `check`. A hole is no element, so a sparse array fails: read, a hole is `undefined`, which is
+// what `()` is.
+export function $isArrayOf(value, check) {
+  if (!Array.isArray(value)) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.hasOwn(value, index) || !check(value[index])) return false;
+  }
+  return true;
+}
+
+// `$listToArray(list, convert)` is a new array of `list`'s elements in order, each passed through
+// `convert` when it is given. The array shares nothing with the chain but the elements `convert`
+// leaves as they are.
+export function $listToArray(list, convert) {
+  const array = [];
+  for (let rest = list; rest.$ === 'Cons'; rest = rest.b) {
+    array.push(convert === undefined ? rest.a : convert(rest.a));
+  }
+  return array;
+}
+
+// `$arrayToList(array, convert)` is the list of `array`'s elements in order, each passed through
+// `convert` when it is given. `array` is not kept, so writing to it later changes no list.
+export function $arrayToList(array, convert) {
+  let list = { $: 'Nil' };
+  for (let index = array.length - 1; index >= 0; index -= 1) {
+    const element = array[index];
+    list = { $: 'Cons', a: convert === undefined ? element : convert(element), b: list };
+  }
+  return list;
+}
+
 // EFFECTS
 
 // What a host says about a value a companion threw or rejected with: its `String`
@@ -201,7 +242,7 @@ function describeThrown(thrown) {
   }
 }
 
-// `$effect(call, check, exported, k)` is the wrapper an effectful facade's call site gets
+// `$effect(call, check, exported, k, convert)` is the wrapper an effectful facade's call site gets
 // (docs/spec/interop.md#an-effectful-facade, docs/decisions/dec-22.md decisions 4 and 5). The
 // emitted `Task`'s run function calls it with the continuation it was handed:
 //
@@ -210,7 +251,9 @@ function describeThrown(thrown) {
 //     discarded, not checked, so the companion's return value is ignored and the result is
 //     `Ok` of `undefined`;
 //   - `exported` names the export, module and value, and is what `Malformed` carries;
-//   - `k` is the continuation, which is handed one `Result Failure a`.
+//   - `k` is the continuation, which is handed one `Result Failure a`;
+//   - `convert`, given only for a payload type holding a list, answers the value the program is
+//     handed for one that passed `check`. It runs where `check` does.
 //
 // It returns a `Done`. `call` is called inside a `try` that covers that call and nothing else:
 // the continuation and the predicate run outside it, so an abort raised further down the chain
@@ -225,7 +268,7 @@ function describeThrown(thrown) {
 //
 // The step is one-shot: run a second time it aborts, naming the export. A promise settles once
 // and a companion returns once, so only a defect in this function or in the loop reaches that.
-export function $effect(call, check, exported, k) {
+export function $effect(call, check, exported, k, convert = (value) => value) {
   let used = false;
 
   const stepFor = (result) => () => {
@@ -239,7 +282,7 @@ export function $effect(call, check, exported, k) {
 
   const returned = (value) => {
     if (check === null) return { $: 'Ok', a: undefined };
-    if (check(value)) return { $: 'Ok', a: value };
+    if (check(value)) return { $: 'Ok', a: convert(value) };
     return {
       $: 'Err',
       a: {

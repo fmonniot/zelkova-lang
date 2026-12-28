@@ -5185,3 +5185,249 @@ fn a_facade_behind_an_alias_emits_what_its_expansion_does() {
 
     assert_eq!(emit(&aliased), emit(&written));
 }
+
+/// The text `facade` emits as over `lib`, with `list` — a `List` of `zelkova-core`, in reach
+/// of both — among the unions of the build, and `Task`, `Failure` and `Result` in reach.
+fn facade_over_list(list: &str, lib: &str, facade: &str) -> String {
+    let list = check_module(
+        &PackageName::core(),
+        &core_basics_interfaces(),
+        &parse_source(list),
+    )
+    .unwrap_or_else(|error| panic!("expected List to check, got {:?}", error));
+    let mut interfaces = HashMap::from([
+        basics_interface(),
+        char_interface(),
+        maybe_interface(),
+        task_interface(),
+        result_interface(),
+        (list.canonical.name.name().clone(), list.to_interface(None)),
+    ]);
+    let lib = checked_against(lib, interfaces.clone());
+    interfaces.insert(lib.canonical.name.name().clone(), lib.to_interface(None));
+    let facade = checked_against(facade, interfaces);
+
+    zelkova_js::emit(&facade, true, &Unions::of([&list, &lib, &facade]))
+        .unwrap_or_else(|errors| panic!("expected the facade to emit, got {:?}", errors))
+}
+
+/// `std/core`'s `List`, the source [`facade_over_list`] is given for the list itself.
+const CORE_LIST: &str = include_str!("../../../std/core/src/List.zel");
+
+/// The unions the list tests below name.
+const LIST_HOLDERS: &str = indoc! {r#"
+    module Lib exposing (Pair(..), Own(..), List(..))
+
+    type Pair a b
+      = Pair a b
+      | Neither
+
+    type Own a
+      = Own a
+
+    type List a
+      = Nil
+      | Cons a (List a)
+"#};
+
+/// A list is handed to an `unsafe` companion as an array and read back as one: the argument
+/// is converted ahead of the `try`, into a `const` the call is given in its place, and the
+/// result is checked as an array and then converted. `Int`, beside it, is passed as it is.
+///
+/// Mutation-checked by answering `None` at the head of `Conversions::convert`: `$argument1`
+/// and both conversions go missing. And by pushing the converted argument into the call
+/// itself, inside the `try`.
+#[test]
+fn a_list_crosses_an_unsafe_facade_as_an_array_both_ways() {
+    let text = facade_over_list(
+        CORE_LIST,
+        LIST_HOLDERS,
+        indoc! {r#"
+            module foreign Test exposing (drop)
+
+            import List exposing (List)
+
+            unsafe drop : Int -> List Bool -> List Bool
+        "#},
+    );
+
+    assert_eq!(
+        text,
+        indoc! {r#"
+            import { $abort, $arrayToList, $isArrayOf, $listToArray } from "../zelkova.mjs";
+            import { drop as $companion$drop } from "./Test.companion.mjs";
+
+            function drop(a, b) {
+              const $argument1 = $listToArray(b);
+              let $returned;
+              try {
+                $returned = $companion$drop(a, $argument1);
+              } catch ($thrown) {
+                return $abort("`Test.drop`'s companion threw" + ($thrown instanceof Error ? ": " + $thrown.message : " a value that is not an `Error`"));
+              }
+              return $isArrayOf($returned, ($v0) => typeof $v0 === "boolean") ? $arrayToList($returned) : $abort("`Test.drop`'s companion returned a value its declared type, `List Bool`, does not admit");
+            }
+
+            export { drop };
+        "#}
+    );
+}
+
+/// An effectful facade converts its argument inside the `Task`'s run function, so each run
+/// makes an array, and hands `$effect` the conversion of the payload after the continuation.
+/// The conversion of a record is an object literal, parenthesised as an arrow's body.
+///
+/// Mutation-checked by building `$argument0` ahead of the `return`, and by building the last
+/// argument of `$effect` without `arrow`.
+#[test]
+fn an_effectful_facade_converts_a_list_each_time_its_task_runs() {
+    let text = facade_over_list(
+        CORE_LIST,
+        LIST_HOLDERS,
+        indoc! {r#"
+            module foreign Test exposing (read)
+
+            import List exposing (List)
+            import Task exposing (Task, Failure)
+            import Result exposing (Result)
+
+            read : List Bool -> Task (Result Failure { items : List Bool })
+        "#},
+    );
+
+    assert!(
+        text.contains(indoc! {r#"
+            function read(a) {
+              return {$: "Task", a: ($k) => {
+                const $argument0 = $listToArray(a);
+                return $effect(() => $companion$read($argument0), "#}),
+        "got:\n{}",
+        text
+    );
+    assert!(
+        text.contains(
+            ", \"Test.read\", $k, ($returned) => ({items: $arrayToList($returned.items)}));"
+        ),
+        "got:\n{}",
+        text
+    );
+}
+
+/// A union is converted by a function of its own, named by which of its arguments hold a
+/// list and taking the conversion of each of those: only the constructor holding one is
+/// built again, and an argument that holds none is the same value.
+///
+/// Mutation-checked by leaving `places` out of `conversion`'s name, which makes the two uses
+/// of `Pair` one function, and by pushing a case for every constructor in
+/// `Conversions::union`, which builds `Neither` again.
+#[test]
+fn a_union_is_converted_by_the_arguments_that_hold_a_list() {
+    let text = facade_over_list(
+        CORE_LIST,
+        LIST_HOLDERS,
+        indoc! {r#"
+            module foreign Test exposing (first, second)
+
+            import List exposing (List)
+            import Lib exposing (Pair)
+
+            unsafe first : Pair (List Int) Int -> Int
+            unsafe second : Pair Int (List (List Int)) -> Int
+        "#},
+    );
+
+    assert!(
+        text.contains(indoc! {r#"
+            function $send$test_project$Lib$Pair$0($v0, $p0) {
+              switch ($v0.$) {
+                case "Pair":
+                  return {$: "Pair", a: $p0($v0.a), b: $v0.b};
+                default:
+                  return $v0;
+              }
+            }
+
+            function $send$test_project$Lib$Pair$1($v0, $p1) {
+              switch ($v0.$) {
+                case "Pair":
+                  return {$: "Pair", a: $v0.a, b: $p1($v0.b)};
+                default:
+                  return $v0;
+              }
+            }
+        "#}),
+        "got:\n{}",
+        text
+    );
+    assert!(
+        text.contains(
+            "$send$test_project$Lib$Pair$1(a, ($v0) => $listToArray($v0, ($v1) => $listToArray($v1)))"
+        ),
+        "got:\n{}",
+        text
+    );
+}
+
+/// A type no list is in is passed and returned as it is, whatever unions it names, and so is
+/// a module's own `List`, which shares nothing with `std/core`'s but its spelling.
+///
+/// Mutation-checked by comparing the unqualified name alone in `Unions::is_list`, and by
+/// answering `true` for a union in `Conversions::known_to_hold`: a conversion is emitted
+/// either way.
+#[test]
+fn a_type_with_no_list_in_it_is_not_converted() {
+    let text = facade_over_list(
+        CORE_LIST,
+        LIST_HOLDERS,
+        indoc! {r#"
+            module foreign Test exposing (same)
+
+            import Lib exposing (Pair, Own)
+
+            unsafe same : Pair (Own Int) (Int, Bool) -> Lib.List Int -> Lib.List Int
+        "#},
+    );
+
+    assert!(text.contains("$companion$same(a, b)"), "got:\n{}", text);
+    assert!(
+        text.contains("$is$test_project$Lib$List($returned, ($v0) => "),
+        "got:\n{}",
+        text
+    );
+    for conversion in ["$send$", "$receive$", "$argument", "ToArray", "ToList"] {
+        assert!(!text.contains(conversion), "got:\n{}", text);
+    }
+}
+
+/// The `List` of a `zelkova-core` fork that declares other constructors is an ordinary
+/// union: the runtime's conversions build and read `Nil` and `Cons a (List a)`, which that
+/// program has none of.
+///
+/// Mutation-checked by answering `true` in `Unions::is_list` once the name matches.
+#[test]
+fn a_forked_list_of_another_shape_crosses_as_its_union() {
+    let text = facade_over_list(
+        indoc! {r#"
+            module List exposing (List)
+
+            type List a
+              = Nil
+              | Cons (List a) a
+        "#},
+        LIST_HOLDERS,
+        indoc! {r#"
+            module foreign Test exposing (back)
+
+            import List exposing (List)
+
+            unsafe back : List Bool -> List Bool
+        "#},
+    );
+
+    assert!(text.contains("$companion$back(a)"), "got:\n{}", text);
+    assert!(
+        text.contains("$is$zelkova_core$List$List($returned, ($v0) => typeof $v0 === \"boolean\") ? $returned :"),
+        "got:\n{}",
+        text
+    );
+}

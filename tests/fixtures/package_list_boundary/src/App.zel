@@ -1,0 +1,30 @@
+module App exposing (sum, sumDoubled, sumFixed, run)
+
+import Lists
+import Task exposing (Task, Failure)
+
+
+sum : List Int -> Int
+sum items =
+  case items of
+    [] ->
+      0
+
+    first :: rest ->
+      first + sum rest
+
+
+sumDoubled : Int -> Int
+sumDoubled n =
+  sum (Lists.doubled [n, 2, 3])
+
+
+sumFixed : Int
+sumFixed =
+  sum Lists.fixed
+
+
+{-| Building the `Task` once and running it twice hands the companion two arrays. -}
+run : Task (Result Failure (List Int))
+run =
+  Lists.soon [1, 2]

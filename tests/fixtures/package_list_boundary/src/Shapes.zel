@@ -1,0 +1,35 @@
+module Shapes exposing (Bag(..), Spine(..), Tree(..), Pair(..), Mixed(..), Nest(..), Tag(..))
+
+
+type Bag
+  = Empty
+  | Bag Int (List Int)
+
+
+type Spine
+  = End
+  | Spine (List Int) Spine
+
+
+type Tree
+  = Tree Int (List Tree)
+
+
+type Pair a b
+  = Pair a b
+
+
+{-| `Pair Int Int` holds no list, whatever stands beside it. -}
+type Mixed a
+  = Mixed (Pair a a) (List Int)
+
+
+{-| Applied to a longer type at each level, so no one conversion is that of the whole. -}
+type Nest a
+  = Flat a
+  | Deeper (Nest (List a))
+
+
+{-| No value of it holds an `a`. -}
+type Tag a
+  = Tag Int

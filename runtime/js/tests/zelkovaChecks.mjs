@@ -23,7 +23,9 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { $curry, $abort, $effect, $runTask } from '../zelkova.mjs';
+import {
+  $curry, $abort, $effect, $runTask, $isArrayOf, $listToArray, $arrayToList,
+} from '../zelkova.mjs';
 
 // Plain n-ary functions, the shape a declaration of that many parameters is emitted as
 // (docs/decisions/dec-18.md#3--a-function-emits-as-a-plain-n-ary-function-and-currying-is-a-runtime-helper).
@@ -413,4 +415,41 @@ test('a throw from resume after a companion\'s promise settled is not handed to 
   done.a((step) => { resumed.push(step); throw new Error('boom from resume'); });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(resumed.length, 1);
+});
+
+// LISTS
+
+const isUndefined = (value) => value === undefined;
+
+test('$listToArray and $arrayToList are inverses, element order kept', () => {
+  const chain = { $: 'Cons', a: 1n, b: { $: 'Cons', a: 2n, b: { $: 'Nil' } } };
+  assert.deepEqual($listToArray(chain), [1n, 2n]);
+  assert.deepEqual($arrayToList([1n, 2n]), chain);
+  assert.deepEqual($listToArray({ $: 'Nil' }), []);
+  assert.deepEqual($arrayToList([]), { $: 'Nil' });
+});
+
+test('$listToArray and $arrayToList pass each element, and nothing else, through convert', () => {
+  const chain = { $: 'Cons', a: 2n, b: { $: 'Cons', a: 4n, b: { $: 'Nil' } } };
+  const double = (...values) => { assert.equal(values.length, 1); return values[0] * 2n; };
+  assert.deepEqual($arrayToList([1n, 2n], double), chain);
+  assert.deepEqual($listToArray(chain, double), [4n, 8n]);
+});
+
+test('$isArrayOf admits an array whose every element passes, and refuses a hole', () => {
+  // Mutation checked by dropping the `Object.hasOwn`: a hole reads as `undefined`.
+  assert.equal($isArrayOf([], isBigInt), true);
+  assert.equal($isArrayOf([1n, 2n], isBigInt), true);
+  assert.equal($isArrayOf([1n, 2], isBigInt), false);
+  assert.equal($isArrayOf([undefined], isUndefined), true);
+  assert.equal($isArrayOf([undefined, , undefined], isUndefined), false);
+  assert.equal($isArrayOf({ length: 0 }, isBigInt), false);
+});
+
+test('$effect hands the continuation what convert makes of a value that passed the check', async () => {
+  // Mutation checked by returning `value` in place of `convert(value)`.
+  const converting = (call) => task((k) => $effect(call, isBigInt, 'Mod.export', k, (value) => value + 1n));
+  assert.deepEqual(await ranWith(converting(() => 1n)), { $: 'Ok', a: 2n });
+  assert.deepEqual(await ranWith(converting(async () => 1n)), { $: 'Ok', a: 2n });
+  assert.equal((await ranWith(converting(() => 'one'))).a.$, 'Malformed');
 });

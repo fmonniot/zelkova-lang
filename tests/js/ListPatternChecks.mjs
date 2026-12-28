@@ -9,8 +9,7 @@
 //
 // The fixture is tests/fixtures/package_list_patterns. `src/Lists.zel` recurses over lists with
 // `[]`, `[_, _]` and `first :: rest`; `tests/ListTests.zel` holds the Zelkova tests, each judged
-// by the value it computes, and every one of them has to pass. A list does not cross into
-// JavaScript as an array (`GEN-29`), so the values are built and read in Zelkova.
+// by the value it computes, and every one of them has to pass.
 //
 // Mutation-checked in `list_pattern` and `cons_pattern` (crates/zelkova-compiler/src/canonical/mod.rs),
 // each turning this file red: building a bracket pattern's chain without reversing its elements

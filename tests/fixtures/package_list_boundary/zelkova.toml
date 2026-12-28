@@ -1,0 +1,14 @@
+# The fixture `tests/js/ListBoundaryChecks.mjs` compiles and loads. `src/Lists.zel` is a facade
+# whose signatures hold a list in every place one may sit; its companion, `src/Lists.mjs`,
+# records what it is handed and returns what the check asks it to. `src/Shapes.zel` declares the
+# unions they name, `src/Own.zel` a `List` that is not `std/core`'s, and `src/App.zel` is
+# ordinary Zelkova over the facade.
+# `cargo test` never loads it; `node --test 'tests/js/**/*.mjs'` does.
+name = "package-list-boundary"
+version = "0.1.0"
+private-modules = []
+
+[dependencies.zelkova-core]
+path = "../../../std/core"
+
+[test-dependencies]
