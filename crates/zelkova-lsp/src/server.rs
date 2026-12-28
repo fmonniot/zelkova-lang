@@ -45,7 +45,7 @@ use lsp_types::{
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, FileSystemWatcher, GlobPattern,
     InitializeResult, LogMessageParams, MessageType, PositionEncodingKind,
     PublishDiagnosticsParams, Registration, RegistrationParams, ServerCapabilities, ServerInfo,
-    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Url,
+    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
 };
 use zelkova_compiler::manifest::MANIFEST_FILE_NAME;
 use zelkova_compiler::source::overlay::normalise;
@@ -53,6 +53,7 @@ use zelkova_compiler::source::{Overlay, SourceRoot};
 
 use crate::diagnostics::{self, ByFile, OpenUris};
 use crate::position::Encoding;
+use crate::uri::file_path;
 
 /// How long no message has to come for before a check starts.
 const SETTLE: Duration = Duration::from_millis(20);
@@ -108,11 +109,11 @@ struct Server<'a> {
     /// Whether the client can be asked to watch files.
     can_watch: bool,
     shut_down: bool,
-    documents: BTreeMap<Url, Document>,
+    documents: BTreeMap<Uri, Document>,
     /// What the last check of each package found, by the package's directory.
     packages: BTreeMap<PathBuf, ByFile>,
     /// Every URI whose last published list was not empty.
-    published: BTreeSet<Url>,
+    published: BTreeSet<Uri>,
 }
 
 /// What a message leaves to do.
@@ -358,8 +359,10 @@ impl Server<'_> {
     }
 
     /// Send every list [`check`](Self::check) says to.
+    // A `Uri` holds a `Cell`, but is ordered by its text alone, which nothing changes.
+    #[allow(clippy::mutable_key_type)]
     fn publish(&mut self, open: &OpenUris) -> Result<(), Gone> {
-        let mut by_uri: BTreeMap<Url, Vec<lsp_types::Diagnostic>> = BTreeMap::new();
+        let mut by_uri: BTreeMap<Uri, Vec<lsp_types::Diagnostic>> = BTreeMap::new();
         for (uri, document) in &self.documents {
             if owner(&document.path).is_some() {
                 by_uri.insert(uri.clone(), Vec::new());
@@ -435,15 +438,6 @@ fn initialize_result(encoding: Encoding) -> InitializeResult {
             version: Some(env!("CARGO_PKG_VERSION").to_string()),
         }),
     }
-}
-
-/// The path of the file `uri` names, or `None` when it names no file: a buffer that was never
-/// saved, or another scheme's view of a file, such as an old revision of it.
-fn file_path(uri: &Url) -> Option<PathBuf> {
-    if uri.scheme() != "file" {
-        return None;
-    }
-    uri.to_file_path().ok()
 }
 
 /// The directory of the package the file at `path` is a module of: the nearest one above it

@@ -14,6 +14,7 @@
 mod diagnostics;
 mod position;
 mod server;
+mod uri;
 
 use std::process::ExitCode;
 
