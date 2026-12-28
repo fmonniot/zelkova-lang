@@ -110,9 +110,9 @@
 //!
 //! A [self tail
 //! call](../../docs/spec/evaluation-semantics.md#recursion-and-tail-calls) is marked on the
-//! [`Apply`](TypedTermKind::Apply) node that makes it, by [`build`] and again by
-//! [`specialise`] for each copy it makes; the `tail` module's doc comment says which calls
-//! those are. No backend reads the mark yet.
+//! [`Apply`](TypedTermKind::Apply) node that makes it, by [`build`] for a declaration and by
+//! [`specialise`] for an instance's member and for each copy it makes; the `tail` module's
+//! doc comment says which calls those are.
 //!
 //! A `case`'s branches keep [`TypedTermKind::Case`]'s own flat shape rather than
 //! growing a tree in place: the typer still wants a flat list, since every branch is
@@ -1352,12 +1352,14 @@ pub fn build(
 
         match declare(module, name, value, solved.remove(name), &mut counter) {
             Ok(mut declaration) => {
-                // Not done for an instance's members: see the `tail` module.
+                // An instance's members are marked by `specialise`: see the `tail` module.
                 let own = module.name.qualify_name(name);
                 let own_context = declaration.context.clone();
-                tail::mark(&mut declaration, |reference, context| {
-                    tail::is_declaration(&own, &own_context, reference, context)
-                });
+                if let Some(body) = declaration.body.as_mut() {
+                    tail::mark(body, |reference, context| {
+                        tail::is_declaration(&own, &own_context, reference, context)
+                    });
+                }
                 declarations.push(declaration);
             }
             Err(entry) => unchecked.push(entry),

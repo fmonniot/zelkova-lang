@@ -2,7 +2,7 @@
 //! chapter](../../../docs/spec/evaluation-semantics.md#recursion-and-tail-calls) promises run
 //! in constant stack.
 //!
-//! [`mark`] walks one declaration's body carrying one bit, whether the node it is visiting is
+//! [`mark`] walks one function's body carrying one bit, whether the node it is visiting is
 //! in tail position. The bit is true at the body and is passed on by the chapter's four rules
 //! and no others: to both arms of an `if`, to every branch body of a `case`, and to the
 //! expression after `in` of a `let`, each when the node itself is in tail position. Every
@@ -39,8 +39,9 @@
 //!   variables carries exactly the declaration's predicates, and a call at any other type —
 //!   `f (n - 1) True` inside `f : Eq a => Int -> a -> Bool` — carries a different one and
 //!   is not marked: it is the same declaration but, once specialised, not the same copy.
-//! - [`specialise`](super::specialise), for each copy of a constrained declaration it makes:
-//!   a reference to that copy's own place in [`Module::specialisations`](super::Module::specialisations),
+//! - [`specialise`](super::specialise), for each copy it makes, of a constrained declaration,
+//!   of an instance's member or of a record's walk: a reference to that copy's own place in
+//!   [`Module::specialisations`](super::Module::specialisations),
 //!   [`Specialised`](ReferenceKind::Specialised) at its own index. The body it copies is
 //!   rebuilt with every reference resolved, and each mark is worked out again on it, so a
 //!   copy's marks name the copy. A call that `build` declined because it is at another type
@@ -49,41 +50,34 @@
 //!   context, keeps the marks `build` gave it: its body stays in its own module and its self
 //!   reference carries no obligation, so the reference is the same `TopLevel` name after.
 //!
-//! The member of an instance is never walked, in either pass. Its binding is named for the
-//! class member it defines, so in the module that declares the class a call to that class
-//! member inside it — `eq left right` in `instance Eq a => Eq (Box a)` — is a `TopLevel`
-//! reference to the binding's own qualified name, and is a call to whichever instance answers
-//! at the argument's type, which here is another. Whether a binding that
-//! does call itself through its class at the same instance is covered by the chapter's "a call
-//! to the declaration the call is written in" is open
-//! ([`SPEC-43`](../../../docs/tickets/spec-43.md)); this pass reads the narrower answer, and
-//! such a binding is not promised constant stack.
+//! [`specialise`](super::specialise) also marks the member of an instance that has no
+//! context, which is not copied: a reference that is
+//! [`InstanceMember`](ReferenceKind::InstanceMember) of that very binding. `build` never walks
+//! an instance's member. Its binding is named for the class member it defines, so in the
+//! module that declares the class a use of that member inside it is a `TopLevel` reference to
+//! the binding's own qualified name, whichever instance answers it: `eq left right` in
+//! `instance Eq a => Eq (Box a)` calls the instance at `a`. Which function a use reaches is
+//! known once it is resolved, and only then. So a call from one copy of a member to the copy
+//! at another type, to another member of the same instance or to the same member of another
+//! instance is not marked. A call resolved to the binding or copy it is written in is, whatever
+//! differs in the types no copy is keyed by.
 //!
 //! A `let` binding is not a declaration of the module, and a call to one is never marked.
 
-use super::{
-    Declaration, Predicate, Reference, ReferenceKind, Saturation, TypedTerm, TypedTermKind,
-};
+use super::{Body, Predicate, Reference, ReferenceKind, Saturation, TypedTerm, TypedTermKind};
 use crate::name::QualName;
 use zelkova_syntax::tuple::Tuple;
 
-/// Set the self-tail-call mark of every [`Apply`](TypedTermKind::Apply) in `declaration`'s
-/// body: true where the node is a saturated call in tail position whose callee `is_self`
+/// Set the self-tail-call mark of every [`Apply`](TypedTermKind::Apply) in `body`: true
+/// where the node is a saturated call in tail position whose callee `is_self`
 /// accepts, false everywhere else.
 ///
 /// `is_self` is handed the reference at the head of a spine and the context the use carries,
 /// and says whether it names the function whose body this is. See the module's documentation
-/// for the two answers it is given.
-///
-/// A declaration with no body — a facade signature — has nothing to mark.
-pub(super) fn mark(
-    declaration: &mut Declaration,
-    is_self: impl Fn(&Reference, &[Predicate]) -> bool,
-) {
-    if let Some(body) = declaration.body.as_mut() {
-        let walk = Walk { is_self };
-        walk.term(&mut body.expression, true);
-    }
+/// for the answers it is given.
+pub(super) fn mark(body: &mut Body, is_self: impl Fn(&Reference, &[Predicate]) -> bool) {
+    let walk = Walk { is_self };
+    walk.term(&mut body.expression, true);
 }
 
 struct Walk<F> {
@@ -213,7 +207,7 @@ mod tests {
     use super::*;
     use crate::PackageName;
     use crate::canonical::ApplyForm;
-    use crate::ir::{Body, TypeBinder};
+    use crate::ir::{Declaration, TypeBinder};
     use crate::name::Name;
     use crate::typer::Type;
     use zelkova_syntax::position::NodeSpan;
@@ -268,9 +262,11 @@ mod tests {
     }
 
     fn marked(declaration: &mut Declaration) -> bool {
-        mark(declaration, |reference, context| {
-            is_declaration(&own(), &[], reference, context)
-        });
+        if let Some(body) = declaration.body.as_mut() {
+            mark(body, |reference, context| {
+                is_declaration(&own(), &[], reference, context)
+            });
+        }
         matches!(
             declaration.body.as_ref().map(|body| &body.expression.kind),
             Some(TypedTermKind::Apply {
