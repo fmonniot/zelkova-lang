@@ -9,9 +9,10 @@
 use std::fmt;
 
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd};
-use spec_doc::{Block, Expect, extract_zel_blocks, header_anchors, is_external_target};
-
-const GITHUB_BLOB_BASE: &str = "https://github.com/fmonniot/zelkova-lang/blob/main/";
+use spec_doc::{
+    Block, Expect, GITHUB_BLOB_BASE, extract_zel_blocks, header_anchors, is_external_target,
+    page_name,
+};
 
 /// A chapter that could not be rendered: an `expect=` tag this harness cannot read, or
 /// the block scan and `pulldown-cmark`'s own fence scan disagreeing about where a fence
@@ -315,8 +316,7 @@ fn rewrite_link(dest: &str) -> String {
     let rewritten = match resolved.strip_prefix("docs/spec/") {
         Some(sibling) => {
             let stem = sibling.strip_suffix(".md").unwrap_or(sibling);
-            let stem = if stem == "README" { "index" } else { stem };
-            format!("{}.html", stem)
+            format!("{}.html", page_name(stem))
         }
         None => format!("{}{}", GITHUB_BLOB_BASE, resolved),
     };

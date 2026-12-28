@@ -214,7 +214,7 @@ pub struct ValueSignature {
     /// and a partial application, or a use as a value of one taking two or more, goes
     /// through the runtime's `$curry`
     /// ([`DEC-18` decision
-    /// 3](../../docs/decisions/dec-18.md#3--a-function-emits-as-a-plain-n-ary-function-and-currying-is-a-runtime-helper)).
+    /// 3](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md#3--a-function-emits-as-a-plain-n-ary-function-and-currying-is-a-runtime-helper)).
     /// The typer's translation is where it is read, into
     /// [`ir::ReferenceKind::Foreign`](crate::ir::ReferenceKind::Foreign).
     ///
@@ -304,7 +304,7 @@ impl Module {
     ///   constructor to build or match one with. The whole declaration is kept
     ///   apart in [`Interface::opaque_declarations`], which name resolution never
     ///   reads and the phases after canonicalization do
-    ///   ([`DEC-30`](../../../docs/decisions/dec-30.md)).
+    ///   ([`DEC-30`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-30.md)).
     ///
     /// A type alias reaches it when the header names it ([`ExportType::Alias`]), with the
     /// type it names, which may be one the header does not expose.
@@ -322,7 +322,7 @@ impl Module {
     /// has no name for a header to list, and it has to be in scope in every module that
     /// can reach the module declaring it, through however many imports, so each module
     /// passes on what it received
-    /// ([Type classes](../../docs/spec/type-classes.md#declaring-an-instance)).
+    /// ([Type classes](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#declaring-an-instance)).
     ///
     /// Every union that may not cross into a companion reaches it too, the module's own
     /// and its imports' alike ([`Interface::uncrossable_unions`]): an exposed type can hold
@@ -490,7 +490,7 @@ impl Module {
     /// written with. A `module foreign` facade's declaration is a signature with no
     /// parameters to count, and its forwarding function takes one parameter per arrow in
     /// the signature ([`Type::arrow_count`]), the [plain parameter
-    /// list](../../docs/spec/interop.md#the-javascript-companion) its companion's
+    /// list](https://francois.monniot.eu/zelkova-lang/spec/interop.html#the-javascript-companion) its companion's
     /// export takes.
     ///
     /// [`to_interface`](Self::to_interface) publishes it as each exported value's
@@ -659,15 +659,15 @@ pub enum Type {
     ///
     /// The name is the *declaration's*, never the spelling that reached it.
     /// `import Widget as W` followed by `W.Size` records `Widget.Size`, the same
-    /// rule [name resolution](../../docs/spec/name-resolution.md) states for
+    /// rule [name resolution](https://francois.monniot.eu/zelkova-lang/spec/name-resolution.html) states for
     /// values: an alias names a route to a declaration and not a second
     /// declaration. A dependency's namespace is a route too.
     Type(QualName, Vec<Type>),
-    /// A [record type](../../docs/spec/records.md#the-type): each label, and the type
+    /// A [record type](https://francois.monniot.eu/zelkova-lang/spec/records.html#the-type): each label, and the type
     /// of the field it names.
     ///
     /// A map rather than the list the source wrote, because [a record type is a set
-    /// of fields](../../docs/spec/records.md#a-record-type-is-a-set-of-fields): `{ a :
+    /// of fields](https://francois.monniot.eu/zelkova-lang/spec/records.html#a-record-type-is-a-set-of-fields): `{ a :
     /// Int, b : Char }` and `{ b : Char, a : Int }` are one type, and are one value
     /// here. The map is ordered by label ([`Name`]'s `Ord`), so walking it is the
     /// label order two spellings of a type agree on. A label appears once:
@@ -678,7 +678,7 @@ pub enum Type {
     /// A tuple type. Zelkova keeps Elm's restriction of two or three elements,
     /// which [`Tuple`] carries in its shape.
     Tuple(Tuple<Type>),
-    /// [The unit type](../../docs/spec/types.md#the-unit-type), `()`.
+    /// [The unit type](https://francois.monniot.eu/zelkova-lang/spec/types.html#the-unit-type), `()`.
     ///
     /// A form of its own rather than a [`Type::Type`] naming a declaration: `()` is
     /// syntax, declared nowhere and resolved through no environment, so no module can
@@ -836,14 +836,14 @@ pub enum Value {
         /// which keeps a context out of every match over a type. Nothing needs one
         /// *inside* a type: a constraint stands only at the front of an annotation, and
         /// a [member signature carries
-        /// none](../../docs/spec/type-classes.md#declaring-a-class). Always empty in a
+        /// none](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#declaring-a-class). Always empty in a
         /// facade, whose context is [`Error::FacadeConstrained`] and is not resolved.
         context: Vec<Constraint>,
         /// True when the annotation was written `unsafe name : Type`.
         ///
         /// The word is only meaningful on a facade signature, where it declares a
         /// plain function in place of the effect a facade declares by default —
-        /// see [Foreign interoperability](../../docs/spec/interop.md). Only a
+        /// see [Foreign interoperability](https://francois.monniot.eu/zelkova-lang/spec/interop.html). Only a
         /// module whose `binding_foreign` is set can carry it: [`canonicalize`]
         /// reports [`Error::UnsafeOutsideFacade`] for one written anywhere else,
         /// so this is `false` on every value of an ordinary module.
@@ -919,7 +919,7 @@ impl Value {
     /// A hole is made only where the error for it was raised, and that error is either
     /// reported or dropped in an [incomplete](Module::incomplete) scope, where the failure
     /// that made the scope incomplete stands in its place
-    /// ([`DEC-23` decision 3](../../../docs/decisions/dec-23.md)). So a declaration for which this
+    /// ([`DEC-23` decision 3](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md)). So a declaration for which this
     /// is true always has an error standing behind it, which is what
     /// [`ir::Unchecked::reported`](crate::ir::Unchecked::reported) asks of an entry.
     /// A facade signature has no body, and the body of a `TypedValue` is read the same way
@@ -1046,13 +1046,13 @@ pub enum PatternKind {
     /// with the patterns written as its arguments. The error saying so has been reported, or dropped in an
     /// [incomplete](Module::incomplete) scope, and the declaration is kept ([`DEC-23`
     /// decision
-    /// 6](../../../docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)).
+    /// 6](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)).
     ///
     /// The arguments are kept so that the names they bind are still in scope in the
     /// branch or the body the pattern governs, and a use of one there is not reported as a
     /// second missing name.
     Hole(Vec<Pattern>),
-    /// A [record pattern](../../docs/spec/records.md#record-patterns), `{ label =
+    /// A [record pattern](https://francois.monniot.eu/zelkova-lang/spec/records.html#record-patterns), `{ label =
     /// pattern, … }`: the fields it names, each with the pattern its value is matched
     /// against, in the order they were written. The `{ label }` shorthand is not a form
     /// of its own: the grammar desugared it to `label = label`.
@@ -1283,7 +1283,7 @@ pub enum ExpressionKind {
     /// declares it. The package is what a backend builds the import path from: a
     /// module's name is unique within its package and not across a build, and the
     /// output keeps one directory per package
-    /// ([`DEC-18` decision 5](../../docs/decisions/dec-18.md#5--output-is-written-per-package-beside-the-root-manifest)).
+    /// ([`DEC-18` decision 5](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md#5--output-is-written-per-package-beside-the-root-manifest)).
     VarForeign(QualName, PackageName, Type),
     /// A union constructor, named by the package and module that declared its union
     /// whichever module the reference is written in. The [`QualName`] carries the
@@ -1298,7 +1298,7 @@ pub enum ExpressionKind {
     /// [`ApplyForm`] says what the source wrote that this application was built from.
     Apply(Box<Expression>, Box<Expression>, ApplyForm),
     If(Box<Expression>, Box<Expression>, Box<Expression>),
-    /// [`let bindings in expression`](../../docs/spec/expressions.md#let--in): the
+    /// [`let bindings in expression`](https://francois.monniot.eu/zelkova-lang/spec/expressions.html#let--in): the
     /// bindings, in the order the source wrote them, and the expression after `in`.
     ///
     /// The bindings are mutually recursive, so the order here is only the source's:
@@ -1306,7 +1306,7 @@ pub enum ExpressionKind {
     /// binds is a [`VarLocal`](ExpressionKind::VarLocal) in every binding's body and in
     /// the expression, and nowhere outside the `let`.
     Let(Vec<LetBinding>, Box<Expression>),
-    /// A [lambda](../../docs/spec/expressions.md#lambdas), `\x -> e`: its one parameter and
+    /// A [lambda](https://francois.monniot.eu/zelkova-lang/spec/expressions.html#lambdas), `\x -> e`: its one parameter and
     /// its body, in which every variable of the parameter is a
     /// [`VarLocal`](ExpressionKind::VarLocal). `\x y -> e` is two of these, nested.
     ///
@@ -1314,29 +1314,29 @@ pub enum ExpressionKind {
     /// [`Error::RefutableLambdaPattern`].
     Lambda(Box<Pattern>, Box<Expression>),
     Case(Box<Expression>, Vec<CaseBranch>),
-    /// An [accessor](../../docs/spec/records.md#the-accessor), `.name`, the function
+    /// An [accessor](https://francois.monniot.eu/zelkova-lang/spec/records.html#the-accessor), `.name`, the function
     /// reading that field: the label, and where the label alone was written.
     ///
     /// The label names no declaration, so nothing about it is resolved here: [labels
-    /// are not values](../../docs/spec/records.md#labels-are-not-values), and which
+    /// are not values](https://francois.monniot.eu/zelkova-lang/spec/records.html#labels-are-not-values), and which
     /// record the label belongs to is decided by the type the accessor is read against.
     Accessor(Name, NodeSpan),
-    /// A [field access](../../docs/spec/records.md#reading-a-field), `r.name`: the
+    /// A [field access](https://francois.monniot.eu/zelkova-lang/spec/records.html#reading-a-field), `r.name`: the
     /// record, the label, and where the label alone was written. The label is not
     /// resolved here either, for the reason an [`Accessor`](ExpressionKind::Accessor)'s
     /// is not.
     Access(Box<Expression>, Name, NodeSpan),
-    /// A [record](../../docs/spec/records.md#building-a-record), `{ label = expr, … }`,
+    /// A [record](https://francois.monniot.eu/zelkova-lang/spec/records.html#building-a-record), `{ label = expr, … }`,
     /// its fields in the order they were written.
     ///
     /// A list and not a map, as [`Type::Record`] is: each field is a subexpression,
     /// and [subexpressions are evaluated left to
-    /// right](../../docs/spec/evaluation-semantics.md#order-of-evaluation), so `{ b = f
+    /// right](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#order-of-evaluation), so `{ b = f
     /// x, a = g y }` calls `f` first and a backend has to be able to see that. Only the
     /// set of labels is order-independent, and no label appears twice:
     /// `Expression::from_parser` reports a repeated one as [`Error::RepeatedLabel`].
     Record(Vec<Field>),
-    /// An [update](../../docs/spec/records.md#updating-a-record), `{ expr | label =
+    /// An [update](https://francois.monniot.eu/zelkova-lang/spec/records.html#updating-a-record), `{ expr | label =
     /// expr, … }`: the record being updated, and the fields replaced in it in the order
     /// they were written, for the reason a [`Record`](ExpressionKind::Record)'s are.
     Update(Box<Expression>, Vec<Field>),
@@ -1349,14 +1349,14 @@ pub enum ExpressionKind {
     /// canonicalized. The error saying so has been reported, or dropped in an
     /// [incomplete](Module::incomplete) scope, and the declaration is kept, so the rest of
     /// its body is still checked ([`DEC-23` decision
-    /// 6](../../../docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)).
+    /// 6](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)).
     Hole,
 }
 
 /// What the source wrote that an [`Apply`](ExpressionKind::Apply) was built from.
 ///
 /// Canonicalization builds a list literal out of applications of `Cons`
-/// ([`DEC-30`](../../docs/decisions/dec-30.md)), and nothing after it learns about lists:
+/// ([`DEC-30`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-30.md)), and nothing after it learns about lists:
 /// this is not a list node, it says "this application is one element's". The one reader
 /// is the typer, which finds a literal and its elements by it (`constraint::list_literal`)
 /// and blames a type error in the literal in the vocabulary of brackets
@@ -1416,7 +1416,7 @@ impl Field {
 ///
 /// A binding written with a name is the [`Value`] a module's declaration of the same
 /// text canonicalizes to, its annotation folded in as a module's is: a binding takes
-/// [any form a declaration takes](../../docs/spec/expressions.md#let--in), and reusing the
+/// [any form a declaration takes](https://francois.monniot.eu/zelkova-lang/spec/expressions.html#let--in), and reusing the
 /// declaration's shape is what keeps the two from drifting. A destructuring binding has
 /// no top-level counterpart and is its own case.
 #[derive(Debug, Clone, PartialEq)]
@@ -2777,7 +2777,7 @@ pub enum Error {
     InfixReferenceInvalidValue(Name, Name, NodeSpan),
     /// The function an `infix` declaration names has no type annotation
     /// ([`docs/spec/declarations.md`'s *The function is declared in the same
-    /// module*](../../docs/spec/declarations.md#the-function-is-declared-in-the-same-module)):
+    /// module*](https://francois.monniot.eu/zelkova-lang/spec/declarations.html#the-function-is-declared-in-the-same-module)):
     /// the operator, the function, the `infix` declaration's span and the function's. Not
     /// raised for a function the `exposing` header reaches, which is
     /// [`ExportedValueNotAnnotated`](Error::ExportedValueNotAnnotated).
@@ -2788,7 +2788,7 @@ pub enum Error {
     InfixFunctionNotBinary(Name, Name, usize, NodeSpan, NodeSpan),
     /// A second `infix` declaration of one operator in a module
     /// ([`docs/spec/declarations.md`'s *An operator has one `infix`
-    /// declaration*](../../docs/spec/declarations.md#an-operator-has-one-infix-declaration)):
+    /// declaration*](https://francois.monniot.eu/zelkova-lang/spec/declarations.html#an-operator-has-one-infix-declaration)):
     /// the operator, the second declaration's span and the first's. The first declaration
     /// is the one the module keeps; the second is not recorded. An operator declared three
     /// times gives two of these, each naming the first. A first declaration whose function
@@ -2813,7 +2813,7 @@ pub enum Error {
     /// none. The first clause's span starts at its first parameter and leaves the name out
     /// (`x = x` for `f x = x`, `= 1` for a constant).
     ///
-    /// [Foreign interoperability](../../docs/spec/interop.md) lets a facade hold signatures
+    /// [Foreign interoperability](https://francois.monniot.eu/zelkova-lang/spec/interop.html) lets a facade hold signatures
     /// only, the code behind each being its companion's. One error for a declaration,
     /// whatever its clauses, since it is the declaration that is not allowed in a facade.
     FacadeBindingDeclared(Name, NodeSpan, NodeSpan),
@@ -2821,7 +2821,7 @@ pub enum Error {
     /// the repeated clause and the first were written. One error per repeated clause, each
     /// naming the first, so a name written three times is two.
     ///
-    /// [Declarations](../../docs/spec/declarations.md#clauses) gives a declaration of no
+    /// [Declarations](https://francois.monniot.eu/zelkova-lang/spec/declarations.html#clauses) gives a declaration of no
     /// parameters exactly one clause: a second clause would be one no value can reach,
     /// and a repeated bare name is the commonest way to write one twice by accident.
     ParameterlessClauseRepeated(Name, NodeSpan, NodeSpan),
@@ -2829,27 +2829,27 @@ pub enum Error {
     /// the declaration's name, where the stray clause was written, and where each of the
     /// declaration's other clauses was.
     ///
-    /// [Declarations](../../docs/spec/declarations.md#the-clauses-stand-together) makes a
+    /// [Declarations](https://francois.monniot.eu/zelkova-lang/spec/declarations.html#the-clauses-stand-together) makes a
     /// declaration's clauses consecutive, with nothing between them but blank lines and
     /// comments, because their order decides which is tried first. One error for each
     /// clause that does not directly follow the one before it, so a declaration split in
     /// two places is two errors, and the clauses that do follow it are not blamed.
     /// Whatever stands between, even the declaration's own annotation, makes them apart.
     /// A `let` binding's clauses are held to the same rule among the `let`'s bindings
-    /// ([*`let … in`*](../../docs/spec/expressions.md#let--in)).
+    /// ([*`let … in`*](https://francois.monniot.eu/zelkova-lang/spec/expressions.html#let--in)).
     ClauseStandsApart(Name, NodeSpan, Vec<NodeSpan>),
     /// A name annotated more than once: the name, where the repeated annotation was
     /// written, and where the first was. One error for each annotation after the first,
     /// each naming the first, so a name annotated three times is two.
     ///
-    /// [Where an annotation goes](../../docs/spec/types.md#where-an-annotation-goes) gives a
+    /// [Where an annotation goes](https://francois.monniot.eu/zelkova-lang/spec/types.html#where-an-annotation-goes) gives a
     /// declaration at most one annotation, so what its type is has one answer.
     AnnotationRepeated(Name, NodeSpan, NodeSpan),
     /// An annotation that is not written on the line directly above the declaration it
     /// annotates: the name, where the annotation was written, and where the declaration's
     /// first clause was, its name included.
     ///
-    /// [Where an annotation goes](../../docs/spec/types.md#where-an-annotation-goes) puts
+    /// [Where an annotation goes](https://francois.monniot.eu/zelkova-lang/spec/types.html#where-an-annotation-goes) puts
     /// the annotation directly above its declaration with nothing between them: not another
     /// declaration, not a comment, not a blank line. A comment after the annotation on its
     /// own line is a comment between them. An annotation written below its declaration is
@@ -2892,9 +2892,9 @@ pub enum Error {
     /// declaration's span, `None` for a hand-built interface (a test) or one built
     /// before its module's file was known (`ERR-5`) — and with whether that import
     /// was written by the module under check or supplied by [the default import
-    /// list](../../docs/spec/modules.md#the-default-imports), which a default
+    /// list](https://francois.monniot.eu/zelkova-lang/spec/modules.html#the-default-imports), which a default
     /// entry participates in exactly as a written import does
-    /// (`SPEC-32`/[`DEC-15`](../../docs/decisions/dec-15.md)); the note calls out
+    /// (`SPEC-32`/[`DEC-15`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-15.md)); the note calls out
     /// a default contributor as implicit.
     AmbiguousVariables(
         Name,
@@ -2982,7 +2982,7 @@ pub enum Error {
     /// and where the head was written, context excluded.
     InvalidClassHead(NodeSpan),
     /// A class declared where a type or an earlier class of the module already has its
-    /// name, the two sharing [one namespace](../../docs/spec/name-resolution.md#namespaces):
+    /// name, the two sharing [one namespace](https://francois.monniot.eu/zelkova-lang/spec/name-resolution.html#namespaces):
     /// the name, which kind of declaration had it first, the class's head line and the
     /// other declaration's.
     ClassNameTaken(Name, NameTakenBy, NodeSpan, NodeSpan),
@@ -3026,7 +3026,7 @@ pub enum Error {
     /// constructors: the class, and the entry's span.
     ClassExposedWithConstructors(Name, NodeSpan),
     /// An instance head that is not one of the forms
-    /// [a head may take](../../docs/spec/type-classes.md#what-an-instance-is-declared-for):
+    /// [a head may take](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#what-an-instance-is-declared-for):
     /// what is wrong with it, and the span of the part that is.
     InvalidInstanceHead(InstanceHeadProblem, NodeSpan),
     /// An instance binding that names no member of the class: the binding's name, the
@@ -3039,7 +3039,7 @@ pub enum Error {
     /// first's.
     InstanceMemberBoundTwice(Name, NodeSpan, NodeSpan),
     /// An instance declared in a module that declares neither its class nor its head's
-    /// type ([the orphan rule](../../docs/spec/type-classes.md#where-an-instance-may-be-declared)):
+    /// type ([the orphan rule](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#where-an-instance-may-be-declared)):
     /// the instance's class and head, and its head line. The class and a declared head
     /// type each carry the module that declares them, which the message names.
     OrphanInstance(Box<InstanceName>, NodeSpan),
@@ -3123,7 +3123,7 @@ pub enum Error {
     InvalidVariant(InvalidVariantKind, NodeSpan),
     /// A type variable a variant uses that its `type` declaration does not bind
     /// ([`docs/spec/name-resolution.md`'s *Type
-    /// variables*](../../docs/spec/name-resolution.md#type-variables)): the variable, the
+    /// variables*](https://francois.monniot.eu/zelkova-lang/spec/name-resolution.html#type-variables)): the variable, the
     /// type the declaration declares, and the variant's own span. A variant using several
     /// unbound variables gives one of these for each, all at the variant's span.
     VariantVariableUnbound(Name, Name, NodeSpan),
@@ -3131,7 +3131,7 @@ pub enum Error {
     /// `Char.Char` or `String.String` — whose body is something other than
     /// exactly its own name with no arguments (`LANG-59`,
     /// [`DEC-15` decision
-    /// 2](../../docs/decisions/dec-15.md#2--a-scalar-type-is-declared-in-zelkova-and-an-opaque-ones-declaration-names-itself)).
+    /// 2](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-15.md#2--a-scalar-type-is-declared-in-zelkova-and-an-opaque-ones-declaration-names-itself)).
     /// Nothing in the language constructs or inspects a value of one of these
     /// four, so the declaration exists to be read rather than built from, and a
     /// body naming anything else — a different type, extra variants, arguments —
@@ -3144,7 +3144,7 @@ pub enum Error {
     InvalidScalarDeclaration(QualName, NodeSpan),
     /// A second `type` declaration of one name in a module
     /// ([`docs/spec/name-resolution.md`'s *A name is declared at
-    /// most once*](../../docs/spec/name-resolution.md#a-name-is-declared-at-most-once)):
+    /// most once*](https://francois.monniot.eu/zelkova-lang/spec/name-resolution.html#a-name-is-declared-at-most-once)):
     /// the name, the second declaration's span and the first's. The first declaration is
     /// the one the module keeps, so its constructors still resolve; the second is not
     /// canonicalized. A name declared three times gives two of these, each naming the
@@ -3161,7 +3161,7 @@ pub enum Error {
     AliasExposedWithConstructors(Name, NodeSpan),
     /// A value, type, constructor, operator or class this module declares that one or more
     /// of its imports also bring in unqualified ([*A top-level name comes from exactly one
-    /// place*](../../docs/spec/name-resolution.md#a-top-level-name-comes-from-exactly-one-place)):
+    /// place*](https://francois.monniot.eu/zelkova-lang/spec/name-resolution.html#a-top-level-name-comes-from-exactly-one-place)):
     /// the name, which of those it is, the declaration's span, and every import that
     /// supplies it.
     ///
@@ -3195,11 +3195,11 @@ pub enum Error {
     /// label's alone, so the primary caret sits under the repeat and a secondary one
     /// under the first.
     ///
-    /// [Records](../../docs/spec/records.md) makes it an error in all four, once
-    /// where it states it for [a record type](../../docs/spec/records.md#the-type),
-    /// [a record](../../docs/spec/records.md#building-a-record),
-    /// [an update](../../docs/spec/records.md#updating-a-record) and
-    /// [a record pattern](../../docs/spec/records.md#record-patterns): a record type is
+    /// [Records](https://francois.monniot.eu/zelkova-lang/spec/records.html) makes it an error in all four, once
+    /// where it states it for [a record type](https://francois.monniot.eu/zelkova-lang/spec/records.html#the-type),
+    /// [a record](https://francois.monniot.eu/zelkova-lang/spec/records.html#building-a-record),
+    /// [an update](https://francois.monniot.eu/zelkova-lang/spec/records.html#updating-a-record) and
+    /// [a record pattern](https://francois.monniot.eu/zelkova-lang/spec/records.html#record-patterns): a record type is
     /// a set of fields, a record and an update say each field's value once, and a
     /// record pattern says once what each field it names is matched against. One error
     /// per repeat, each naming the first, so a label written three times is two.
@@ -3219,7 +3219,7 @@ pub enum Error {
     /// from the modifier, so the caret starts on the word itself.
     ///
     /// `unsafe` asserts something about the companion behind a facade signature
-    /// (`LANG-53`, [`DEC-12`](../../docs/decisions/dec-12.md)). There is no
+    /// (`LANG-53`, [`DEC-12`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-12.md)). There is no
     /// companion behind an ordinary declaration for it to be a claim about, and
     /// accepting the word there would make it mean nothing in half the places it
     /// can be written.
@@ -3248,9 +3248,9 @@ pub enum Error {
     /// `facade_rejection` has already accepted it — is not exactly
     /// `Task (Result Failure a)`: the value's name, and `function.annotation_span`.
     ///
-    /// [An effectful facade](../../docs/spec/interop.md#an-effectful-facade)
+    /// [An effectful facade](https://francois.monniot.eu/zelkova-lang/spec/interop.html#an-effectful-facade)
     /// settles the shape: a facade declares an effect unless its signature is
-    /// marked [`unsafe`](../../docs/spec/interop.md#an-unsafe-facade), and an
+    /// marked [`unsafe`](https://francois.monniot.eu/zelkova-lang/spec/interop.html#an-unsafe-facade), and an
     /// effectful facade's result type must be exactly `Task (Result Failure a)`.
     /// Never raised for a signature `function.marked_unsafe` — `unsafe` removes
     /// the requirement, not the boundary check itself.
@@ -3264,10 +3264,10 @@ pub enum Error {
     /// holding it when it is a union's declaration that names it, as in
     /// [`Error::FacadeTypeNotAdmitted`], and `function.annotation_span`.
     ///
-    /// [An effectful facade](../../docs/spec/interop.md#an-effectful-facade)
+    /// [An effectful facade](https://francois.monniot.eu/zelkova-lang/spec/interop.html#an-effectful-facade)
     /// confines `Task` to that one position — never as an argument, and never
     /// nested inside another type, whether or not the signature is marked
-    /// [`unsafe`](../../docs/spec/interop.md#an-unsafe-facade). `Task` is
+    /// [`unsafe`](https://francois.monniot.eu/zelkova-lang/spec/interop.html#an-unsafe-facade). `Task` is
     /// recognised by the qualified name of its declaration
     /// (`is_task_declaration`) and never by spelling, so a module's own type
     /// named `Task` is an ordinary union here, not this.
@@ -3280,14 +3280,14 @@ pub enum Error {
     ///
     /// A facade is monomorphic — its signature names the types the code behind
     /// it really handles ([Type
-    /// classes](../../docs/spec/type-classes.md#a-constrained-function-may-not-be-a-foreign-facade),
-    /// [`DEC-2` decision 6](../../docs/decisions/dec-2.md)) — and a constrained
+    /// classes](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#a-constrained-function-may-not-be-a-foreign-facade),
+    /// [`DEC-2` decision 6](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-2.md)) — and a constrained
     /// function is specialised per instance out of a body a facade does not have.
     /// Reported whatever the context's shape, a well-formed one included.
     FacadeConstrained(Name, NodeSpan),
 
     /// A parameterless binding that depends on itself — [evaluation
-    /// semantics](../../docs/spec/evaluation-semantics.md#a-binding-may-not-depend-on-itself):
+    /// semantics](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#a-binding-may-not-depend-on-itself):
     /// such a binding is evaluated once, before the program runs, after everything it
     /// depends on, and a cycle through it describes no such order. *Depends on* is
     /// transitive mention: the declarations its body mentions, the ones *their* bodies
@@ -3317,7 +3317,7 @@ pub enum Error {
     /// with where the repeat and the first occurrence were written. One error per repeat, each
     /// naming the first, so a name written three times is two.
     ///
-    /// [Patterns](../../docs/spec/patterns.md#a-pattern-binds-each-name-once) makes every
+    /// [Patterns](https://francois.monniot.eu/zelkova-lang/spec/patterns.html#a-pattern-binds-each-name-once) makes every
     /// variable of one pattern position distinct, and a declaration's parameters one
     /// position between them. A `let`'s own bindings are held to the same rule by
     /// [`Error::LetNameRepeated`].
@@ -3330,7 +3330,7 @@ pub enum Error {
     /// can fail was written, as in [`RefutableLetPattern`](Error::RefutableLetPattern).
     RefutableLambdaPattern(NodeSpan),
     /// An annotation on a `let` binding that writes a context, which it cannot have
-    /// ([*`let … in`*](../../docs/spec/expressions.md#let--in)), and where the annotation
+    /// ([*`let … in`*](https://francois.monniot.eu/zelkova-lang/spec/expressions.html#let--in)), and where the annotation
     /// was written. A type variable in one is accepted.
     LetAnnotationContext(Name, NodeSpan),
     /// An annotation on a `let` binding, of a name that a destructuring pattern of the same
@@ -3432,7 +3432,7 @@ pub struct ImportedName {
     pub module: ModuleName,
     /// The qualifier the `import` line registers for `module`: its alias when it wrote one,
     /// the module's own name otherwise ([*Name
-    /// resolution*](../../../docs/spec/name-resolution.md)). It is what a qualified spelling
+    /// resolution*](https://francois.monniot.eu/zelkova-lang/spec/name-resolution.html)). It is what a qualified spelling
     /// of the imported name starts with.
     pub qualifier: Name,
     /// Where that module declared it: `Some` when its `Interface` knows both its file and
@@ -3491,7 +3491,7 @@ pub enum InstanceHeadProblem {
 }
 
 /// The two forms [What a facade signature may not
-/// name](../../docs/spec/interop.md#what-a-facade-signature-may-not-name)
+/// name](https://francois.monniot.eu/zelkova-lang/spec/interop.html#what-a-facade-signature-may-not-name)
 /// rejects — see [`Error::FacadeTypeNotAdmitted`].
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum FacadeRejectedKind {
@@ -4988,7 +4988,7 @@ impl PhaseError for Error {
                         .to_owned(),
                 ];
                 // An implicit import has no `exposing` list to edit. Writing the import
-                // replaces it ([*The default imports*](../../docs/spec/modules.md#the-default-imports)).
+                // replaces it ([*The default imports*](https://francois.monniot.eu/zelkova-lang/spec/modules.html#the-default-imports)).
                 for (module, _, _) in candidates
                     .iter()
                     .filter(|(_, _, origin)| *origin == ImportOrigin::Default)
@@ -5089,7 +5089,7 @@ fn imported_from(imports: &[(ModuleName, ImportOrigin)]) -> String {
 /// The `it is exposed by: …` note shared by `Error::AmbiguousVariables`,
 /// `Error::AmbiguousVariants`, `Error::AmbiguousTypes`, `Error::AmbiguousClasses` and `Error::AmbiguousOperators` — one clause for the contributors the module wrote
 /// an `import` for, one for those supplied by [the default import
-/// list](../../docs/spec/modules.md#the-default-imports) because it wrote
+/// list](https://francois.monniot.eu/zelkova-lang/spec/modules.html#the-default-imports) because it wrote
 /// none. Naming the latter as implicit is what removes the surprise a module can
 /// otherwise get from colliding with an import it never wrote (`SPEC-32`).
 ///
@@ -5205,7 +5205,7 @@ fn facade_signature_pieces(tpe: &Type) -> Vec<&Type> {
 
 /// What keeps `tpe` — one piece of a facade signature, as
 /// [`facade_signature_pieces`] cuts it up — from being one of [the admitted
-/// types](../../docs/spec/interop.md#which-types-may-cross-the-boundary), and where it
+/// types](https://francois.monniot.eu/zelkova-lang/spec/interop.html#which-types-may-cross-the-boundary), and where it
 /// sits, or `None` when it is one.
 ///
 /// A bare `Type::Variable` or a `Type::Arrow` anywhere inside `tpe` is
@@ -5513,14 +5513,14 @@ pub fn canonicalize(
 /// one parsed, is read and checked as any other's, and nothing else of it is. A chunk that
 /// names nothing makes the scope incomplete before the first sub-pass runs ([`DEC-23`
 /// decision
-/// 4](../../../docs/decisions/dec-23.md#4--one-name-is-read-off-a-failed-chunk-a-values)).
+/// 4](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md#4--one-name-is-read-off-a-failed-chunk-a-values)).
 ///
 /// # Incomplete scopes
 ///
 /// A scope is [incomplete](Module::incomplete) when a name could be missing from it for
 /// a reason already reported, and a not-found error raised in one is dropped
 /// ([`DEC-23` decision
-/// 3](../../../docs/decisions/dec-23.md#3--an-error-that-restates-a-reported-failure-is-dropped-by-a-flag-on-the-scope)).
+/// 3](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md#3--an-error-that-restates-a-reported-failure-is-dropped-by-a-flag-on-the-scope)).
 /// Each sub-pass's errors are filtered by the flag as it stood **before** that sub-pass
 /// ran: a declaration's own failure is reported, and what it makes incomplete is
 /// everything after it. A failed `type alias` declaration makes the scope incomplete for
@@ -5571,7 +5571,7 @@ pub fn canonicalize_recovering(
     // the value is broken below with no error of its own. One that names nothing could
     // have declared any name at all, so the scope is incomplete from the first sub-pass
     // on ([`DEC-23` decision
-    // 4](../../../docs/decisions/dec-23.md#4--one-name-is-read-off-a-failed-chunk-a-values)).
+    // 4](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md#4--one-name-is-read-off-a-failed-chunk-a-values)).
     let unparsed = unparsed_values(source);
     for name in unparsed.keys() {
         env.insert_top_level_value(name.clone());
@@ -5645,7 +5645,7 @@ pub fn canonicalize_recovering(
         // A type or an operator the facade declared is never registered, so a signature that
         // names it would be reported missing: the scope is incomplete, which also reaches
         // the facade's interface and so its importers
-        // ([`DEC-23` decision 3](../../../docs/decisions/dec-23.md)).
+        // ([`DEC-23` decision 3](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md)).
         errors.extend(
             source
                 .aliases
@@ -6121,7 +6121,7 @@ fn unparsed_values(source: &parser::Module) -> HashMap<Name, Vec<NodeSpan>> {
 }
 
 /// The list literal `elements` were written in, at `span`: the `Cons` chain they spell out
-/// around a `Nil` ([Lists](../../docs/spec/lists.md#list-literals)), so `[a, b]` is
+/// around a `Nil` ([Lists](https://francois.monniot.eu/zelkova-lang/spec/lists.html#list-literals)), so `[a, b]` is
 /// `Cons a (Cons b Nil)` and `[]` is `Nil`.
 ///
 /// Both constructors are named by `List`'s declaration ([`scalars::LIST`]) and never
@@ -6135,7 +6135,7 @@ fn unparsed_values(source: &parser::Module) -> HashMap<Name, Vec<NodeSpan>> {
 /// constructors an importer cannot name, and `Nil` must take no argument and `Cons` two,
 /// as the type below says. A `zelkova-core` whose `List` declares anything else is
 /// [`Error::ListConstructorMissing`], so the typer, which reads the same declaration
-/// ([`Interface::opaque_declarations`], [`DEC-30`](../../docs/decisions/dec-30.md)), is
+/// ([`Interface::opaque_declarations`], [`DEC-30`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-30.md)), is
 /// never handed a constructor it does not have.
 ///
 /// `Nil` and each outermost application is given the literal's span, since neither was
@@ -6196,7 +6196,7 @@ fn list_literal(
 }
 
 /// The prefix negation written at `span`, its `-` at `minus`, of `operand`: `Basics.negate`
-/// applied to it ([Expressions](../../docs/spec/expressions.md#prefix-negation)).
+/// applied to it ([Expressions](https://francois.monniot.eu/zelkova-lang/spec/expressions.html#prefix-negation)).
 ///
 /// `negate` is named by its declaration, [`scalars::NEGATE`], through
 /// [`Environment::declared_value`], and never through scope: a `negate` the module declares
@@ -6206,7 +6206,7 @@ fn list_literal(
 /// `Basics` is not in reach — no import of it, written or default, and not `Basics`
 /// itself — is [`Error::NegateUnavailable`] pushed onto `unresolved`; one where it is and
 /// declares no `negate` is [`Error::NegateMissing`]. Either way the negation is a hole, its
-/// operand dropped once canonicalized ([`DEC-31`](../../docs/decisions/dec-31.md)).
+/// operand dropped once canonicalized ([`DEC-31`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-31.md)).
 fn negation(
     span: NodeSpan,
     minus: NodeSpan,
@@ -6251,7 +6251,7 @@ fn negation(
 /// declares anything else is [`Error::ListConstructorMissing`], naming the first
 /// constructor it lacks. A caller that is handed `None` builds a hole, so the typer, which
 /// reads the same declaration ([`Interface::opaque_declarations`],
-/// [`DEC-30`](../../docs/decisions/dec-30.md)), is never handed a constructor it does not
+/// [`DEC-30`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-30.md)), is never handed a constructor it does not
 /// have.
 fn list_constructors(
     span: NodeSpan,
@@ -6280,7 +6280,7 @@ fn list_constructors(
 }
 
 /// The list pattern `elements` were written in at `span`, a bracket pattern: the `Cons`
-/// chain they spell out around a `Nil` ([Lists](../../docs/spec/lists.md#lists-in-patterns)),
+/// chain they spell out around a `Nil` ([Lists](https://francois.monniot.eu/zelkova-lang/spec/lists.html#lists-in-patterns)),
 /// so `[a, b]` is `Cons a (Cons b Nil)` and `[]` is `Nil`.
 ///
 /// Both constructors are named by `List`'s declaration and never through scope, as
@@ -6505,12 +6505,12 @@ fn collect_top_level_refs(expr: &Expression, out: &mut Vec<Name>) {
 /// functions included, and an edge from `u` to `v` for every [`collect_top_level_refs`]
 /// reference `u`'s body makes to `v`. A binding depends on everything it can reach along
 /// these edges ([evaluation
-/// semantics](../../docs/spec/evaluation-semantics.md#a-binding-with-no-parameters-is-evaluated-once)):
+/// semantics](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#a-binding-with-no-parameters-is-evaluated-once)):
 /// initialising a binding runs its body and whatever functions that body calls, and a
 /// function can only be called by code that names it or was handed it by code that did,
 /// so what can run while a binding is initialised is contained in what it reaches. The
 /// relation over-approximates — `a = f` beside `f x = a` mentions `f` without calling it —
-/// and [`DEC-19`](../../docs/decisions/dec-19.md) is why that is the rule.
+/// and [`DEC-19`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-19.md) is why that is the rule.
 ///
 /// A reference to an imported name is never an edge: it never canonicalizes to
 /// `VarTopLevel` in the first place (see [`collect_top_level_refs`]), and a cross-module

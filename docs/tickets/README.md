@@ -70,6 +70,10 @@ claim about a gap that may no longer exist. Grep the chapters for the ID before 
 file; usually the whole citing paragraph goes, because the gap it describes is the one that
 just closed. The reasoning for checking this at all is [DEC-3](../decisions/dec-3.md).
 
+A doc comment that cites a ticket turns the suite red the same way: a comment links a file by its
+GitHub address, and `comment_cross_references_resolve` checks that the file exists. Grep `crates/`
+and `tools/` for the ticket's file name too.
+
 ## Recovering a closed ticket
 
 The tombstone's job is not to link anywhere. It is to tell you that
@@ -366,7 +370,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [LANG-101](lang-101.md) | task | — | open | A `let` binding's annotation may stand apart from its binding |
 | SITE-1 | task | — | closed 2026-09-11 | Publish a landing page and the rendered spec alongside the rustdoc on GitHub Pages |
 | SITE-2 | task | — | closed 2026-12-14 | An image reference in a chapter is not rewritten, and has nowhere to land |
-| [SITE-3](site-3.md) | task | — | open | A doc comment's link into `docs/` resolves nowhere, and nothing checks it |
+| SITE-3 | task | — | closed 2026-12-27 | A doc comment's link into `docs/` resolves nowhere, and nothing checks it |
 | GEN-1 | task | — | closed 2026-12-26 | Emit runnable JavaScript for a checked module |
 | GEN-2 | task | — | closed 2026-09-28 | Emit the boundary predicate a facade signature promises |
 | GEN-3 | task | — | closed 2026-09-21 | The typer hands back the types it solved |

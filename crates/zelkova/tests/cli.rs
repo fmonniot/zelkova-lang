@@ -224,7 +224,7 @@ fn compile_failure_exits_non_zero_with_diagnostic() {
 
 /// A `PATH` naming a directory that does not exist, so that no `node` is found however the
 /// machine is set up — and so that no test in this file can run one. `cargo test` never
-/// invokes `node` ([`DEC-18` decision 6](../docs/decisions/dec-18.md)).
+/// invokes `node` ([`DEC-18` decision 6](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md)).
 const NO_NODE_PATH: &str = "/nonexistent-zelkova-cli-test-path";
 
 /// Like [`run`], with `PATH` set to [`NO_NODE_PATH`]. The binary is started by its absolute
@@ -320,7 +320,7 @@ fn test_without_node_on_path_fails_naming_node() {
 
 /// A directory holding one executable named `node` that runs `script`, for a test to put on
 /// `PATH` in place of the real one. `cargo test` never runs a real `node`
-/// ([`DEC-18` decision 6](../docs/decisions/dec-18.md)); what these tests pin is what
+/// ([`DEC-18` decision 6](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-18.md)); what these tests pin is what
 /// `zelkova test` does with the way a `node` ended, which a stub can end in any way.
 ///
 /// `name` keeps each test's directory its own, since the tests of this file run in parallel.

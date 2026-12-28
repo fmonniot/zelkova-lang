@@ -6,7 +6,7 @@
 //! [`entry_point`]'s text to `run.mjs` at the root of that tree and hands that file to
 //! `node`. It compiles nothing. The tests are found and reported on the Zelkova side; the
 //! only thing decided in JavaScript is which verdict the value a test evaluated to comes to
-//! ([*What a test is*](../docs/spec/packages.md#what-a-test-is)).
+//! ([*What a test is*](https://francois.monniot.eu/zelkova-lang/spec/packages.html#what-a-test-is)).
 //!
 //! # The entry point
 //!
@@ -33,7 +33,7 @@
 //! The modules are loaded one at a time with a dynamic `import()` and not as static
 //! imports, because every parameterless binding is evaluated when its module loads
 //! ([*A binding with no parameters is evaluated
-//! once*](../docs/spec/evaluation-semantics.md#a-binding-with-no-parameters-is-evaluated-once))
+//! once*](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#a-binding-with-no-parameters-is-evaluated-once))
 //! and a test is such a binding, so a module whose test aborts fails to load. A static
 //! import would take the whole run down with it. An `import()` that rejects instead marks
 //! every test collected from that module as errored, saying the module failed to load and

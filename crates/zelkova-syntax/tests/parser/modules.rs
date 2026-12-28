@@ -405,7 +405,7 @@ fn infix_precedence_out_of_range_diagnostic_names_the_range() {
 /// `=>` separates a constraint context from a type, so it is a token of the
 /// language and no longer an operator name: `infix left 5 (=>) = f` compiled
 /// before `LANG-37` and is deliberately a parse error now
-/// ([`docs/spec/type-classes.md`](../../../docs/spec/type-classes.md#the-words-this-reserves)).
+/// ([`docs/spec/type-classes.md`](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#the-words-this-reserves)).
 /// The parser stops on the `=>` itself, where an operator name was expected.
 ///
 /// Verified to fail by deleting the `"=>" => Token::FatArrow` arm of the
@@ -938,7 +938,7 @@ test_parse_ok!(
 );
 
 // `unsafe = …` — an ordinary binding of that name, which is what
-// [Reserved words](../../../docs/spec/lexical-structure.md#reserved-words)
+// [Reserved words](https://francois.monniot.eu/zelkova-lang/spec/lexical-structure.html#reserved-words)
 // promises a soft keyword leaves available.
 //
 // Verified to fail by deleting the `"unsafe"`-led alternative from `FunBinding`.

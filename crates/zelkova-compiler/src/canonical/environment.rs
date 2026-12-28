@@ -47,7 +47,7 @@ pub(crate) enum DeclaredValue<'a> {
 /// [`super::Error::AmbiguousVariables`]'s note calls a `Default` contributor out
 /// as implicit, since the collision it causes sits in a module the file never
 /// named — [*The default
-/// imports*](../../../docs/spec/modules.md#the-default-imports) states the rule
+/// imports*](https://francois.monniot.eu/zelkova-lang/spec/modules.html#the-default-imports) states the rule
 /// that a default entry participates in ambiguity exactly as a written import
 /// does; this is what lets the diagnostic say which kind of import it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +73,7 @@ pub(crate) type Provider = (ModuleName, Option<SourceSpan>, ImportOrigin);
 ///
 /// Two imports exposing one spelling make it ambiguous at each place it is written
 /// ([*Ambiguous rather than
-/// unresolved*](../../../docs/spec/name-resolution.md#ambiguous-rather-than-unresolved)), so
+/// unresolved*](https://francois.monniot.eu/zelkova-lang/spec/name-resolution.html#ambiguous-rather-than-unresolved)), so
 /// a table cannot hold one entry per name. A lookup answers [`Own`](Provided::Own) or
 /// [`One`](Provided::One) when exactly one declaration is in reach, and the caller reads it
 /// with [`single`](Provided::single); on [`Many`](Provided::Many) it raises the namespace's
@@ -386,7 +386,7 @@ pub(crate) trait Environment<'parent>: std::fmt::Debug {
     /// never through scope — a list literal's `Nil` and `Cons` (`scalars::LIST`), and
     /// the same two in a bracket pattern and a cons pattern — and must not be used to
     /// resolve a name a program wrote, or an importer could name a constructor the declaring module
-    /// withheld ([`DEC-30`](../../../docs/decisions/dec-30.md)).
+    /// withheld ([`DEC-30`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-30.md)).
     fn declared_union(&self, name: &QualName) -> Option<&UnionType>;
 
     /// The value `name` declares, when it is in reach by its declaration's name: a
@@ -398,7 +398,7 @@ pub(crate) trait Environment<'parent>: std::fmt::Debug {
     /// as a reference to one declaration, whatever the module has in scope — prefix
     /// negation's `negate` ([`scalars::NEGATE`]) — and, like
     /// [`declared_union`](Environment::declared_union), must not be used to resolve a name
-    /// a program wrote ([`DEC-31`](../../../docs/decisions/dec-31.md)).
+    /// a program wrote ([`DEC-31`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-31.md)).
     fn declared_value(&self, name: &QualName) -> Option<DeclaredValue<'_>>;
 
     /// Whether `module` is in reach: the module under check itself, or one an `import`
@@ -562,13 +562,13 @@ pub(crate) fn unimported_prefix(name: &Name, env: &dyn Environment) -> Option<(N
 /// — the same package-level answer `dependencies::add_default_import_edges` uses to
 /// decide this package's implicit edges. A module of `zelkova-core` gets none of the
 /// eight, whatever it is named — and, in their place, the five scalar type names
-/// ([`LANG-58`](../../../docs/tickets/README.md), [`DEC-15` decision
-/// 3](../../../docs/decisions/dec-15.md#3--a-module-that-loses-the-basics-default-import-receives-the-scalar-type-names-in-its-place)):
+/// ([`LANG-58`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/tickets/README.md), [`DEC-15` decision
+/// 3](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-15.md#3--a-module-that-loses-the-basics-default-import-receives-the-scalar-type-names-in-its-place)):
 /// `Int`, `Float`, `Char`, `String` and `Bool`, bound to the qualified names
 /// [`scalars::SCALARS`] already holds rather than looked up in `Basics`'
 /// `Interface`. A facade underneath `Basics` — `Js.Basics`, `Js.Utils` — has no
 /// other way to name the types its signatures use, since writing the import
-/// out would be [a cycle](../../../docs/spec/modules.md#imports-may-not-form-a-cycle)
+/// out would be [a cycle](https://francois.monniot.eu/zelkova-lang/spec/modules.html#imports-may-not-form-a-cycle)
 /// and the implicit one is exactly what this package does not receive. Only
 /// the type names arrive this way: no constructor and no value, so a module
 /// reached by this can annotate a `Bool` and cannot write a `True`.
@@ -693,7 +693,7 @@ pub(crate) fn new_environment(
 }
 
 /// Checks the `import` lines a module wrote as a list, and reports each line that breaks
-/// [*One module, one import*](../../../docs/spec/modules.md#one-module-one-import), beside
+/// [*One module, one import*](https://francois.monniot.eu/zelkova-lang/spec/modules.html#one-module-one-import), beside
 /// a flag per line (in `imports`' order) that is `true` for one that must not be resolved,
 /// and whether the scope is incomplete for lack of one of them.
 ///
@@ -872,7 +872,7 @@ fn process_import(
     // Every instance the interface carries is in scope, whatever this import exposes:
     // an instance has no name for an `exposing` list to carry, and coherence needs it
     // wherever its class and its type are
-    // ([Type classes](../../../docs/spec/type-classes.md#declaring-an-instance)).
+    // ([Type classes](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#declaring-an-instance)).
     for published in &interface.instances {
         env.insert_imported_instance(published);
     }
@@ -1759,7 +1759,7 @@ pub(crate) struct RootEnvironment {
     /// import's opaque union keeps its variants here
     /// ([`Interface::declared_unions`]). Only [`Environment::declared_union`] reads it,
     /// for a constructor the compiler names by its declaration; nothing a program writes
-    /// resolves through it ([`DEC-30`](../../../docs/decisions/dec-30.md)).
+    /// resolves through it ([`DEC-30`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-30.md)).
     declared_unions: HashMap<QualName, UnionType>,
     /// Every value and class member an import's interface publishes, by its declaration's
     /// name, with the type the interface gives it. Only [`Environment::declared_value`]

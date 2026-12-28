@@ -31,7 +31,7 @@ use petgraph::graph::{DiGraph, NodeIndex};
 /// A module with errors can still have a shape: it has the interface its declarations
 /// that canonicalized give it, whatever the typer says of them, and a typed tree for
 /// each declaration the typer did not reject
-/// ([`DEC-23`](../../docs/decisions/dec-23.md) decisions 1, 2 and 5). So "checked" and
+/// ([`DEC-23`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md) decisions 1, 2 and 5). So "checked" and
 /// "failed" are not the only two answers: [`Module`](Outcome::Module) carries a module
 /// together with everything wrong with it.
 #[derive(Debug)]
@@ -496,7 +496,7 @@ impl<'a> ModuleWalker<'a> {
     /// against earlier ones: an importer of a module with an error in one declaration is
     /// checked against the interface that module has, and reports nothing about the
     /// import ([`DEC-23` decision
-    /// 1](../../docs/decisions/dec-23.md#1--a-module-publishes-the-interface-it-has-whichever-phase-failed)).
+    /// 1](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md#1--a-module-publishes-the-interface-it-has-whichever-phase-failed)).
     /// Only an [`Outcome::Failed`] module is absent from what follows it.
     ///
     /// `module_files` is how a checked module's `Interface` learns the file it was

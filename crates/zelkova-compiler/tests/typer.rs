@@ -3127,7 +3127,7 @@ fn a_facade_declaration_comes_back_with_no_body() {
 
 /// An integer literal larger than a `u32` survives translation with its value.
 ///
-/// [`Int` is 64 bits](../docs/spec/evaluation-semantics.md#numbers) (`DEC-16`), and the
+/// [`Int` is 64 bits](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#numbers) (`DEC-16`), and the
 /// typed term is what code is generated from, so a literal that arrives at the backend
 /// narrowed is a program that computes a different number than the one written.
 /// Inference cannot notice: every integer literal is an `Int` whatever its value, so
@@ -3155,7 +3155,7 @@ fn an_int_literal_wider_than_u32_keeps_its_value() {
 // ── The unit type (LANG-72) ───────────────────────────────────────────────────
 
 /// `()` has the unit type, annotated as in [the chapter's own
-/// example](../docs/spec/types.md#the-unit-type) or not. The unannotated
+/// example](https://francois.monniot.eu/zelkova-lang/spec/types.html#the-unit-type) or not. The unannotated
 /// declaration is the one that pins the value's own constraint: under an annotation
 /// the body's fresh variable would be solved to `()` by the annotation alone.
 ///
@@ -3183,7 +3183,7 @@ fn unit_value_has_the_unit_type() {
 }
 
 /// A parameter written `()` is typed, as in [the patterns chapter's
-/// example](../docs/spec/patterns.md#the-unit-pattern). Without an annotation, the
+/// example](https://francois.monniot.eu/zelkova-lang/spec/patterns.html#the-unit-pattern). Without an annotation, the
 /// pattern is the only thing saying what the parameter's type is.
 ///
 /// Mutation-checked by making `pattern_constraints` place no constraint for a
@@ -3496,7 +3496,7 @@ fn run_with_task(
 }
 
 /// `Task.succeed`, `Task.map` and `Task.andThen` have the types the
-/// [chapter](../docs/spec/evaluation-semantics.md#sequencing) writes, and a module with
+/// [chapter](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#sequencing) writes, and a module with
 /// no `import` reaches `Task` through the default imports.
 ///
 /// Each annotation is an instance of the whole signature, so a function whose type is
@@ -4510,7 +4510,7 @@ fn a_constructor_holding_a_record_is_typed() {
 /// the name's real type could have supplied its record type — the record is the name
 /// (`f`), the result of applying it (`h`), or a field read off either (`chained`,
 /// `accessed`) — because the name's own error, the one to fix, is reported already
-/// ([`DEC-23` decisions 3 and 6](../../../docs/decisions/dec-23.md)). A record type
+/// ([`DEC-23` decisions 3 and 6](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md)). A record type
 /// nothing the name could be would supply is still reported beside it (`g`).
 ///
 /// Mutation-checked three ways, in `unifier`, each turning the first assertion red: by
@@ -5148,7 +5148,7 @@ fn a_field_of_a_name_a_record_pattern_binds_is_read_in_turn() {
 /// raises no type error of its own: written as the argument of a constructor that did
 /// not resolve (`f`), or matched against an unresolved value (`g`). The unresolved
 /// name's own error is the one reported ([`DEC-23` decisions 3 and
-/// 6](../../../docs/decisions/dec-23.md)). One nothing the name could be would supply is
+/// 6](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md)). One nothing the name could be would supply is
 /// still reported beside it (`h`).
 ///
 /// Mutation-checked by having `constraint::pattern_constraints` leave a hole pattern's

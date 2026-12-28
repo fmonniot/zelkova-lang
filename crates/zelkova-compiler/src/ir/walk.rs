@@ -2,7 +2,7 @@
 //! head of no instance.
 //!
 //! [A record is walked field by field, in label
-//! order](../../../docs/spec/records.md#records-and-derivation), with the bindings its class's
+//! order](https://francois.monniot.eu/zelkova-lang/spec/records.html#records-and-derivation), with the bindings its class's
 //! derivation supplies. A derived instance for a union or a tuple has those bindings placed in
 //! its members by canonicalization (`canonical/derivation.rs`'s `Generated`), where they are
 //! checked with it. A record has no instance to be placed in, and which records a program walks
@@ -35,12 +35,12 @@
 //! # Placing a binding
 //!
 //! A binding is *placed*, not called, as
-//! [the chapter](../../../docs/spec/type-classes.md#the-bindings-are-inlined-not-called) says
+//! [the chapter](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#the-bindings-are-inlined-not-called) says
 //! and `Generated` does: its body is copied into the walk with its parameters bound to what the
 //! walk hands it. `combine`'s first parameter is bound once, by a `case` of one branch whose
 //! scrutinee is the answer for one part, and its second is replaced by the rest of the walk at
 //! each place the body names it
-//! ([`DEC-24` decision 8](../../../docs/decisions/dec-24.md#8--combines-first-parameter-is-a-value-and-its-second-is-the-rest-of-the-walk)).
+//! ([`DEC-24` decision 8](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-24.md#8--combines-first-parameter-is-a-value-and-its-second-is-the-rest-of-the-walk)).
 //! Named more than once, a rest that holds another `combine` is a function a `let` binds, and
 //! each mention a call of it, for the reason `canonical/derivation.rs` gives under *What the
 //! code costs*.

@@ -1,5 +1,5 @@
 //! Which calls are self tail calls: the calls [the
-//! chapter](../../../docs/spec/evaluation-semantics.md#recursion-and-tail-calls) promises run
+//! chapter](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#recursion-and-tail-calls) promises run
 //! in constant stack.
 //!
 //! [`mark`] walks one function's body carrying one bit, whether the node it is visiting is

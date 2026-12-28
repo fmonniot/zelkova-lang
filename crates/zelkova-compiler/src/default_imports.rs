@@ -4,7 +4,7 @@
 //! `Int`, `Bool`, `True`, `+` and `<|` resolve in a file whose only declaration is
 //! `x = 1 + 2`, and `Maybe`, `Just`, `List.map` and `String.length` resolve there
 //! too. [*The default
-//! imports*](../../docs/spec/modules.md#the-default-imports) is the rule; this
+//! imports*](https://francois.monniot.eu/zelkova-lang/spec/modules.html#the-default-imports) is the rule; this
 //! module is the list it names, plus the two questions asked of that list.
 //!
 //! # Why the list lives here and not in canonicalization
@@ -39,8 +39,8 @@
 //! of it is compiled, so a package this is true for is `zelkova-core` by construction
 //! rather than merely by what it happens to contain. Every module of every other
 //! package receives all eight, whatever it imports and whatever imports it. [*The
-//! default imports*](../../docs/spec/modules.md#the-default-imports) is the rule in
-//! full, and [`DEC-17`](../../docs/decisions/dec-17.md) is why it is scoped to the
+//! default imports*](https://francois.monniot.eu/zelkova-lang/spec/modules.html#the-default-imports) is the rule in
+//! full, and [`DEC-17`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-17.md) is why it is scoped to the
 //! package rather than judged from the import graph.
 //!
 //! `zelkova-core`'s own modules write every import they use — `Basics.zel`,
@@ -106,7 +106,7 @@ pub struct DefaultImport {
 /// The eight modules every Zelkova module behaves as though it began by importing.
 ///
 /// This is [*The default
-/// imports*](../../docs/spec/modules.md#the-default-imports) verbatim, in the
+/// imports*](https://francois.monniot.eu/zelkova-lang/spec/modules.html#the-default-imports) verbatim, in the
 /// order the chapter writes them. `Maybe` and `Result` bring their constructors
 /// because matching on them is the ordinary way to use them; `List`, `Task`, `Char`
 /// and `String` come as bare types because their modules' functions read better
@@ -231,7 +231,7 @@ impl DefaultImport {
     /// entry is that the interface declares a **union** of the module's own name.
     /// That is what `Maybe`, `Result` and `List` are, and `Char` and `String`, whose
     /// declarations in `std/core` are each a one-constructor union of their own name, as
-    /// is [`Task`](../../docs/spec/evaluation-semantics.md#effects). The chapter does
+    /// is [`Task`](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#effects). The chapter does
     /// not oblige `Task` to be a union: a type alias satisfies this entry too, and if it
     /// were a type the compiler knows without a declaration, this entry would be
     /// silently dropped and nothing here would go red.

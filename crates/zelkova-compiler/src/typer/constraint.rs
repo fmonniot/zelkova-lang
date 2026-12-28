@@ -530,7 +530,7 @@ pub(super) struct Constraints {
     /// which the name's real type could have, is not reported: the error that the name
     /// did not resolve already stands behind it, and is the one the user has to fix. `unifier::unknown` says which constraints those are, and why only
     /// those ([`DEC-23` decisions 3 and
-    /// 6](../../../docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)).
+    /// 6](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md#6--an-unresolved-name-inside-a-sound-body-is-a-typed-hole)).
     pub(super) holes: Vec<Type>,
 }
 
@@ -693,7 +693,7 @@ mod tests {
     /// Which package and module declared the union is the whole of its identity, so an
     /// assertion built from the function under test would hold for any name that
     /// function picked — including a bare `Bool`, which would make every module's own
-    /// `Bool` an `if` condition ([`DEC-15`](../../../docs/decisions/dec-15.md) decision 1).
+    /// `Bool` an `if` condition ([`DEC-15`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-15.md) decision 1).
     fn basics_bool() -> Type {
         Type::Adt(
             crate::name::QualName::in_module(crate::PackageName::core(), "Basics", "Bool"),

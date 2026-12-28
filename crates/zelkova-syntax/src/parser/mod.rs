@@ -1199,7 +1199,7 @@ pub struct FunType {
     pub context: Option<Context>,
     /// True when the annotation was written `unsafe name : Type`.
     ///
-    /// The word only means something on a [facade](../../docs/spec/interop.md)
+    /// The word only means something on a [facade](https://francois.monniot.eu/zelkova-lang/spec/interop.html)
     /// signature, where it declares a plain function instead of the effect a
     /// facade declares by default. The grammar accepts it on any annotation, and
     /// canonicalization is what rejects one outside a `module foreign` header.
@@ -1269,7 +1269,7 @@ pub struct TypeAlias {
 }
 
 /// The tightest precedence an `infix` declaration may give an operator; the loosest is
-/// `0`. The range is [`docs/spec/declarations.md`](../../../../docs/spec/declarations.md#precedence-is-0-through-9)'s
+/// `0`. The range is [`docs/spec/declarations.md`](https://francois.monniot.eu/zelkova-lang/spec/declarations.html#precedence-is-0-through-9)'s
 /// rule, and the `Infix` production in `grammar.lalrpop` is where it is enforced.
 pub(crate) const MAX_INFIX_PRECEDENCE: u8 = 9;
 

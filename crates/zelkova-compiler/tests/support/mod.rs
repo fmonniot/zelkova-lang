@@ -74,11 +74,11 @@ pub fn canonicalize_standalone(source: &str) -> Result<canonical::Module, Vec<ca
 }
 
 /// Canonicalize `source` as a module of `zelkova-core` — the one package exempt
-/// from [the default imports](../../docs/spec/modules.md#the-default-imports)
+/// from [the default imports](https://francois.monniot.eu/zelkova-lang/spec/modules.html#the-default-imports)
 /// (`DEC-17`) — with no interfaces available at all.
 ///
 /// The empty interface map is the point, for two kinds of caller: a test
-/// declaring one of [the scalars](../../docs/spec/types.md#scalar-types) needs no
+/// declaring one of [the scalars](https://francois.monniot.eu/zelkova-lang/spec/types.html#scalar-types) needs no
 /// interface, since a scalar is declared in `zelkova-core` and nowhere else; and a
 /// test of the scalar *seeding* (`LANG-58`) needs the map empty to tell a module
 /// that resolves `Int`/`Float`/`Bool` by seeding apart from one that resolves them
@@ -339,9 +339,9 @@ pub fn string_interface() -> (Name, Interface) {
 
 /// Build a minimal `Result` interface declaring `Result.Result`, with its two
 /// constructors — `Ok` and `Err`, matching [the default
-/// imports](../../docs/spec/modules.md#the-default-imports) — for a fixture that
+/// imports](https://francois.monniot.eu/zelkova-lang/spec/modules.html#the-default-imports) — for a fixture that
 /// needs the `Result Failure a` payload an unmarked facade's result carries
-/// ([`LANG-68`](../../docs/tickets/README.md)).
+/// ([`LANG-68`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/tickets/README.md)).
 pub fn result_interface() -> (Name, Interface) {
     let mut unions = HashMap::new();
     unions.insert(
@@ -392,7 +392,7 @@ pub fn result_interface() -> (Name, Interface) {
 /// (`docs/spec/evaluation-semantics.md#an-effect-that-can-fail`). Neither
 /// constructor's argument is built as a `String`: what the constructors hold
 /// is irrelevant to the shape a facade's result type is checked against
-/// ([`LANG-68`](../../docs/tickets/README.md)), which only ever looks at
+/// ([`LANG-68`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/tickets/README.md)), which only ever looks at
 /// `Task.Failure`'s name.
 ///
 /// `std/core/src/Task.zel` declares the real one. This stands in for it the way

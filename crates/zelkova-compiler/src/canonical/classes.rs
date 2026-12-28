@@ -1,5 +1,5 @@
 //! What a `class` and an `instance` declaration are once canonicalized, and the checks
-//! [Type classes](../../../docs/spec/type-classes.md) holds each one to.
+//! [Type classes](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html) holds each one to.
 //!
 //! A class is a name in the types namespace, and its members are values of the module
 //! that declares it. An instance has no name: it reaches another module through
@@ -96,7 +96,7 @@ impl ClassSignature {
     }
 
     /// Whether an instance of this class may be
-    /// [derived](../../docs/spec/type-classes.md#a-class-says-how-it-is-derived): every
+    /// [derived](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#a-class-says-how-it-is-derived): every
     /// member carries a derivation. A class with no member has nothing to derive and is
     /// not.
     pub fn derivable(&self) -> bool {
@@ -157,7 +157,7 @@ pub enum DerivationBindings {
 }
 
 /// Which binding of a derivation a value is. The type each has is the one
-/// [the chapter](../../docs/spec/type-classes.md#a-class-says-how-it-is-derived)
+/// [the chapter](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#a-class-says-how-it-is-derived)
 /// gives it, over [`Derivation::result`] and `Position`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DerivationRole {
@@ -298,7 +298,7 @@ pub struct InstanceSignature {
     /// What the instance needs of the head's variables, each on a variable the head
     /// binds: the constraints written in front of its `=>`, and, for a derived instance
     /// that writes none, the ones inferred from what the type holds
-    /// ([*What a derived instance requires*](../../docs/spec/type-classes.md#what-a-derived-instance-requires)).
+    /// ([*What a derived instance requires*](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#what-a-derived-instance-requires)).
     pub context: Vec<Constraint>,
     /// The module that declared the instance. An instance that reaches a module by two
     /// routes is recognised as one by it.
@@ -886,7 +886,7 @@ pub(super) struct Instances {
 /// context, and what each is made of is the members its class's derivation stands for.
 /// Then each instance in turn: its context, its bindings against its class's members, and
 /// the three rules about where it stands, in the order a reader wants them — [the orphan
-/// rule](../../../docs/spec/type-classes.md#where-an-instance-may-be-declared), the same
+/// rule](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#where-an-instance-may-be-declared), the same
 /// instance declared twice, and a superclass with no instance for the head.
 ///
 /// A duplicate is looked for among the instances this module declares and every

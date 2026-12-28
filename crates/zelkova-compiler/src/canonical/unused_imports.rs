@@ -20,7 +20,7 @@
 //!   is an ordinary import, with one exception: writing the line replaces the default
 //!   entry, so a line that brings in less than the entry does, or that gives an alias,
 //!   takes names out of scope, and deleting it would put them back
-//!   ([*The default imports*](../../../docs/spec/modules.md#the-default-imports)). Such a
+//!   ([*The default imports*](https://francois.monniot.eu/zelkova-lang/spec/modules.html#the-default-imports)). Such a
 //!   line is never reported whole. Nor is the entry the default itself has, the
 //!   `Maybe(..)` of `import Maybe exposing (Maybe(..))`, reported on a line used some other
 //!   way: without it the line would be such a narrower one.
@@ -33,7 +33,7 @@
 //!
 //! A line whose module declares instances is reported like any other. An instance is in
 //! scope wherever its class and its type are
-//! ([*Declaring an instance*](../../../docs/spec/type-classes.md#declaring-an-instance)):
+//! ([*Declaring an instance*](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#declaring-an-instance)):
 //! it is declared beside one of the two, and an interface carries every instance its
 //! module's own imports brought it. So whatever brings the class and the type into the
 //! module brings the instance too, and deleting an unused line takes none away that the

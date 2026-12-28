@@ -107,7 +107,7 @@ use zelkova_syntax::position::{BytePos, NodeSpan, Span};
 // TODO Move PackageName and ModuleName into the name module
 /// A package name: one flat identifier, ASCII lowercase letters, digits and hyphens,
 /// starting with a letter, with every hyphen followed by a letter —
-/// [`docs/spec/packages.md`](../docs/spec/packages.md#the-manifest)'s whole rule for
+/// [`docs/spec/packages.md`](https://francois.monniot.eu/zelkova-lang/spec/packages.html#the-manifest)'s whole rule for
 /// `name`. That shape is what keeps a package name and a module name from ever being
 /// confused (one is lowercase-with-hyphens, the other uppercase-with-dots), and what makes
 /// the namespace a package's name derives unambiguous.
@@ -148,7 +148,7 @@ impl PackageName {
 
     /// Whether this is `zelkova-core`, the one package the default imports and the
     /// scalar seeding they are replaced by both key themselves on
-    /// ([`DEC-17`](../docs/decisions/dec-17.md) decision 4) — and, since
+    /// ([`DEC-17`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-17.md) decision 4) — and, since
     /// [`resolve::visible_modules`] rejects any other package that declares one of
     /// the eight, the only package that can be shaped like it.
     pub fn is_core(&self) -> bool {
@@ -157,7 +157,7 @@ impl PackageName {
 
     /// The prefix this package's modules are named through from outside it: the name
     /// split at its hyphens, each piece capitalised, joined —
-    /// [*The namespace*](../docs/spec/packages.md#the-namespace). `acme-widgets` is
+    /// [*The namespace*](https://francois.monniot.eu/zelkova-lang/spec/packages.html#the-namespace). `acme-widgets` is
     /// `AcmeWidgets`, `todo` is `Todo`.
     ///
     /// It is a [`Name`] and not a [`PackageName`]: what comes back is a module-name
@@ -305,12 +305,12 @@ pub struct Interface {
     /// [`unions`](Self::unions), where an opaque union has no constructors, and a
     /// derived instance reads its type's constructors off that same map ([`DEC-27`
     /// decision
-    /// 2](../docs/decisions/dec-27.md#2--the-constructors-are-read-off-what-the-declaring-module-exposes)).
+    /// 2](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-27.md#2--the-constructors-are-read-off-what-the-declaring-module-exposes)).
     /// It is for the phases after canonicalization, which meet a constructor the
     /// compiler named by its declaration rather than through scope — a list literal's
     /// `Nil` and `Cons` ([`scalars::LIST`]) — and need its place and its type all the
     /// same. [`declared_unions`](Self::declared_unions) is how they read it, and
-    /// [`DEC-30`](../docs/decisions/dec-30.md) is why it is a map of its own.
+    /// [`DEC-30`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-30.md) is why it is a map of its own.
     ///
     /// [`canonical::Module::to_interface`] fills it. A hand-built interface that leaves
     /// it empty declares an opaque union with no constructors to every phase.
@@ -353,7 +353,7 @@ pub struct Interface {
     /// exposed constrained function can name a class its module does not expose, and an
     /// importer that uses the function at a record has to know whether the class walks a
     /// record's fields ([*Records and
-    /// derivation*](../../docs/spec/records.md#records-and-derivation)). Name resolution
+    /// derivation*](https://francois.monniot.eu/zelkova-lang/spec/records.html#records-and-derivation)). Name resolution
     /// never reads it, so it makes no class nameable. Only the type checker reads it. A
     /// hand-built interface that leaves it empty withholds nothing from
     /// [`classes`](Self::classes), whose derivable entries count as well.
@@ -365,7 +365,7 @@ pub struct Interface {
     /// instance has no name an importer could write, and it is in scope wherever its
     /// class and its type are, so it travels through every import, transitively, whether
     /// or not the importer named anything ([Type
-    /// classes](../../docs/spec/type-classes.md#declaring-an-instance)). Each entry
+    /// classes](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#declaring-an-instance)). Each entry
     /// records the module that declared it, which is what recognises the same instance
     /// arriving by two routes as one.
     pub instances: Vec<canonical::PublishedInstance>,
@@ -404,7 +404,7 @@ pub struct Interface {
     /// module whose header did not parse, sets it. An importer that names something this
     /// interface lacks reports nothing about it, because the failure that made the name
     /// missing has already been reported against the module ([`DEC-23` decision
-    /// 3](../docs/decisions/dec-23.md#3--an-error-that-restates-a-reported-failure-is-dropped-by-a-flag-on-the-scope)),
+    /// 3](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md#3--an-error-that-restates-a-reported-failure-is-dropped-by-a-flag-on-the-scope)),
     /// and the importer's own scope is incomplete in turn. A hand-built interface
     /// leaves it `false`.
     pub incomplete: bool,
@@ -916,7 +916,7 @@ impl CompilationWarning {
 ///
 /// A package has two, `src/` and `tests/`, and only the first is ever compiled for a
 /// package that is being depended on: a dependency's `tests/` is not read, not resolved
-/// and not observable ([*Tests*](../docs/spec/packages.md#tests)). So this is a
+/// and not observable ([*Tests*](https://francois.monniot.eu/zelkova-lang/spec/packages.html#tests)). So this is a
 /// property of the build rather than of a package, and it applies to the package the
 /// compiler was pointed at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -941,7 +941,7 @@ pub struct CheckedSource {
     /// The directory of the source root it was read under — a package's `src/` or
     /// `tests/`. A facade's companion sits below it at the same path the facade does
     /// ([*A facade names a boundary, not a
-    /// backend*](../docs/spec/interop.md#a-facade-names-a-boundary-not-a-backend)), and
+    /// backend*](https://francois.monniot.eu/zelkova-lang/spec/interop.html#a-facade-names-a-boundary-not-a-backend)), and
     /// nothing here looks for one: that is the build's business, not the check's.
     pub root_dir: PathBuf,
 }
@@ -1010,7 +1010,7 @@ pub struct PackageCheck {
     /// as an editor, and never for a backend: an emitting build reads the three lists
     /// above, and an IR built here lists every declaration canonicalization recorded as
     /// broken or the typer rejected in [`ir::Module::unchecked`], which no backend emits
-    /// ([`DEC-23` decision 5](../docs/decisions/dec-23.md)).
+    /// ([`DEC-23` decision 5](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-23.md)).
     pub failing: Vec<CheckedSource>,
     /// The status lines of the check, in order.
     pub status: Vec<Status>,
@@ -1142,7 +1142,7 @@ fn check(
     // The root package's `tests/` is compiled apart from its `src/`, after every
     // test-only package, because a test-only package may depend on the root: that edge
     // names the root's `src/`, and the root's `tests/` in turn needs the test-only
-    // package ([*`test-dependencies`*](../docs/spec/packages.md#test-dependencies)).
+    // package ([*`test-dependencies`*](https://francois.monniot.eu/zelkova-lang/spec/packages.html#test-dependencies)).
     // So the build runs in three steps: every package the plain graph reaches, the root's
     // `src/` last among them; then each test-only package, which sees the root through
     // `published` like any other dependency; then the root's `tests/`, against what its
@@ -1488,7 +1488,7 @@ fn compile_in_build(
     // the same error as two modules of one root answering to one name
     // (`docs/spec/packages.md#source-roots`). A `tests/` root is read [when this
     // package's own tests are run and at no other
-    // time](../docs/spec/packages.md#tests), so an ordinary build has not read the
+    // time](https://francois.monniot.eu/zelkova-lang/spec/packages.html#tests), so an ordinary build has not read the
     // second file and has nothing to report.
     //
     // A build that compiles the tests has the `test-dependencies`' modules in the map as
@@ -1688,7 +1688,7 @@ fn check_main(
 ///
 /// `check` calls this after the package's `src/` and after every test-only package,
 /// because a test-only package may depend on this one
-/// ([*`test-dependencies`*](../docs/spec/packages.md#test-dependencies)): `published`
+/// ([*`test-dependencies`*](https://francois.monniot.eu/zelkova-lang/spec/packages.html#test-dependencies)): `published`
 /// then holds every package `tests/` can name. Only for a package whose `src/` checked —
 /// a package whose own modules did not check cannot say anything true about its tests,
 /// since every one of them would be blamed for a type the package never managed to

@@ -12,7 +12,7 @@
 //!
 //! # A chain, not a table
 //!
-//! [Conditional evaluation](../../../docs/spec/evaluation-semantics.md#conditional-evaluation)
+//! [Conditional evaluation](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#conditional-evaluation)
 //! tries a `case`'s branches in the order written and commits to the first that
 //! matches, never another. [`build`] follows that literally. A [`Decision::Test`] checks
 //! one value against one [`Outcome`]: `matched` is the rest of the same branch, and
@@ -169,13 +169,13 @@ pub enum Decision<'a> {
     /// No branch matches.
     ///
     /// [Coverage is checked, so nothing that can reach this leaf
-    /// compiles](../../../docs/spec/evaluation-semantics.md#two-outcomes): a `case` with
+    /// compiles](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#two-outcomes): a `case` with
     /// no branch for some value, and a declaration with no clause for one, are
     /// `exhaustiveness::Error::NonExhaustiveMatch`. The leaf
     /// is still built, after the last test of a `case` that does cover its type, because
     /// the tree is a chain of tests and has no way to know that the last one cannot fail;
     /// an unreachable leaf still has to
-    /// [abort](../../../docs/spec/evaluation-semantics.md#when-a-program-aborts) rather
+    /// [abort](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#when-a-program-aborts) rather
     /// than fall through to whatever follows it, and this is that leaf.
     Fail {
         /// The declaration the `case` was written in: what the description `$abort`
