@@ -28,7 +28,7 @@
 
 use super::classes::Obligation;
 use super::{
-    CaseForm, Constraint, FieldConstraint, Reason, RecordUse, SubPattern, TermPattern,
+    CaseForm, Cause, Constraint, FieldConstraint, Reason, RecordUse, Side, SubPattern, TermPattern,
     TermPatternKind, Type, TypeLiteral, TypedLetTerm, TypedTerm, TypedTermKind, bool_type,
 };
 use crate::canonical::ApplyForm;
@@ -40,26 +40,88 @@ pub(super) fn collect(term: &TypedTerm) -> Constraints {
     constraints
 }
 
-/// The equation between a `let` binding's binder and its value. An annotated binder is
-/// the annotation's type, so the equation is the annotation's, declared side first;
-/// otherwise it is written value-first, so that the side named by the span — the value —
-/// is `left`. `annotate` solves a group's equations with this one before the rest of the
-/// declaration's.
-pub(super) fn let_binding_equation(binding: &TypedLetTerm) -> Constraint {
+/// The equations between a `let` binding's binder and its value. An annotated binder is
+/// the annotation's type, so they are the annotation's ([`annotation_equations`]);
+/// otherwise there is one, written value-first, so that the side named by the span — the
+/// value — is `left`. `annotate` solves a group's equations with these before the rest of
+/// the declaration's.
+pub(super) fn let_binding_equations(binding: &TypedLetTerm) -> Vec<Constraint> {
     match binding.annotation {
-        Some(annotation) => Constraint::new(
-            binding.binder.tpe.clone(),
-            binding.value.tpe.clone(),
-            Reason::Annotation,
-            annotation,
+        Some(annotation) => annotation_equations(
+            &binding.binder.tpe,
+            &binding.value,
+            Cause {
+                reason: Reason::Annotation,
+                span: annotation,
+            },
         ),
-        None => Constraint::new(
+        None => vec![Constraint::new(
             binding.value.tpe.clone(),
             binding.binder.tpe.clone(),
             Reason::LetBinding,
             binding.value.span,
-        ),
+        )],
     }
+}
+
+/// The equations that hold `value` to `declared`, the type `because` gives it: a
+/// declaration's or a `let` binding's annotation, or what stands for one over a binding of
+/// an instance or a derivation. The declared side is `left`.
+///
+/// One equation between the two types says all of it, and is blamed on `because`. It is
+/// the only one unless the body is a bare name. [`walk`] writes no equation for a name, so
+/// a name of the wrong type would have nothing at its own span to be blamed: what it has to
+/// be is then an equation at that span, whose declared side is explained by `because`.
+///
+/// The body is what is left of `value` and `declared` once each parameter is taken off
+/// both. The parameters are given their declared types first, so that `f x = x` compares
+/// the type declared for `x` with the one declared for the result. These equations only
+/// restate what the `FunctionShape` ones say, and reach the body before them.
+pub(super) fn annotation_equations(
+    declared: &Type,
+    value: &TypedTerm,
+    because: Cause,
+) -> Vec<Constraint> {
+    let equation = |declared: &Type, inferred: &Type| {
+        Constraint::new(
+            declared.clone(),
+            inferred.clone(),
+            because.reason,
+            because.span,
+        )
+    };
+
+    let mut result = declared;
+    let mut body = value;
+    let mut parameters = Vec::new();
+    while let (
+        Type::Fun {
+            param_tpe,
+            return_tpe,
+        },
+        TypedTermKind::Fun { param, body: inner },
+    ) = (result, &body.kind)
+    {
+        parameters.push(equation(param_tpe, &param.tpe));
+        result = return_tpe;
+        body = inner;
+    }
+
+    if !matches!(body.kind, TypedTermKind::Identifier { .. }) {
+        return vec![equation(declared, &value.tpe)];
+    }
+
+    let mut name = Constraint::new(result.clone(), body.tpe.clone(), Reason::Name, body.span);
+    name.origin.rewritten(Side::Left, because);
+    if parameters.is_empty() {
+        // The name is the whole value, so its equation is the whole of what is said.
+        return vec![name];
+    }
+
+    let mut equations = vec![equation(declared, &value.tpe)];
+    equations.extend(parameters);
+    equations.push(name);
+    equations
 }
 
 /// Push `term`'s constraints, then its children's, onto `out`.
@@ -122,7 +184,8 @@ fn walk(term: &TypedTerm, out: &mut Constraints) {
         }
         // A use of a name whose type has a context asks something of the types the use
         // gave the name's variables: one obligation per constraint, at the use. Nothing
-        // is an equation, and nothing is answered here — see `classes::discharge`.
+        // is an equation, and nothing is answered here — see `classes::discharge`. What
+        // an annotation says of a body that is a name is `annotation_equations`'.
         TypedTermKind::Identifier { context, .. } => {
             out.obligations.extend(context.iter().map(|predicate| {
                 Obligation::new(predicate.clone(), Reason::InstanceRequired, span)
@@ -194,11 +257,11 @@ fn walk(term: &TypedTerm, out: &mut Constraints) {
                 span,
             ));
             // Each binder has the type of its value. An annotated one's binder is the
-            // annotation's type, so the equation is the annotation's, declared side
+            // annotation's type, so the equations are the annotation's, declared side
             // first; otherwise it is written value-first, so that the side named by
             // the span — the value — is `left`.
             for binding in groups.iter().flatten() {
-                out.equations.push(let_binding_equation(binding));
+                out.equations.extend(let_binding_equations(binding));
             }
 
             for binding in groups.iter().flatten() {

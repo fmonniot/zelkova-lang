@@ -67,6 +67,13 @@ pub enum Reason {
     Annotation,
     /// A literal's own type: `'a'` is a `Char`.
     Literal,
+    /// A declaration's whole body, or a `let` binding's, is a name, whose type has to be the
+    /// one the annotation gives the body: `True` in `answer = True`. The name may be a
+    /// value's, a constructor's or an operator's, and `[]` is one too, because it is
+    /// canonicalized into `Nil`: the label says "value" to be true of it. Carried only where something declares the
+    /// body's type (`constraint::annotation_equations`); a name anywhere else is blamed as
+    /// part of the expression around it.
+    Name,
     /// A function's type is its parameter's type arrow its body's type.
     FunctionShape,
     /// What is applied has to be a function from the argument's type.
@@ -198,6 +205,7 @@ impl Reason {
         match self {
             Reason::Annotation => "this type annotation",
             Reason::Literal => "this literal",
+            Reason::Name => "this value",
             Reason::FunctionShape => "this function",
             Reason::Application => "the expression being applied",
             Reason::ListElement => "this element",
@@ -243,6 +251,7 @@ impl Reason {
         match self {
             Reason::Annotation => "expected because of this type annotation",
             Reason::Literal => "expected because of this literal",
+            Reason::Name => "expected because of this value",
             Reason::FunctionShape => "expected because of this function",
             Reason::Application => "expected because of this application",
             Reason::ListElement => "expected because of the other elements of this list",
@@ -452,6 +461,19 @@ impl Origin {
     /// right one; the right side answers when only it was rewritten.
     pub fn explanation(&self) -> Option<Cause> {
         self.left_from.or(self.right_from)
+    }
+
+    /// Where the type of a bare name came from, for a [`Reason::Name`] constraint.
+    ///
+    /// Such a constraint is written with its declared side already explained
+    /// (`constraint::annotation_equations`), so [`explanation`](Self::explanation)
+    /// answers for that side and never for the name's, which is the other half of the
+    /// disagreement. A diagnostic draws both.
+    fn name_explanation(&self) -> Option<Cause> {
+        match self.reason {
+            Reason::Name => self.right_from,
+            _ => None,
+        }
     }
 }
 
@@ -1353,6 +1375,21 @@ impl PhaseError for Error {
                             }),
                             _ => (),
                         }
+                    }
+
+                    // The name's own side, unless it says nothing new: a parameter's
+                    // type and the result's are often both the annotation's.
+                    if !labels.is_empty()
+                        && let Some(cause) = origin.name_explanation()
+                        && let Some(span) = cause.span.span()
+                        && labels.iter().all(|label| label.span != span)
+                    {
+                        labels.push(SpanLabel {
+                            span,
+                            message: "its type comes from here".to_owned(),
+                            primary: false,
+                            file: None,
+                        });
                     }
                 }
             }
@@ -5255,7 +5292,8 @@ pub fn infer(term: Term, global: HashMap<String, Type>) -> Result<Type, ErrorKin
     infer_annotated(term, global, None, &classes::ClassTable::empty()).map(|(term, _)| term.tpe)
 }
 
-/// [`infer`], with the declaration's type annotation as a constraint of its own, and
+/// [`infer`], with the declaration's type annotation as constraints of its own
+/// (`constraint::annotation_equations`), and
 /// answering with the whole solved term rather than only its type.
 ///
 /// The annotation is put *first*, before the constraints the body generates, and that
@@ -5308,13 +5346,13 @@ fn infer_annotated(
         member_variables = annotation.member_variables;
         written = annotation.written;
 
-        // Left is the annotation's type, because left is the type of the text the
-        // span points at — see `Constraint`.
-        constraints.push(Constraint::new(
-            annotation.tpe,
-            typed_term.tpe.clone(),
-            annotation.reason,
-            annotation.span,
+        constraints.extend(constraint::annotation_equations(
+            &annotation.tpe,
+            &typed_term,
+            Cause {
+                reason: annotation.reason,
+                span: annotation.span,
+            },
         ));
     }
 
@@ -5325,7 +5363,7 @@ fn infer_annotated(
         obligations,
     } = constraint::collect(&typed_term);
     // A field constraint is placed among the declaration's own equations, and the
-    // annotation's, pushed ahead of them, moves each one along by one.
+    // annotation's, put ahead of them, move each one along.
     let placed = constraints.len();
     let fields = fields
         .into_iter()
