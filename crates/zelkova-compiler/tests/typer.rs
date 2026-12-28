@@ -10493,9 +10493,6 @@ fn a_non_literal_element_that_disagrees_is_blamed_not_the_whole_list() {
 /// wording. `f [1]` with `f : Int -> Int` is rejected, and the label that says why `Int` was
 /// expected is under `f` and speaks of an application.
 ///
-/// Where the other label lands is not what this pins: the literal is where the types
-/// disagree, and the typer blames its first element for it.
-///
 /// Mutation-checked by making the canonical `Apply` that `Expression::from_parser` builds
 /// for a written application `ApplyForm::ListElement`: the secondary label reads "expected
 /// because of the other elements of this list" and the assertion goes red.
@@ -10524,21 +10521,24 @@ fn an_application_with_a_list_argument_keeps_the_applications_wording() {
 }
 
 /// A list literal that disagrees with its *context* as a whole keeps the note of the
-/// constraint that says so, and is given no rule note of its own: the failing constraint is
-/// the `Cons`-to-first-element application, whose reason is `Reason::ListElement`, and a
-/// note on that reason displaced the annotation's (`ERR-34`). `bad : Int` / `bad = [1]`
-/// says a declaration's body must have the type its annotation declares; `f [1]` and
-/// `[1, 2] 3` say nothing of the elements of a list.
+/// constraint that says so, and is given no rule note of its own (`ERR-34`). `bad : Int` /
+/// `bad = [1]` says a declaration's body must have the type its annotation declares; `f [1]`
+/// and `[1, 2] 3` say nothing of the elements of a list. Nor does `bad : List Char` /
+/// `bad = [flag]`, whose one element disagrees with the annotation and with no other element.
 ///
 /// Mutation-checked by giving `Reason::ListElement` the note "every element of a list must
-/// have the same type" in `Reason::note`: the annotation case reads that note in place of
-/// the annotation's, and the other two gain it, so every assertion here goes red.
+/// have the same type" in `Reason::note`: `[flag]` reads that note in place of the
+/// annotation's. The same note on `Reason::Literal` turns the literal's own cases red.
 #[test]
 fn a_literal_that_disagrees_with_its_context_gets_no_list_element_note() {
     let element_note = "every element of a list must have the same type";
     let annotation_note = "a declaration's body must have the type its annotation declares";
     let cases = [
         ("bad : Int\nbad = [1]\n", vec![annotation_note.to_owned()]),
+        (
+            "flag : Bool\nflag = True\n\nbad : List Char\nbad = [flag]\n",
+            vec![annotation_note.to_owned()],
+        ),
         ("f : Int -> Int\nf n = n\n\nbad = f [1]\n", Vec::new()),
         ("f : Int -> Int\nf n = n\n\nbad = f [1, 2]\n", Vec::new()),
         ("bad = [1, 2] 3\n", Vec::new()),
@@ -10564,6 +10564,261 @@ fn a_literal_that_disagrees_with_its_context_gets_no_list_element_note() {
         );
         assert_eq!(notes, expected_notes, "{:?}", body);
     }
+}
+
+/// The type the context wants is named first, and the literal's second (`ERR-42`).
+///
+/// Mutation-checked by swapping the two sides of the equation in `constraint::list_literal`.
+#[test]
+fn a_list_literal_that_disagrees_is_named_after_what_is_wanted() {
+    let source = "module Test exposing ()\n\nflag : Bool\nflag = True\n\nbad : Int\nbad = [flag]\n";
+    let errors = check_with_list(source).expect_err("expected a type error");
+    assert_eq!(errors.len(), 1, "{:?}", errors);
+    assert_eq!(errors[0].message(), "cannot match `Int` with `List Bool`");
+}
+
+/// The labels of the one type error of `declarations`, each as its text, its message and
+/// whether it is primary. The module it is checked in has `std/core`'s `Basics` and `List`
+/// in reach, and declares `flag : Bool`, `f : Int -> Int` and `cs : List Char -> Int`.
+fn list_literal_labels(declarations: &str) -> Vec<(String, String, bool)> {
+    let source = format!(
+        "{}\n{}\n",
+        indoc::indoc! {r#"
+            module Test exposing ()
+
+            import List exposing (List, (::))
+
+            flag : Bool
+            flag = True
+
+            f : Int -> Int
+            f n = n
+
+            cs : List Char -> Int
+            cs n = 1
+        "#},
+        declarations
+    );
+    let mut interfaces = core_interfaces();
+    let (name, list) = list_interface();
+    interfaces.insert(name, list);
+    let errors = match check_module(&test_package(), &interfaces, &parse_source(&source)) {
+        Err(CompilationError::Type(errors, _)) => errors,
+        other => panic!("{:?}: not a type error: {:?}", declarations, other.err()),
+    };
+    let [error] = errors.as_slice() else {
+        panic!(
+            "expected one type error for {:?}, got {:?}",
+            declarations, errors
+        );
+    };
+    error
+        .labels()
+        .into_iter()
+        .map(|label| {
+            (
+                source[label.span.to_range()].to_owned(),
+                label.message,
+                label.primary,
+            )
+        })
+        .collect()
+}
+
+/// The text a label is under, and what it says of it.
+type TextAndMessage = (&'static str, &'static str);
+
+/// Hold [`list_literal_labels`] of each source to a primary label and, when there is one, a
+/// secondary one, each given as its text and its message.
+fn assert_list_literal_labels(cases: &[(&str, TextAndMessage, Option<TextAndMessage>)]) {
+    for (declarations, primary, because) in cases {
+        let mut expected = vec![(primary.0.to_owned(), primary.1.to_owned(), true)];
+        expected
+            .extend(because.map(|(text, message)| (text.to_owned(), message.to_owned(), false)));
+        assert_eq!(
+            list_literal_labels(declarations),
+            expected,
+            "{}",
+            declarations
+        );
+    }
+}
+
+/// A list literal where something that is not a list is wanted disagrees as a whole: the
+/// caret covers the literal and says "this literal", wherever it is written, and the other
+/// label says what wanted something else (`ERR-42`).
+///
+/// Mutation-checked in `constraint::list_literal` by dropping the literal's own equation and
+/// building the outermost application out of `literal.tpe`, which blames the first element of
+/// every case, as "this element"; and by pushing the equation after the applications'.
+#[test]
+fn a_list_literal_that_disagrees_with_its_context_is_blamed_whole() {
+    let literal = "this literal";
+    let applied = "expected because of this application";
+    let annotated = "expected because of this type annotation";
+    let siblings = "expected because of the other elements of this list";
+    assert_list_literal_labels(&[
+        // An argument, a body, and a literal in the place of a function.
+        ("bad = f [1]", ("[1]", literal), Some(("f", applied))),
+        (
+            "bad = f [flag, True]",
+            ("[flag, True]", literal),
+            Some(("f", applied)),
+        ),
+        (
+            "bad : Int\nbad = [1]",
+            ("[1]", literal),
+            Some(("bad : Int", annotated)),
+        ),
+        ("bad = [1, 2] 3", ("[1, 2]", literal), None),
+        // An operand.
+        ("bad = 1 + [1]", ("[1]", literal), Some(("+", applied))),
+        // A branch, with and without an annotation, and a condition.
+        (
+            "bad : Int\nbad = if flag then [1] else 3",
+            ("[1]", literal),
+            Some(("bad : Int", annotated)),
+        ),
+        ("bad = if flag then 3 else [1]", ("[1]", literal), None),
+        ("bad = if [1] then 1 else 2", ("[1]", literal), None),
+        (
+            "bad x =\n  case x of\n    True -> 3\n    False -> [1]",
+            ("[1]", literal),
+            None,
+        ),
+        // What a `case` matches on, a clause's body and a `let` binding's.
+        (
+            "bad =\n  case [1] of\n    True -> 3\n    False -> 1",
+            ("[1]", literal),
+            Some(("True", "expected because of this pattern")),
+        ),
+        (
+            "bad : Bool -> Int\nbad True = 2\nbad False = [1]",
+            ("[1]", literal),
+            Some(("bad : Bool -> Int", annotated)),
+        ),
+        (
+            "bad =\n  let\n    x : Int\n    x = [1]\n  in\n  x",
+            ("[1]", literal),
+            Some(("x : Int", annotated)),
+        ),
+        // A nested literal beside elements that are not lists, or not lists of lists.
+        (
+            "bad = [flag, [1]]",
+            ("[1]", literal),
+            Some(("flag", siblings)),
+        ),
+        (
+            "bad = [['a'], [[1]]]",
+            ("[1]", literal),
+            Some(("['a']", siblings)),
+        ),
+        // A type variable of the annotation, which is no more a list than `Int` is.
+        (
+            "bad : a\nbad = [1]",
+            ("[1]", literal),
+            Some(("bad : a", annotated)),
+        ),
+    ]);
+}
+
+/// A list literal where a list of something else is wanted disagrees at an element, and the
+/// caret is under that element, not the literal: the first one that is not what is wanted,
+/// whether it is the literal's first or not (`ERR-42`).
+///
+/// Mutation-checked by leaving `Origin::component` unset in `constraint::list_literal`: each
+/// `[flag]` is blamed whole. A literal element is blamed by its own equation either way.
+#[test]
+fn a_list_literal_of_the_wrong_elements_is_blamed_on_the_element() {
+    let element = "this element";
+    let annotated = "expected because of this type annotation";
+    let applied = "expected because of this application";
+    assert_list_literal_labels(&[
+        (
+            "bad : List Char\nbad = [flag]",
+            ("flag", element),
+            Some(("bad : List Char", annotated)),
+        ),
+        (
+            "bad : List Char\nbad = [1]",
+            ("1", "this literal"),
+            Some(("bad : List Char", annotated)),
+        ),
+        (
+            "bad : List Char\nbad = ['a', flag]",
+            ("flag", element),
+            Some(("bad : List Char", annotated)),
+        ),
+        ("bad = cs [flag]", ("flag", element), Some(("cs", applied))),
+        ("bad = cs [1]", ("1", "this literal"), Some(("cs", applied))),
+    ]);
+}
+
+/// What a list literal gives its own elements is still explained by the element that fixed
+/// it, and what it gives anything else by the literal (`ERR-42`).
+///
+/// Mutation-checked by building the outermost application out of `literal.tpe` in
+/// `constraint::list_literal`: the first is explained by the whole literal, and the
+/// second by the branch the literal is. With the literal's own equation dropped as well, the
+/// `==` one is explained by `==`. Without the `rewritten` in `Constraint::component`, the
+/// `push` and `hd` ones are explained by the element, as one of a list the blamed text is
+/// not in.
+#[test]
+fn a_list_literal_explains_its_elements_by_an_element_and_the_rest_whole() {
+    let siblings = "expected because of the other elements of this list";
+    assert_list_literal_labels(&[
+        (
+            "bad = [[1], 'a']",
+            ("'a'", "this literal"),
+            Some(("[1]", siblings)),
+        ),
+        (
+            "bad = if flag then [flag, 1] else []",
+            ("1", "this literal"),
+            Some(("flag", siblings)),
+        ),
+        (
+            "bad = [1] == 1",
+            ("1", "this literal"),
+            Some(("[1]", "expected because of this literal")),
+        ),
+        (
+            "push : List a -> a -> List a\npush xs x = xs\n\nbad = push [flag] 1",
+            ("1", "this literal"),
+            Some(("[flag]", "expected because of this literal")),
+        ),
+        (
+            "push : List a -> a -> List a\npush xs x = xs\n\nbad = push [[1]] [flag]",
+            ("flag", "this element"),
+            Some(("[[1]]", "expected because of this literal")),
+        ),
+        (
+            "hd : List a -> a\nhd xs = hd xs\n\nr : { x : Int }\nr = { x = 1 }\n\nbad = (hd [r]).z",
+            ("z", "the record has no field `z`"),
+            Some(("[r]", "expected because of this literal")),
+        ),
+    ]);
+}
+
+/// A `::` the source wrote is an operator and not a literal: where its list is not what is
+/// wanted, the operator is what is blamed, as an application (`ERR-42`).
+///
+/// Mutation-checked by making the operators `Expression::from_parser` builds
+/// `ApplyForm::ListElement`: each is blamed as "this element".
+#[test]
+fn a_written_cons_is_not_worded_as_a_list_literal() {
+    assert_list_literal_labels(&[
+        (
+            "bad : Int\nbad = 1 :: [2]",
+            ("::", "the expression being applied"),
+            Some(("bad : Int", "expected because of this type annotation")),
+        ),
+        (
+            "bad = 1 :: flag",
+            ("::", "the expression being applied"),
+            None,
+        ),
+    ]);
 }
 
 /// A type error in an ordinary application is worded as before: the caret under the

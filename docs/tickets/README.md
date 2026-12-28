@@ -204,7 +204,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-39 | task | — | closed 2026-12-20 | An emitter error inside a copy from another module is drawn on the using module's file |
 | ERR-40 | task | — | closed 2026-12-21 | An unexpected-token note lists seven soft keywords bare beside "a lowercase name" |
 | [ERR-41](err-41.md) | task | — | open | The soft-keyword fold hides the keyword role of `derived` and `unsafe` |
-| [ERR-42](err-42.md) | task | — | open | A list literal that disagrees with its context as a whole is blamed under its first element, as "this element" |
+| ERR-42 | task | — | closed 2026-12-27 | A list literal that disagrees with its context as a whole is blamed under its first element, as "this element" |
 | [ERR-43](err-43.md) | task | — | open | An exhaustiveness error suggests a constructor by a name the module cannot use |
 | [ERR-44](err-44.md) | task | — | open | A mistyped bare accessor body gets no caret of its own |
 | [ERR-45](err-45.md) | task | — | open | A mistyped `let` body is blamed across the whole `let` |

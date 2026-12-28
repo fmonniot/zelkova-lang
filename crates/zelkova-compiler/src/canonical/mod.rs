@@ -1323,7 +1323,8 @@ pub enum ExpressionKind {
 /// Canonicalization builds a list literal out of applications of `Cons`
 /// ([`DEC-30`](../../docs/decisions/dec-30.md)), and nothing after it learns about lists:
 /// this is not a list node, it says "this application is one element's". The one reader
-/// is the typer, which blames a type error in the literal in the vocabulary of brackets
+/// is the typer, which finds a literal and its elements by it (`constraint::list_literal`)
+/// and blames a type error in the literal in the vocabulary of brackets
 /// (`Reason::ListElement`) rather than of an application the user did not write. It
 /// is carried on the node through the typer's term and the IR, as
 /// [`CaseForm`](crate::ir::CaseForm) is; only the typer reads it, and no backend does.
@@ -6036,7 +6037,7 @@ fn unparsed_values(source: &parser::Module) -> HashMap<Name, Vec<NodeSpan>> {
 ///
 /// `Nil` and each outermost application is given the literal's span, since neither was
 /// written anywhere narrower; the `Cons` of an element, and its application to that
-/// element, are given the element's, which is where a type error in the chain is blamed.
+/// element, are given the element's, which is where an element that disagrees is blamed.
 fn list_literal(
     span: NodeSpan,
     elements: Vec<Expression>,
