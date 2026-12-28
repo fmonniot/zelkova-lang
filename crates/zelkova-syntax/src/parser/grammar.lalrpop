@@ -503,8 +503,11 @@ ConsPattern: Pattern = {
 // token, reported at that operator: the grammar has no other use for one there. `expected`
 // is empty, because this action cannot say what the position takes: `::` is one of it, and
 // so are whichever of `->`, `,`, `)` and the rest the surrounding pattern ends with, which
-// only the parser's own state knows. A list naming `::` alone would send the user to the
-// wrong fix, so the diagnostic leaves its note out (`Error::diagnostic`).
+// only the parser's own state knows. The empty list is what `parser::expecting_a_cons`
+// knows this error by, and it fills the list in.
+//
+// The action runs once the token after the operator is read, and only when a pattern can
+// begin with it. In `a ++ ->` it is the `->` that is unexpected (`ERR-46`).
 ConsSeparator: () = {
     <l:@L> <operator: "op"> <r:@R> =>? {
         if operator == "::" {

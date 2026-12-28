@@ -9,6 +9,7 @@
 
 use super::support::*;
 use codespan_reporting::files::SimpleFile;
+use zelkova_syntax::parser::layout::LayoutError;
 use zelkova_syntax::parser::tokenizer::Token;
 use zelkova_syntax::parser::*;
 use zelkova_syntax::position::{BytePos, Span};
@@ -749,34 +750,239 @@ fn a_cons_is_a_head_in_parentheses() {
 /// when there is no cons form: `xs ++ ys ->` is not a pattern. `::` is the one operator the
 /// pattern grammar reads, and is read by its spelling and not looked up.
 ///
-/// **Known gap:** the error carries no expected tokens. The check runs in an action, which
-/// cannot say whether the position takes `->`, `,`, `)` or something else beside `::`, and
-/// a list naming `::` alone would point at the wrong fix (`1 + 2 ->` needs a `->`, not a
-/// cons). Before the cons form this error listed what the position takes
-/// (`ERR-35`).
+/// The error lists what the position takes, with `::` for the operator: the `->` that ends
+/// the branch, and what an argument of `Foo` may begin with.
 ///
 /// Mutation-checked by dropping the comparison in `ConsSeparator` so that any operator is
-/// accepted: `xs ++ ys` parses as a cons and the test goes red. And by naming `::` in
-/// `expected`: the last assertion goes red.
+/// accepted: `xs ++ ys` parses as a cons and the test goes red. And by having
+/// `expecting_a_cons` leave the error it is given alone, or `with_the_cons` leave `op` in
+/// the list: the lists go red.
 #[test]
 fn only_a_double_colon_is_a_cons() {
-    let source = indoc::indoc! {"
-        module Example exposing (f)
+    for (head, operator, expected_there) in [
+        ("first ++ rest", "++", vec!["::", "->"]),
+        ("1 + 2", "+", vec!["::", "->"]),
+        (
+            "Foo ++ y",
+            "++",
+            [&BEGINS_AN_ATOM[..], &["::", ".", "->"]].concat(),
+        ),
+    ] {
+        let source = branch_with_head(head);
+        let (token, position, expected) = rejected_at(&source);
 
-        f xs =
-          case xs of
-            first ++ rest ->
-              One
-    "};
+        assert_eq!(token, Token::Operator(operator.to_owned()), "{head}");
+        assert_eq!(position as usize, offset(&source, operator), "{head}");
+        assert_same_tokens(&expected, &expected_there, head);
+    }
+}
 
-    let (token, position, expected) = rejected_at(source);
+/// The terminals a pattern that is an argument may begin with.
+const BEGINS_AN_ATOM: [&str; 18] = [
+    "lo_ident", "up_ident", "integer", "float", "char", "string", "(", "{", "[", "_", "left",
+    "right", "non", "foreign", "unsafe", "where", "derived", "alias",
+];
 
-    assert_eq!(token, Token::Operator("++".to_owned()));
+/// A module whose only function is a `case` with one branch, headed by `head`.
+fn branch_with_head(head: &str) -> String {
+    format!("module Example exposing (f)\n\nf xs =\n  case xs of\n    {head} -> One\n")
+}
+
+/// Where `needle` first starts in `source`, past the module header.
+fn offset(source: &str, needle: &str) -> usize {
+    let body = source.find("\n\n").expect("the source has a header");
+    body + source[body..].find(needle).expect("the source has it")
+}
+
+/// Assert that `actual` holds the terminals of `wanted`, in any order.
+fn assert_same_tokens(actual: &[String], wanted: &[&str], context: &str) {
+    let mut actual: Vec<&str> = actual.iter().map(String::as_str).collect();
+    let mut wanted = wanted.to_vec();
+    actual.sort_unstable();
+    wanted.sort_unstable();
+    assert_eq!(actual, wanted, "{context}");
+}
+
+/// The note under the error names `::` in the words of the source, and never "an operator".
+///
+/// Mutation-checked by having `with_the_cons` return its argument: both notes say
+/// "an operator".
+#[test]
+fn the_note_after_a_pattern_names_the_double_colon() {
+    let note = |head: &str| {
+        let file = SimpleFile::new("Main.zel".to_owned(), branch_with_head(head));
+        let error = parse(&file).expect_err("the branch has no valid head");
+        error.diagnostic(()).notes
+    };
+
     assert_eq!(
-        position as usize,
-        source.find("++").expect("the source has a `++`")
+        note("1 + 2"),
+        vec!["we were expecting one of the following tokens: `::`, `->`".to_owned()]
     );
-    assert_eq!(expected, Vec::<String>::new());
+    assert_eq!(
+        note("Foo ++ y"),
+        vec![
+            "we were expecting one of the following tokens: a lowercase name, an uppercase name, \
+             an integer, a decimal number, a character literal, a string literal, `::`, `(`, `{`, \
+             `[`, `.` followed by a name, `->`, `_`"
+                .to_owned()
+        ]
+    );
+}
+
+/// Wherever a cons may stand, an operator that is not `::` is reported with the tokens
+/// that would have been read in its place, and with none that would not: each token listed
+/// is tried there, and so is each token that can end a pattern and is not listed.
+///
+/// Mutation-checked by having `expecting_a_cons` answer `["::"]`, or keep the empty list,
+/// for a rejected operator: the first row goes red.
+#[test]
+fn an_operator_in_a_pattern_is_reported_with_what_the_position_takes() {
+    for (body, closers) in [
+        ("f xs =\n  case xs of\n    a ++ b -> One\n", &["->"][..]),
+        ("f xs =\n  case xs of\n    Just a ++ b -> One\n", &["->"]),
+        ("f xs =\n  case xs of\n    a :: b ++ c -> One\n", &["->"]),
+        // The operator starts a line, past the column of the branches and on it.
+        ("f xs =\n  case xs of\n    a\n      ++ b -> One\n", &["->"]),
+        ("f xs =\n  case xs of\n    a\n    ++ b -> One\n", &["->"]),
+        ("f (a ++ b) = One\n", &[")", ","]),
+        ("f (a, b ++ c) = One\n", &[")", ","]),
+        // No tuple has a fourth element.
+        ("f (a, b, c ++ d) = One\n", &[")"]),
+        ("f [a, b ++ c] = One\n", &["]", ","]),
+        ("f { l = a ++ b } = One\n", &["}", ","]),
+        ("f = \\(a ++ b) -> One\n", &[")", ","]),
+        ("f xs =\n  let\n    _ ++ b = xs\n  in\n    One\n", &["="]),
+        // `a` may also be the name of the binding, and take parameters or a signature.
+        (
+            "f xs =\n  let\n    a ++ b = xs\n  in\n    One\n",
+            &["=", ":"],
+        ),
+    ] {
+        let source = format!("module Example exposing (f)\n\n{body}");
+        let at = offset(&source, "++");
+        let (token, position, expected) = rejected_at(&source);
+
+        assert_eq!(token, Token::Operator("++".to_owned()), "{body}");
+        assert_eq!(position as usize, at, "{body}");
+        assert!(expected.iter().any(|terminal| terminal == "::"), "{body}");
+
+        for closer in ["->", ")", "]", "}", ",", "=", ":"] {
+            assert_eq!(
+                expected.iter().any(|terminal| terminal == closer),
+                closers.contains(&closer),
+                "{closer} in {expected:?} for {body}"
+            );
+        }
+
+        for terminal in expected
+            .iter()
+            .map(String::as_str)
+            .chain(["=>", "|", "+", ")", "->"])
+        {
+            let written = match terminal {
+                "lo_ident" => "name",
+                "up_ident" => "Name",
+                "integer" => "1",
+                "float" => "1.5",
+                "char" => "'c'",
+                "string" => "\"s\"",
+                spelled => spelled,
+            };
+            let instead = format!("{}{written}{}", &source[..at], &source[at + 2..]);
+            let file = SimpleFile::new("Main.zel".to_owned(), instead);
+            let read = match parse(&file) {
+                Ok(_) => true,
+                Err(Error::UnexpectedToken { token, .. }) => token.span.start.0 as usize > at,
+                Err(other) => panic!("{terminal} for {body}: {other:?}"),
+            };
+
+            assert_eq!(
+                read,
+                expected.iter().any(|listed| listed == terminal),
+                "{terminal} for {body}"
+            );
+        }
+    }
+}
+
+/// A token that is not an operator is reported with `::` too where a pattern could go on
+/// as a cons, and with any operator where an expression could.
+///
+/// Mutation-checked by dropping the second branch of `expecting_a_cons`: the patterns list
+/// `op`. And by having it name `::` without asking what rejects the operator it tries: the
+/// expressions list `::`.
+#[test]
+fn an_expected_operator_is_a_double_colon_only_in_a_pattern() {
+    for (body, in_a_pattern) in [
+        ("f xs =\n  case xs of\n    Just y => y\n", true),
+        ("f xs =\n  case xs of\n    1 - 2 -> One\n", true),
+        ("f xs =\n  case xs of\n    first\n", true),
+        ("f (a => b) = One\n", true),
+        ("f = (x => y)\n", false),
+        ("f = \\x -> x = y\n", false),
+        ("f xs =\n  case xs of\n    a -> b = c\n", false),
+    ] {
+        let source = format!("module Example exposing (f)\n\n{body}");
+        let (_, _, expected) = rejected_at(&source);
+        let lists = |wanted: &str| expected.iter().any(|terminal| terminal == wanted);
+
+        assert_eq!(lists("::"), in_a_pattern, "{expected:?} for {body}");
+        assert_eq!(lists("op"), !in_a_pattern, "{expected:?} for {body}");
+    }
+}
+
+/// Each operator in a pattern is one error, and the declarations around it are still read.
+///
+/// Mutation-checked by accepting any operator in `ConsSeparator`: nothing fails.
+#[test]
+fn an_operator_in_a_pattern_is_one_error() {
+    let source = indoc::indoc! {"
+        module Example exposing (..)
+
+        f (a ++ b) = One
+
+        g = One
+
+        h xs =
+          case xs of
+            1 + 2 + 3 -> One
+            a ++ b -> One
+    "};
+    let file = SimpleFile::new("Main.zel".to_owned(), source.to_owned());
+    let parsed = parse_recovering(&file);
+
+    assert_eq!(parsed.failures.len(), 2, "{:?}", parsed.failures);
+    let module = parsed.module.expect("the header parses");
+    assert!(module.functions.iter().any(|f| f.name == name("g")));
+}
+
+/// A line that continues the one above it is still explained as the layout mistake it is
+/// when it holds a cons pattern.
+///
+/// Mutation-checked by having `expecting_a_cons` keep only `::` of the list it returns:
+/// the indented declaration is an unexpected `=`.
+#[test]
+fn a_line_with_a_cons_pattern_keeps_its_layout_explanation() {
+    let error = |body: &str| {
+        let source = format!("module Example exposing (f)\n\n{body}");
+        parse(&SimpleFile::new("Main.zel".to_owned(), source)).expect_err("a layout mistake")
+    };
+
+    let declaration = error("f = One\n  g (a :: b) = a\n");
+    assert!(
+        matches!(
+            declaration,
+            Error::Layout(LayoutError::IndentedDeclaration { .. })
+        ),
+        "{declaration:?}"
+    );
+
+    let branch = error("f xs =\n  case xs of\n    [] -> One\n      a :: b -> a\n");
+    assert!(
+        matches!(branch, Error::Layout(LayoutError::MisalignedBranch { .. })),
+        "{branch:?}"
+    );
 }
 
 /// `let first :: rest = xs in first` reads the cons as a destructuring binding's
