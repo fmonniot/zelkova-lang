@@ -602,3 +602,154 @@ fn a_leading_pipe_is_rejected_on_the_pipe() {
     let pipe = source.find("| X").unwrap();
     assert_eq!(range, pipe..pipe + 1);
 }
+
+/// Every syntax error of `body`, once it has a module header: its message, and the source
+/// from its primary label to the end of that line.
+fn rejections(body: &str) -> Vec<(String, String)> {
+    use codespan_reporting::files::SimpleFile;
+
+    let source = format!("module Main exposing (..)\n\n{body}");
+    let file = SimpleFile::new("test".to_owned(), source.clone());
+    parse_recovering(&file)
+        .failures
+        .iter()
+        .map(|failure| {
+            let diagnostic = failure.error.diagnostic(());
+            let from = &source[diagnostic.labels[0].range.start..];
+            let line = from.lines().next().unwrap_or_default();
+            (diagnostic.message, line.to_owned())
+        })
+        .collect()
+}
+
+/// Assert that `body` has one syntax error, `message`, on the source `at` ends its line with.
+fn assert_rejection(body: &str, message: &str, at: &str) {
+    assert_eq!(
+        rejections(body),
+        vec![(message.to_owned(), at.to_owned())],
+        "{body}"
+    );
+}
+
+/// `ERR-21`: four or more types in parentheses with no `=>` after them are one error, on
+/// the `,` before the fourth, wherever a context could have stood, and nothing after them
+/// is read first.
+///
+/// Mutation-checked by deleting `ConstrainedType`'s `UnfollowedList` alternative: each is
+/// then an unexpected token after the `)`. Moving the `AfterList?` beside
+/// `UnfollowedList` to the end of it turns the case with a second long tuple red, and
+/// deleting an alternative of `AfterList` the case where that token follows.
+#[test]
+fn a_long_tuple_type_where_a_context_could_stand_is_one_error_on_its_fourth_comma() {
+    let four = "a tuple has two or three elements, this one has 4";
+
+    for (body, at) in [
+        ("f : (Int, Int, Int, Int)", ", Int)"),
+        ("f : (Int, Int, Int, Int) Int\n", ", Int) Int"),
+        ("f : (Int, Int, Int, Int)\n  -> Int\n", ", Int)"),
+        ("f : (Int, Int, Int, Int) ->\n", ", Int) ->"),
+        (
+            "f : (Int, Int, Int, Int) -> (Int, Int, Int, Char)\n",
+            ", Int) -> (Int, Int, Int, Char)",
+        ),
+        ("f : (Int, Int, Int, Int) -> 3\n", ", Int) -> 3"),
+        ("f : (Int, Int, Int, Int) = 1\n", ", Int) = 1"),
+        ("f : (Int, Int, Int, Int), Int\n", ", Int), Int"),
+        ("f : (Int, Int, Int, Int)) -> Int\n", ", Int)) -> Int"),
+        ("f : (Int, Int, Int, Int) | Int\n", ", Int) | Int"),
+        (
+            "f =\n  let\n    k : (Int, Int, Int, Int)\n    k = 1\n  in\n  k\n",
+            ", Int)",
+        ),
+        (
+            "class Foo a where\n  x : (Int, Int, Int, Int)\n  y : Int\n",
+            ", Int)",
+        ),
+        ("class (A, B, C, D) where\n  y : Int\n", ", D) where"),
+        ("instance (A, B, C, D) where\n  derived\n", ", D) where"),
+        // One entry that is no constraint settles it.
+        ("f : (Eq a, Eq b, Eq c, Int) -> Int\n", ", Int) -> Int"),
+    ] {
+        assert_rejection(body, four, at);
+    }
+
+    assert_rejection(
+        "f : (Int, Int, Int, Int, Int) -> Int\n",
+        "a tuple has two or three elements, this one has 5",
+        ", Int, Int) -> Int",
+    );
+}
+
+/// `ERR-21`: where no context can stand, a tuple type is rejected at the fourth element's
+/// `,` as an unexpected token.
+///
+/// Mutation-checked by adding the `Type` alternative
+/// `QualTypeIdent "(" Type "," Type "," Type "," Type ")"`, with which the constructor's
+/// argument parses.
+#[test]
+fn a_long_tuple_type_where_no_context_can_stand_is_an_unexpected_comma() {
+    for body in [
+        "type U = U (Int, Int, Int, Int)\n",
+        "type alias V = (Int, Int, Int, Int)\n",
+        "f : Int -> (Int, Int, Int, Int)\n",
+    ] {
+        assert_rejection(body, "unexpected token: `,`", ", Int)");
+    }
+}
+
+/// `ERR-21`: when every entry reads as a constraint, the list may be a context with its
+/// `=>` forgotten or a tuple type, and the message does not pick one. With the `=>`, it
+/// parses.
+///
+/// Mutation-checked by building every `Error::LongTypeList` with `maybe_constraints: false`.
+#[test]
+fn a_long_list_of_constraints_with_no_arrow_is_not_called_a_tuple() {
+    let message = "a list of 4 is too long for a tuple, and no `=>` follows it";
+
+    for (body, at) in [
+        ("f : (Eq a, Eq b, Eq c, Eq d) a -> b\n", ", Eq d) a -> b"),
+        ("f : (Eq a, Eq b, Eq c, Eq d) -> b\n", ", Eq d) -> b"),
+        ("f : (Maybe a, Maybe b, Maybe c, Maybe d)\n", ", Maybe d)"),
+        (
+            "instance (Eq a, Eq b, Eq c, Eq d) Eq (F a) where\n  derived\n",
+            ", Eq d) Eq (F a) where",
+        ),
+    ] {
+        assert_rejection(body, message, at);
+    }
+
+    assert_eq!(
+        rejections("f : (Eq a, Eq b, Eq c, Eq d) => a -> b\n"),
+        vec![]
+    );
+}
+
+/// `ERR-21`: a syntax error inside a long run is reported as what it is, and one in another
+/// declaration is reported beside the long tuple's.
+///
+/// Mutation-checked by making `Error::from` turn every unexpected token into an
+/// `Error::LongTypeList`.
+#[test]
+fn a_long_tuple_type_hides_no_other_syntax_error() {
+    assert_rejection(
+        "f : (Int, Int, Int, 3, Int) -> Int\n",
+        "unexpected token: `3`",
+        "3, Int) -> Int",
+    );
+    assert_rejection(
+        "f : (Int, Int, Int, Int\nf = 1\n",
+        "unexpected token: the end of the block",
+        "f = 1",
+    );
+
+    assert_eq!(
+        rejections("f : (Int, Int, Int, Int)\nf = 1\n\ng = 1 }\n"),
+        vec![
+            (
+                "a tuple has two or three elements, this one has 4".to_owned(),
+                ", Int)".to_owned()
+            ),
+            ("unexpected token: `}`".to_owned(), "}".to_owned()),
+        ]
+    );
+}

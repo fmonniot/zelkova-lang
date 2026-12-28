@@ -779,20 +779,48 @@ Type: Type = {
 // into a list, and canonicalization is what decides whether each element is shaped
 // like a constraint (`canonical::Error::InvalidConstraint`).
 //
-// A list of four or more has a production of its own, because `AtomicType` has no
-// tuple of that size and must not grow one: from the fourth `,` on, this is the only
-// production still viable, so it builds beside the tuple productions with no
+// A list of four or more has a production of its own, `LongList`, because `AtomicType`
+// has no tuple of that size and must not grow one: from the fourth element's `,` on, this
+// is the only production still viable, so it builds beside the tuple productions with no
 // conflict. Its elements are `Type`s for the same reason the shorter forms are.
+//
+// The last alternative accepts nothing: `UnfollowedList` always fails, and is what reports
+// a long list with no `=>` after it.
 ConstrainedType: (Option<Context>, Type) = {
     <Type> => (None, <>),
     <ctx:Type> "=>" <t:Type> => (Some(Context::from_type(ctx)), t),
-    <l:@L> "(" <a:Type> "," <b:Type> "," <c:Type> "," <d:Type> <rest:("," <Type>)*> ")" <r:@R>
-        "=>" <t:Type> => {
+    <list:LongList> "=>" <t:Type> => (Some(list.0), t),
+    <UnfollowedList> AfterList?,
+}
+
+// Four or more types in parentheses, and where the `,` before the fourth is.
+LongList: (Context, Span<BytePos>) = {
+    <l:@L> "(" <a:Type> "," <b:Type> "," <c:Type> <cl:@L> "," <cr:@R> <d:Type>
+        <rest:("," <Type>)*> ")" <r:@R> => {
         let mut constraints = vec![a, b, c, d];
         constraints.extend(rest);
-        (Some(Context { constraints, span: NodeSpan::new(l, r) }), t)
+        (Context { constraints, span: NodeSpan::new(l, r) }, Span { start: cl, end: cr })
     },
 }
+
+// A `LongList` with no `=>` after it. It is a nonterminal of its own, with what follows
+// outside it, so that it is reduced, and fails, before that is read.
+UnfollowedList: (Option<Context>, Type) = {
+    <list:LongList> =>? Err(ParseError::User {
+        error: Error::long_type_list(&list.0, list.1),
+    }),
+}
+
+// What may be written after a `LongList` for `UnfollowedList` to be what fails, beside the
+// end of the annotation. It is never read: it is only what the reduction may look ahead to.
+AfterList: () = {
+    Type => (),
+    "->" => (),
+    "=" => (),
+    "|" => (),
+    "," => (),
+    ")" => (),
+};
 
 // `@L`/`@R` are captured *inside* each declaration production, never around the
 // `Decl` wrapper. `Decl`'s alternatives are `"open block" <X> "close block"` and the

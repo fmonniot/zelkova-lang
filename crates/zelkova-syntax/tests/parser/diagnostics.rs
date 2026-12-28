@@ -52,8 +52,10 @@ fn rejection_notes(body: &str) -> Vec<String> {
 #[test]
 fn an_expected_symbol_is_quoted_as_written() {
     assert_eq!(
-        rejection_notes("f : (Int, Int, Int, Int)\nf = 1\n"),
-        vec!["we were expecting one of the following tokens: `=>`".to_owned()]
+        rejection_notes("f : Int |\n"),
+        vec![
+            "we were expecting one of the following tokens: the end of the block, `=>`".to_owned()
+        ]
     );
     assert_eq!(
         rejection_notes("f = (1 2\n"),
