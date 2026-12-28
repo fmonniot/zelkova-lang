@@ -1,0 +1,10 @@
+# As `package_transitive_union_mismatch`, but this package's own module is
+# `AcmeWidgets.Size`, the words `acme-widgets`' `Size` would otherwise be written in.
+name = "package-transitive-union-namespace-taken"
+version = "0.1.0"
+private-modules = []
+
+[dependencies.acme-mid]
+path = "../dep_mid"
+
+[test-dependencies]

@@ -145,7 +145,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-38 | bug | high | closed 2026-09-27 | A parameterless binding that reaches another only through a function it calls is not ordered after it |
 | BUG-39 | bug | medium | closed 2026-09-23 | A function parameter pattern other than a variable or `_` is never type checked |
 | BUG-40 | bug | high | closed 2026-09-27 | Two same-named modules from different packages emit colliding local import bindings |
-| [BUG-41](bug-41.md) | bug | low | open | A union reached only transitively has no spelling, and `Spellings::spell` falls back to a name that can still collide |
+| BUG-41 | bug | low | closed 2026-12-27 | A union reached only transitively has no spelling, and `Spellings::spell` falls back to a name that can still collide |
 | [BUG-42](bug-42.md) | bug | low | open | A module-name collision with a test-dependency's module is found only after `src/` checks |
 | BUG-43 | bug | high | closed 2026-09-28 | A call to another module's function of two or more parameters is emitted one argument at a time against a plain n-ary function |
 | BUG-44 | bug | medium | closed 2026-10-05 | `Float` arithmetic aborts at the `Int` facade's boundary check |
@@ -209,6 +209,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-44](err-44.md) | task | — | open | A mistyped bare accessor body gets no caret of its own |
 | [ERR-45](err-45.md) | task | — | open | A mistyped `let` body is blamed across the whole `let` |
 | [ERR-46](err-46.md) | task | — | open | An operator in a pattern with no pattern after it is not what the error points at |
+| [ERR-47](err-47.md) | task | — | open | The specialisation-limit note writes two types of one name alike |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |

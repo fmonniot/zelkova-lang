@@ -1,0 +1,7 @@
+module App exposing (f)
+
+import AcmeGadgetsMid.Lib
+import AcmeMid.Lib
+
+
+f = AcmeGadgetsMid.Lib.keep AcmeMid.Lib.size

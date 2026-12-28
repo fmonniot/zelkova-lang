@@ -1,0 +1,9 @@
+# `acme-gadgets`' counterpart of `dep_mid`.
+name = "acme-gadgets-mid"
+version = "0.1.0"
+private-modules = []
+
+[dependencies.acme-gadgets]
+path = "../dep_gadgets"
+
+[test-dependencies]

@@ -1,0 +1,7 @@
+module Lib exposing (keep)
+
+import AcmeGadgets.Size
+
+
+keep : AcmeGadgets.Size.Size -> AcmeGadgets.Size.Size
+keep size = size

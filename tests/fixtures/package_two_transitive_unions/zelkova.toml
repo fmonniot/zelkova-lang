@@ -1,0 +1,12 @@
+# Reaches `acme-widgets`' `Size.Size` and `acme-gadgets`', and can import neither.
+name = "package-two-transitive-unions"
+version = "0.1.0"
+private-modules = []
+
+[dependencies.acme-gadgets-mid]
+path = "../dep_gadgets_mid"
+
+[dependencies.acme-mid]
+path = "../dep_mid"
+
+[test-dependencies]

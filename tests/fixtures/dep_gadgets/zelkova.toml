@@ -1,0 +1,8 @@
+# A second package declaring a `Size.Size`, beside `acme-widgets`'.
+name = "acme-gadgets"
+version = "0.1.0"
+private-modules = []
+
+[dependencies]
+
+[test-dependencies]
