@@ -587,7 +587,12 @@ where
             };
         }
 
-        let Error::UnexpectedToken { token, expected } = error else {
+        let Error::UnexpectedToken {
+            token,
+            expected,
+            keywords,
+        } = error
+        else {
             return error;
         };
         let explained = match &self.top_level_continuation {
@@ -616,7 +621,11 @@ where
 
         match explained {
             Some(error) => error.into(),
-            None => Error::UnexpectedToken { token, expected },
+            None => Error::UnexpectedToken {
+                token,
+                expected,
+                keywords,
+            },
         }
     }
 

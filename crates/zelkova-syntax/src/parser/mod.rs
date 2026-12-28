@@ -209,7 +209,8 @@ fn parse_chunks(source: &str) -> Chunked {
 
     // A source with no tokens at all still has a header to fail, at its end.
     let header_chunk = chunks.next().unwrap_or_else(|| chunk::Chunk::empty(end));
-    let header = match parse_chunk(&header_chunk, |tokens| {
+    let in_facade = header_chunk.opens_facade();
+    let header = match parse_chunk(&header_chunk, in_facade, |tokens| {
         grammar::HeaderParser::new().parse(tokens)
     }) {
         Ok((header, header_declarations)) => {
@@ -226,18 +227,20 @@ fn parse_chunks(source: &str) -> Chunked {
 
     for chunk in chunks {
         let result = if chunk.opens_import() && !declared_something {
-            parse_chunk(&chunk, |tokens| grammar::ImportsParser::new().parse(tokens)).map(
-                |chunk_imports| {
-                    imports.extend(chunk_imports);
-                },
-            )
+            parse_chunk(&chunk, in_facade, |tokens| {
+                grammar::ImportsParser::new().parse(tokens)
+            })
+            .map(|chunk_imports| {
+                imports.extend(chunk_imports);
+            })
         } else {
             declared_something |= !chunk.opens_import();
-            parse_chunk(&chunk, |tokens| grammar::DeclsParser::new().parse(tokens)).map(
-                |chunk_declarations| {
-                    declarations.extend(chunk_declarations);
-                },
-            )
+            parse_chunk(&chunk, in_facade, |tokens| {
+                grammar::DeclsParser::new().parse(tokens)
+            })
+            .map(|chunk_declarations| {
+                declarations.extend(chunk_declarations);
+            })
         };
 
         if let Err(error) = result {
@@ -264,9 +267,13 @@ type LayoutItem = Result<(BytePos, tokenizer::Token, BytePos), Error>;
 /// answers the other question it asks.
 ///
 /// Before that, [`expecting_a_cons`] corrects what the error says it expected, which takes
-/// at most one more parse of the chunk, up to the rejected token.
+/// at most one more parse of the chunk, up to the rejected token. If the error is still the
+/// grammar's once the layout pass has had its say, [`naming_the_keywords`] says which of the
+/// soft keywords it expected are keywords there, which takes at most three more. `in_facade`
+/// is whether the module is a `module foreign`, which only that function reads.
 fn parse_chunk<T>(
     chunk: &chunk::Chunk,
+    in_facade: bool,
     entry: impl Fn(
         &mut dyn Iterator<Item = LayoutItem>,
     ) -> Result<T, ParseError<BytePos, tokenizer::Token, Error>>,
@@ -274,8 +281,8 @@ fn parse_chunk<T>(
     let mut indented = layout::Layout::new(chunk.tokens.iter().cloned(), chunk.end);
 
     entry(&mut indented).map_err(|e| {
-        let error = after_a_name(e.into(), &chunk.tokens);
-        let error = expecting_a_cons(error, |rejected, instead| {
+        let reparse = |rejected: &Spanned<BytePos, tokenizer::Token>,
+                       instead: &[tokenizer::Token]| {
             let start = rejected.span.start;
             let end = rejected.span.end;
             let mut tokens = layout::Layout::new(chunk.tokens.iter().cloned(), chunk.end)
@@ -285,9 +292,11 @@ fn parse_chunk<T>(
                 .chain(instead.iter().map(|token| Ok((start, token.clone(), end))));
 
             entry(&mut tokens).err().map(Error::from)
-        });
+        };
 
-        indented.explain(
+        let error = after_a_name(e.into(), &chunk.tokens);
+        let error = expecting_a_cons(error, reparse);
+        let error = indented.explain(
             error,
             &chunk.tokens,
             |line_start| {
@@ -297,7 +306,9 @@ fn parse_chunk<T>(
                 entry(&mut layout::Layout::new(before.cloned(), line_start)).is_ok()
             },
             |line_start, branch_column| branch_arrow(&chunk.tokens, line_start, branch_column),
-        )
+        );
+
+        naming_the_keywords(error, in_facade, reparse)
     })
 }
 
@@ -333,7 +344,12 @@ fn expecting_a_cons(
         matches!(token, Token::Operator(_)) && expected.is_empty()
     }
 
-    let Error::UnexpectedToken { token, expected } = error else {
+    let Error::UnexpectedToken {
+        token,
+        expected,
+        keywords,
+    } = error
+    else {
         return error;
     };
 
@@ -348,6 +364,7 @@ fn expecting_a_cons(
             Some(Error::UnexpectedToken {
                 token: rejected,
                 expected: none,
+                ..
             }) if rejected_by_the_cons(&rejected.value, &none) => with_the_cons(expected),
             _ => expected,
         }
@@ -355,7 +372,80 @@ fn expecting_a_cons(
         expected
     };
 
-    Error::UnexpectedToken { token, expected }
+    Error::UnexpectedToken {
+        token,
+        expected,
+        keywords,
+    }
+}
+
+/// `error`, with the soft keywords that are a keyword where the rejected token stands, and
+/// not only a lowercase name, in its `keywords`.
+///
+/// The expected tokens do not tell the two apart: a soft keyword is among them for either
+/// reason. Where they hold no `lo_ident` there is nothing to tell, and this asks nothing.
+///
+/// `derived` (in a class or instance body) and `where` (after a class or instance head) are
+/// told apart by the grammar. `reparse`, which is [`expecting_a_cons`]'s, puts the word in
+/// place of the rejected token with a token no production reads after it, and the error
+/// lists what may follow the word. That is what may follow any lowercase name unless the
+/// word is also a keyword there. It takes one parse for each of the two words that is
+/// expected and one for the name they are compared with, so three at most.
+///
+/// `unsafe` is not asked about, because the grammar reads the modifier in front of any
+/// signature and it is canonicalization that rejects it on all but a facade's own
+/// declarations. So it is a keyword where a declaration may begin, which is where `infix`
+/// may stand, and only `in_facade`. The other soft keywords are a keyword only where no
+/// lowercase name may stand.
+///
+/// As in `expecting_a_cons`, a repeated layout token makes `reparse` stop at the first of
+/// them. That one was accepted, and no layout token is accepted where `derived` or `where`
+/// is a keyword, so the answer is then that neither is one.
+fn naming_the_keywords(
+    error: Error,
+    in_facade: bool,
+    reparse: impl Fn(&Spanned<BytePos, tokenizer::Token>, &[tokenizer::Token]) -> Option<Error>,
+) -> Error {
+    use tokenizer::Token;
+
+    let Error::UnexpectedToken {
+        token, expected, ..
+    } = error
+    else {
+        return error;
+    };
+
+    let expects = |terminal: &str| expected.iter().any(|e| e == terminal);
+    let may_follow = |word: Token| match reparse(&token, &[word, Token::EndOfFile]) {
+        Some(Error::UnexpectedToken { expected, .. }) => Some(expected),
+        _ => None,
+    };
+
+    let mut keywords = vec![];
+    if expects("lo_ident") {
+        let asked: Vec<_> = [("derived", Token::Derived), ("where", Token::Where)]
+            .into_iter()
+            .filter(|(terminal, _)| expects(terminal))
+            .collect();
+        if !asked.is_empty() {
+            let after_a_name = may_follow(Token::LowerIdentifier("a".to_owned()));
+            keywords.extend(
+                asked
+                    .into_iter()
+                    .filter(|(_, word)| may_follow(word.clone()) != after_a_name)
+                    .map(|(terminal, _)| terminal),
+            );
+        }
+        if in_facade && expects("infix") {
+            keywords.push("unsafe");
+        }
+    }
+
+    Error::UnexpectedToken {
+        token,
+        expected,
+        keywords,
+    }
 }
 
 /// `expected`, with the operator terminal replaced by the one operator a pattern takes.

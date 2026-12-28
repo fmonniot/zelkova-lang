@@ -21,6 +21,11 @@ pub enum Error {
     UnexpectedToken {
         token: Spanned<BytePos, Token>,
         expected: Vec<String>, // The kind of token the parser was expecting
+        /// The soft keywords of `expected` that are a keyword here although a lowercase
+        /// name may stand here too, as `parser::naming_the_keywords` finds them. The note
+        /// lists these beside "a lowercase name" and folds the others into it. Empty until
+        /// that function has run.
+        keywords: Vec<&'static str>,
     },
     ExtraToken {
         token: Spanned<BytePos, Token>,
@@ -117,7 +122,11 @@ impl Error {
                 ]),
             // `parser::expecting_a_cons` fills in the list `ConsSeparator` leaves empty. An
             // error whose list is empty all the same has nothing to put in a note.
-            Error::UnexpectedToken { token, expected } => {
+            Error::UnexpectedToken {
+                token,
+                expected,
+                keywords,
+            } => {
                 let diagnostic = Diagnostic::error()
                     .with_message(format!(
                         "unexpected token: {}",
@@ -131,7 +140,7 @@ impl Error {
                 } else {
                     diagnostic.with_notes(vec![format!(
                         "we were expecting one of the following tokens: {}",
-                        describe_expected(expected)
+                        describe_expected(expected, keywords)
                     )])
                 }
             }
@@ -414,7 +423,7 @@ impl Error {
                 ])
                 .with_notes(vec![format!(
                     "we were expecting one of the following tokens here: {}",
-                    describe_expected(expected)
+                    describe_expected(expected, &[])
                 )]),
 
             Error::ExtraToken { token } => Diagnostic::error()
@@ -523,19 +532,20 @@ fn describe_token(token: &Token) -> String {
 /// The list is not shortened, with one exception. Where the state accepts `lo_ident`, the
 /// soft keywords ([`Token::is_soft_keyword_terminal`]) are left out, so a list reads "a
 /// lowercase name" and not that followed by seven bare words, each looking as if it began
-/// something of its own. For `left`, `right`, `non`, `foreign` and `where` that loses
-/// nothing: the grammar accepts each as an ordinary name wherever the state accepts
-/// `lo_ident`. It does lose something for two. In a class or instance body `derived` is
-/// also a keyword, and a declaration's start also accepts the `unsafe` facade modifier, and
-/// the fold hides both from the list (`ERR-41`). A state that does not accept `lo_ident`
-/// is one where such a word is only a keyword (an `infix` declaration's associativity,
-/// say), and it is listed.
-fn describe_expected(expected: &[String]) -> String {
+/// something of its own. One that is in `keywords` stays: it is a keyword in that state
+/// beside being a name, as `derived` is where an instance's body begins, and "a lowercase
+/// name" would not say so. A state that does not accept `lo_ident` is one where such a word
+/// is only a keyword (an `infix` declaration's associativity, say), and it is listed.
+fn describe_expected(expected: &[String], keywords: &[&str]) -> String {
     let names_a_value = expected.iter().any(|terminal| terminal == "lo_ident");
 
     expected
         .iter()
-        .filter(|terminal| !(names_a_value && Token::is_soft_keyword_terminal(terminal)))
+        .filter(|terminal| {
+            !names_a_value
+                || keywords.contains(&terminal.as_str())
+                || !Token::is_soft_keyword_terminal(terminal)
+        })
         .map(|terminal| Token::describe_terminal(terminal))
         .collect::<Vec<_>>()
         .join(", ")
@@ -578,6 +588,7 @@ impl From<ParseError<BytePos, Token, Error>> for Error {
             ParseError::UnrecognizedToken { token, expected } => Error::UnexpectedToken {
                 token: token.into(),
                 expected: unquote_tokens(expected),
+                keywords: Vec::new(),
             },
             ParseError::ExtraToken { token } => Error::ExtraToken {
                 token: token.into(),
@@ -773,6 +784,7 @@ mod tests {
         let unexpected = |expected: Vec<String>| Error::UnexpectedToken {
             token: spanned(BytePos(4), BytePos(6), Token::Operator("++".to_owned())),
             expected,
+            keywords: Vec::new(),
         };
 
         let named = unexpected(vec!["->".to_owned()]).diagnostic(());

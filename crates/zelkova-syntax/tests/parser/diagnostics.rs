@@ -34,9 +34,15 @@ fn integer_overflow_note_states_only_the_64_bit_rule() {
 
 /// The notes of the diagnostic `body` is rejected with, once it has a module header.
 fn rejection_notes(body: &str) -> Vec<String> {
+    rejection_notes_under("module", body)
+}
+
+/// [`rejection_notes`], in a module whose header starts with `header`: `module`, or
+/// `module foreign` for a facade.
+fn rejection_notes_under(header: &str, body: &str) -> Vec<String> {
     let file = SimpleFile::new(
         "test".to_owned(),
-        format!("module Main exposing (..)\n\n{body}"),
+        format!("{header} Main exposing (..)\n\n{body}"),
     );
 
     match parser::parse(&file) {
@@ -219,26 +225,104 @@ fn soft_keywords_are_not_listed_beside_a_lowercase_name() {
     );
 }
 
-/// `ERR-41`, a known limitation and not a goal: the fold of `ERR-40` also hides the keyword
-/// role of a soft keyword that has one in a state listing "a lowercase name". A class or
-/// instance body does not list `derived`, and a declaration's start does not list `unsafe`.
-/// Where `ERR-41` is fixed these lists change, and this test is to change with them.
-/// Mutation-checked with `ERR-40`'s test above: making `describe_expected` keep every
-/// terminal puts the words back, and each assertion here goes red.
+/// `ERR-41`: where a soft keyword is a keyword beside being a name, the list names it next
+/// to "a lowercase name": `derived` at a class member and at the first line of an instance
+/// body, and `where` after a class or instance head whose last type may take one more
+/// argument. A token that is rejected anywhere else in those bodies lists no keyword, since
+/// `derived` is only a name there.
+/// Mutation-checked by having `naming_the_keywords` return its argument (every row that
+/// lists a word goes red), by dropping `derived` or `where` from the words it asks about
+/// (its rows go red), and by keeping each asked word without comparing it (the rows
+/// that list no keyword go red).
 #[test]
-fn the_fold_hides_the_keyword_role_of_derived_and_unsafe() {
-    assert_eq!(
-        rejection_notes("1\n"),
-        vec!["we were expecting one of the following tokens: a lowercase name, `type`, `infix`, `class`, `instance`".to_owned()]
-    );
-    assert_eq!(
-        rejection_notes("class Eq a where\n  1\n"),
-        vec!["we were expecting one of the following tokens: a lowercase name".to_owned()]
-    );
-    assert_eq!(
-        rejection_notes("instance Eq (Box a) where\n  1\n"),
-        vec!["we were expecting one of the following tokens: a lowercase name".to_owned()]
-    );
+fn a_keyword_is_listed_beside_a_lowercase_name_where_it_is_one() {
+    for (body, listed) in [
+        // Where a member begins, first or not.
+        ("class Eq a where\n  1\n", "a lowercase name, `derived`"),
+        (
+            "class Eq a where\n  eq : a\n  1\n",
+            "a lowercase name, `derived`",
+        ),
+        // `derived` is written already: what follows is the member's name, or the `:` of a
+        // member called `derived`.
+        ("class Eq a where\n  derived 1\n", "a lowercase name, `:`"),
+        // A binding of a derivation.
+        (
+            "class Eq a where\n  derived eq\n    1\n",
+            "a lowercase name",
+        ),
+        (
+            "instance Eq (Box a) where\n  1\n",
+            "a lowercase name, `derived`",
+        ),
+        // A body that has a binding is no longer one that can be `derived`.
+        (
+            "instance Eq (Box a) where\n  eq = 1\n  1\n",
+            "a lowercase name",
+        ),
+        (
+            "class Eq a 1\n",
+            "a lowercase name, an uppercase name, `(`, `{`, `->`, `=>`, `where`",
+        ),
+        (
+            "instance Eq (Box a) 1\n",
+            "a lowercase name, an uppercase name, `(`, `{`, `->`, `=>`, `where`",
+        ),
+        // Inside the head's parentheses, and in a union's parameters, `where` is no keyword.
+        (
+            "instance Eq (1\n",
+            "a lowercase name, an uppercase name, `(`, `)`, `{`",
+        ),
+        ("type T a )\n", "a lowercase name, `=`"),
+    ] {
+        for header in ["module", "module foreign"] {
+            assert_eq!(
+                rejection_notes_under(header, body),
+                vec![format!(
+                    "we were expecting one of the following tokens: {listed}"
+                )],
+                "{header}: {body:?}"
+            );
+        }
+    }
+}
+
+/// `ERR-41`: `unsafe` is listed where a declaration of a facade begins, and nowhere else: an
+/// ordinary module, a class or instance body, a `let` and an expression all take the word,
+/// but only as a name or to reject it. The facade's header chunk is one row, since the
+/// tokens before a module's first declaration are parsed with the header, and a declaration
+/// after another is the next.
+/// Mutation-checked by dropping `in_facade` from `naming_the_keywords`'s condition (the
+/// ordinary module goes red), by dropping the `infix` half of it (the `let` and the
+/// expression go red), and by dropping the `unsafe` branch (the facade goes red).
+#[test]
+fn unsafe_is_listed_only_where_a_facade_declares() {
+    let declaration = "a lowercase name, `type`, `infix`, `class`, `instance`";
+    let pattern = "a lowercase name, an uppercase name, an integer, a decimal number, a \
+                   character literal, a string literal, `(`, `{`, `[`, `_`";
+    let expression = "a lowercase name, an uppercase name, an integer, a decimal number, a \
+                      character literal, a string literal, `(`, `{`, `[`, a `.name` accessor, \
+                      `\\`, `-`, `case`, `if`, `let`";
+    let in_a_facade = format!("{declaration}, `unsafe`");
+
+    for (header, body, listed) in [
+        ("module", "1\n", declaration),
+        ("module", "type T = A\n1\n", declaration),
+        ("module foreign", "1\n", in_a_facade.as_str()),
+        ("module foreign", "type T = A\n1\n", in_a_facade.as_str()),
+        ("module foreign", "f = let )\n", pattern),
+        ("module foreign", "f =\n", expression),
+        ("module", "f = let )\n", pattern),
+        ("module", "f =\n", expression),
+    ] {
+        assert_eq!(
+            rejection_notes_under(header, body),
+            vec![format!(
+                "we were expecting one of the following tokens: {listed}"
+            )],
+            "{header}: {body:?}"
+        );
+    }
 }
 
 /// `ERR-40`: where the grammar reads a soft keyword only as a keyword, the list has no

@@ -130,7 +130,9 @@ fn a_case_left_without_of_ends_at_the_next_declaration() {
 
     assert_eq!(failures.len(), 1, "got {:?}", failures);
     match &failures[0].error {
-        Error::UnexpectedToken { token, expected } => {
+        Error::UnexpectedToken {
+            token, expected, ..
+        } => {
             assert_eq!(token.value, Token::CloseBlock);
             assert_eq!(token.span.start.0 as usize, g);
             assert_eq!(expected, &vec!["of".to_string()]);
@@ -292,7 +294,9 @@ fn a_stray_column_1_token_is_rejected_as_it_was_before_the_cut() {
 
     assert_eq!(failures.len(), 1, "got {:?}", failures);
     match &failures[0].error {
-        Error::UnexpectedToken { token, expected } => {
+        Error::UnexpectedToken {
+            token, expected, ..
+        } => {
             assert_eq!(token.value, Token::RPar);
             assert_eq!(token.span.start.0 as usize, stray);
             assert!(

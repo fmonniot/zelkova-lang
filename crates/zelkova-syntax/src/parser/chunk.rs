@@ -101,6 +101,25 @@ impl Chunk {
         )
     }
 
+    /// Whether this chunk is the header of a facade, `module foreign …`, read off its first
+    /// two items alone, so that it answers for a header that does not parse too.
+    pub(crate) fn opens_facade(&self) -> bool {
+        matches!(
+            self.tokens.as_slice(),
+            [
+                Ok(Spanned {
+                    value: Token::Module,
+                    ..
+                }),
+                Ok(Spanned {
+                    value: Token::Foreign,
+                    ..
+                }),
+                ..
+            ]
+        )
+    }
+
     /// The value this chunk is a declaration of, read off its first item alone: the name
     /// of a `LowerIdentifier` there, and `None` for any other first item, a tokenizer
     /// error included. Only a declaration chunk is asked; the header is not.

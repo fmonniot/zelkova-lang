@@ -262,8 +262,9 @@ impl Token {
     /// terminal's own name are not spellings at all, and the rest are not names.
     ///
     /// An unexpected-token note uses it to leave these words out of a list that also holds
-    /// `lo_ident`, where "a lowercase name" already covers them; a list without `lo_ident`
-    /// is a position where the word is a keyword, and keeps it.
+    /// `lo_ident`, where "a lowercase name" already covers them, but for one that is a
+    /// keyword there as well; a list without `lo_ident` is a position where the word is a
+    /// keyword, and keeps it.
     pub(crate) fn is_soft_keyword_terminal(terminal: &str) -> bool {
         let mut tokens = make_tokenizer(terminal);
         match (tokens.next(), tokens.next()) {
