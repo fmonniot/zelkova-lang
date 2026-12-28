@@ -383,6 +383,10 @@
 //! - **A destructuring binding** is the `const` of the value it takes apart, `$let1`, and
 //!   then one `const` per variable that reads its part, `const x = $let1[0];`. Nothing is
 //!   tested, because canonicalization has rejected a pattern that can fail.
+//! - **A function of no arguments that a tail call jumps to**, which the
+//!   `ir::tail` module's doc comment is the account of, is a labelled
+//!   block and the function's body after it, and no function unless something else names it
+//!   (`Emitter::jumping_let`).
 //!
 //! A `let`-bound function is n-ary like a declaration, and a call that supplies all of its
 //! arguments is a direct call; the IR records no arity for a local name, so the emitter keeps
@@ -874,7 +878,8 @@ const RESERVED: &[&str] = &[
 ///   `$loop1`, … ([`loop_parameter`]), one per parameter too; and, inside a union predicate or
 ///   conversion, `$v0`, `$v1`, … for the value and `$p0`, `$p1`, … for the predicates or the
 ///   conversions of the union's type variables: a `$` and a word that is not in
-///   [`RESERVED`], and no other `$`;
+///   [`RESERVED`], and no other `$`. The `$jump0`, `$jump1`, … of [`Emitter::jumping_let`] are
+///   labels, which JavaScript keeps apart from every other name;
 /// - a union predicate, [`predicate`]: `$is`, then the same segments as a hoisted
 ///   constructor's, so its second segment is a package — lowercase, where the second
 ///   segment of a hoisted constructor, even of a package named `is`, is a module's and
@@ -1605,6 +1610,8 @@ pub fn emit(
         errors,
         declaration: None,
         loop_parameters: 0,
+        labels: Vec::new(),
+        read: BTreeSet::new(),
         locals: HashMap::new(),
         hidden: BTreeSet::new(),
     };
@@ -2568,6 +2575,11 @@ struct Emitter {
     /// many arguments a marked call has to supply to be a `continue` (see
     /// [`Emitter::binding`]). Nought outside a declaration that loops.
     loop_parameters: usize,
+    /// The labelled blocks being written inside the loop, outermost first
+    /// ([`Emitter::jumping_let`]).
+    labels: Vec<Label>,
+    /// The names of the locals the emitted text has read or called.
+    read: BTreeSet<String>,
     /// The locals in scope, by the name the IR gives each: a parameter, a pattern's variable
     /// or a name a `let` binds, put here by [`Emitter::scoped`]. A `let`-bound function is here
     /// with how many parameters it is emitted with, and any other local with `None`, since it
@@ -2576,6 +2588,15 @@ struct Emitter {
     /// The declarations of this module that the emitted text reads by their second name
     /// ([`Emitter::top_level`]).
     hidden: BTreeSet<Name>,
+}
+
+/// A labelled block being written, which a marked call of `function` breaks out of.
+struct Label {
+    name: String,
+    /// The `let`-bound function whose body stands right after the block.
+    function: String,
+    /// Whether a call has broken out of it.
+    reached: bool,
 }
 
 impl Emitter {
@@ -2767,7 +2788,9 @@ impl Emitter {
     /// One with a marked call is taken apart along the positions the mark passes through:
     /// an `if` becomes an `if` statement, a `case` becomes the statements of its decision
     /// tree ([`Emitter::case_statements`]), a `let` becomes a block whose last statements are
-    /// those of the expression after `in`, and a marked call becomes [`Emitter::tail_call`].
+    /// those of the expression after `in`, and a marked call becomes [`Emitter::tail_call`]. Where
+    /// a marked call is of the function the `let` binds, that function's body is on the path too
+    /// ([`Emitter::jumping_let`]).
     /// [`has_tail_call`] reads the same four, which is what keeps the two in step.
     fn tail(&mut self, term: &TypedTerm, depth: usize) -> String {
         let pad = "  ".repeat(depth);
@@ -2840,6 +2863,15 @@ impl Emitter {
         tail: bool,
     ) -> String {
         let bindings: Vec<&TypedLetTerm> = groups.iter().flatten().collect();
+        if tail
+            && let [binding] = bindings.as_slice()
+            && let (parameters, value) = local_function(&binding.value)
+            && parameters == ["_"]
+            && has_tail_call(value)
+        {
+            return self.jumping_let(&binding.binder.name, value, body, depth);
+        }
+
         let names = bindings
             .iter()
             .map(|binding| {
@@ -2888,6 +2920,70 @@ impl Emitter {
             } else {
                 emitter.returned(body, depth)
             });
+            statements.join("\n")
+        })
+    }
+
+    /// A `let` on the path to a marked call whose one binding is the function `name` of no
+    /// arguments, `value`, that marked calls jump to, as the statements of its block at `depth`:
+    ///
+    /// ```text
+    /// $jump0: {
+    ///   <the expression after `in`, a marked call of the function being `break $jump0;`>
+    /// }
+    /// <the function's body>
+    /// ```
+    ///
+    /// Both are written by [`Emitter::tail`]: every path of the labelled block that does not
+    /// `break` out of it `return`s or `continue`s, so the function's body is reached by those
+    /// calls alone, and a marked call in it still reaches the loop. With no such call there is
+    /// neither the label nor that body. Labels nest and a label is not a binding, so the count of
+    /// the ones open is enough to name each. A use of the function that is not a jump needs the
+    /// function, which is then declared ahead of them, as it is where nothing jumps to it.
+    fn jumping_let(
+        &mut self,
+        name: &str,
+        value: &TypedTerm,
+        body: &TypedTerm,
+        depth: usize,
+    ) -> String {
+        let pad = "  ".repeat(depth);
+        let read_outside = self.read.remove(name);
+
+        self.scoped(vec![(name.to_owned(), Some(1))], |emitter| {
+            emitter.labels.push(Label {
+                name: format!("$jump{}", emitter.labels.len()),
+                function: name.to_owned(),
+                reached: false,
+            });
+            let body = emitter.tail(body, depth + 1);
+            let label = emitter.labels.pop().filter(|label| label.reached);
+            let jumped_to = label.map(|label| (label.name, emitter.tail(value, depth)));
+
+            let mut statements = Vec::new();
+            if emitter.read.contains(name) || jumped_to.is_none() {
+                let errors = emitter.errors.len();
+                let value = emitter.returned(value, depth + 1);
+                if jumped_to.is_some() {
+                    // What is refused in `value` was refused as it was written above.
+                    emitter.errors.truncate(errors);
+                }
+                statements.push(format!(
+                    "{pad}function {}({}) {{\n{value}\n{pad}}}",
+                    mangle(name),
+                    wildcard(0)
+                ));
+            }
+            if read_outside {
+                emitter.read.insert(name.to_owned());
+            }
+            match jumped_to {
+                Some((label, value)) => {
+                    statements.push(format!("{pad}{label}: {{\n{body}\n{pad}}}"));
+                    statements.push(value);
+                }
+                None => statements.push(format!("{pad}{{\n{body}\n{pad}}}")),
+            }
             statements.join("\n")
         })
     }
@@ -2979,6 +3075,9 @@ impl Emitter {
     /// A call that supplies a number of arguments other than the loop's parameters — which
     /// the mark does not allow — is emitted as the call it is, so that a disagreement
     /// between the two passes costs the stack and not the answer.
+    ///
+    /// A marked call of a function a `let` binds is a `break` out of the block that function's
+    /// body follows ([`Emitter::jumping_let`]).
     fn tail_call(&mut self, term: &TypedTerm, depth: usize) -> String {
         let pad = "  ".repeat(depth);
 
@@ -2989,6 +3088,22 @@ impl Emitter {
             head = fun;
         }
         arguments.reverse();
+
+        if let TypedTermKind::Identifier { reference, .. } = &head.kind
+            && reference.kind == ReferenceKind::Local
+        {
+            let label = self
+                .labels
+                .iter_mut()
+                .rfind(|label| label.function == reference.name);
+            return match label {
+                Some(label) => {
+                    label.reached = true;
+                    format!("{}break {};", pad, label.name)
+                }
+                None => format!("{}return {};", pad, self.expression(term)),
+            };
+        }
 
         if arguments.len() != self.loop_parameters {
             return format!("{}return {};", pad, self.expression(term));
@@ -3323,10 +3438,13 @@ impl Emitter {
     /// A name used as a value rather than called.
     fn value(&mut self, name: &str, kind: &ReferenceKind, span: NodeSpan) -> String {
         match kind {
-            ReferenceKind::Local => match self.locals.get(name).copied().flatten() {
-                Some(arity) if arity >= 2 => self.curry(&mangle(name), arity),
-                _ => mangle(name),
-            },
+            ReferenceKind::Local => {
+                self.read.insert(name.to_owned());
+                match self.locals.get(name).copied().flatten() {
+                    Some(arity) if arity >= 2 => self.curry(&mangle(name), arity),
+                    _ => mangle(name),
+                }
+            }
             ReferenceKind::Specialised(index) => match self.specialisation(*index) {
                 Some((local, arity)) if arity >= 2 => self.curry(&local, arity),
                 Some((local, _)) => local,
@@ -3508,6 +3626,7 @@ impl Emitter {
                         )
                     }
                     ReferenceKind::Local => {
+                        self.read.insert(reference.name.clone());
                         let supplied = self.arguments(&arguments[..=last]);
                         (
                             format!("{}({})", mangle(&reference.name), supplied.join(", ")),
@@ -3854,7 +3973,8 @@ fn holds_lambda(term: &TypedTerm) -> bool {
 /// Whether `term`, in tail position, holds a call the IR marks `self_tail_call`. The mark is
 /// only ever set in tail position, which is reached from the body through an `if`'s arms, a
 /// `case`'s branch bodies and the expression after `in` of a `let`, so those are the positions
-/// read here.
+/// read here. The body of a function a `let` binds can hold a mark too, and is not one of them:
+/// [`Emitter::jumping_let`] asks about it on its own.
 fn has_tail_call(term: &TypedTerm) -> bool {
     match &term.kind {
         TypedTermKind::Apply { self_tail_call, .. } => *self_tail_call,

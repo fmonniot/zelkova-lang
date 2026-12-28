@@ -21,7 +21,9 @@ use zelkova_compiler::ir::{
 use zelkova_compiler::name::{Name, QualName};
 use zelkova_compiler::source::{SourceRoot, load_package_sources};
 use zelkova_compiler::typer::{Type, TypeLiteral};
-use zelkova_compiler::{Interface, PackageName, check_module, check_module_recovering};
+use zelkova_compiler::{
+    CheckedModule, Interface, PackageName, check_module, check_module_recovering,
+};
 use zelkova_syntax::parser;
 
 mod support;
@@ -30,12 +32,16 @@ use support::*;
 
 /// The IR `check_module` produces for `source`, insisting that it checked.
 fn ir_of(source: &str) -> ir::Module {
+    checked_of(source).ir
+}
+
+/// What `check_module` produces for `source`, insisting that it checked.
+fn checked_of(source: &str) -> CheckedModule {
     let parsed = parse_source(source);
     let interfaces = HashMap::from([basics_interface(), char_interface(), maybe_interface()]);
 
     check_module(&test_package(), &interfaces, &parsed)
         .unwrap_or_else(|error| panic!("expected the module to check, got {:?}", error))
-        .ir
 }
 
 /// The one declaration named `name`, or a panic naming what is in the module instead.
@@ -2067,6 +2073,110 @@ fn a_derived_member_answers_each_pair_of_arguments_once() {
     assert_eq!(found, expected, "got {:?}", calls);
 }
 
+/// `comparable_with`, with a `combine` that names the rest of the walk in two branches.
+fn comparable_naming_the_rest_twice_with(declarations: &str) -> String {
+    let once = comparable_with(declarations);
+    let twice = once.replacen(
+        "        _ ->\n          x\n",
+        "        LT ->\n          y\n\n        GT ->\n          x\n",
+        1,
+    );
+    assert_ne!(once, twice, "`combine`'s last branch is there to replace");
+    twice
+}
+
+/// A type of one constructor with `arity` arguments of type `Int`, and its derived instance.
+fn wide(arity: usize) -> String {
+    format!(
+        "type Wide\n  = Wide{}\n\ninstance Comparable Wide where\n  derived\n",
+        " Int".repeat(arity)
+    )
+}
+
+/// The code of a derived member grows with the constructor's arity and not faster, in the
+/// canonical body and in the IR, where `combine` names the rest of the walk twice: each argument
+/// past the first few adds the same number of terms, and is compared in one place.
+///
+/// Mutation-checked by copying the rest at every mention in `Generated::place_combine` (the guard
+/// of its `Rest::Folded` arm made `false`): the arguments of a constructor of three are compared in
+/// six places, and in a constructor of ten in more than a thousand.
+#[test]
+fn a_derived_member_that_names_the_rest_twice_grows_with_the_arity() {
+    let measured = |arity: usize| {
+        let source = comparable_naming_the_rest_twice_with(&wide(arity));
+        let checked = checked_of(&source);
+
+        let instance = &checked.canonical.instances[2];
+        let canonical = format!("{:?}", instance.bindings);
+        let named = canonical.matches("compare").count();
+
+        let member = derived_member(&checked.ir, 2);
+        let mut terms = Vec::new();
+        walk(body(member, "compare"), &mut terms);
+        let calls = compare_calls(body(member, "compare"));
+        assert_eq!(calls.len(), arity, "each pair is compared in one place");
+        (named, terms.len())
+    };
+
+    let (three, four, five, ten) = (measured(3), measured(4), measured(5), measured(10));
+    assert!(three.0 > 0, "the canonical body names `compare`");
+    for (before, after, steps) in [(three, four, 1), (four, five, 1), (five, ten, 5)] {
+        assert_eq!(after.0 - before.0, steps * (four.0 - three.0));
+        assert_eq!(after.1 - before.1, steps * (four.1 - three.1));
+    }
+}
+
+/// Where `combine` names the rest of the walk twice, the rest is the body of a function of no
+/// arguments and each mention is a call of it, in the branch that reaches it. The last part of
+/// the walk is written where it is named: it holds no other `combine`. The functions are bound
+/// around the whole of the walk, the last of it first, since each calls the one after it.
+///
+/// Mutation-checked by treating every rest as the last in `Generated::fold` (`Rest::Last` for its
+/// `Rest::Folded`): the rest is copied into both branches and the text goes red.
+#[test]
+fn a_rest_named_twice_is_a_function_each_mention_calls() {
+    let module = ir_of(&comparable_naming_the_rest_twice_with(&wide(3)));
+    let step = |index: usize, rest: &str| {
+        format!(
+            "case compare $a{index} $b{index} of {{ x -> \
+             case x of {{ EQ -> {rest}; LT -> {rest}; GT -> x }} }}"
+        )
+    };
+
+    assert_eq!(
+        plain(body(derived_member(&module, 2), "compare")),
+        format!(
+            "case $left of {{ (Wide $a1 $a2 $a3) -> case $right of {{ (Wide $b1 $b2 $b3) -> \
+             let {{ rest _ = {} }} in let {{ rest _ = {} }} in {} }} }}",
+            step(3, "EQ"),
+            step(2, "rest ()"),
+            step(1, "rest ()")
+        )
+    );
+}
+
+/// A mention of the rest is a mention of `combine`'s second parameter and not of a name that
+/// shadows it, and one is not enough to make a function: the rest is written where it stands.
+///
+/// Mutation-checked by not forgetting what a pattern binds again in `Scope::rename` (the
+/// `self.replaced = None` deleted): two mentions are counted and the text goes red.
+#[test]
+fn a_name_that_shadows_the_rest_is_not_a_mention_of_it() {
+    let source = comparable_with(&wide(2)).replacen(
+        "        _ ->\n          x\n",
+        "        y ->\n          y\n",
+        1,
+    );
+    let module = ir_of(&source);
+
+    assert_eq!(
+        plain(body(derived_member(&module, 2), "compare")),
+        "case $left of { (Wide $a1 $a2) -> case $right of { (Wide $b1 $b2) -> \
+         case compare $a1 $b1 of { x -> case x of { EQ -> \
+         case compare $a2 $b2 of { x -> case x of { EQ -> EQ; y -> y } }; y -> y } } } }"
+    );
+}
+
 /// The rest of the fold sits inside the branch of `combine`'s body that reaches `y`, and not
 /// ahead of it: the second pair is compared in the `EQ` branch of the case on the first
 /// answer, and the branch that returns `x` compares nothing.
@@ -3765,6 +3875,48 @@ fn the_walk_of_a_record_places_combine_as_a_derived_member_does() {
     );
 }
 
+/// The walk of a record writes the rest once where `combine` names it twice, as a derived member
+/// does, so it grows with the number of fields and not faster.
+///
+/// Mutation-checked by copying the rest at every mention in `Walker::place_combine` (the guard of
+/// its `Rest::Folded` arm made `false`): the text goes red.
+#[test]
+fn the_walk_of_a_record_writes_a_rest_named_twice_once() {
+    let walk_of = |fields: &[&str]| {
+        let record = fields
+            .iter()
+            .map(|field| format!("{field} : Int"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let source = comparable_naming_the_rest_twice_with(&format!(
+            "order : {{ {record} }} -> {{ {record} }} -> Order\norder x y =\n  compare x y\n"
+        ));
+        let modules = specialised_package(&[&source]);
+        let walk = &module_named(&modules, "Test").ir.specialisations[0].declaration;
+        let term = body(walk, "compare");
+        (plain(term), compare_calls(term).len())
+    };
+    let step = |label: &str, rest: &str| {
+        format!(
+            "case compare $left.{label} $right.{label} of {{ x -> \
+             case x of {{ EQ -> {rest}; LT -> {rest}; GT -> x }} }}"
+        )
+    };
+
+    assert_eq!(
+        walk_of(&["a", "b", "c"]).0,
+        format!(
+            "let {{ rest _ = {} }} in let {{ rest _ = {} }} in {}",
+            step("c", "EQ"),
+            step("b", "rest ()"),
+            step("a", "rest ()")
+        )
+    );
+
+    let labels = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    assert_eq!(walk_of(&labels).1, 10);
+}
+
 /// A record in a record is walked in turn: the outer walk asks for the member at the inner
 /// record, which is a walk of its own, and a field that has an instance is that instance's
 /// member. Each is held once by the using module, in the order found.
@@ -4618,6 +4770,66 @@ fn a_self_call_inside_a_let_bound_function_is_not_a_self_tail_call() {
                   count acc x
               in
               go n
+        "},
+        "count",
+    );
+
+    assert_eq!(marked, Vec::<String>::new());
+}
+
+/// The body of a function that takes nothing, the one binding of a `let` in tail position, is in
+/// tail position where a tail call reaches it: the self call in it is marked, and so is the call
+/// that reaches it. A call of it that is an operand is not marked, and neither is a call of
+/// another binding of its name.
+///
+/// Mutation-checked in `tail.rs` by dropping the push onto `targets` (no call of `go` is marked)
+/// and by answering no name bound again in `without` (`go ()` under the pattern `go` is marked).
+#[test]
+fn a_call_of_a_let_bound_function_that_takes_nothing_is_marked_where_its_body_holds_a_self_call() {
+    let marked = marked_in(
+        indoc! {"
+            count : Nat -> (() -> Nat) -> Nat -> Nat
+            count acc other n =
+              let
+                go _ =
+                  count (Succ acc) other n
+              in
+              case n of
+                Zero ->
+                  Succ (go ())
+
+                Succ Zero ->
+                  go ()
+
+                _ ->
+                  case other of
+                    go ->
+                      go ()
+        "},
+        "count",
+    );
+
+    assert_eq!(
+        marked,
+        vec!["count (Succ acc) other n".to_string(), "go ()".to_string()]
+    );
+}
+
+/// A call of a `let`-bound function whose body holds no self tail call is an ordinary call.
+///
+/// Mutation-checked by pushing onto `targets` whatever `Walk::term` answers for the function's
+/// body: `go ()` is marked.
+#[test]
+fn a_call_of_a_let_bound_function_with_no_self_call_is_not_marked() {
+    let marked = marked_in(
+        indoc! {"
+            count : Nat -> Nat
+            count n =
+              let
+                go _ =
+                  Succ (count n)
+              in
+              go ()
         "},
         "count",
     );
@@ -6102,6 +6314,56 @@ fn a_member_copys_call_to_itself_is_a_self_tail_call() {
     expected.sort();
 
     assert_eq!(marks, expected);
+}
+
+/// A derived member whose `combine` ends in the rest of the walk in two branches still calls
+/// itself in tail position through its last argument: the calls that reach the rest are marked, and
+/// so is the call to itself at the end of it, which is written in each branch.
+///
+/// Mutation-checked by dropping the push onto `targets` in `tail.rs`: no call is marked, since
+/// every one of them is in a function a `let` binds or reaches one.
+#[test]
+fn a_derived_member_that_names_the_rest_twice_still_calls_itself_in_tail_position() {
+    let source = indoc! {r#"
+        module Derived exposing (..)
+
+        class Check a where
+          check : a -> Bool
+
+          derived check
+            atConstructor p =
+              True
+
+            combine x y =
+              case x of
+                True ->
+                  y
+
+                False ->
+                  y
+
+        instance Check Int where
+          check n =
+            True
+
+        type Chain
+          = End
+          | Link Int Int Chain
+
+        instance Check Chain where
+          derived
+    "#};
+    let modules = specialised_package(&[source]);
+    let module = &module_named(&modules, "Derived").ir;
+
+    let marks: Vec<String> = marks_of_member(module, "Check", "Chain", "check")
+        .iter()
+        .map(|mark| mark.split('$').next_back().unwrap_or(mark).to_owned())
+        .collect();
+    assert_eq!(
+        marks,
+        vec!["a3", "a3", "rest ()", "rest ()", "rest ()", "rest ()"]
+    );
 }
 
 /// A derived member recurses where `combine` answers with the rest of the walk: a walk of

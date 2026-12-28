@@ -14435,22 +14435,15 @@ fn a_derived_instance_in_another_module_than_its_class_publishes_its_context() {
 /// bodies of the class included: they were written in another file, and a span carried over
 /// would point at unrelated text.
 ///
+/// So does every node of the function the rest of the walk is written in, where `combine` names it
+/// twice.
+///
 /// Mutation-checked by keeping the class's own span on every node `Generated::rewrite` builds
 /// (`expression.span` for `self.span`): the placed `case` of `combine` is then a span of the
-/// class and the assertion goes red.
+/// class and the assertion goes red. Giving the binding `Generated::let_function` builds no span
+/// turns the second type's red.
 #[test]
 fn every_node_of_a_generated_member_is_blamed_on_the_word_derived() {
-    let source = with_derivation(&format!(
-        "{}{}",
-        EQ_DERIVED,
-        indoc::indoc! {r#"
-            instance Eq (Box a) where
-              derived
-        "#}
-    ));
-    let module = derived_module(&source);
-    let word = nth_range(&source, "derived", 1);
-
     fn spans(expression: &canonical::Expression, into: &mut Vec<Option<std::ops::Range<usize>>>) {
         use canonical::ExpressionKind::*;
 
@@ -14473,36 +14466,67 @@ fn every_node_of_a_generated_member_is_blamed_on_the_word_derived() {
                 spans(b, into);
                 spans(c, into);
             }
+            Let(bindings, body) => {
+                for binding in bindings {
+                    let canonical::LetBinding::Value(value) = binding else {
+                        panic!("a generated `let` binds a function");
+                    };
+                    of_value(value, into);
+                }
+                spans(body, into);
+            }
             _ => {}
         }
     }
 
-    let [
-        canonical::Value::Value {
+    fn of_value(value: &canonical::Value, into: &mut Vec<Option<std::ops::Range<usize>>>) {
+        let canonical::Value::Value {
             body,
             span,
             patterns,
             ..
-        },
-    ] = instance_for(&module, "Box").bindings.as_slice()
-    else {
-        panic!("one member");
-    };
-    let mut found = vec![span.span().map(|span| span.to_range())];
-    found.extend(
-        patterns
-            .iter()
-            .map(|pattern| pattern.span.span().map(|span| span.to_range())),
-    );
-    spans(body, &mut found);
+        } = value
+        else {
+            panic!("a generated value has no annotation");
+        };
+        into.push(span.span().map(|span| span.to_range()));
+        into.extend(
+            patterns
+                .iter()
+                .map(|pattern| pattern.span.span().map(|span| span.to_range())),
+        );
+        spans(body, into);
+    }
 
-    assert!(
-        found.len() > 10,
-        "a body with some nodes in it: {:?}",
-        found
-    );
-    for span in found {
-        assert_eq!(span, Some(word.clone()));
+    let twice = EQ_DERIVED.replacen("        False\n", "        y\n", 1);
+    assert_ne!(twice, EQ_DERIVED);
+
+    for (class, instance, head) in [
+        (EQ_DERIVED, "instance Eq (Box a) where\n  derived\n", "Box"),
+        (
+            twice.as_str(),
+            "type Three a\n  = Three a a a\n\ninstance Eq (Three a) where\n  derived\n",
+            "Three",
+        ),
+    ] {
+        let source = with_derivation(&format!("{}{}", class, instance));
+        let module = derived_module(&source);
+        let word = nth_range(&source, "derived", 1);
+
+        let [member] = instance_for(&module, head).bindings.as_slice() else {
+            panic!("one member");
+        };
+        let mut found = Vec::new();
+        of_value(member, &mut found);
+
+        assert!(
+            found.len() > 10,
+            "a body with some nodes in it: {:?}",
+            found
+        );
+        for span in found {
+            assert_eq!(span, Some(word.clone()));
+        }
     }
 }
 

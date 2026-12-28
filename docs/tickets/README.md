@@ -350,7 +350,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-85 | task | — | closed 2026-12-20 | An obligation at a record type is never discharged, so no derivation walks a record |
 | LANG-86 | task | — | closed 2026-12-26 | There is no `type alias` production, so a type cannot be given a second name |
 | LANG-87 | task | — | closed 2026-12-15 | A derivation binding written with more parameters than the walk supplies is rejected |
-| [LANG-88](lang-88.md) | task | — | open | A derived member's size is exponential in a constructor's arity when `combine` names its second parameter more than once |
+| LANG-88 | task | — | closed 2026-12-27 | A derived member's size is exponential in a constructor's arity when `combine` names its second parameter more than once |
 | LANG-89 | task | — | closed 2026-12-13 | A tuple pattern's element and a record pattern's entry reject a bare applied constructor |
 | LANG-90 | task | — | closed 2026-10-06 | A context written on a `derived` instance is rejected, where the chapter makes it the instance's context |
 | LANG-91 | task | — | closed 2026-12-16 | A lone surrogate passes the `Char` and `String` boundary checks, and `Comparable` misorders it |

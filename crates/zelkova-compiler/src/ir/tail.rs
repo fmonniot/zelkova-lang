@@ -8,7 +8,8 @@
 //! expression after `in` of a `let`, each when the node itself is in tail position. Every
 //! other child — an argument, the function an argument is applied to, an operand (which is an
 //! argument of the operator's function), a scrutinee, an `if`'s condition, a `let` binding's
-//! value, a field — is visited with the bit false. A `case` the translation built for a
+//! value but for the one [below](#a-function-a-let-binds), a field — is visited with the bit
+//! false. A `case` the translation built for a
 //! parameter written as a pattern ([`CaseForm::Parameter`](super::CaseForm::Parameter)) is a
 //! `case` like any other, so the body under the pattern is in tail position, as the
 //! declaration's body is.
@@ -62,22 +63,40 @@
 //! instance is not marked. A call resolved to the binding or copy it is written in is, whatever
 //! differs in the types no copy is keyed by.
 //!
-//! A `let` binding is not a declaration of the module, and a call to one is never marked.
+//! # A function a `let` binds
+//!
+//! A `let` binding is not a declaration of the module, and the chapter promises nothing for a
+//! call made inside one, whose body runs in a function of its own. One such function's body can
+//! be jumped to all the same, the one that takes nothing: the only binding of a `let` that is in
+//! tail position, written with the one parameter `_`. Applied to `()` in tail position in the
+//! expression after `in`, its value is the declaration's, so its body is in tail position too.
+//! Where that body holds a marked call, the calls that reach it that way are marked as well, and
+//! are jumps to that body.
+//!
+//! A derived member whose `combine` names the rest of the walk more than once is made of these
+//! (`Generated::place_combine`), so one that ends in its last argument's own answer is a loop
+//! however often `combine` names the rest.
+//!
+//! Any other use of the function is a call, and the marks in the function's body are not for
+//! it: they hold where a marked call jumps to that body, and nowhere else.
 
-use super::{Body, Predicate, Reference, ReferenceKind, Saturation, TypedTerm, TypedTermKind};
+use super::{
+    Body, Predicate, Reference, ReferenceKind, Saturation, TermPattern, TermPatternKind,
+    TypedLetTerm, TypedTerm, TypedTermKind,
+};
 use crate::name::QualName;
 use zelkova_syntax::tuple::Tuple;
 
 /// Set the self-tail-call mark of every [`Apply`](TypedTermKind::Apply) in `body`: true
 /// where the node is a saturated call in tail position whose callee `is_self`
-/// accepts, false everywhere else.
+/// accepts, or a jump to the body of a function a `let` binds, false everywhere else.
 ///
 /// `is_self` is handed the reference at the head of a spine and the context the use carries,
 /// and says whether it names the function whose body this is. See the module's documentation
 /// for the answers it is given.
 pub(super) fn mark(body: &mut Body, is_self: impl Fn(&Reference, &[Predicate]) -> bool) {
     let walk = Walk { is_self };
-    walk.term(&mut body.expression, true);
+    walk.term(&mut body.expression, true, &[]);
 }
 
 struct Walk<F> {
@@ -85,9 +104,16 @@ struct Walk<F> {
 }
 
 impl<F: Fn(&Reference, &[Predicate]) -> bool> Walk<F> {
-    /// Visit `term`, which is in tail position when `tail` is.
-    fn term(&self, term: &mut TypedTerm, tail: bool) {
-        let marked = tail && self.is_self_call(term);
+    /// Visit `term`, which is not in tail position.
+    fn off(&self, term: &mut TypedTerm) {
+        self.term(term, false, &[]);
+    }
+
+    /// Visit `term`, which is in tail position when `tail` is, and answer whether a
+    /// call was marked on a path to its value. `targets` names the functions in scope whose
+    /// body a call in tail position jumps to.
+    fn term(&self, term: &mut TypedTerm, tail: bool, targets: &[&str]) -> bool {
+        let marked = tail && (self.is_self_call(term) || jumps(term, targets));
 
         match &mut term.kind {
             TypedTermKind::Int(_)
@@ -105,63 +131,79 @@ impl<F: Fn(&Reference, &[Predicate]) -> bool> Walk<F> {
                 ..
             } => {
                 *self_tail_call = marked;
-                self.term(fun, false);
-                self.term(arg, false);
+                self.off(fun);
+                self.off(arg);
             }
             // A function value's body is evaluated when the value is applied, not as the
             // declaration's value, so a call in it is never a tail call of the declaration.
             // `peel` has taken off the declaration's own parameters, so a `Fun` in tail position
             // is a lambda the declaration answers with.
-            TypedTermKind::Fun { body, .. } => self.term(body, false),
+            TypedTermKind::Fun { body, .. } => self.off(body),
             TypedTermKind::If {
                 cond,
                 true_branch,
                 false_branch,
             } => {
-                self.term(cond, false);
-                self.term(true_branch, tail);
-                self.term(false_branch, tail);
+                self.off(cond);
+                let when_true = self.term(true_branch, tail, targets);
+                let when_false = self.term(false_branch, tail, targets);
+                return when_true || when_false;
             }
             TypedTermKind::Let { groups, body } => {
                 for binding in groups.iter_mut().flatten() {
-                    self.term(&mut binding.value, false);
+                    self.off(&mut binding.value);
                 }
-                self.term(body, tail);
+
+                let mut targets = without(targets, |name| {
+                    groups.iter().flatten().any(|b| b.binder.name == name)
+                });
+                if tail
+                    && let Some((name, value)) = taking_nothing(groups)
+                    && self.term(value, true, &targets)
+                {
+                    targets.push(name);
+                }
+                return self.term(body, tail, &targets);
             }
             TypedTermKind::Case {
                 scrutinee,
                 branches,
                 ..
             } => {
-                self.term(scrutinee, false);
-                for (_, branch) in branches.iter_mut() {
-                    self.term(branch, tail);
+                self.off(scrutinee);
+                let mut any = false;
+                for (pattern, branch) in branches.iter_mut() {
+                    let targets = without(targets, |name| binds(pattern, name));
+                    any |= self.term(branch, tail, &targets);
                 }
+                return any;
             }
             TypedTermKind::Tuple(tuple) => match tuple {
                 Tuple::Two(a, b) => {
-                    self.term(a, false);
-                    self.term(b, false);
+                    self.off(a);
+                    self.off(b);
                 }
                 Tuple::Three(a, b, c) => {
-                    self.term(a, false);
-                    self.term(b, false);
-                    self.term(c, false);
+                    self.off(a);
+                    self.off(b);
+                    self.off(c);
                 }
             },
             TypedTermKind::Record(fields) => {
                 for field in fields.iter_mut() {
-                    self.term(&mut field.value, false);
+                    self.off(&mut field.value);
                 }
             }
             TypedTermKind::Update { record, fields } => {
-                self.term(record, false);
+                self.off(record);
                 for field in fields.iter_mut() {
-                    self.term(&mut field.value, false);
+                    self.off(&mut field.value);
                 }
             }
-            TypedTermKind::Access { record, .. } => self.term(record, false),
+            TypedTermKind::Access { record, .. } => self.off(record),
         }
+
+        marked
     }
 
     /// Whether `term` is a saturated call to the function `is_self` accepts. Tail position
@@ -182,6 +224,64 @@ impl<F: Fn(&Reference, &[Predicate]) -> bool> Walk<F> {
         match &head.kind {
             TypedTermKind::Identifier { reference, context } => (self.is_self)(reference, context),
             _ => false,
+        }
+    }
+}
+
+/// The name and the body of the function `groups` bind, when it is their only binding and its
+/// one parameter is `_`.
+fn taking_nothing(groups: &mut [Vec<TypedLetTerm>]) -> Option<(&str, &mut TypedTerm)> {
+    let [group] = groups else {
+        return None;
+    };
+    let [binding] = group.as_mut_slice() else {
+        return None;
+    };
+    match &mut binding.value.kind {
+        TypedTermKind::Fun { param, body } if param.name == "_" => {
+            Some((&binding.binder.name, body))
+        }
+        _ => None,
+    }
+}
+
+/// Whether `term` applies one of `targets` to `()` and to nothing else.
+fn jumps(term: &TypedTerm, targets: &[&str]) -> bool {
+    let TypedTermKind::Apply { fun, arg, .. } = &term.kind else {
+        return false;
+    };
+    let TypedTermKind::Identifier { reference, .. } = &fun.kind else {
+        return false;
+    };
+    reference.kind == ReferenceKind::Local
+        && matches!(arg.kind, TypedTermKind::Unit)
+        && targets.contains(&reference.name.as_str())
+}
+
+/// `targets` without the ones `bound` says are bound again.
+fn without<'a>(targets: &[&'a str], bound: impl Fn(&str) -> bool) -> Vec<&'a str> {
+    targets
+        .iter()
+        .filter(|name| !bound(name))
+        .copied()
+        .collect()
+}
+
+/// Whether `pattern` binds `name`.
+fn binds(pattern: &TermPattern, name: &str) -> bool {
+    match &pattern.kind {
+        TermPatternKind::Bind(bound) => bound == name,
+        TermPatternKind::Constructor { args, .. } | TermPatternKind::Hole { args } => {
+            args.iter().any(|arg| binds(&arg.pattern, name))
+        }
+        TermPatternKind::Tuple { elements } => {
+            elements.iter().any(|element| binds(&element.pattern, name))
+        }
+        TermPatternKind::Record { fields } => {
+            fields.iter().any(|field| binds(&field.value.pattern, name))
+        }
+        TermPatternKind::Anything | TermPatternKind::Unit | TermPatternKind::Literal { .. } => {
+            false
         }
     }
 }

@@ -1,0 +1,6 @@
+-- A function of one argument that answers it, and records that it was called.
+module foreign Trace exposing (mark)
+
+import Basics exposing (Int)
+
+unsafe mark : Int -> Int
