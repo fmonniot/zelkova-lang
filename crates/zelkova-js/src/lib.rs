@@ -173,8 +173,9 @@
 //! call of its import, `app$Lib$pick(a, b)`, as `pick a b` is inside `Lib`. A
 //! parameterless binding has arity 0 and is called one argument at a time wherever it
 //! is called, which is why a binding whose value is a function of two or more
-//! parameters, such as `Basics`' `add = Js.Basics.addInt`, holds that function
-//! `$curry`'d.
+//! parameters, such as `add = Lib.addInt`, holds that function `$curry`'d. `std/core`
+//! writes such a declaration with its parameters, `add a b = Lib.addInt a b`, so that a
+//! call of it is direct.
 //!
 //! One argument per call is also what keeps the [order of
 //! evaluation](../docs/spec/evaluation-semantics.md#order-of-evaluation): `g a b`

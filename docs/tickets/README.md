@@ -403,7 +403,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | AST-3 | task | — | closed 2026-08-26 | Unify the typer's tuple representation with `Tuple<T>` |
 | AST-4 | task | — | closed 2026-09-15 | A canonical type carries an unqualified name, so two types of one name are one type |
 | PERF-1 | task | — | closed 2026-08-25 | Reduce cloning in the `Layout` iterator |
-| [PERF-2](perf-2.md) | task | — | open | Every `Basics` operator backed by a parameterless binding is called through `$curry` |
+| PERF-2 | task | — | closed 2026-12-27 | Every `Basics` operator backed by a parameterless binding is called through `$curry` |
 | TIDY-1 | task | — | closed 2026-08-25 | Make `Name`'s inner `String` private |
 | TIDY-2 | task | — | closed 2026-08-25 | Replace the tokenizer's keyword `HashMap` with a `match` |
 | TIDY-3 | task | — | closed 2026-08-25 | Fix the `associativy` typo |

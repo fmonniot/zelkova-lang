@@ -1,0 +1,74 @@
+-- The functions of `Basics` and `Bitwise` that forward two arguments to a facade: each
+-- hands them over in the order it was given them, whether it is called with both, given
+-- one and then the other, or handed to another function as a value. What each facade
+-- computes is checked beside its companion, under `Js/`.
+module ForwardingTests exposing
+  ( divisionKeepsItsArgumentsInOrder
+  , atan2TakesYThenX
+  , booleanOperatorsHaveTheirTruthTables
+  , bitwiseFunctionsKeepTheirArgumentsInOrder
+  , aFunctionGivenOneArgumentWaitsForTheOther
+  , anOperatorsFunctionIsAValue
+  )
+
+import Basics exposing (..)
+import Bitwise
+import Test exposing (Test)
+
+
+divisionKeepsItsArgumentsInOrder : Test
+divisionKeepsItsArgumentsInOrder =
+  Test.check
+    ((7.0 / 2.0 == 3.5) && (7 // 2 == 3) && (modBy 4 (0 - 5) == 3)
+      && (remainderBy 4 (0 - 5) == 0 - 1))
+
+
+atan2TakesYThenX : Test
+atan2TakesYThenX =
+  Test.check ((atan2 0.0 1.0 == 0.0) && (atan2 1.0 0.0 == pi / 2.0))
+
+
+booleanOperatorsHaveTheirTruthTables : Test
+booleanOperatorsHaveTheirTruthTables =
+  Test.equal
+    ( ((True && True, True && False), (False && True, False && False))
+    , ((True || True, True || False), (False || True, False || False))
+    , ((xor True True, xor True False), (xor False True, xor False False))
+    )
+    ( ((True, False), (False, False))
+    , ((True, True), (True, False))
+    , ((False, True), (True, False))
+    )
+
+
+bitwiseFunctionsKeepTheirArgumentsInOrder : Test
+bitwiseFunctionsKeepTheirArgumentsInOrder =
+  Test.check
+    ((Bitwise.and 12 10 == 8) && (Bitwise.or 12 10 == 14) && (Bitwise.xor 12 10 == 6)
+      && (Bitwise.shiftLeftBy 1 5 == 10) && (Bitwise.shiftRightBy 1 (0 - 32) == 0 - 16)
+      && (Bitwise.shiftRightZfBy 60 (0 - 1) == 15))
+
+
+apply : (a -> a) -> a -> a
+apply f x =
+  f x
+
+
+aFunctionGivenOneArgumentWaitsForTheOther : Test
+aFunctionGivenOneArgumentWaitsForTheOther =
+  Test.check
+    ((apply (modBy 4) 7 == 3) && (apply ((/) 7.0) 2.0 == 3.5)
+      && (apply (Bitwise.shiftLeftBy 1) 5 == 10))
+
+
+combine : (a -> a -> a) -> a -> a -> a
+combine f x y =
+  f x y
+
+
+anOperatorsFunctionIsAValue : Test
+anOperatorsFunctionIsAValue =
+  Test.check
+    ((combine (//) 7 2 == 3) && (combine (/) 7.0 2.0 == 3.5) && combine (||) False True
+      && (combine Bitwise.shiftLeftBy 1 5 == 10) && (combine (+) 1 2 == 3)
+      && (combine (+) 1.5 2.0 == 3.5) && (combine (++) "a" "b" == "ab"))
