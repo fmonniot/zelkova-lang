@@ -786,7 +786,7 @@ impl<'a> World<'a> {
                             described,
                             function: !body.parameters.is_empty(),
                             module: self.modules[origin].ir.name.clone(),
-                            span: Some(declaration.span),
+                            span: Some(declaration.spans.first()),
                         };
                         (origin, member)
                     })
@@ -1083,7 +1083,7 @@ impl<'a> World<'a> {
             tpe: apply(&source.tpe, assignment),
             context: Vec::new(),
             body: Some(body),
-            span: source.span,
+            spans: source.spans.clone(),
         })
     }
 }
@@ -1768,7 +1768,7 @@ impl Reader<'_, '_> {
             Source::Declaration(location),
             Written {
                 name: &declaration.name,
-                span: declaration.span,
+                span: declaration.spans.first(),
                 arity: declaration.arity,
             },
             key,

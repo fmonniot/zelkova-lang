@@ -67,7 +67,7 @@ use crate::name::{Name, QualName};
 use crate::source::files::SourceFileId;
 pub use aliases::TypeAlias;
 pub use parser::Associativity;
-use zelkova_syntax::position::NodeSpan;
+use zelkova_syntax::position::{DeclarationSpans, NodeSpan};
 use zelkova_syntax::tuple::Tuple;
 
 // begin AST
@@ -148,20 +148,12 @@ pub struct Module {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Broken {
     pub name: Name,
-    /// Where what parsed of the declaration was written: [`parser::Function::span`], the
-    /// annotation and every binding that parsed merged into one span, which is the smallest
-    /// span covering them all. `NodeSpan::none()` when nothing of it parsed, because only
+    /// Where what parsed of the declaration was written: [`parser::Function::spans`], the
+    /// annotations and the bindings that parsed. They can stand apart, which is one of the
+    /// ways a declaration is broken, and then this holds several spans; none of them covers
+    /// another declaration. Empty when nothing of it parsed, because only
     /// [`failed_chunks`](Self::failed_chunks) declare it.
-    ///
-    /// A chunk that failed to parse is not merged in: it can stand apart from the
-    /// annotation, or from another chunk, with other declarations between, and a span
-    /// over both would enclose them. That is the only piece kept apart. The annotation
-    /// and the bindings that parsed are still merged, and they can stand apart too (the
-    /// parser records it, and `clauses_apart` reports it for a healthy function), so this
-    /// span can enclose a declaration standing between them: a position-to-node lookup
-    /// must prefer the smallest span containing an offset, not take the first
-    /// (`TOOL-15`).
-    pub span: NodeSpan,
+    pub spans: DeclarationSpans,
     /// Where each chunk that failed to parse and would have declared this name was
     /// written, in source order, each on its own. Empty when none did: the declaration
     /// is broken for an error of its own.
@@ -188,7 +180,7 @@ impl Broken {
 
         Broken {
             name: function.name.clone(),
-            span: function.span,
+            spans: function.spans.clone(),
             failed_chunks: Vec::new(),
             tpe,
             context,
@@ -208,9 +200,9 @@ impl Broken {
 /// [`arity`](Self::arity); there is no second map for one to be missing from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ValueSignature {
-    /// Where the declaration (annotation and body together) was written —
-    /// [`Value::span`] — so a diagnostic about a name found in an interface can point at
-    /// the declaration, not just name it.
+    /// Where the declaration was written, so a diagnostic about a name found in an
+    /// interface can point at the declaration, not just name it: [`Value::span`], or the
+    /// first of [`Broken::spans`] for one its module recorded as broken.
     pub span: NodeSpan,
     /// The annotation's resolved constraints, in the order written.
     pub context: Vec<Constraint>,
@@ -469,12 +461,8 @@ impl Module {
     /// annotation canonicalized.
     fn declared_signature(&self, name: &Name) -> Option<(Name, ValueSignature)> {
         let signature = match self.values.get(name) {
-            Some(
-                value @ Value::TypedValue {
-                    tpe, context, span, ..
-                },
-            ) => ValueSignature {
-                span: *span,
+            Some(value @ Value::TypedValue { tpe, context, .. }) => ValueSignature {
+                span: value.span(),
                 context: context.clone(),
                 tpe: tpe.clone(),
                 arity: self.emitted_arity(value),
@@ -483,7 +471,7 @@ impl Module {
             None => {
                 let broken = self.broken.iter().find(|broken| &broken.name == name)?;
                 ValueSignature {
-                    span: broken.span,
+                    span: broken.spans.first(),
                     context: broken.context.clone(),
                     tpe: broken.tpe.clone()?,
                     // No parameters to count: see `ValueSignature::arity`.
@@ -834,7 +822,7 @@ pub enum Value {
         patterns: Vec<Pattern>,
         body: Expression,
         /// Where the declaration was written, annotation and body together.
-        span: NodeSpan,
+        spans: DeclarationSpans,
     },
     TypedValue {
         name: Name,
@@ -861,7 +849,7 @@ pub enum Value {
         /// so this is `false` on every value of an ordinary module.
         marked_unsafe: bool,
         /// Where the declaration was written, annotation and body together.
-        span: NodeSpan,
+        spans: DeclarationSpans,
         /// Where the `name : Type` annotation alone was written.
         ///
         /// [`Type`] itself carries no span — it may have been cloned out of another
@@ -873,13 +861,29 @@ pub enum Value {
 }
 
 impl Value {
-    /// Where this declaration was written, whichever variant it is.
+    /// The one place a diagnostic about this declaration points at, whichever variant it
+    /// is: the first of its [`spans`](Self::spans) that holds a binding, with the annotation
+    /// when that stands with it.
     ///
     /// The typer falls back to this when a type error has no finer position of its
     /// own — see `typer::Error::labels`.
     pub fn span(&self) -> NodeSpan {
         match self {
-            Value::Value { span, .. } | Value::TypedValue { span, .. } => *span,
+            Value::Value { spans, .. } => spans.first(),
+            Value::TypedValue {
+                spans,
+                annotation_span,
+                ..
+            } => spans.first_with_binding(*annotation_span),
+        }
+    }
+
+    /// Everywhere this declaration was written, whichever variant it is. That is one span
+    /// but for a `let` binding whose annotation stands apart from it, and a declaration with
+    /// a chunk that failed to parse between two of its clauses.
+    pub fn spans(&self) -> &DeclarationSpans {
+        match self {
+            Value::Value { spans, .. } | Value::TypedValue { spans, .. } => spans,
         }
     }
 
@@ -1442,7 +1446,8 @@ impl LetBinding {
         }
     }
 
-    /// Where the binding was written, its annotation included.
+    /// Where the binding was written, its annotation included when it stands with it
+    /// ([`Value::span`]).
     pub fn span(&self) -> NodeSpan {
         match self {
             LetBinding::Value(value) => value.span(),
@@ -2011,6 +2016,9 @@ struct LetName<'a> {
     /// The position in the `let` of each of `bindings`, one for one, which is what
     /// [`stray_clauses`] reads to find a clause written apart from the one before it.
     positions: Vec<usize>,
+    /// Every annotation and binding of the name in source order, each with its position in
+    /// the `let` and where it was written.
+    pieces: Vec<(usize, NodeSpan)>,
 }
 
 /// The canonical form of `let bindings in body`, or every error that kept it from
@@ -2068,7 +2076,10 @@ fn canonicalize_let(
                             annotation.span,
                             first.span,
                         )),
-                        None => entry.annotation = Some(annotation),
+                        None => {
+                            entry.annotation = Some(annotation);
+                            entry.pieces.push((order, annotation.span));
+                        }
                     },
                     None => named.push(LetName {
                         order,
@@ -2076,6 +2087,7 @@ fn canonicalize_let(
                         annotation: Some(annotation),
                         bindings: Vec::new(),
                         positions: Vec::new(),
+                        pieces: vec![(order, annotation.span)],
                     }),
                 }
             }
@@ -2087,6 +2099,7 @@ fn canonicalize_let(
                         }
                         entry.bindings.push(function);
                         entry.positions.push(order);
+                        entry.pieces.push((order, function.span));
                     }
                     None => {
                         bind(&function.name, function.span, &mut errors);
@@ -2096,6 +2109,7 @@ fn canonicalize_let(
                             annotation: None,
                             bindings: vec![function],
                             positions: vec![order],
+                            pieces: vec![(order, function.span)],
                         });
                     }
                 }
@@ -2207,17 +2221,12 @@ fn let_value(
     scope: &dyn Environment,
     unresolved: &mut Vec<Error>,
 ) -> Result<Value, Error> {
-    let span = entry.bindings.iter().fold(
-        entry
-            .annotation
-            .map(|a| a.span)
-            .unwrap_or_else(NodeSpan::none),
-        |acc, b| acc.merge(b.span),
-    );
+    // A chunk that failed to parse is a top-level declaration, so none stands in a `let`.
+    let spans = DeclarationSpans::gather(&entry.pieces, &[]);
+    let span = spans.first_with_binding(entry.annotation.map_or(NodeSpan::none(), |a| a.span));
 
     if entry.bindings.is_empty() {
-        let at = entry.annotation.map(|a| a.span).unwrap_or(span);
-        return Err(Error::NoBindings(at));
+        return Err(Error::NoBindings(span));
     }
 
     let annotation = match entry.annotation {
@@ -2248,7 +2257,7 @@ fn let_value(
             name: entry.name.clone(),
             patterns,
             body,
-            span,
+            spans,
         },
         Some((tpe, annotation_span)) => {
             let linear = Type::to_linear_types(&tpe);
@@ -2263,7 +2272,7 @@ fn let_value(
                 tpe,
                 context: Vec::new(),
                 marked_unsafe: false,
-                span,
+                spans,
                 annotation_span,
             }
         }
@@ -3337,7 +3346,8 @@ pub enum Error {
 #[derive(Debug, Clone)]
 pub struct CycleMember {
     pub name: Name,
-    /// The whole declaration, as `Value::span()` gives it.
+    /// Where the declaration was written, as `Value::span()` gives it: the whole of it when
+    /// its annotation and bindings stand together, and one piece of it when they stand apart.
     pub span: NodeSpan,
     /// Whether the declaration names a parameter. A cycle is only ever reported when it
     /// holds at least one member for which this is `false`.
@@ -5749,7 +5759,7 @@ pub fn canonicalize_recovering(
                         function,
                         None,
                         vec![
-                            Error::NoTypeInBinding(function.name.clone(), function.span),
+                            Error::NoTypeInBinding(function.name.clone(), function.spans.first()),
                             binding,
                         ],
                     ),
@@ -5764,7 +5774,10 @@ pub fn canonicalize_recovering(
                     return Err(Rejected::new(
                         function,
                         None,
-                        vec![Error::NoTypeInBinding(function.name.clone(), function.span)],
+                        vec![Error::NoTypeInBinding(
+                            function.name.clone(),
+                            function.spans.first(),
+                        )],
                     ));
                 }
             };
@@ -5796,7 +5809,7 @@ pub fn canonicalize_recovering(
                 // A facade's context is `FacadeConstrained`, reported above.
                 context: Vec::new(),
                 marked_unsafe: function.marked_unsafe,
-                span: function.span,
+                spans: function.spans.clone(),
                 annotation_span: function.annotation_span,
             };
 
@@ -6000,7 +6013,7 @@ pub fn canonicalize_recovering(
             .filter(|(name, _)| !source.functions.iter().any(|f| &f.name == *name))
             .map(|(name, chunks)| Broken {
                 name: name.clone(),
-                span: NodeSpan::none(),
+                spans: DeclarationSpans::none(),
                 failed_chunks: chunks.clone(),
                 tpe: None,
                 context: Vec::new(),
@@ -6034,7 +6047,7 @@ pub fn canonicalize_recovering(
                 && !unparsed.contains_key(&f.name)
                 && broken.iter().any(|b| b.name == f.name)
         })
-        .map(|f| (f.name.clone(), f.span))
+        .map(|f| (f.name.clone(), f.spans.first()))
         .collect();
     let member_classes: HashMap<&Name, &Name> = classes
         .iter()
@@ -6815,7 +6828,7 @@ fn value_declaration(
             name: function.name.clone(),
             patterns,
             body,
-            span: function.span,
+            spans: function.spans.clone(),
         }),
         (Annotation::Canonical(tpe, context), Ok((patterns, body))) => {
             let linear = Type::to_linear_types(&tpe);
@@ -6834,7 +6847,7 @@ fn value_declaration(
                 return Err(Rejected::new(
                     function,
                     Some((tpe, context)),
-                    vec![Error::BindingPatternsInvalidLen(function.span)],
+                    vec![Error::BindingPatternsInvalidLen(function.spans.first())],
                 ));
             }
 
@@ -6850,7 +6863,7 @@ fn value_declaration(
                 // and `canonicalize` has already rejected a marked
                 // annotation there.
                 marked_unsafe: false,
-                span: function.span,
+                spans: function.spans.clone(),
                 annotation_span: function.annotation_span,
             })
         }
@@ -6894,9 +6907,8 @@ impl Rejected {
 
     /// `function`, which a declaration chunk that failed to parse also declares, recorded
     /// as broken with `annotation` as its annotation's type and context, because of
-    /// `errors` and of the syntax error already reported. Its span covers what parsed,
-    /// and `chunks`, the failed chunks naming it, are kept beside it and not merged
-    /// into it ([`Broken::span`]).
+    /// `errors` and of the syntax error already reported. Its [`spans`](Broken::spans) are
+    /// what parsed, and `chunks`, the failed chunks naming it, are kept beside them.
     fn unparsed(
         function: &parser::Function,
         annotation: Option<(Type, Vec<Constraint>)>,
@@ -6990,7 +7002,13 @@ fn value_body(
 
     let clauses: Vec<&parser::Match> = function.bindings.iter().collect();
 
-    clauses_body(env, &function.name, &clauses, function.span, unresolved)
+    clauses_body(
+        env,
+        &function.name,
+        &clauses,
+        function.spans.first(),
+        unresolved,
+    )
 }
 
 /// One [`Error::ClauseStandsApart`] for each clause of `function` that does not directly
@@ -7113,7 +7131,10 @@ const CLAUSE_PARAMETER: &str = "$clause$";
 
 /// The parameters and the body of the declaration `name`, written as `clauses`, one
 /// [`parser::Match`] each, or the first error that kept them from canonicalizing. `span` is
-/// where the declaration was written, for the errors that name the declaration as a whole.
+/// where the declaration was written, for the errors that name the declaration as a whole,
+/// and is one run of its [`DeclarationSpans`]. The `case` made of several clauses has the one
+/// span an expression has, which covers its branches, so a chunk that failed to parse
+/// between two of the clauses is inside it.
 ///
 /// Every clause names the same number of parameters ([`Error::BindingPatternsInvalidLen`]),
 /// a declaration of no clause at all is [`Error::NoBindings`], and a declaration of no
@@ -7201,6 +7222,7 @@ fn clauses_body(
         .map(|(name, at)| Pattern::new(*at, PatternKind::Variable(name.clone())))
         .collect();
 
+    let span = span.merge(rest.last().unwrap_or(second).span);
     let scrutinee = pack(
         names
             .iter()
@@ -7310,7 +7332,7 @@ fn binding_value(
         name: binding.name.clone(),
         patterns,
         body,
-        span: binding.span,
+        spans: binding.span.into(),
     })
 }
 
@@ -7329,7 +7351,7 @@ fn member_clashes(
         let value = functions
             .iter()
             .find(|f| &f.name == *member)
-            .map(|f| f.span)
+            .map(|f| f.spans.first())
             .or_else(|| {
                 unparsed
                     .get(*member)
@@ -7596,7 +7618,7 @@ fn do_infixes(
                         op_name.clone(),
                         function_name.clone(),
                         infix.span,
-                        function.span,
+                        function.spans.first(),
                     ));
                 }
             }
@@ -7721,10 +7743,10 @@ fn do_exports(
         parser::Exposing::Open => {
             let checked = values.values().map(|value| match value {
                 Value::TypedValue { .. } => Ok(()),
-                Value::Value { name, span, .. } => Err(Error::ExportedValueNotAnnotated(
+                value @ Value::Value { name, .. } => Err(Error::ExportedValueNotAnnotated(
                     name.clone(),
                     NodeSpan::none(),
-                    *span,
+                    value.span(),
                 )),
             });
 
@@ -7968,7 +7990,7 @@ fn unannotated_declaration(
         return Some(*span);
     }
     match values.get(name) {
-        Some(Value::Value { span, .. }) => Some(*span),
+        Some(value @ Value::Value { .. }) => Some(value.span()),
         Some(Value::TypedValue { .. }) | None => None,
     }
 }

@@ -1207,7 +1207,7 @@ impl<'a> Generated<'a> {
                 .map(|name| self.pattern(PatternKind::Variable(name)))
                 .collect(),
             body,
-            span: self.span,
+            spans: self.span.into(),
         }
     }
 
@@ -1447,7 +1447,7 @@ impl<'a> Generated<'a> {
             name,
             patterns,
             body,
-            span: self.span,
+            spans: self.span.into(),
         };
 
         self.expression(ExpressionKind::Let(
@@ -1800,7 +1800,7 @@ impl<'a> Generated<'a> {
                     .map(|p| self.bind_pattern(p, &mut inner))
                     .collect(),
                 body: self.rewrite(body, &inner),
-                span: self.span,
+                spans: self.span.into(),
             },
             Value::TypedValue {
                 name,
@@ -1820,7 +1820,7 @@ impl<'a> Generated<'a> {
                 tpe: tpe.clone(),
                 context: context.clone(),
                 marked_unsafe: *marked_unsafe,
-                span: self.span,
+                spans: self.span.into(),
                 annotation_span: self.span,
             },
         };

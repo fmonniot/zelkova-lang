@@ -167,9 +167,9 @@ impl NodeSpan {
 
     /// The smallest span covering both, tolerating a missing one on either side.
     ///
-    /// A declaration's span is its annotation merged with each of its bindings, and
-    /// either half may be absent — an annotation with no body, a body with no
-    /// annotation — so a missing operand yields the other rather than nothing.
+    /// The result covers whatever stands between the two as well, so this is for two
+    /// spans known to stand together: a declaration's annotation and bindings may not,
+    /// and [`DeclarationSpans`] is what keeps them.
     pub fn merge(self, other: NodeSpan) -> NodeSpan {
         match (self.0, other.0) {
             (Some(a), Some(b)) => NodeSpan(Some(Span {
@@ -230,6 +230,108 @@ impl NodeSpan {
 }
 
 impl PartialEq for NodeSpan {
+    /// Always `true` — see the type's documentation for why.
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// Where one declaration of a name was written: its annotations and its bindings, each
+/// where it stands.
+///
+/// The source may write them apart, with other declarations between. One span over them all
+/// would then cover those too, and a lookup by position would answer with this declaration
+/// for an offset in another. So this holds a **run** for each stretch of the source: the
+/// annotations and bindings with no other declaration between them are one run, and one that
+/// stands apart from those before it starts the next. No run covers another declaration,
+/// read or failed to parse; one can cover the blank lines and comments between its own
+/// pieces. There is no span over the runs together.
+///
+/// A declaration written in one place, which is what the language asks of a module's own,
+/// has one run. None at all is a declaration with no position, as [`NodeSpan::none`] is for
+/// a node.
+///
+/// `PartialEq` always returns `true`, for the reason [`NodeSpan`]'s does. A test that cares
+/// asserts on [`runs`](Self::runs).
+#[derive(Clone, Debug, Default)]
+pub struct DeclarationSpans(Vec<Span<BytePos>>);
+
+impl DeclarationSpans {
+    /// The runs of `pieces`, a declaration's annotations and bindings in source order, each
+    /// with its index in the sequence of declarations it was written in. A piece joins the
+    /// one before it when their indices are consecutive and none of `failed`, the chunks
+    /// that failed to parse and so took no index, starts between them. A piece with no
+    /// position is in no run.
+    pub fn gather(pieces: &[(usize, NodeSpan)], failed: &[Span<BytePos>]) -> DeclarationSpans {
+        let mut runs: Vec<Span<BytePos>> = Vec::new();
+        let mut last = None;
+
+        for (index, piece) in pieces {
+            let Some(piece) = piece.span() else {
+                continue;
+            };
+            let follows = last.is_some_and(|last| last + 1 == *index);
+            last = Some(*index);
+
+            match runs.last_mut() {
+                Some(run)
+                    if follows
+                        && !failed.iter().any(|chunk| {
+                            run.end.0 <= chunk.start.0 && chunk.start.0 < piece.start.0
+                        }) =>
+                {
+                    run.end = piece.end;
+                }
+                _ => runs.push(piece),
+            }
+        }
+
+        DeclarationSpans(runs)
+    }
+
+    /// A declaration with no position: nothing of it parsed, or a test built it.
+    pub const fn none() -> DeclarationSpans {
+        DeclarationSpans(Vec::new())
+    }
+
+    /// Each run, in source order.
+    pub fn runs(&self) -> &[Span<BytePos>] {
+        &self.0
+    }
+
+    /// The first run, or [`NodeSpan::none`] when there is none: where a diagnostic about the
+    /// declaration as a whole points.
+    pub fn first(&self) -> NodeSpan {
+        NodeSpan(self.0.first().copied())
+    }
+
+    /// The first run that holds a binding, `annotation` being where the declaration's one
+    /// annotation was written: the first run unless that is the annotation alone. It is
+    /// that when no run holds a binding.
+    pub fn first_with_binding(&self, annotation: NodeSpan) -> NodeSpan {
+        self.0
+            .iter()
+            .copied()
+            .find(|run| Some(*run) != annotation.span())
+            .map_or(self.first(), |run| NodeSpan(Some(run)))
+    }
+
+    /// Whether `span` lies inside one of the runs.
+    pub fn enclose(&self, span: Span<BytePos>) -> bool {
+        self.0
+            .iter()
+            .any(|run| run.start.0 <= span.start.0 && span.end.0 <= run.end.0)
+    }
+}
+
+impl From<NodeSpan> for DeclarationSpans {
+    /// A declaration written as the one piece at `span`.
+    fn from(span: NodeSpan) -> DeclarationSpans {
+        DeclarationSpans(span.span().into_iter().collect())
+    }
+}
+
+impl PartialEq for DeclarationSpans {
     /// Always `true` — see the type's documentation for why.
     fn eq(&self, _: &Self) -> bool {
         true

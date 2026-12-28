@@ -491,8 +491,8 @@ fn constraint_context_nested_in_a_type_is_a_parse_error() {
 ///
 /// Mutation-checked three ways, each red on its own: making `FunBinding` emit
 /// `NodeSpan::none()` (the end collapses onto the annotation); making `FunType` emit
-/// `NodeSpan::none()` (the start jumps to the body); and replacing the `merge` in
-/// `Module::from_declarations` with a plain assignment.
+/// `NodeSpan::none()` (the start jumps to the body); and starting a run for every piece in
+/// `DeclarationSpans::gather` (the end is the annotation's).
 #[test]
 fn function_span_covers_annotation_and_body() {
     use codespan_reporting::files::SimpleFile;
@@ -517,7 +517,7 @@ fn function_span_covers_annotation_and_body() {
     let end = (source.find(body).unwrap() + body.len()) as u32;
 
     assert_eq!(
-        module.functions[0].span.span(),
+        module.functions[0].spans.first().span(),
         Some(Span {
             start: BytePos(start),
             end: BytePos(end),
@@ -700,7 +700,7 @@ fn case_expression_span_stops_at_its_last_branch() {
 
     // The declaration around it inherits that end rather than the layout token's.
     assert_eq!(
-        classify.span.span(),
+        classify.spans.first().span(),
         Some(Span {
             start: BytePos(source.find("classify c =").expect("source has the binding") as u32),
             end: BytePos(end as u32),
@@ -887,7 +887,7 @@ test_parse_ok!(
                 bindings: vec![],
                 placement: Placement::default(),
             },
-            span: no_span(),
+            spans: no_span().into(),
             annotation_span: no_span(),
             repeated_annotations: vec![],
         }],
@@ -929,7 +929,7 @@ test_parse_ok!(
                 bindings: vec![],
                 placement: Placement::default(),
             },
-            span: no_span(),
+            spans: no_span().into(),
             annotation_span: no_span(),
             repeated_annotations: vec![],
         }],
@@ -975,7 +975,7 @@ test_parse_ok!(
                 bindings: vec![0],
                 placement: Placement::default(),
             },
-            span: no_span(),
+            spans: no_span().into(),
             annotation_span: no_span(),
             repeated_annotations: vec![],
         }],
@@ -1023,7 +1023,7 @@ test_parse_ok!(
                 bindings: vec![0],
                 placement: Placement::default(),
             },
-            span: no_span(),
+            spans: no_span().into(),
             annotation_span: no_span(),
             repeated_annotations: vec![],
         }],

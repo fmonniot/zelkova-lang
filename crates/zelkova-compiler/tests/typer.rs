@@ -7488,7 +7488,8 @@ fn a_derivation_binding_naming_a_value_that_does_not_check_is_recorded_unchecked
             assert_eq!(
                 unchecked
                     .binding
-                    .span
+                    .spans
+                    .first()
                     .span()
                     .map(|span| span.to_range().start),
                 Some(range_of(source, "combine x y").start)

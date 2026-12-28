@@ -59,6 +59,9 @@ Choices this ticket does not make:
   `ir::Module` for the innermost span containing an offset, or an index built once per check.
   `NodeSpan`'s `PartialEq` always returns `true` (its doc comment), so the lookup compares
   spans' fields, never whole spans.
+  A declaration's own span is a `DeclarationSpans` (`crates/zelkova-syntax/src/position.rs`),
+  none of whose runs covers another declaration, so the declaration at an offset is the one
+  with a run that holds it.
 
 **Acceptance** (for the diagnostics cut, which is the first PR; each later capability states
 its own when it is split off):
