@@ -409,11 +409,11 @@ pub enum Error {
     /// companion hands back cannot be checked ([Which types may cross the
     /// boundary](../docs/spec/interop.md#which-types-may-cross-the-boundary)).
     ///
-    /// The signature's own type expression is held to the admitted forms before this
-    /// phase (`canonical::Error::FacadeTypeNotAdmitted`), but a union it names is
-    /// checked through its constructors' declared arguments, which that check does not
-    /// read — so a union holding a function type is refused here, where its predicate
-    /// is built. Catching it in canonicalization instead is `BUG-45`. `constructor` is
+    /// No signature that canonicalized reaches this with [`Unpredicated::Function`]:
+    /// `canonical::Error::FacadeTypeNotAdmitted` refuses a function type in the signature
+    /// and in the constructors of every union it names. It is the guard for a module
+    /// canonicalized against an interface that left out what its unions hold
+    /// (`Interface::uncrossable_unions`), as a hand-built one can. `constructor` is
     /// the innermost constructor the offending type was declared in, when it was one.
     NoPredicate {
         name: Name,

@@ -620,6 +620,7 @@ mod tests {
             classes: HashMap::new(),
             instances: Vec::new(),
             imported_instances: Vec::new(),
+            imported_uncrossable_unions: HashMap::new(),
             values: HashMap::new(),
             broken: Vec::new(),
             binding_foreign: false,

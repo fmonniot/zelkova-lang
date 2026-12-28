@@ -248,6 +248,27 @@ module foreign Core.List exposing
 count : (Int -> Bool) -> Int -> Int
 ```
 
+A union's predicate checks what its constructors declare, so a union with a constructor that
+holds a function type is rejected too, at any depth and whether or not its module exposes the
+constructor.
+
+```zel expect=ok package=held-function
+module Handler exposing (Handler)
+
+type Handler
+  = Handler (Int -> Int)
+```
+
+```zel expect=canonical-error:FacadeTypeNotAdmitted package=held-function
+module foreign Core.Handler exposing
+  ( run
+  )
+
+import Handler exposing (Handler)
+
+unsafe run : Handler -> Int
+```
+
 A class constraint is rejected on the same grounds, `Comparable a => a` being a signature over
 `a`. A constrained function is specialised, and a facade has no body to specialise.
 [Type classes](type-classes.md#a-constrained-function-may-not-be-a-foreign-facade) is the
@@ -326,7 +347,7 @@ offers any other foreign-backed value: an ordinary module imports the facade and
 it offers.
 
 **`Task` may appear only as the whole of a result type.** Not as an argument; and not nested
-inside another type.
+inside another type, a constructor of a union the signature names included.
 
 **A failure the caller is meant to tell apart from a broken companion goes in the payload.**
 `Failure` reports that the foreign code broke and says nothing about what the effect was for. A
