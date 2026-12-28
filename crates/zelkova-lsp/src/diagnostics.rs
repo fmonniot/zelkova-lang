@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use codespan_reporting::diagnostic::{Diagnostic, Label, LabelStyle, Severity};
-use lsp_types::{DiagnosticRelatedInformation, DiagnosticSeverity, Location, Url};
+use lsp_types::{DiagnosticRelatedInformation, DiagnosticSeverity, Location, Uri};
 use zelkova_compiler::manifest::MANIFEST_FILE_NAME;
 use zelkova_compiler::source::files::SourceFileId;
 use zelkova_compiler::source::overlay::normalise;
@@ -31,6 +31,7 @@ use zelkova_compiler::source::{Overlay, SourceFiles};
 use zelkova_compiler::{CompilationError, Place, Report, check_package_with_tests};
 
 use crate::position::{self, Encoding};
+use crate::uri;
 
 /// Diagnostics by the file they are about, each path as [`normalise`] spells it. A file with
 /// none is not here.
@@ -41,19 +42,19 @@ pub(crate) type ByFile = BTreeMap<PathBuf, Vec<lsp_types::Diagnostic>>;
 /// A file is published under the client's own URI for it, since the client matches a URI by
 /// its text and there is more than one way to write one.
 #[derive(Default)]
-pub(crate) struct OpenUris(HashMap<PathBuf, Vec<Url>>);
+pub(crate) struct OpenUris(HashMap<PathBuf, Vec<Uri>>);
 
 impl OpenUris {
-    pub(crate) fn insert(&mut self, path: PathBuf, uri: Url) {
+    pub(crate) fn insert(&mut self, path: PathBuf, uri: Uri) {
         self.0.entry(path).or_default().push(uri);
     }
 
     /// Every URI to publish the file at `path` under: the ones it is open under, or the one
     /// its path makes. Empty only for a path no URI can be made of.
-    pub(crate) fn of(&self, path: &Path) -> Vec<Url> {
+    pub(crate) fn of(&self, path: &Path) -> Vec<Uri> {
         match self.0.get(path) {
             Some(uris) => uris.clone(),
-            None => Url::from_file_path(path).into_iter().collect(),
+            None => uri::from_path(path).into_iter().collect(),
         }
     }
 }
