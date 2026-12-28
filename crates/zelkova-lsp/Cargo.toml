@@ -8,7 +8,7 @@ edition.workspace = true
 codespan-reporting = "0.13"
 lsp-server = "0.10"
 # 0.96 on spells a URI with a type that cannot be turned into a path.
-lsp-types = "0.95.1"
+lsp-types = "0.97.0"
 serde = "1.0"
 serde_json = "1.0"
 zelkova-compiler = { path = "../zelkova-compiler" }
