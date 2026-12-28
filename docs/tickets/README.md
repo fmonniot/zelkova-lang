@@ -146,7 +146,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-39 | bug | medium | closed 2026-09-23 | A function parameter pattern other than a variable or `_` is never type checked |
 | BUG-40 | bug | high | closed 2026-09-27 | Two same-named modules from different packages emit colliding local import bindings |
 | BUG-41 | bug | low | closed 2026-12-27 | A union reached only transitively has no spelling, and `Spellings::spell` falls back to a name that can still collide |
-| [BUG-42](bug-42.md) | bug | low | open | A module-name collision with a test-dependency's module is found only after `src/` checks |
+| BUG-42 | bug | low | closed 2026-12-27 | A module-name collision with a test-dependency's module is found only after `src/` checks |
 | BUG-43 | bug | high | closed 2026-09-28 | A call to another module's function of two or more parameters is emitted one argument at a time against a plain n-ary function |
 | BUG-44 | bug | medium | closed 2026-10-05 | `Float` arithmetic aborts at the `Int` facade's boundary check |
 | [BUG-45](bug-45.md) | bug | low | open | A facade signature may name a union whose constructors hold a type no predicate decides |
@@ -254,6 +254,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [SPEC-42](spec-42.md) | task | — | open | The spec's tagged blocks are used as a test suite, and no convention says when a chapter needs one |
 | [SPEC-43](spec-43.md) | task | — | open | Whether the constant-stack guarantee covers an instance binding that recurses through its class member |
 | [SPEC-47](spec-47.md) | task | — | open | No chapter says how general an unannotated declaration is, or what a cycle of them gets |
+| [SPEC-48](spec-48.md) | task | — | open | The chapter does not say that a build without tests accepts a collision with a test-dependency's module |
 | SPEC-44 | task | — | closed 2026-12-26 | Whether an alias spelled like an auto-imported module should shadow it, rather than collide with it |
 | SPEC-45 | task | — | closed 2026-12-26 | Whether a `let` binding's annotation must stand directly above it, as a declaration's must |
 | SPEC-46 | task | — | closed 2026-12-26 | The spec does not say which `negate` a prefix negation applies |
