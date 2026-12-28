@@ -1,0 +1,74 @@
+-- A `let` in a declaration that calls itself in tail position, which the backend turns into a
+-- loop.
+module Loops exposing (..)
+
+import Basics exposing (..)
+import List exposing (List, (::))
+
+
+sum : Int -> Int -> Int
+sum acc n =
+  if n == 0 then
+    acc
+  else
+    let
+      next = n - 1
+      add x = x + n
+    in
+    sum (add acc) next
+
+
+-- The `let` is the whole body, the calls are under a `case`, an `if` and another `let` after
+-- its `in`, and one arm holds a `let` with no call in it.
+steps : Int -> Int -> Int
+steps acc n =
+  let
+    (half, rest) = (n // 2, n - 1)
+  in
+  case half of
+    0 ->
+      let last = acc + half in last
+
+    _ ->
+      if acc == 0 then
+        let acc = 1 in steps acc rest
+      else
+        let n = rest in let more = acc + 1 in steps more n
+
+
+-- Off the path to the call: in the condition, an argument and an operand.
+offPath : Int -> Int -> Int
+offPath acc n =
+  if (let m = n in m == 0) then
+    acc + (let one = 1 in one)
+  else
+    offPath (let m = acc in m + 1) (let m = n in m - 1)
+
+
+-- Each function keeps the values of the iteration that made it.
+keepers : Int -> List (Int -> Int) -> List (Int -> Int)
+keepers n acc =
+  if n == 0 then
+    acc
+  else
+    let
+      tens = n * 10
+      keep x = x + tens + n
+    in
+    keepers (n - 1) (keep :: acc)
+
+
+-- The same, a function of two parameters handed on partly applied.
+partials : Int -> List (Int -> Int) -> List (Int -> Int)
+partials n acc =
+  let
+    keep a b = a * n + b
+  in
+  if n == 0 then acc else partials (n - 1) (keep 100 :: acc)
+
+
+collect : Int -> List (Int -> Int) -> Int
+collect acc fs =
+  case fs of
+    [] -> acc
+    f :: rest -> let value = f 1 in collect (acc * 1000 + value) rest

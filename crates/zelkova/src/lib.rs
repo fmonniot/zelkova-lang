@@ -714,4 +714,72 @@ mod tests {
 
         assert_eq!(BuildError::Many(vec![]).module(), None);
     }
+
+    /// An error found in a copy of code another module wrote is given the file of that
+    /// module, beside the file of the module being emitted. `Box` of the fixture writes an
+    /// instance with a context, which `Report` uses and so holds copies of. A hole stands in
+    /// for the error, planted in `Box`: no source reaches emission with one.
+    ///
+    /// Mutation-checked by dropping the `in_origin_file` call in `emit_modules`: the
+    /// assertion on `file` goes red.
+    #[test]
+    fn an_emit_error_in_a_copy_is_in_the_file_of_the_module_that_wrote_it() {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/package_classes");
+        let check = zelkova_compiler::check_package(&fixture, &Overlay::new()).unwrap();
+        assert!(check.errors.is_empty(), "got {:?}", check.errors);
+
+        let mut checked: Vec<ModuleToEmit> =
+            check.modules.into_iter().map(to_module_to_emit).collect();
+        let files_of: HashMap<ModuleName, Option<SourceFileId>> = checked
+            .iter()
+            .map(|to_emit| (to_emit.module.ir.name.clone(), to_emit.file))
+            .collect();
+        let file_named = |name: &str| {
+            *files_of
+                .iter()
+                .find(|(module, _)| module.name().as_str() == name)
+                .map(|(_, file)| file)
+                .unwrap()
+        };
+
+        for to_emit in &mut checked {
+            if to_emit.module.ir.name.name().as_str() != "Box" {
+                continue;
+            }
+            for instance in &mut to_emit.module.ir.instances {
+                if instance.context.is_empty() {
+                    continue;
+                }
+                for body in instance.members.iter_mut().flat_map(|m| m.body.as_mut()) {
+                    body.expression.kind = zelkova_compiler::ir::TypedTermKind::Hole;
+                }
+            }
+        }
+        let mut modules: Vec<&mut CheckedModule> = checked
+            .iter_mut()
+            .map(|to_emit| &mut to_emit.module)
+            .collect();
+        zelkova_compiler::ir::specialise(&mut modules).unwrap();
+        let unions = zelkova_js::Unions::of(checked.iter().map(|to_emit| &to_emit.module));
+
+        let mut errors = Vec::new();
+        emit_modules(checked, &unions, &files_of, &mut errors);
+
+        let [BuildError::InFile(inner, emitting)] = errors.as_slice() else {
+            panic!("expected one module's errors, got {:?}", errors);
+        };
+        assert_eq!(Some(*emitting), file_named("Report"));
+        let BuildError::Emit(found, _) = &**inner else {
+            panic!("expected emit errors, got {:?}", inner);
+        };
+        assert!(!found.is_empty());
+        for error in found {
+            assert!(
+                matches!(error, zelkova_js::Error::InCopy { file, .. } if *file == file_named("Box")),
+                "got {:?}",
+                error
+            );
+        }
+    }
 }

@@ -1,0 +1,80 @@
+-- A `let` in an instance's member, in a constrained function, and in a member the compiler
+-- writes for a derivation whose answer is a function.
+module Hashing exposing (..)
+
+import Basics exposing (..)
+
+
+-- The derivation of type-classes.md's `HashWith`, with a `combine` that uses both answers.
+-- `atConstructor` takes a parameter the walk does not supply, so where it is an answer
+-- `combine` is handed it is a function, which canonicalization writes as a `let`.
+class HashWith a where
+  hashWith : a -> Int -> Int
+
+  derived hashWith
+    atConstructor p n =
+      if p == p then n * 100 else 0
+
+    combine x y =
+      let first = x in \n -> y (first n)
+
+
+instance HashWith Int where
+  hashWith a n =
+    let
+      shifted = n * 10
+      add x = x + a
+    in
+    add shifted
+
+
+type Flag
+  = On
+  | Off
+
+
+instance HashWith Flag where
+  derived
+
+
+type Shape
+  = Dot
+  | Line Int Int
+  | Tagged Flag Int
+
+
+instance HashWith Shape where
+  derived
+
+
+hashed : Shape -> Int
+hashed s =
+  hashWith s 1
+
+
+hashedRecord : { a : Int, b : Int } -> Int
+hashedRecord r =
+  hashWith r 1
+
+
+-- Copied at each type it is used at. `loop` calls its own copy in tail position under a `let`.
+same : Eq a => a -> a -> Int
+same x y =
+  let
+    equal = x == y
+    answer b = if b then 1 else 2
+  in
+  answer equal
+
+
+countEqual : Eq a => a -> a -> Int -> Int -> Int
+countEqual x y acc n =
+  let
+    next = if x == y then acc + 1 else acc
+  in
+  if n == 0 then acc else countEqual x y next (n - 1)
+
+
+atTwoTypes : (Int, Int)
+atTwoTypes =
+  (same 1 1, same True False)

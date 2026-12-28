@@ -9364,8 +9364,15 @@ fn package_of_modules(test: &str, modules: &[(&str, &str)]) -> std::path::PathBu
     package
 }
 
-/// Build `package` and give back its one emit error's diagnostic beside the id the check's
-/// file database gives `file` — the name a diagnostic renders it as, `package:src/Lib.zel`.
+/// Emit `package` as the driver does, with a hole planted where each of its own modules
+/// writes a body that is a `let`, and give back its one emit error's diagnostic beside the id
+/// the check's file database gives `file` — the name a diagnostic renders it as,
+/// `package:src/Lib.zel`.
+///
+/// The hole takes the `let`'s span. It is planted because no source reaches the emitter with
+/// something it refuses in a copy: a module holding a hole of its own has an error and is
+/// never emitted. The driver's own call of `in_origin_file` is pinned by
+/// `an_emit_error_in_a_copy_is_in_the_file_of_the_module_that_wrote_it` in its `src/lib.rs`.
 fn emit_diagnostic_in(
     package: &Path,
     files: &[&str],
@@ -9373,39 +9380,86 @@ fn emit_diagnostic_in(
     codespan_reporting::diagnostic::Diagnostic<zelkova_compiler::source::files::SourceFileId>,
     Vec<zelkova_compiler::source::files::SourceFileId>,
 ) {
-    let error = zelkova::compile_package_into(package, &package.join("build"))
-        .expect_err("a `let` cannot be emitted yet");
-    let BuildError::Many(errors) = &error else {
-        panic!("expected Many, got {:?}", error);
+    let mut check = check_package(package, &Overlay::new()).expect("the package resolves");
+    assert!(check.errors.is_empty(), "got {:?}", check.errors);
+
+    let mut planted = 0;
+    let own = check
+        .modules
+        .iter_mut()
+        .filter(|checked| checked.module.ir.name.package() == &check.package);
+    for checked in own {
+        let ir = &mut checked.module.ir;
+        let bodies = ir
+            .declarations
+            .iter_mut()
+            .chain(ir.instances.iter_mut().flat_map(|i| i.members.iter_mut()))
+            .filter_map(|declaration| declaration.body.as_mut())
+            .chain(
+                ir.derivations
+                    .iter_mut()
+                    .flat_map(|derivation| derivation.bindings.iter_mut())
+                    .map(|binding| &mut binding.body),
+            );
+        for body in bodies {
+            if matches!(body.expression.kind, TypedTermKind::Let { .. }) {
+                body.expression.kind = TypedTermKind::Hole;
+                planted += 1;
+            }
+        }
+    }
+    assert_eq!(planted, 1, "each of these packages writes one `let`");
+
+    let mut modules: Vec<&mut CheckedModule> = check
+        .modules
+        .iter_mut()
+        .map(|checked| &mut checked.module)
+        .collect();
+    zelkova_compiler::ir::specialise(&mut modules)
+        .unwrap_or_else(|errors| panic!("expected the build to specialise, got {:?}", errors));
+
+    let file_of = |name: &zelkova_compiler::ModuleName| {
+        check
+            .modules
+            .iter()
+            .find(|checked| &checked.module.ir.name == name)
+            .and_then(|checked| checked.file)
     };
+    let unions = zelkova_js::Unions::of(check.modules.iter().map(|checked| &checked.module));
+    let errors: Vec<BuildError> = check
+        .modules
+        .iter()
+        .filter(|checked| !checked.module.ir.foreign)
+        .filter_map(|checked| {
+            let errors = zelkova_js::emit(&checked.module, true, &unions).err()?;
+            let errors = errors
+                .into_iter()
+                .map(|error| error.in_origin_file(file_of))
+                .collect();
+            let name = checked.module.ir.name.name().clone();
+            Some(BuildError::InFile(
+                Box::new(BuildError::Emit(errors, name)),
+                checked.file.expect("a checked module has a file"),
+            ))
+        })
+        .collect();
     let [only] = errors.as_slice() else {
         panic!("expected one error, got {:?}", errors);
     };
-    assert!(
-        matches!(only, BuildError::InFile(inner, _) if matches!(&**inner, BuildError::Emit(..))),
-        "got {:?}",
-        only
-    );
 
-    let check = check_package(package, &Overlay::new()).expect("the package resolves");
-    let package_name = package
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .replace('_', "-");
     let ids = files
         .iter()
         .map(|file| {
             file_id_named(
                 &check.sources,
-                &format!("{}:src/{}.zel", package_name, file),
+                &format!("{}:src/{}.zel", check.package.as_str(), file),
             )
         })
         .collect();
     (only.as_diagnostic(), ids)
 }
 
-/// `Lib`'s `differs`, constrained by `Same` and written with a `let` (`GEN-27`), and a `Main`
+/// `Lib`'s `differs`, constrained by `Same` and written with a `let`, and a `Main`
 /// that uses it at `Int`.
 const LIB_WITH_A_LET: &str = indoc::indoc! {r#"
     module Lib exposing (Same, differs)
@@ -9426,7 +9480,7 @@ const LIB_WITH_A_LET: &str = indoc::indoc! {r#"
 "#};
 
 /// `ERR-39`: `ir::specialise` places a copy of `Lib.differs` in `Main`, the module that uses it,
-/// with the spans of `Lib`. The `let` the backend refuses is therefore a place in `Lib.zel`,
+/// with the spans of `Lib`. The hole the backend refuses is therefore a place in `Lib.zel`,
 /// and the diagnostic draws it there — not on `Main.zel`, whose file the module being emitted
 /// was read from, at a range of unrelated text.
 ///
@@ -9456,7 +9510,7 @@ fn an_emit_error_in_a_copy_is_drawn_on_the_file_that_wrote_it() {
 
     assert_eq!(
         diagnostic.message,
-        "[Main] `differs` cannot be compiled to JavaScript yet: it uses a `let` expression"
+        "[Main] `differs` cannot be compiled to JavaScript yet: it uses a name that did not resolve, or a constructor pattern that cannot be read"
     );
 
     let start = LIB_WITH_A_LET.find("let\n").expect("the fixture has a let");
@@ -9466,7 +9520,7 @@ fn an_emit_error_in_a_copy_is_drawn_on_the_file_that_wrote_it() {
     let [label] = diagnostic.labels.as_slice() else {
         panic!("expected one label, got {:?}", diagnostic.labels);
     };
-    assert_eq!(label.file_id, lib, "the `let` is written in Lib.zel");
+    assert_eq!(label.file_id, lib, "the hole is in Lib.zel");
     assert_ne!(label.file_id, main_file);
     assert_eq!(label.range, start..end);
     assert_eq!(label.style, LabelStyle::Primary);
@@ -9489,7 +9543,7 @@ fn assert_copy_error_is_drawn_in_lib(test: &str, lib: &str, main: &str, anchor: 
     let [label] = diagnostic.labels.as_slice() else {
         panic!("expected one label, got {:?}", diagnostic.labels);
     };
-    assert_eq!(label.file_id, lib_file, "the `let` is written in Lib.zel");
+    assert_eq!(label.file_id, lib_file, "the hole is in Lib.zel");
     assert_ne!(label.file_id, main_file);
     assert_eq!(
         label.range.start,
@@ -9504,7 +9558,7 @@ fn assert_copy_error_is_drawn_in_lib(test: &str, lib: &str, main: &str, anchor: 
 }
 
 /// `ERR-39`: an instance's member with a context is copied into the module that uses the
-/// instance, with the spans of the module that wrote it. The `let` in `Lib`'s `same` is drawn
+/// instance, with the spans of the module that wrote it. The hole in `Lib`'s `same` is drawn
 /// in `Lib.zel`: the origin of this source is the instance's module, not the using one.
 ///
 /// Mutation-checked by setting `origin` to the using module's name for an instance's member
@@ -9551,7 +9605,7 @@ fn an_emit_error_in_an_instance_members_copy_is_drawn_on_the_file_that_wrote_it(
 
 /// `ERR-39`: a record a class's derivation walks is walked by a copy of the class's bindings
 /// placed in the module that uses the class, with the spans of the module that declares the
-/// class. The `let` in `Lib`'s `combine` is drawn in `Lib.zel`: the origin of a record walk is
+/// class. The hole in `Lib`'s `combine` is drawn in `Lib.zel`: the origin of a record walk is
 /// the class's module.
 ///
 /// Mutation-checked by setting `origin` to the using module's name for a `Source::Walk` in
