@@ -1,0 +1,15 @@
+# The fixture `tests/js/SharedFallbackChecks.mjs` runs `zelkova test` against.
+# `src/Fallbacks.zel` writes `case`s whose branches make several tests each, so that a value
+# failing one part-way goes on to the branches after it; `tests/FallbackTests.zel` holds the
+# Zelkova tests, each judged by the value it computes.
+# `cargo test` never loads it; `cargo run -- test` and `node --test 'tests/js/**/*.mjs'` do.
+name = "package-shared-fallbacks"
+version = "0.1.0"
+private-modules = []
+
+[dependencies.zelkova-core]
+path = "../../../std/core"
+
+[test-dependencies.zelkova-test]
+path = "../../../std/test"
+wrapped = false

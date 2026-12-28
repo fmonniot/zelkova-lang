@@ -892,7 +892,8 @@ fn a_case_on_a_three_constructor_union_is_nested_ifs_naming_each_tag() {
 /// A constructor nested inside another is tested where it sits: `Wrapper (Circle n)` is
 /// an `if` on the scrutinee's tag, inside it an `if` on the tag of `Wrapper`'s argument,
 /// read off the scrutinee as a field, and `n` is read two fields down. Each `if`'s
-/// `else` is the wildcard branch, its own copy of it.
+/// `else` is the wildcard branch, its own copy of it, since that branch is one name
+/// ([`a_shared_fallback_follows_its_branch`] is the general rule).
 ///
 /// This pins the text. That it computes the right answer when run is what a scratch
 /// package under `cargo run -- run` was used to check while writing it, not something
@@ -950,6 +951,243 @@ fn a_nested_constructor_pattern_is_an_if_inside_an_if() {
               }
             })();
             }
+        "#}),
+        "got:\n{}",
+        text
+    );
+}
+
+/// A branch of several tests has no `else`s: its `if`s are followed by the tree every one of
+/// them falls back to, written once. A branch of one test, `( Off, _ )`, holds that tree in
+/// its `else`, and the last fallback, `$abort`, is there once.
+///
+/// Mutation-checked by having `Emitter::decision` write a `Shared`'s fallback in each `else`
+/// whatever it is: the text no longer matches.
+#[test]
+fn a_shared_fallback_follows_its_branch() {
+    let text = emitted(indoc! {r#"
+        module Test exposing (Flag, both)
+
+        type Flag
+          = On
+          | Off
+
+        both : ( Flag, Flag ) -> Int
+        both flags =
+          case flags of
+            ( On, On ) ->
+              1
+
+            ( Off, _ ) ->
+              2
+
+            ( On, Off ) ->
+              3
+    "#});
+
+    assert!(
+        text.contains(indoc! {r#"
+              const $scrutinee = flags;
+              if ($scrutinee[0].$ === "On") {
+                if ($scrutinee[1].$ === "On") {
+                  {
+                    return 1n;
+                  }
+                }
+              }
+              if ($scrutinee[0].$ === "Off") {
+                {
+                  return 2n;
+                }
+              } else {
+                if ($scrutinee[0].$ === "On") {
+                  if ($scrutinee[1].$ === "Off") {
+                    {
+                      return 3n;
+                    }
+                  }
+                }
+                return $abort("`both`'s case matched no branch");
+              }
+            })();
+        "#}),
+        "got:\n{}",
+        text
+    );
+}
+
+/// The text of a `case` over `(Flag, Flag, Flag)` with a branch for each of the first
+/// `branches` of the 27 combinations. It does not cover its type, so its last fallback is
+/// `$abort`, and the module is emitted beside the error that says so.
+fn flags_case(branches: usize) -> String {
+    let flags = ["A", "B", "C"];
+    let mut source = String::from(indoc! {r#"
+        module Test exposing (Flag, pick)
+
+        type Flag
+          = A
+          | B
+          | C
+
+        pick : ( Flag, Flag, Flag ) -> Int
+        pick flags =
+          case flags of
+    "#});
+    for branch in 0..branches {
+        source.push_str(&format!(
+            "    ( {}, {}, {} ) ->\n      {}\n\n",
+            flags[branch / 9],
+            flags[branch / 3 % 3],
+            flags[branch % 3],
+            100 + branch,
+        ));
+    }
+
+    let interfaces = HashMap::from([basics_interface(), char_interface(), maybe_interface()]);
+    match check_module_recovering(&test_package(), &interfaces, &parse_source(&source)) {
+        Outcome::Module(module, _) => emit(&module),
+        Outcome::Failed(error) => panic!("expected a module beside its errors, got {:?}", error),
+    }
+}
+
+/// A `let` pattern of two tests is read without testing either, as one of a single test is:
+/// no `if`, and no function for a `case` to stand in.
+///
+/// Mutation-checked by having `Emitter::destructured` stop at a `Decision::Shared`: each
+/// variable is then a `case` of its own.
+#[test]
+fn a_let_pattern_of_two_tests_reads_its_parts() {
+    let text = emitted(indoc! {r#"
+        module Test exposing (Box(..), apart)
+
+        type Box
+          = Box Int
+
+        apart : ( Box, Box ) -> ( Int, Int )
+        apart boxes =
+          let
+            ( Box a, Box b ) =
+              boxes
+          in
+          ( b, a )
+    "#});
+
+    assert!(text.contains("[0].a;\n"), "got:\n{}", text);
+    assert!(text.contains("[1].a;\n"), "got:\n{}", text);
+    assert!(!text.contains("$scrutinee"), "got:\n{}", text);
+}
+
+/// Eight branches of three tests each have one last fallback between them, and each branch's
+/// body is written once. A copy of the later branches in each test's `else` would make that
+/// 3^8 `$abort` calls.
+///
+/// Mutation-checked with the mutation of [`a_shared_fallback_follows_its_branch`]: 6561.
+#[test]
+fn a_case_over_a_tuple_of_constructors_writes_each_branch_once() {
+    let text = flags_case(8);
+
+    assert_eq!(text.matches("return $abort(").count(), 1, "got:\n{}", text);
+    for branch in 100..108 {
+        assert_eq!(text.matches(&format!("return {}n;", branch)).count(), 1);
+    }
+}
+
+/// A string every test of a branch falls back to is written once, since it can be long, where
+/// a number is written in each `else`.
+///
+/// Mutation-checked by counting a `String` literal among `is_atomic`'s: it is there twice.
+#[test]
+fn a_string_fallback_is_written_once() {
+    let module = checked_against(
+        indoc! {r#"
+        module Test exposing (Flag, name)
+
+        import String exposing (String)
+
+        type Flag
+          = On
+          | Off
+
+        name : ( Flag, Flag ) -> String
+        name flags =
+          case flags of
+            ( On, On ) ->
+              "both"
+
+            _ ->
+              "the rest"
+    "#},
+        HashMap::from([basics_interface(), char_interface(), string_interface()]),
+    );
+    let text = emit(&module);
+
+    assert_eq!(text.matches("\"the rest\"").count(), 1, "got:\n{}", text);
+}
+
+/// Twice the branches is about twice the text.
+///
+/// Mutation-checked with the mutation of [`a_shared_fallback_follows_its_branch`], under
+/// which six branches are 37 times the text of three.
+#[test]
+fn the_text_of_a_case_grows_with_its_branches() {
+    for branches in [3, 6, 12] {
+        let once = flags_case(branches).len();
+        let twice = flags_case(2 * branches).len();
+        assert!(
+            twice <= 2 * once,
+            "{} bytes for {} branches and {} for twice that",
+            once,
+            branches,
+            twice
+        );
+    }
+}
+
+/// In a declaration that loops, a branch's marked call is a `continue` inside its `if`s and
+/// the fallback follows them, its own marked call a `continue` too: nothing stands between
+/// either and the loop.
+///
+/// Mutation-checked with the mutation of [`a_shared_fallback_follows_its_branch`]: the last
+/// branch's `continue` is there twice.
+#[test]
+fn a_shared_fallback_continues_the_loop() {
+    let text = emitted(indoc! {r#"
+        module Test exposing (Flag, go)
+
+        type Flag
+          = On
+          | Off
+
+        go : Flag -> Flag -> Flag
+        go a b =
+          case ( a, b ) of
+            ( On, On ) ->
+              go On Off
+
+            ( _, second ) ->
+              go second On
+    "#});
+
+    assert!(
+        text.contains(indoc! {r#"
+            {
+                  const $scrutinee = [a, b];
+                  if ($scrutinee[0].$ === "On") {
+                    if ($scrutinee[1].$ === "On") {
+                      {
+                        $next0 = $test_project$Test$On;
+                        $next1 = $test_project$Test$Off;
+                        continue;
+                      }
+                    }
+                  }
+                  {
+                    const second = $scrutinee[1];
+                    $next0 = second;
+                    $next1 = $test_project$Test$On;
+                    continue;
+                  }
+                }
         "#}),
         "got:\n{}",
         text

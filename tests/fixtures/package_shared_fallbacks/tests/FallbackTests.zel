@@ -1,0 +1,63 @@
+-- Each `case` of `src/Fallbacks.zel`, judged by the value it computes.
+module FallbackTests exposing (..)
+
+import Fallbacks exposing (Flag(..), Box(..), Steps(..), first, nested, loop, collect, run, swap, apart)
+import Test exposing (Test)
+
+
+-- WHICH BRANCH ANSWERS
+
+theFirstBranchThatMatchesAnswers : Test
+theFirstBranchThatMatchesAnswers =
+  Test.equal ( first ( On, On, 0 ), first ( On, Off, 0 ), first ( On, On, 5 ) ) ( 1, 2, 15 )
+
+
+aBranchFailedPartWayGoesOnToTheNext : Test
+aBranchFailedPartWayGoesOnToTheNext =
+  Test.equal ( first ( On, Off, 1 ), first ( Off, Off, 1 ), first ( Off, On, 1 ) ) ( 4, 4, 21 )
+
+
+theLastBranchAnswersWhatIsLeft : Test
+theLastBranchAnswersWhatIsLeft =
+  Test.equal ( first ( Off, Off, 0 ), first ( On, Off, 3 ) ) ( 30, 33 )
+
+
+-- A CASE INSIDE A CASE
+
+aCaseInABranchFallsBackInsideIt : Test
+aCaseInABranchFallsBackInsideIt =
+  Test.equal ( nested ( On, 1 ) ( On, 1 ), nested ( Off, 1 ) ( On, 1 ), nested ( On, 2 ) ( On, 1 ) ) ( 100, 201, 202 )
+
+
+aCaseInTheFallbackAndTheScrutineeFallsBackInsideIt : Test
+aCaseInTheFallbackAndTheScrutineeFallsBackInsideIt =
+  Test.equal ( nested ( On, 1 ) ( On, 0 ), nested ( Off, 1 ) ( On, 0 ), nested ( On, 1 ) ( On, 7 ) ) ( 306, 406, 409 )
+
+
+-- LOOPS
+
+aLoopContinuesFromEveryBranch : Test
+aLoopContinuesFromEveryBranch =
+  Test.equal ( loop 0 ( On, On ) 3, loop 0 ( On, On ) 4, loop 0 ( Off, On ) 1 ) ( 6, 7, 3 )
+
+
+aLoopRunsAMillionDeep : Test
+aLoopRunsAMillionDeep =
+  Test.equal (loop 0 ( On, On ) 1000000) 1999999
+
+
+aLambdaKeepsItsIteration : Test
+aLambdaKeepsItsIteration =
+  Test.equal (run (collect Done ( Off, On ) 3) 7) 8203
+
+
+-- PATTERNS THAT CANNOT FAIL
+
+aParameterPatternOfTwoTests : Test
+aParameterPatternOfTwoTests =
+  Test.equal (swap ( Box ( 1, 2 ), Box ( 3, 4 ) )) 14
+
+
+aLetPatternOfTwoTests : Test
+aLetPatternOfTwoTests =
+  Test.equal (apart ( Box ( 1, 2 ), Box ( 3, 4 ) )) 14

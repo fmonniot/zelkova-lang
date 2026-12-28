@@ -1,0 +1,130 @@
+-- `case`s whose branches make several tests each, for `tests/js/SharedFallbackChecks.mjs` to run.
+module Fallbacks exposing (..)
+
+import Basics exposing (..)
+
+
+type Flag
+  = On
+  | Off
+
+
+type Box
+  = Box ( Int, Int )
+
+
+type Steps
+  = Done
+  | Step (Int -> Int) Steps
+
+
+-- Overlapping branches: which one answers is the first written that matches, and a value that
+-- fails a branch at its second or its third test goes on as one that fails its first does.
+first : ( Flag, Flag, Int ) -> Int
+first flags =
+  case flags of
+    ( On, On, 0 ) ->
+      1
+
+    ( On, _, 0 ) ->
+      2
+
+    ( On, On, n ) ->
+      n + 10
+
+    ( _, Off, 1 ) ->
+      4
+
+    ( Off, On, n ) ->
+      n + 20
+
+    ( a, b, n ) ->
+      n + 30
+
+
+-- A `case` in a branch, in the fallback and as the scrutinee, each with a fallback of its own.
+-- The inner ones bind and read names the outer ones bind.
+nested : ( Flag, Int ) -> ( Flag, Int ) -> Int
+nested x y =
+  case
+    case y of
+      ( On, 0 ) ->
+        ( Off, 5 )
+
+      ( flag, n ) ->
+        ( flag, n + 1 )
+  of
+    ( On, 2 ) ->
+      case x of
+        ( On, 1 ) ->
+          100
+
+        ( flag, n ) ->
+          n + 200
+
+    ( flag, n ) ->
+      case ( flag, x ) of
+        ( Off, ( On, m ) ) ->
+          m + n + 300
+
+        ( _, ( _, m ) ) ->
+          m + n + 400
+
+
+-- A self tail call in a branch that makes two tests, in one of its fallback's, and in the last.
+loop : Int -> ( Flag, Flag ) -> Int -> Int
+loop acc flags n =
+  case ( flags, n ) of
+    ( _, 0 ) ->
+      acc
+
+    ( ( On, On ), n ) ->
+      loop (acc + 1) ( On, Off ) (n - 1)
+
+    ( ( On, Off ), n ) ->
+      loop (acc + 2) ( Off, Off ) (n - 1)
+
+    ( _, n ) ->
+      loop (acc + 3) ( On, On ) (n - 1)
+
+
+-- As `loop`, each iteration keeping a function of its own values.
+collect : Steps -> ( Flag, Flag ) -> Int -> Steps
+collect steps flags n =
+  case ( flags, n ) of
+    ( _, 0 ) ->
+      steps
+
+    ( ( On, On ), 1 ) ->
+      collect (Step (\x -> x + n) steps) ( Off, Off ) (n - 1)
+
+    ( ( On, second ), m ) ->
+      collect (Step (\x -> x * 10 + m) steps) ( On, On ) (n - 1)
+
+    ( _, m ) ->
+      collect (Step (\x -> x * 100 + n) steps) ( On, On ) (m - 1)
+
+
+run : Steps -> Int -> Int
+run steps x =
+  case steps of
+    Done ->
+      x
+
+    Step f rest ->
+      run rest (f x)
+
+
+-- One parameter written as a pattern of two tests, and the same pattern taken apart by a `let`.
+swap : ( Box, Box ) -> Int
+swap ( Box ( a, _ ), Box ( _, b ) ) =
+  a * 10 + b
+
+
+apart : ( Box, Box ) -> Int
+apart boxes =
+  let
+    ( Box ( a, _ ), Box ( _, b ) ) =
+      boxes
+  in
+  a * 10 + b
