@@ -166,13 +166,14 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-55 | bug | medium | closed 2026-12-26 | A declaration that refers to an unannotated declaration of its own module is never type checked |
 | [BUG-56](bug-56.md) | bug | low | open | A trailing space after an annotation is reported as an annotation standing apart |
 | BUG-57 | bug | medium | closed 2026-12-29 | A diagnostic in a file with `\r\n` line endings underlines the wrong text |
-| [BUG-58](bug-58.md) | bug | medium | open | A derived instance in another module cannot reach a declaration its class's derivation names and the class's module does not expose |
+| BUG-58 | bug | medium | closed 2026-12-29 | A derived instance in another module cannot reach a declaration its class's derivation names and the class's module does not expose |
 | [BUG-59](bug-59.md) | bug | low | open | A `case` branch one column right of its siblings is accepted |
 | BUG-60 | bug | high | closed 2026-12-27 | An operator emits a call to a local name when one hides the function it stands for |
 | [BUG-61](bug-61.md) | bug | low | open | A `let` pattern that binds no variable is never compared with its value's type |
 | BUG-62 | bug | medium | closed 2026-12-29 | A declaration with many type constraints overflows the compiler's stack |
 | BUG-63 | bug | high | closed 2026-12-29 | An instance derived in another module calls the class module's functions by their bare names |
 | [BUG-64](bug-64.md) | bug | low | open | A deeply nested recursive union overflows the JavaScript stack at a facade |
+| [BUG-65](bug-65.md) | bug | medium | open | A derivation that names an import of its class's module cannot be derived in a package that cannot import the declaring module |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |
@@ -264,6 +265,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | SPEC-43 | task | — | closed 2026-12-27 | Whether the constant-stack guarantee covers an instance binding that recurses through its class member |
 | [SPEC-47](spec-47.md) | task | — | open | No chapter says how general an unannotated declaration is, or what a cycle of them gets |
 | [SPEC-48](spec-48.md) | task | — | open | The chapter does not say that a build without tests accepts a collision with a test-dependency's module |
+| [SPEC-49](spec-49.md) | task | — | open | The declarations that need an annotation are listed case by case, and no chapter gives one rule for them |
 | SPEC-44 | task | — | closed 2026-12-26 | Whether an alias spelled like an auto-imported module should shadow it, rather than collide with it |
 | SPEC-45 | task | — | closed 2026-12-26 | Whether a `let` binding's annotation must stand directly above it, as a declaration's must |
 | SPEC-46 | task | — | closed 2026-12-26 | The spec does not say which `negate` a prefix negation applies |
