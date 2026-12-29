@@ -20320,3 +20320,97 @@ fn a_facade_does_not_read_through_task() {
         held("function", "Task.Bounce")
     );
 }
+
+/// Every value `expression` names that is not a local, in the forms a derived member of a
+/// union is built from.
+fn named_values<'a>(
+    expression: &'a canonical::Expression,
+    into: &mut Vec<&'a canonical::Expression>,
+) {
+    use canonical::ExpressionKind as Kind;
+
+    match &expression.kind {
+        Kind::VarTopLevel(_) | Kind::VarForeign(..) => into.push(expression),
+        Kind::Apply(function, argument, _) => {
+            named_values(function, into);
+            named_values(argument, into);
+        }
+        Kind::Case(scrutinee, branches) => {
+            named_values(scrutinee, into);
+            for branch in branches {
+                named_values(&branch.expression, into);
+            }
+        }
+        Kind::Tuple(tuple) => {
+            for element in tuple.iter() {
+                named_values(element, into);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A `derived` instance written in another module than its class holds the class's member as
+/// an imported value, which is how a written binding there would name it.
+///
+/// Mutation-checked by naming a member `VarTopLevel` whatever module the class is in, in
+/// `Generated::member_reference`: the `VarForeign` assertion goes red.
+#[test]
+fn a_derived_member_names_a_member_of_an_imported_class_as_an_import() {
+    let mut interfaces = scalar_interfaces();
+    publish(
+        indoc::indoc! {r#"
+            module Classes exposing (Eq)
+
+            class Eq a where
+              eq : a -> a -> Bool
+
+              derived eq
+                matched = True
+                differed _ _ = False
+                combine x y =
+                  case x of
+                    True ->
+                      y
+
+                    False ->
+                      False
+        "#},
+        &mut interfaces,
+    );
+    let module = canonicalize_with_interfaces(
+        indoc::indoc! {r#"
+            module Types exposing (Box(..))
+
+            import Classes exposing (Eq)
+
+            type Box a
+              = Box a
+
+            instance Eq (Box a) where
+              derived
+        "#},
+        &interfaces,
+    )
+    .unwrap_or_else(|errors| panic!("expected Types to canonicalize, got {:?}", errors));
+
+    let [instance] = module.instances.as_slice() else {
+        panic!("expected one instance, got {:?}", module.instances);
+    };
+    let [canonical::Value::TypedValue { body, .. } | canonical::Value::Value { body, .. }] =
+        instance.bindings.as_slice()
+    else {
+        panic!("expected one binding, got {:?}", instance.bindings);
+    };
+
+    let mut named = Vec::new();
+    named_values(body, &mut named);
+    let [member] = named.as_slice() else {
+        panic!("expected one named value, got {:?}", named);
+    };
+    assert!(
+        matches!(&member.kind, canonical::ExpressionKind::VarForeign(name, _, _) if *name == test_qual("Classes.eq")),
+        "{:?}",
+        member
+    );
+}
