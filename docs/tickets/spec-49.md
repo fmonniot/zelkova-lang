@@ -19,6 +19,9 @@ and [`docs/spec/type-classes.md`](../spec/type-classes.md#what-a-derivation-may-
 | is the function behind an operator | always, the operator exposed or not | *Declarations*, *Modules* |
 | is named by a class's derivation | when the class is exposed | *Type classes* |
 
+A class member is an exception to the second and third: it needs no annotation of its own,
+because its signature belongs to its class.
+
 *Types* explains the first by the module boundary: an exposed type is a promise to another
 module. The third follows from the same reason, since an importer that derives the class needs
 the type. The second does not when the operator is kept to the module; *Declarations* gives it

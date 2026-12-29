@@ -364,7 +364,12 @@ class Same a where
     matched = whenEqual
     differed _ _ = False
     combine x y =
-      y
+      case x of
+        True ->
+          y
+
+        False ->
+          False
 
 whenEqual : Bool
 whenEqual = True
@@ -390,9 +395,15 @@ unchanged switch =
 **Known gap:** `zelkova compile` should build the two modules above, and it refuses them with an
 error at the use of `same` in `Main` ([`BUG-58`](../tickets/bug-58.md)).
 
+**Known gap:** a derivation may name what its class's module imports from a module that a
+deriving package cannot import: one of a package it does not depend on, or a private module of
+the class's package. `zelkova compile` should build an instance derived there, and it refuses it
+with an error at the word `derived` ([`BUG-65`](../tickets/bug-65.md)).
+
 A top-level value named by a derivation of an exposed class **must** carry an annotation, whether
-or not the module exposes the value. A class the module does not expose asks nothing of the
-values its derivations name.
+or not the module exposes the value. A class member is the exception: it needs no annotation of
+its own, because its signature belongs to its class. A class the module does not expose asks
+nothing of the values its derivations name.
 
 ```zel expect=ok
 module Shape exposing (Same)
@@ -404,7 +415,12 @@ class Same a where
     matched = whenEqual
     differed _ _ = False
     combine x y =
-      y
+      case x of
+        True ->
+          y
+
+        False ->
+          False
 
 whenEqual = True
 ```

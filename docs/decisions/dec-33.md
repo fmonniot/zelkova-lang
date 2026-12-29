@@ -1,7 +1,9 @@
 # DEC-33 · A derivation may name what its module keeps to itself: two decisions
 
-- **Settled:** 2026-12-29. The language owner took decision 1. The session recording it took
-  decision 2, from the rule an exposed operator already follows.
+- **Settled:** 2026-12-29. The language owner took decision 1. The session recording it
+  proposed decision 2, from the rule an exposed operator already follows, and the owner kept it,
+  with [`SPEC-49`](../tickets/README.md) to revisit together the cases that need an
+  annotation.
 - **Status:** live.
 - **Where the rule lives:** [*What a derivation may
   name*](../spec/type-classes.md#what-a-derivation-may-name).
@@ -30,3 +32,7 @@ declarations](../spec/types.md#an-exposed-declaration-must-be-annotated) is ther
 operator](../spec/modules.md#an-exposed-operators-function-must-be-annotated) is the same case
 already decided the same way: a declaration outside the `exposing` list whose type an importer
 needs.
+
+The session recording this entry proposed the rule and the language owner kept it.
+[`SPEC-49`](../tickets/README.md) holds the question of one rule for this case and the others that
+ask for an annotation.

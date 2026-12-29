@@ -487,8 +487,9 @@ count = Small
 importer's side: an exposed value that fails this check is left out of its module's interface,
 so an importer naming it finds nothing to resolve.
 
-The rule reaches one declaration the list does not name: the function behind an operator,
-[exposed](modules.md#an-exposed-operators-function-must-be-annotated) or not.
+The rule reaches two kinds of declaration the list need not name: the function behind an
+operator, [exposed](modules.md#an-exposed-operators-function-must-be-annotated) or not, and [a
+value named by a derivation of an exposed class](type-classes.md#what-a-derivation-may-name).
 
 ### An annotation is a promise
 
