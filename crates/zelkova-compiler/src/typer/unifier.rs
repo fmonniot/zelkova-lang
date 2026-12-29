@@ -22,33 +22,116 @@ use super::{
     Binder, Constraint, ErrorKind, FieldConstraint, Side, Substitution, Supplier, Type,
     TypeLiteral, TypeVariable, occurs,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use zelkova_syntax::tuple::Tuple;
 
 /// Solve the constraints in order, applying each solution to the ones still to come.
 ///
 /// The order is the caller's and it matters: it decides which of several
 /// unsatisfiable constraints is the one reported, and — through
-/// `Substitution::apply` — which constraint ends up being named as the *explanation*
+/// [`Solving::apply`] — which constraint ends up being named as the *explanation*
 /// for a type. `infer_annotated` relies on that by putting the annotation first.
+///
+/// This is a loop: a declaration can hold more constraints than the stack holds frames.
+/// What recurses is a constraint between two compound types, through
+/// [`unify_one_constraint`], as deep as the types are nested.
 pub(super) fn unify(constraints: Vec<Constraint>) -> Result<Substitution, ErrorKind> {
     debug!("unify: {:?}", constraints);
-    let mut iter = constraints.into_iter();
+    let mut solving = Solving::new();
 
-    match iter.next() {
-        None => Ok(Substitution::empty()),
-        Some(first) => {
-            let sub_head = unify_one_constraint(&first)?;
+    for constraint in &constraints {
+        solving.solve(constraint)?;
+    }
 
-            // Apply this substitution to the remaining constraints
-            let constraints_tail: Vec<_> = iter.map(|c| sub_head.apply(&c)).collect();
+    Ok(solving.solution)
+}
 
-            // Then recursively unify the substituted constraints
-            let sub_tail = unify(constraints_tail)?;
+/// A solution that grows one constraint at a time.
+///
+/// An equation is rewritten with it when its turn to be solved comes, and reads the same,
+/// provenance included, as if each earlier solution had been applied to it as soon as it
+/// was found.
+struct Solving {
+    /// Everything solved so far. No solution's type mentions a solved variable.
+    solution: Substitution,
+    /// Each solved variable's place: how many constraints had added to `solution`
+    /// before the one that solved it.
+    solved_at: HashMap<TypeVariable, usize>,
+    /// For each unsolved variable, the solved ones whose types mention it, which are the
+    /// only solutions that solving it rewrites.
+    mentioned_in: HashMap<TypeVariable, HashSet<TypeVariable>>,
+    /// The number of constraints that have added to `solution`.
+    steps: usize,
+}
 
-            // And finally merged the unified substitution with the first one
-            Ok(sub_head.merge(sub_tail))
+impl Solving {
+    fn new() -> Solving {
+        Solving {
+            solution: Substitution::empty(),
+            solved_at: HashMap::new(),
+            mentioned_in: HashMap::new(),
+            steps: 0,
         }
+    }
+
+    /// Solve one constraint, after rewriting it with everything solved so far.
+    fn solve(&mut self, constraint: &Constraint) -> Result<(), ErrorKind> {
+        let solved = unify_one_constraint(&self.apply(constraint))?;
+        self.add(solved);
+        Ok(())
+    }
+
+    /// [`Substitution::apply`], with the solution that reached a side first being the one
+    /// of the earliest constraint, and the lowest type variable id among that
+    /// constraint's.
+    fn apply(&self, constraint: &Constraint) -> Constraint {
+        self.solution.apply_ranked(constraint, |tvar| {
+            (self.solved_at.get(tvar).copied(), tvar.id)
+        })
+    }
+
+    /// Take in the solution of one constraint, which mentions no variable solved before
+    /// it.
+    fn add(&mut self, solved: Substitution) {
+        if solved.solutions.is_empty() {
+            return;
+        }
+
+        let dependents: HashSet<TypeVariable> = solved
+            .solutions
+            .keys()
+            .filter_map(|tvar| self.mentioned_in.remove(tvar))
+            .flatten()
+            .collect();
+        for dependent in dependents {
+            if let Some(solution) = self.solution.solutions.get_mut(&dependent) {
+                solution.tpe = solved.apply_type(&solution.tpe);
+                mention(&mut self.mentioned_in, &dependent, &solution.tpe);
+            }
+        }
+
+        for (tvar, solution) in solved.solutions {
+            mention(&mut self.mentioned_in, &tvar, &solution.tpe);
+            self.solved_at.insert(tvar.clone(), self.steps);
+            self.solution.solutions.insert(tvar, solution);
+        }
+        self.steps += 1;
+    }
+}
+
+/// Record that the solution of `solved` mentions each variable of `tpe`.
+fn mention(
+    mentioned_in: &mut HashMap<TypeVariable, HashSet<TypeVariable>>,
+    solved: &TypeVariable,
+    tpe: &Type,
+) {
+    let mut variables = HashSet::new();
+    free_variables(tpe, &mut variables);
+    for variable in variables {
+        mentioned_in
+            .entry(variable)
+            .or_default()
+            .insert(solved.clone());
     }
 }
 
@@ -184,20 +267,18 @@ pub(super) fn solve(
 
 /// [`unify`] with the field constraints that ask for it read in between.
 ///
-/// Each equation is solved and applied to the ones after it exactly as `unify` does. A
-/// field constraint placed before equation `n` is read against what the first `n`
-/// equations, and the field constraints read before it, solved. One whose record type is
-/// a record becomes an equation, solved at once and applied to the equations still to
-/// come, so a name a record pattern binds has the field's type before the branch body's
-/// equations are solved. One whose record type is still a variable is left, with every
-/// constraint that was not placed, for [`read_fields`], in the order given.
+/// Each equation is solved as `unify` solves it. A field constraint placed before
+/// equation `n` is read against what the first `n` equations, and the field constraints
+/// read before it, solved. One whose record type is a record becomes an equation, solved
+/// at once, so a name a record pattern binds has the field's type before the branch
+/// body's equations are solved. One whose record type is still a variable is left, with
+/// every constraint that was not placed, for [`read_fields`], in the order given.
 fn unify_reading(
     equations: Vec<Constraint>,
     fields: Vec<FieldConstraint>,
 ) -> Result<(Substitution, Vec<FieldConstraint>), ErrorKind> {
     debug!("unify_reading: {:?}", equations);
-    let mut equations = equations;
-    let mut solution = Substitution::empty();
+    let mut solving = Solving::new();
     let mut read = vec![false; fields.len()];
 
     for position in 0..=equations.len() {
@@ -205,22 +286,14 @@ fn unify_reading(
             if field.read_at != Some(position) {
                 continue;
             }
-            if let Some(equation) = field.read(&solution)? {
-                let solved = unify(vec![equation])?;
-                for later in &mut equations[position..] {
-                    *later = solved.apply(later);
-                }
-                solution = solution.merge(solved);
+            if let Some(equation) = field.read(&solving.solution)? {
+                solving.solve(&equation)?;
                 read[index] = true;
             }
         }
 
         if let Some(equation) = equations.get(position) {
-            let solved = unify_one_constraint(equation)?;
-            for later in &mut equations[position + 1..] {
-                *later = solved.apply(later);
-            }
-            solution = solution.merge(solved);
+            solving.solve(equation)?;
         }
     }
 
@@ -230,7 +303,7 @@ fn unify_reading(
         .filter(|(_, read)| !read)
         .map(|(field, _)| field)
         .collect();
-    Ok((solution, late))
+    Ok((solving.solution, late))
 }
 
 /// Read every [`FieldConstraint`] of a declaration against `substitution`, the solution
@@ -413,7 +486,7 @@ fn reach(
 }
 
 /// Every type variable in `tpe`, added to `into`.
-fn free_variables(tpe: &Type, into: &mut HashSet<TypeVariable>) {
+pub(super) fn free_variables(tpe: &Type, into: &mut HashSet<TypeVariable>) {
     match tpe {
         Type::Literal(_) | Type::Unit => (),
         Type::Variable(tvar) => {
@@ -663,7 +736,7 @@ mod tests {
     /// first constraint, and the second one — which mentioned only `t1` and `Int` —
     /// fails with the first one named as the reason `Bool` is there at all.
     ///
-    /// Mutation-checked by making `Substitution::apply` return `c.origin.clone()`
+    /// Mutation-checked by making `Substitution::apply_ranked` return `c.origin.clone()`
     /// unchanged: the explanation is then `None` and the assertion goes red.
     #[test]
     fn a_substituted_type_is_explained_by_the_constraint_that_solved_it() {
@@ -699,11 +772,10 @@ mod tests {
 
     /// [`unify_reading`] with no field constraint to read is [`unify`]: the same solution,
     /// provenance included, for equations that rewrite one another through a chain of
-    /// variables. The two are separate folds, and this is what holds them in step.
+    /// variables. The two are separate loops, and this is what holds them in step.
     ///
-    /// Mutation-checked by merging the other way round in `unify_reading`,
-    /// `solution = solved.merge(solution)`, and by dropping the application of `solved` to
-    /// the later equations: each turns this red.
+    /// Mutation-checked by solving in `unify_reading` without applying the solution to
+    /// the equation first, `solving.add(unify_one_constraint(equation)?)`: this goes red.
     #[test]
     fn unify_reading_without_fields_solves_as_unify_does() {
         let variable = |n| Type::Variable(TypeVariable::flexible(n));
@@ -723,5 +795,68 @@ mod tests {
 
         assert!(late.is_empty());
         assert_eq!(read, unify(equations).unwrap());
+    }
+
+    /// Of the solutions that rewrite one side of a constraint, the one that explains it is
+    /// the one found first, whatever the ids of the variables: `t2`, solved first, and not
+    /// `t1`.
+    ///
+    /// Mutation-checked by ranking on `tvar.id` alone in `Solving::apply`: the
+    /// explanation is then the literal's and the assertion goes red.
+    #[test]
+    fn the_earliest_solution_explains_a_side_whatever_the_variable_ids() {
+        let t1 = Type::Variable(TypeVariable::flexible(1));
+        let t2 = Type::Variable(TypeVariable::flexible(2));
+        let equation = |left, right, reason| Constraint::new(left, right, reason, NodeSpan::none());
+
+        let constraints = vec![
+            equation(t2.clone(), bool_type(), Reason::Annotation),
+            equation(
+                t1.clone(),
+                Type::Literal(TypeLiteral::Char),
+                Reason::Literal,
+            ),
+            equation(
+                Type::Tuple(Tuple::two(t1, t2)),
+                Type::Literal(TypeLiteral::Int),
+                Reason::IfBranch,
+            ),
+        ];
+
+        match unify(constraints) {
+            Err(ErrorKind::UnificationFailed { origin, .. }) => {
+                assert_eq!(
+                    origin.explanation().map(|c| c.reason),
+                    Some(Reason::Annotation)
+                );
+            }
+            other => panic!("expected a unification failure, got {:?}", other),
+        }
+    }
+
+    /// A later solution rewrites every earlier one that mentions its variable, including
+    /// a variable an earlier rewrite brought in: `t1` mentions `t2`, then `t3`, then
+    /// neither.
+    ///
+    /// Mutation-checked twice in `Solving::add`: dropping the rewrite of the dependents
+    /// leaves `t1` holding `t2`, and dropping the `mention` after that rewrite leaves it
+    /// holding `t3`. Each turns this red.
+    #[test]
+    fn a_solution_is_rewritten_by_the_ones_after_it() {
+        let variable = |n| Type::Variable(TypeVariable::flexible(n));
+        let pair = |a, b| Type::Tuple(Tuple::two(a, b));
+        let int = Type::Literal(TypeLiteral::Int);
+
+        let substitution = unify(vec![
+            constraint(variable(1), pair(variable(2), variable(2))),
+            constraint(variable(2), pair(variable(3), variable(3))),
+            constraint(variable(3), int.clone()),
+        ])
+        .unwrap();
+
+        assert_eq!(
+            substitution.apply_type(&variable(1)),
+            pair(pair(int.clone(), int.clone()), pair(int.clone(), int))
+        );
     }
 }

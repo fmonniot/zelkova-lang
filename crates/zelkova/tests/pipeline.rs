@@ -2026,7 +2026,7 @@ fn canonical_error_renders_as_prose_naming_the_missing_module() {
 /// declaration); dropping `annotation_span` from `Value::TypedValue` in favour of
 /// `NodeSpan::none()` (the secondary disappears); pushing the annotation constraint
 /// *after* `constraint::collect` in `infer_annotated` (the primary moves off `'a'`);
-/// and having `Substitution::apply` return `c.origin.clone()` unchanged, so nothing
+/// and having `Substitution::apply_ranked` return `c.origin.clone()` unchanged, so nothing
 /// is ever explained (the secondary disappears).
 #[test]
 fn type_error_labels_the_expression_that_disagrees() {
