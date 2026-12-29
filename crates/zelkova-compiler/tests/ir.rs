@@ -2542,6 +2542,83 @@ fn an_instance_derived_beside_its_type_calls_the_members_of_a_class_it_imports()
     );
 }
 
+/// A member of a class the deriving class's module does not expose is an imported value in
+/// the instance that derives it, like any other name of that module.
+///
+/// Mutation-checked by dropping `derivation_classes` from the classes whose members
+/// `Translation::new` records as foreign: the reference is `TopLevel`, as a declaration of
+/// `Types` would be.
+#[test]
+fn a_derived_instance_imports_a_member_of_an_unexposed_class() {
+    let classes = indoc! {r#"
+        module Classes exposing (Same)
+
+        class Answer a where
+          answer : a -> a
+
+        instance Answer Bool where
+          answer b =
+            b
+
+        class Same a where
+          same : a -> a -> Bool
+
+          derived same
+            matched = answer True
+            differed _ _ = False
+            combine x y =
+              y
+    "#};
+    let types = indoc! {r#"
+        module Types exposing (D)
+
+        import Classes exposing (Same)
+
+        type D
+          = D
+
+        instance Same D where
+          derived
+    "#};
+
+    let mut interfaces = HashMap::from([basics_interface(), char_interface()]);
+    let classes = check_module(&test_package(), &interfaces, &parse_source(classes))
+        .unwrap_or_else(|error| panic!("expected Classes to check, got {:?}", error));
+    interfaces.insert("Classes".into(), classes.to_interface(None));
+    let module = check_module(&test_package(), &interfaces, &parse_source(types))
+        .unwrap_or_else(|error| panic!("expected Types to check, got {:?}", error))
+        .ir;
+
+    let [instance] = module.instances.as_slice() else {
+        panic!("expected one instance, got {:?}", module.instances);
+    };
+    let [member] = instance.members.as_slice() else {
+        panic!("expected one member, got {:?}", instance.members);
+    };
+
+    let mut terms = Vec::new();
+    walk(body(member, "same"), &mut terms);
+    let answers: Vec<&Reference> = terms
+        .iter()
+        .filter_map(|term| match &term.kind {
+            TypedTermKind::Identifier { reference, .. }
+                if reference.name.ends_with("Classes.answer") =>
+            {
+                Some(reference)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!answers.is_empty(), "{:?}", terms);
+    for answer in answers {
+        assert!(
+            matches!(&answer.kind, ReferenceKind::Foreign(name, _, _) if *name == test_qual("Classes.answer")),
+            "{:?}",
+            answer
+        );
+    }
+}
+
 // ── GEN-24: which instance a use is, and which copy a use needs ──
 
 /// `Classes`: a class and its instances at `Int`, `Bool` and a box of anything, a class that

@@ -10441,6 +10441,54 @@ fn a_derivation_reaches_an_unexposed_value_with_a_context() {
     assert!(result.is_ok(), "got {:?}", result);
 }
 
+/// The unexposed class is also a superclass of the exposed one, so a signature of the
+/// importer that writes the exposed class is given what the unexposed one requires.
+///
+/// Mutation-checked by dropping `derivation_classes` from the classes `ClassTable::of`
+/// reads: `g` is missing a `Top` constraint.
+#[test]
+fn a_superclass_is_given_through_an_unexposed_class_a_derivation_names() {
+    let main = indoc::indoc! {r#"
+        module Main exposing (Top, Sh)
+
+        class Top a where
+          top : a -> Bool
+
+        class Top a => Middle a where
+          middle : a -> Bool
+
+        class Middle a => Sh a where
+          sh : a -> a -> Bool
+
+          derived sh
+            matched = middle True
+            differed _ _ = False
+            combine x y =
+              y
+
+        instance Top Bool where
+          top b =
+            b
+
+        instance Middle Bool where
+          middle b =
+            b
+    "#};
+    let other = indoc::indoc! {r#"
+        module Other exposing (g)
+
+        import Main exposing (Top, Sh)
+
+        g : Sh a => a -> Bool
+        g x =
+          top x
+    "#};
+
+    let errors = sharing_errors("derivation_superclass", main, other);
+
+    assert!(errors.is_empty(), "got {:?}", errors);
+}
+
 /// The same four in a module of another package than the class's, and walked over a
 /// record there.
 ///

@@ -13,7 +13,8 @@
 //
 // Mutation-checked by emptying `derivation_values`, `derivation_classes` or the unions
 // added to `opaque_declarations` in `canonical::Module::to_interface`: the build fails, and
-// every test here with it.
+// every test here with it. Also by clearing the context of each signature in
+// `derivation_values`: the build succeeds, and the output does not load.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

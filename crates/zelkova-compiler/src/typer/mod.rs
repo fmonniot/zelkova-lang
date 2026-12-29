@@ -2636,7 +2636,7 @@ impl<'a> Translation<'a> {
                 foreign_arities.insert(interface.module_name.qualify_name(name), signature.arity);
             }
 
-            // A class member is in neither map: it is no emitted function, and
+            // A class member is in none of those three maps: it is no emitted function, and
             // `ir::specialise` resolves each use to an instance's member, so it has no
             // arity of its own to record. A `VarForeign` naming one still needs a count
             // here, and 0 is the one a call never reads as saturated.
