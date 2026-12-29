@@ -834,6 +834,47 @@ mod tests {
         }
     }
 
+    /// Among the variables one constraint solved, the one that explains a side is the one
+    /// with the lowest id: the second constraint solves `t1`, credited to the annotation,
+    /// and `t2`, credited to the literal that solved `t9`, and `t1` explains the third.
+    ///
+    /// Mutation-checked by ranking with `std::cmp::Reverse(tvar.id)` in `Solving::apply`:
+    /// the explanation is then the literal's and the assertion goes red.
+    #[test]
+    fn the_lowest_id_of_one_constraints_solutions_explains_a_side() {
+        let variable = |n| Type::Variable(TypeVariable::flexible(n));
+        let pair = |a, b| Type::Tuple(Tuple::two(a, b));
+        let equation = |left, right, reason| Constraint::new(left, right, reason, NodeSpan::none());
+
+        let constraints = vec![
+            equation(
+                variable(9),
+                Type::Literal(TypeLiteral::Char),
+                Reason::Literal,
+            ),
+            equation(
+                pair(variable(1), variable(9)),
+                pair(bool_type(), variable(2)),
+                Reason::Annotation,
+            ),
+            equation(
+                pair(variable(1), variable(2)),
+                Type::Literal(TypeLiteral::Int),
+                Reason::IfBranch,
+            ),
+        ];
+
+        match unify(constraints) {
+            Err(ErrorKind::UnificationFailed { origin, .. }) => {
+                assert_eq!(
+                    origin.explanation().map(|c| c.reason),
+                    Some(Reason::Annotation)
+                );
+            }
+            other => panic!("expected a unification failure, got {:?}", other),
+        }
+    }
+
     /// A later solution rewrites every earlier one that mentions its variable, including
     /// a variable an earlier rewrite brought in: `t1` mentions `t2`, then `t3`, then
     /// neither.
