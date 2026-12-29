@@ -264,6 +264,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | SPEC-43 | task | — | closed 2026-12-27 | Whether the constant-stack guarantee covers an instance binding that recurses through its class member |
 | [SPEC-47](spec-47.md) | task | — | open | No chapter says how general an unannotated declaration is, or what a cycle of them gets |
 | [SPEC-48](spec-48.md) | task | — | open | The chapter does not say that a build without tests accepts a collision with a test-dependency's module |
+| [SPEC-49](spec-49.md) | task | — | open | The declarations that need an annotation are listed case by case, and no chapter gives one rule for them |
 | SPEC-44 | task | — | closed 2026-12-26 | Whether an alias spelled like an auto-imported module should shadow it, rather than collide with it |
 | SPEC-45 | task | — | closed 2026-12-26 | Whether a `let` binding's annotation must stand directly above it, as a declaration's must |
 | SPEC-46 | task | — | closed 2026-12-26 | The spec does not say which `negate` a prefix negation applies |
