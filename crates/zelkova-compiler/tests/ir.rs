@@ -6447,3 +6447,81 @@ fn a_derived_members_call_to_itself_is_a_self_tail_call() {
         "{copies:?}"
     );
 }
+
+// ── BUG-63: what a derivation placed in another module names ──
+
+/// A derived instance in another module than its class's holds the class's derivation, and
+/// a declaration of the class's module that it names is an import there, at that
+/// declaration's arity. The deriving module's own `plus`, of one parameter, is not what
+/// the reference or its call is read against.
+///
+/// Mutation-checked in `typer::canonical_expr_to_term`'s translation: with the
+/// `VarTopLevel` arm answering `TopLevel` whatever the name, the kind assertion fails; with
+/// `callee_arity` reading this module's arities alone, the saturation one does.
+#[test]
+fn a_derivation_placed_in_another_module_names_an_import() {
+    let class_module = checked_of(indoc! {r#"
+        module Cls exposing (Rank, plus)
+
+        plus : Int -> Int -> Int
+        plus a b =
+          a
+
+        class Rank a where
+          rank : a -> Int
+
+          derived rank
+            atConstructor p = plus 5 1
+            combine a b = a
+    "#});
+    let interfaces = HashMap::from([
+        basics_interface(),
+        char_interface(),
+        (Name::new("Cls"), class_module.to_interface(None)),
+    ]);
+    let parsed = parse_source(indoc! {r#"
+        module Use exposing (..)
+
+        import Cls exposing (Rank)
+
+        type One
+          = One
+
+        instance Rank One where
+          derived
+
+        plus : Int -> Int
+        plus a =
+          a
+    "#});
+    let module = check_module(&test_package(), &interfaces, &parsed)
+        .unwrap_or_else(|error| panic!("expected `Use` to check, got {:?}", error))
+        .ir;
+
+    let mut terms = Vec::new();
+    walk(body(derived_member(&module, 0), "rank"), &mut terms);
+    let calls: Vec<_> = terms
+        .iter()
+        .filter_map(|term| match &term.kind {
+            TypedTermKind::Apply {
+                fun, saturation, ..
+            } if matches!(head_of(fun).kind, TypedTermKind::Identifier { .. })
+                && reference(head_of(fun)).name.ends_with("Cls.plus") =>
+            {
+                Some((reference(head_of(fun)).kind.clone(), *saturation))
+            }
+            _ => None,
+        })
+        .collect();
+
+    let plus = test_qual("Cls.plus");
+    let kind = ReferenceKind::Foreign(plus, test_package(), 2);
+    // The two nodes of `plus 5 1`, the outer of them consuming the last argument.
+    assert_eq!(
+        calls,
+        vec![
+            (kind.clone(), Saturation::Saturated),
+            (kind, Saturation::Partial),
+        ]
+    );
+}

@@ -1,0 +1,18 @@
+module Use exposing (..)
+
+import Basics exposing (..)
+import Cls exposing (Rank)
+
+
+type Two
+  = T
+  | U
+
+
+instance Rank Two where
+  derived
+
+
+a3 : Int
+a3 =
+  rank U

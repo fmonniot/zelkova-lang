@@ -1,0 +1,14 @@
+# The fixture `tests/js/DerivedElsewhereChecks.mjs` compiles and loads: classes whose
+# derivations name a declaration of their own module, and instances derived in other modules.
+# `src/Cls.zel` writes its derivation with a function and `src/Ops.zel` with an operator.
+# `src/Use.zel` and `src/UseOps.zel` declare nothing of that name; `src/Shadow.zel` and
+# `src/ShadowOps.zel` declare their own. `cargo test` never loads it; `node --test
+# 'tests/js/**/*.mjs'` does.
+name = "package-derived-elsewhere"
+version = "0.1.0"
+private-modules = []
+
+[dependencies.zelkova-core]
+path = "../../../std/core"
+
+[test-dependencies]

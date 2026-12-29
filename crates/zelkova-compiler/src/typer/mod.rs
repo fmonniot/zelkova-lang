@@ -2680,9 +2680,11 @@ impl<'a> Translation<'a> {
     /// `$curry`, which is correct for both.
     fn callee_arity(&self, callee: &canonical::Expression) -> Option<usize> {
         match &callee.kind {
-            canonical::ExpressionKind::VarTopLevel(qname) => {
-                self.arities.get(&qname.unqualified_name()).copied()
-            }
+            // An imported declaration's arity first: this module may declare one of the
+            // same unqualified name (see `canonical_expr_to_term`).
+            canonical::ExpressionKind::VarTopLevel(qname) => self
+                .foreign_arity(qname)
+                .or_else(|| self.arities.get(&qname.unqualified_name()).copied()),
             canonical::ExpressionKind::VarForeign(qname, _, _) => self.foreign_arity(qname),
             canonical::ExpressionKind::VarConstructor(qname, _) => {
                 self.constructors.get(qname).map(|ctor| ctor.arity)
@@ -2696,8 +2698,10 @@ impl<'a> Translation<'a> {
     /// publishes.
     ///
     /// Every name canonicalization resolves to a `VarForeign` is one an interface in
-    /// reach exposes, so `None` is not an answer a checked module gets: it is what a
-    /// translation built from no interfaces ([`of_types`](Self::of_types)) says.
+    /// reach exposes, so for one `None` is not an answer a checked module gets: it is what
+    /// a translation built from no interfaces ([`of_types`](Self::of_types)) says. For the
+    /// name of a `VarTopLevel`, `None` says no interface publishes it, as for a
+    /// declaration of the module being translated.
     fn foreign_arity(&self, qname: &QualName) -> Option<usize> {
         self.foreign_arities.get(qname).copied()
     }
@@ -2926,9 +2930,19 @@ fn canonical_expr_to_term(
         canonical::ExpressionKind::VarLocal(name) => {
             TermKind::Identifier(Reference::local(name.as_str()))
         }
+        // A declaration of this module, unless an interface publishes it. A derived
+        // instance holds its class's bindings as they were canonicalized in the class's
+        // module (`canonical::derivation`), so one written in another module names that
+        // module's declarations this way, and each is an import here. Code generation
+        // reads a `TopLevel` name by its unqualified part alone.
         canonical::ExpressionKind::VarTopLevel(qname) => TermKind::Identifier(Reference {
             name: environment_key(qname),
-            kind: ReferenceKind::TopLevel(qname.clone()),
+            kind: match translation.foreign_arity(qname) {
+                Some(arity) => {
+                    ReferenceKind::Foreign(qname.clone(), qname.package().clone(), arity)
+                }
+                None => ReferenceKind::TopLevel(qname.clone()),
+            },
         }),
         // A value another module declares. Its type is the one its module's interface
         // declared, which `type_check` registers under this same qualified name.

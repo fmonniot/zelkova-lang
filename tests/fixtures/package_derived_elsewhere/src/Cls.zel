@@ -1,0 +1,16 @@
+module Cls exposing (Rank, plus)
+
+import Basics exposing (..)
+
+
+plus : Int -> Int -> Int
+plus a b =
+  a * 2 + b
+
+
+class Rank a where
+  rank : a -> Int
+
+  derived rank
+    atConstructor p = plus 5 1
+    combine a b = a
