@@ -84,10 +84,15 @@
 //!   generated definition, the placed bodies included, is given the span of the word
 //!   `derived`, which is where an error in one is blamed.
 //!
-//! What a placed body may name is what its home module exposes, and a body that names a
-//! value its home module does not expose is not checked where it is placed: the typer
-//! reads only what the module it checks imports, so such a binding is left unchecked, as
-//! one naming any other name the typer cannot read is.
+//! A placed body may name what the class's module does not expose. That module's
+//! interface carries, apart from what it exposes, the signature of each such value an
+//! exposed class's derivations name
+//! ([`Interface::derivation_values`](crate::Interface::derivation_values)), each such class
+//! whose member they name
+//! ([`Interface::derivation_classes`](crate::Interface::derivation_classes)) and the unions
+//! it keeps to itself
+//! ([`Interface::opaque_declarations`](crate::Interface::opaque_declarations)). The typer
+//! checks the placed body against them, and name resolution reads none of them.
 //!
 //! A placed reference to a declaration of the class's module keeps the [`ExpressionKind::VarTopLevel`]
 //! it was canonicalized as there, whichever module it is placed in. [`crate::typer`]'s
@@ -139,7 +144,7 @@ use super::{
     ApplyForm, CaseBranch, ClassSignature, Constraint, DeclarationSite, Derivation,
     DerivationBindings, DerivationRole, Error, Expression, ExpressionKind, Field, HeadName,
     InstanceHead, LetBinding, Member, Pattern, PatternField, PatternKind, Type, TypeConstructor,
-    UnionType, Value, binding_value,
+    UnionType, Value, binding_value, collect_top_level_refs,
 };
 use crate::name::{Name, QualName};
 use crate::scalars;
@@ -149,6 +154,33 @@ use std::convert::TryFrom;
 use zelkova_syntax::parser;
 use zelkova_syntax::position::NodeSpan;
 use zelkova_syntax::tuple::Tuple;
+
+// ── What a derivation names ──────────────────────────────────────────────────
+
+/// Every name of the class's module that a derivation of `class` refers to, with where it
+/// does: a value, or a member of a class that module declares. A name may appear more than
+/// once. The order is the derivations', then `matched`, `differed` or `atConstructor`, then
+/// `combine`.
+pub(super) fn named_values(class: &ClassSignature) -> Vec<(Name, NodeSpan)> {
+    let mut named = Vec::new();
+    for derivation in &class.derivations {
+        let bindings = match &derivation.bindings {
+            DerivationBindings::Pair {
+                matched,
+                differed,
+                combine,
+            } => vec![matched, differed, combine],
+            DerivationBindings::Single {
+                at_constructor,
+                combine,
+            } => vec![at_constructor, combine],
+        };
+        for binding in bindings {
+            collect_top_level_refs(value_parts(binding).1, &mut named);
+        }
+    }
+    named
+}
 
 // ── The class side ───────────────────────────────────────────────────────────
 

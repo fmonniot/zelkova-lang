@@ -1,0 +1,16 @@
+# The fixture `tests/js/DerivedPrivateChecks.mjs` compiles and loads: instances derived in a
+# module of another package than their classes', whose derivations name what the classes'
+# module does not expose. `src/Records.zel` walks records, which places the derivations in
+# the module that uses them. `cargo test` never loads it; `node --test 'tests/js/**/*.mjs'`
+# does.
+name = "package-derived-private"
+version = "0.1.0"
+private-modules = []
+
+[dependencies.zelkova-core]
+path = "../../../std/core"
+
+[dependencies.dep-derived-private]
+path = "../dep_derived_private"
+
+[test-dependencies]

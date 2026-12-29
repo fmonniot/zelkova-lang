@@ -1,0 +1,89 @@
+module Kit exposing (Named, Built, Answered, Checked)
+
+infix left 4 (==.) = both
+
+
+-- Names an unexposed value, and an operator the module does not expose.
+class Named a where
+  named : a -> a -> Bool
+
+  derived named
+    matched = helper
+    differed _ _ = False
+    combine x y =
+      x ==. y
+
+
+helper : Bool
+helper =
+  True
+
+
+both : Bool -> Bool -> Bool
+both x y =
+  if x then y else False
+
+
+-- Builds and matches constructors of unexposed types.
+class Built a where
+  built : a -> a -> Bool
+
+  derived built
+    matched = conv Yes
+    differed _ _ = False
+    combine x y =
+      case Wrapped x of
+        Wrapped True -> y
+        Wrapped False -> False
+
+
+type Flag
+  = Yes
+  | No
+
+
+type Wrapped
+  = Wrapped Bool
+
+
+conv : Flag -> Bool
+conv flag =
+  case flag of
+    Yes -> True
+    No -> False
+
+
+-- Names a member of an unexposed class.
+class Answered a where
+  answered : a -> a -> Bool
+
+  derived answered
+    matched = answer True
+    differed _ _ = False
+    combine x y =
+      if x then y else False
+
+
+class Answer a where
+  answer : a -> Bool
+
+
+instance Answer Bool where
+  answer b =
+    b
+
+
+-- Names an unexposed value that has a context.
+class Checked a where
+  checked : a -> a -> Bool
+
+  derived checked
+    matched = reflexive True
+    differed _ _ = False
+    combine x y =
+      if x then y else False
+
+
+reflexive : Eq a => a -> Bool
+reflexive value =
+  value == value

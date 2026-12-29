@@ -140,7 +140,11 @@ impl<'a> ClassTable<'a> {
         let mut classes = HashMap::new();
         let mut derivable = HashSet::new();
         for interface in interfaces.values() {
-            for (name, signature) in &interface.classes {
+            for (name, signature) in interface
+                .classes
+                .iter()
+                .chain(&interface.derivation_classes)
+            {
                 let qualified = interface.module_name.qualify_name(name);
                 if signature.derivable() {
                     derivable.insert(qualified.clone());
@@ -188,7 +192,8 @@ impl<'a> ClassTable<'a> {
         }
     }
 
-    /// The signature of `class`, when a module in reach exposes it.
+    /// The signature of `class`, when a module in reach exposes it, or publishes it for a
+    /// derivation that names one of its members.
     pub(super) fn class(&self, class: &QualName) -> Option<&'a ClassSignature> {
         self.classes.get(class).copied()
     }

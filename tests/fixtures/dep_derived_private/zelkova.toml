@@ -1,0 +1,11 @@
+# The dependency of `tests/fixtures/package_derived_private`: classes whose derivations
+# name what `src/Kit.zel` does not expose, and `src/Near.zel`, which derives each of them
+# in another module of the same package.
+name = "dep-derived-private"
+version = "0.1.0"
+private-modules = []
+
+[dependencies.zelkova-core]
+path = "../../../std/core"
+
+[test-dependencies]

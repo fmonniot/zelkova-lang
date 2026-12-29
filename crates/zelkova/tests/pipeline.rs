@@ -2535,6 +2535,8 @@ fn helper_interface() -> (Name, Interface) {
         opaque_unions: Default::default(),
         infixes: HashMap::new(),
         infix_functions: HashMap::new(),
+        derivation_values: HashMap::new(),
+        derivation_classes: HashMap::new(),
         derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
@@ -3941,6 +3943,8 @@ fn basics_interface_with_plus() -> (Name, Interface) {
         opaque_unions: Default::default(),
         infixes,
         infix_functions: HashMap::new(),
+        derivation_values: HashMap::new(),
+        derivation_classes: HashMap::new(),
         derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
@@ -10260,4 +10264,361 @@ fn a_crlf_file_ending_too_soon_is_underlined_where_the_same_file_with_lf_is() {
 
     assert_eq!((crlf.0, crlf.1, crlf.2), (line, column, underlined));
     assert_eq!(crlf.3, rendered);
+}
+
+// ── What a derivation placed in another module names ─────────────────────────
+
+/// A module `Main` that exposes the class `Sh` and nothing else, `declarations` after
+/// the class, whose derivation answers `matched` where two constructors agree.
+fn sharing_class(matched: &str, combine: &str, declarations: &str) -> String {
+    indoc::formatdoc! {r#"
+        module Main exposing (Sh)
+
+        class Sh a where
+          sh : a -> a -> Bool
+
+          derived sh
+            matched = {matched}
+            differed _ _ = False
+            combine x y =
+              {combine}
+
+        {declarations}
+    "#}
+}
+
+/// A module that derives [`sharing_class`]'s class and uses the member at it.
+const SHARING_OTHER: &str = indoc::indoc! {r#"
+    module Other exposing (D, g)
+
+    import Main exposing (Sh)
+
+    type D
+      = D
+      | E D
+
+    instance Sh D where
+      derived
+
+    g : D -> Bool
+    g a =
+      sh a a
+"#};
+
+/// The errors of checking a package holding `main` as `Main` and `other` as `Other`.
+fn sharing_errors(name: &str, main: &str, other: &str) -> Vec<CompilationError> {
+    let package = package_of(name, &[("src/Main.zel", main), ("src/Other.zel", other)]);
+    check_package(&package, &Overlay::new())
+        .expect("the manifest and the build resolve")
+        .errors
+}
+
+/// The build of a package holding `main` as `Main` and [`SHARING_OTHER`] as `Other`,
+/// specialisation included.
+fn sharing_build(name: &str, main: &str) -> Result<(), BuildError> {
+    let package = package_of(
+        name,
+        &[("src/Main.zel", main), ("src/Other.zel", SHARING_OTHER)],
+    );
+    compile_package(&package)
+}
+
+/// The canonical errors of the one module of the build that has any.
+fn sharing_canonical_errors<'a>(
+    errors: &'a [CompilationError],
+    module: &str,
+) -> &'a [canonical::Error] {
+    match errors {
+        [error] => match unwrap_in_file(error) {
+            CompilationError::Canonical(errors, name) if name.as_str() == module => errors,
+            other => panic!("expected canonical errors in {}, got {:?}", module, other),
+        },
+        other => panic!("expected one module with errors, got {:?}", other),
+    }
+}
+
+/// A derived instance computes with a value its class's module does not expose, and with
+/// one that module reaches through an operator it does not expose.
+///
+/// Mutation-checked by emptying `derivation_values` in `canonical::Module::to_interface`:
+/// each use of `sh` has nothing to specialise.
+#[test]
+fn a_derivation_reaches_a_value_its_module_does_not_expose() {
+    let main = sharing_class(
+        "helper",
+        "x ==. y",
+        indoc::indoc! {r#"
+            infix left 4 (==.) = both
+
+            helper : Bool
+            helper =
+              True
+
+            both : Bool -> Bool -> Bool
+            both x y =
+              if x then y else False
+        "#},
+    );
+
+    let result = sharing_build("derivation_value", &main);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// A derivation builds and matches constructors of types its module does not expose.
+///
+/// Mutation-checked by not adding the unexposed unions to `opaque_declarations` in
+/// `canonical::Module::to_interface`: the typer has no declaration of `Yes`.
+#[test]
+fn a_derivation_reaches_a_constructor_its_module_does_not_expose() {
+    let main = sharing_class(
+        "conv Yes",
+        "case Wrapped x of\n        Wrapped True -> y\n        Wrapped False -> False",
+        indoc::indoc! {r#"
+            type Flag
+              = Yes
+              | No
+
+            type Wrapped
+              = Wrapped Bool
+
+            conv : Flag -> Bool
+            conv flag =
+              case flag of
+                Yes -> True
+                No -> False
+        "#},
+    );
+
+    let result = sharing_build("derivation_constructor", &main);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// A derivation names a member of a class its module does not expose.
+///
+/// Mutation-checked by emptying `derivation_classes` in `canonical::Module::to_interface`:
+/// each use of `sh` has nothing to specialise.
+#[test]
+fn a_derivation_reaches_a_member_of_a_class_its_module_does_not_expose() {
+    let main = sharing_class(
+        "answer True",
+        "y",
+        indoc::indoc! {r#"
+            class Answer a where
+              answer : a -> Bool
+
+            instance Answer Bool where
+              answer b =
+                b
+        "#},
+    );
+
+    let result = sharing_build("derivation_member", &main);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// A derivation names an unexposed value that has a context, which the deriving module's
+/// copy of it is specialised from.
+///
+/// Mutation-checked by emptying `derivation_values` in `canonical::Module::to_interface`:
+/// each use of `sh` has nothing to specialise.
+#[test]
+fn a_derivation_reaches_an_unexposed_value_with_a_context() {
+    let main = sharing_class(
+        "reflexive True",
+        "y",
+        indoc::indoc! {r#"
+            reflexive : Eq a => a -> Bool
+            reflexive value =
+              value == value
+        "#},
+    );
+
+    let result = sharing_build("derivation_context", &main);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// The same four in a module of another package than the class's, and walked over a
+/// record there.
+///
+/// Mutation-checked by emptying `derivation_values`, `derivation_classes` or the unions
+/// added to `opaque_declarations`, each on its own: the build has errors.
+#[test]
+fn a_derivation_reaches_unexposed_declarations_from_another_package() {
+    let package = fixture_package("package_derived_private");
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// What an interface carries for a derivation is not a name its importer can write.
+///
+/// Mutation-checked in `canonical::Module::to_interface`, each on its own: with the
+/// unexposed unions kept in `unions`, `Main.Flag` and `Main.Yes` resolve; with
+/// `derivation_values` copied into `values`, `Main.helper` does.
+#[test]
+fn what_a_derivation_names_stays_out_of_an_importers_reach() {
+    let main = sharing_class(
+        "answer helper",
+        "y",
+        indoc::indoc! {r#"
+            helper : Flag
+            helper =
+              Yes
+
+            type Flag
+              = Yes
+
+            class Answer a where
+              answer : a -> Bool
+
+            instance Answer Flag where
+              answer _ =
+                True
+        "#},
+    );
+    let other = indoc::indoc! {r#"
+        module Other exposing (tpe)
+
+        import Main exposing (Sh)
+
+        value : ()
+        value =
+          helper
+
+        qualifiedValue : ()
+        qualifiedValue =
+          Main.helper
+
+        member : ()
+        member =
+          Main.answer ()
+
+        constructor : ()
+        constructor =
+          Main.Yes
+
+        tpe : Main.Flag -> ()
+        tpe _ =
+          ()
+    "#};
+
+    let errors = sharing_errors("derivation_out_of_reach", &main, other);
+
+    let mut missing: Vec<String> = sharing_canonical_errors(&errors, "Other")
+        .iter()
+        .map(|error| match error {
+            canonical::Error::VariableNotFound(name, ..) => format!("value {}", name),
+            canonical::Error::TypeNotFound(name, ..) => format!("type {}", name),
+            canonical::Error::VariantNotFound(name, ..) => format!("constructor {}", name),
+            other => panic!("expected a not-found error, got {:?}", other),
+        })
+        .collect();
+    missing.sort();
+    assert_eq!(
+        missing,
+        vec![
+            "constructor Main.Yes",
+            "type Main.Flag",
+            "value Main.answer",
+            "value Main.helper",
+            "value Other.helper",
+        ]
+    );
+}
+
+/// A value a derivation of an exposed class names has to be annotated: one error however
+/// often it is named, under the first name in the derivation and then the declaration.
+///
+/// Mutation-checked by not extending `errors` with `unannotated_derivation_values`: no
+/// error of `Main` says so.
+#[test]
+fn an_unannotated_value_a_derivation_names_is_an_error() {
+    let main = sharing_class("helper", "helper", "helper =\n  True\n");
+
+    let errors = sharing_errors("derivation_unannotated", &main, SHARING_OTHER);
+
+    let [error @ canonical::Error::DerivationValueNotAnnotated(value, class, ..)] =
+        sharing_canonical_errors(&errors, "Main")
+    else {
+        panic!("expected one DerivationValueNotAnnotated, got {:?}", errors);
+    };
+    assert_eq!((value.as_str(), class.as_str()), ("helper", "Sh"));
+
+    let named = main.find("matched = helper").unwrap() + "matched = ".len();
+    let declared = main.find("helper =\n  True").unwrap();
+    let labels: Vec<_> = error
+        .labels()
+        .into_iter()
+        .map(|label| (label.primary, label.span.start.0 as usize))
+        .collect();
+    assert_eq!(labels, vec![(true, named), (false, declared)]);
+}
+
+/// A value the header names, and the function of an operator the module keeps to itself,
+/// are each reported once, by the error they have without a derivation.
+///
+/// Mutation-checked in `unannotated_derivation_values`, each filter on its own: without
+/// the header's, `helper` is reported twice; without the infixes', `both` is.
+#[test]
+fn a_value_a_derivation_names_is_reported_as_unannotated_once() {
+    let main = sharing_class(
+        "helper",
+        "both x (x ==. y)",
+        indoc::indoc! {r#"
+            infix left 4 (==.) = both
+
+            helper =
+              True
+
+            both x y =
+              y
+        "#},
+    )
+    .replace("exposing (Sh)", "exposing (Sh, helper)");
+
+    let errors = sharing_errors("derivation_unannotated_once", &main, SHARING_OTHER);
+    let errors: Vec<_> = errors
+        .iter()
+        .filter_map(|error| match unwrap_in_file(error) {
+            CompilationError::Canonical(errors, module) if module.as_str() == "Main" => {
+                Some(errors)
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [
+                canonical::Error::InfixFunctionNotAnnotated(_, function, ..),
+                canonical::Error::ExportedValueNotAnnotated(value, ..),
+            ] if function.as_str() == "both" && value.as_str() == "helper"
+        ),
+        "got {:?}",
+        errors
+    );
+}
+
+/// A class the module does not expose asks no annotation of what its derivations name.
+///
+/// Mutation-checked by dropping the `ExportType::Class` filter in
+/// `unannotated_derivation_values`.
+#[test]
+fn an_unexposed_class_asks_no_annotation_of_what_its_derivation_names() {
+    let main = sharing_class("helper", "y", "helper =\n  True\n")
+        .replace("exposing (Sh)", "exposing (one)")
+        + "one : ()\none =\n  ()\n";
+    let package = package_of("derivation_unexposed_class", &[("src/Main.zel", &main)]);
+
+    let check =
+        check_package(&package, &Overlay::new()).expect("the manifest and the build resolve");
+
+    assert!(check.errors.is_empty(), "got {:?}", check.errors);
 }

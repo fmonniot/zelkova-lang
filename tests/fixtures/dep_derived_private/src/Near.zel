@@ -1,0 +1,64 @@
+module Near exposing (..)
+
+import Kit exposing (Named, Built, Answered, Checked)
+
+
+type D
+  = N
+  | M D
+
+
+instance Named D where
+  derived
+
+
+instance Built D where
+  derived
+
+
+instance Answered D where
+  derived
+
+
+instance Checked D where
+  derived
+
+
+namedSame : Bool
+namedSame =
+  named (M N) (M N)
+
+
+namedDiffer : Bool
+namedDiffer =
+  named (M N) N
+
+
+builtSame : Bool
+builtSame =
+  built (M N) (M N)
+
+
+builtDiffer : Bool
+builtDiffer =
+  built (M N) N
+
+
+answeredSame : Bool
+answeredSame =
+  answered (M N) (M N)
+
+
+answeredDiffer : Bool
+answeredDiffer =
+  answered (M N) N
+
+
+checkedSame : Bool
+checkedSame =
+  checked (M N) (M N)
+
+
+checkedDiffer : Bool
+checkedDiffer =
+  checked (M N) N

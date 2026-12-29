@@ -526,6 +526,7 @@ fn variant_names(errors: &[canonical::Error]) -> Vec<&'static str> {
             DeclarationClashesWithImport { .. } => vec!["DeclarationClashesWithImport"],
             InfixDeclaredTwice(..) => vec!["InfixDeclaredTwice"],
             InfixFunctionNotAnnotated(..) => vec!["InfixFunctionNotAnnotated"],
+            DerivationValueNotAnnotated(..) => vec!["DerivationValueNotAnnotated"],
             InfixFunctionNotBinary(..) => vec!["InfixFunctionNotBinary"],
             InvalidConstraint(..) => vec!["InvalidConstraint"],
             RepeatedLabel(..) => vec!["RepeatedLabel"],
