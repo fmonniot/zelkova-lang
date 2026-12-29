@@ -347,6 +347,71 @@ class HashWith a where
       x
 ```
 
+### What a derivation may name
+
+A derivation may name any declaration its class's module can name, one the module does not
+expose included. An instance derived in another module computes with that same declaration, and
+[the name stays out of reach](modules.md#exposing-is-what-other-modules-can-see) of everything
+that module writes itself.
+
+```zel expect=ok package=derivation-helper
+module Shape exposing (Same)
+
+class Same a where
+  same : a -> a -> Bool
+
+  derived same
+    matched = whenEqual
+    differed _ _ = False
+    combine x y =
+      y
+
+whenEqual : Bool
+whenEqual = True
+```
+
+```zel expect=ok package=derivation-helper
+module Main exposing (Switch, unchanged)
+
+import Shape exposing (Same)
+
+type Switch
+  = On
+  | Off
+
+instance Same Switch where
+  derived
+
+unchanged : Switch -> Bool
+unchanged switch =
+  same switch switch
+```
+
+**Known gap:** `zelkova compile` should build the two modules above, and it refuses them with an
+error at the use of `same` in `Main` ([`BUG-58`](../tickets/bug-58.md)).
+
+A top-level value named by a derivation of an exposed class **must** carry an annotation, whether
+or not the module exposes the value. A class the module does not expose asks nothing of the
+values its derivations name.
+
+```zel expect=ok
+module Shape exposing (Same)
+
+class Same a where
+  same : a -> a -> Bool
+
+  derived same
+    matched = whenEqual
+    differed _ _ = False
+    combine x y =
+      y
+
+whenEqual = True
+```
+
+**Known gap:** `whenEqual` has no annotation, so the module above should be rejected, and it is
+accepted ([`BUG-58`](../tickets/bug-58.md)).
+
 ### What a derived instance computes
 
 The derivation walks the two values in step, and every answer it collects comes from an instance.

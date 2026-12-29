@@ -53,19 +53,22 @@ specialise, but `g` uses it as a name that asks for an instance", under `sh` in 
 **Found:** while working BUG-55, which left this the one way a declaration of a module that has
 no error can be `Solved::UnboundName`. It predates that ticket.
 
-**Fix:** undecided, because [*A class says how it is
-derived*](../spec/type-classes.md#a-class-says-how-it-is-derived) does not say whether a
-derivation may name a declaration its module keeps to itself.
+**Fix:** settled by [`DEC-33`](../decisions/dec-33.md), and the rule is [*What a derivation may
+name*](../spec/type-classes.md#what-a-derivation-may-name).
 
-1. **It may.** The interface publishes the signature of every declaration a derivation of an
-   exposed class names, apart from `values`, the way `Interface::infix_functions` carries the
-   function behind an exposed operator, and the emitter exports it. An unannotated one needs its
-   type published too, or an annotation required of it.
-2. **It may not.** Canonicalization reports the name at the derivation, in the module that
-   declares the class, when the class is exposed and the name is not.
+1. The interface publishes the signature of every value a derivation of an exposed class names and
+   the module does not expose, apart from `values`, the way `Interface::infix_functions` carries
+   the function behind an exposed operator, and the emitter exports it. The importer still cannot
+   write the name.
+2. An unannotated one is an error in the module that declares the class. It is a variant of its
+   own, as `InfixFunctionNotAnnotated` is, whose primary label is on the name in the derivation
+   and whose secondary label is on the declaration. A value the module exposes keeps the error it
+   gets today, once. A class the module does not expose is not held to this.
 
-**Acceptance:** under the first, the package above compiles and `g (E D)` evaluates to `True`;
-under the second, it fails with an error whose label is on `helper` in the derivation of `sh`.
-Either way a test in `crates/zelkova/tests/pipeline.rs` pins it, the chapter states the rule, and
-`Solved::UnboundName`'s doc comment in `crates/zelkova-compiler/src/ir/mod.rs` loses its second
-bullet.
+**Acceptance:** the package above compiles and `g (E D)` evaluates to `True`, with `helper` written
+as a value and reached through an operator the module does not expose; `Other` naming `helper`
+itself is still `VariableNotFound`; and an unannotated `helper` is refused with the labels above.
+Tests in `crates/zelkova/tests/pipeline.rs` pin these, each mutation-checked, and a fixture run by
+`node --test 'tests/js/**/*.mjs'` pins the value. The section's two **Known gap:** paragraphs go,
+the block with the unannotated value carries its rejection tag, and `Solved::UnboundName`'s doc
+comment in `crates/zelkova-compiler/src/ir/mod.rs` loses its second bullet.

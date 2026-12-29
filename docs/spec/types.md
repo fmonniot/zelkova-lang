@@ -444,7 +444,8 @@ grow s =
 
 A declaration named in its module's [`exposing` list](modules.md#the-exposing-list) **must**
 carry an annotation. A declaration the module keeps to itself need not, unless [an `infix`
-declaration names it](declarations.md#the-function-is-declared-in-the-same-module): it gets
+declaration names it](declarations.md#the-function-is-declared-in-the-same-module) or [a
+derivation of an exposed class does](type-classes.md#what-a-derivation-may-name): it gets
 whatever type the checker infers for it.
 
 The rule is drawn at the module boundary because that is where a type stops being the
