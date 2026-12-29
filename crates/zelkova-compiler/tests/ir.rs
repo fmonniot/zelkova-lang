@@ -2460,9 +2460,12 @@ fn a_tuple_walked_over_one_value_starts_at_its_first_elements_answer() {
 /// An instance derived in another module than its class names the class's member as it names
 /// any imported value, and carries the context it inferred, given to each member.
 ///
-/// Mutation-checked by naming a member `VarTopLevel` whatever module the class is in, in
-/// `Generated::member_reference`: the reference is then a top-level one of a module that is not
-/// this one, and the `Foreign` assertion goes red.
+/// Mutation-checked by two changes made together: naming a member `VarTopLevel` whatever module
+/// the class is in, in `Generated::member_reference`, and making the typer's translation of a
+/// `VarTopLevel` always answer `TopLevel`. The reference is then a top-level one of a module
+/// that is not this one, and the `Foreign` assertion goes red. Either change alone leaves it
+/// green; the canonical form is pinned by
+/// `a_derived_member_names_a_member_of_an_imported_class_as_an_import` in `canonical.rs`.
 #[test]
 fn an_instance_derived_beside_its_type_calls_the_members_of_a_class_it_imports() {
     let classes = indoc! {r#"
