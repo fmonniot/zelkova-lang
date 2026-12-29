@@ -199,7 +199,8 @@ type Chunked = (
 /// as an unexpected token. A chunk counts as "another declaration" whether or not it
 /// parsed, so an `import` after a broken declaration is still misplaced.
 fn parse_chunks(source: &str) -> Chunked {
-    let end = chunk::end_of(source);
+    // Of the collapsed text, which is what the tokens' offsets index.
+    let end = chunk::end_of(&tokenizer::collapse_newlines(source));
     let tokens = tokenizer::make_tokenizer(source).map(|r| r.map_err(Error::from));
     let mut chunks = chunk::Chunks::new(tokens, end);
     let mut imports = vec![];

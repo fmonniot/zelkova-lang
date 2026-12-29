@@ -13,11 +13,9 @@
 //! Every other label becomes the diagnostic's related information, in whichever file it is.
 //! The message is the headline, then what the label at the range says, then the notes.
 //!
-//! A range is found in the text the check read, by the byte offsets the compiler reports.
-//! In a file whose lines end in `\r\n` those offsets count each ending as one byte
-//! ([`BUG-57`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/tickets/bug-57.md)),
-//! so there a range is off by a byte per line above it, as the caret `zelkova compile`
-//! draws is.
+//! A range is found by the byte offsets the compiler reports, in the text they index: the
+//! one [`SourceFiles`] hands out, which is what the check read with each `\r\n` collapsed
+//! into `\n`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};

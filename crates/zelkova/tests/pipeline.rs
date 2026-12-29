@@ -10190,3 +10190,74 @@ fn a_cycle_of_declarations_is_reported_once() {
     };
     assert_eq!(all.len(), 1, "got {:?}", all);
 }
+
+// ── Line endings ─────────────────────────────────────────────────────────────
+
+/// A package depending on `std/core` whose one module is `source`, and its one error as
+/// `zelkova compile` draws it: the line and column of the primary label, the text it
+/// underlines, and the whole rendering.
+fn rendered_diagnostic(test: &str, source: &str) -> (usize, usize, String, String) {
+    use codespan_reporting::files::Files;
+
+    let root = package_of(test, &[("src/Main.zel", source)]);
+
+    let check = check_package(&root, &Overlay::new()).expect("the manifest and the build resolve");
+    assert_eq!(check.errors.len(), 1, "got {:?}", check.errors);
+    let diagnostic = check.errors[0].as_diagnostic();
+    let primary = diagnostic
+        .labels
+        .iter()
+        .find(|label| label.style == LabelStyle::Primary)
+        .unwrap_or_else(|| panic!("expected a primary label, got {:?}", diagnostic.labels));
+
+    let location = Files::location(&check.sources, primary.file_id, primary.range.start)
+        .expect("the label is in the file");
+    let underlined = Files::source(&check.sources, primary.file_id)
+        .expect("the label's file is in the database")[primary.range.clone()]
+    .to_owned();
+    let rendered = codespan_reporting::term::emit_into_string(
+        &codespan_reporting::term::Config::default(),
+        &check.sources,
+        &diagnostic,
+    )
+    .expect("the diagnostic renders");
+
+    (
+        location.line_number,
+        location.column_number,
+        underlined,
+        rendered,
+    )
+}
+
+/// `BUG-57`: a diagnostic of a file saved with `\r\n` endings is drawn where the same
+/// file saved with `\n` has it.
+///
+/// Mutation-checked by handing `SimpleFile::new` the text as read for `SourceFile`'s
+/// `indexed` file.
+#[test]
+fn a_crlf_file_is_underlined_where_the_same_file_with_lf_is() {
+    let lf = "module Main exposing (one)\n\n-- a\n-- b\n-- c\none : Int\none =\n  True\n";
+
+    let (line, column, underlined, rendered) = rendered_diagnostic("line_endings", lf);
+    let crlf = rendered_diagnostic("line_endings", &lf.replace('\n', "\r\n"));
+
+    assert_eq!((line, column, underlined.as_str()), (8, 3, "True"));
+    assert_eq!((crlf.0, crlf.1, crlf.2), (line, column, underlined));
+    assert_eq!(crlf.3, rendered);
+}
+
+/// An error reported at the end of a file, which no token places, is there in a `\r\n`
+/// file too.
+///
+/// Mutation-checked by giving `chunk::end_of` the text as read in `parse_chunks`.
+#[test]
+fn a_crlf_file_ending_too_soon_is_underlined_where_the_same_file_with_lf_is() {
+    let lf = "module Main exposing (one)\n\n-- a\n-- b\n-- c\none =\n";
+
+    let (line, column, underlined, rendered) = rendered_diagnostic("unfinished", lf);
+    let crlf = rendered_diagnostic("unfinished", &lf.replace('\n', "\r\n"));
+
+    assert_eq!((crlf.0, crlf.1, crlf.2), (line, column, underlined));
+    assert_eq!(crlf.3, rendered);
+}
