@@ -364,9 +364,9 @@ pub struct Interface {
     /// superclasses](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#superclasses), and reaching
     /// one above a class the importer cannot name takes that class's signature.
     ///
-    /// Read for the superclasses of a class, by the type checker and by canonicalization's
-    /// check of a written context on a derived instance. It puts no class and no member in
-    /// scope.
+    /// The type checker and canonicalization's check of a written context on a derived
+    /// instance read it for the superclasses of a class, and the type checker for whether a
+    /// class in it is derivable. It puts no class and no member in scope.
     pub superclasses: HashMap<QualName, canonical::ClassSignature>,
     /// Every class the module declares and exposes, by name, with its members and the
     /// derivations it carries, which are what an importer writes a `derived` instance's

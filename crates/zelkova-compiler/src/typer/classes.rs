@@ -130,9 +130,9 @@ impl<'a> ClassTable<'a> {
     /// unexposed class whose member an exposed class's derivations name
     /// ([`Interface::derivation_classes`]), and of every superclass of a class it exposes
     /// ([`Interface::superclasses`]), so the superclasses of a class a constraint can name
-    /// here are followed all the way up. Whether a class is derivable comes from its
-    /// signature in the first two, and otherwise from the list its declaring module's
-    /// interface holds ([`Interface::derivable_classes`]).
+    /// here are followed all the way up. A class is derivable when its signature in any of
+    /// the three says so, or when its declaring module's interface lists it
+    /// ([`Interface::derivable_classes`]).
     pub(super) fn of(
         module: &'a CanonicalModule,
         interfaces: &'a HashMap<Name, Interface>,
@@ -141,6 +141,9 @@ impl<'a> ClassTable<'a> {
         let mut derivable = HashSet::new();
         for interface in interfaces.values() {
             for (name, signature) in &interface.superclasses {
+                if signature.derivable() {
+                    derivable.insert(name.clone());
+                }
                 classes.insert(name.clone(), signature);
             }
             for (name, signature) in interface

@@ -10567,6 +10567,42 @@ fn a_superclass_is_given_through_a_class_no_import_exposes() {
     );
 }
 
+/// A superclass is given through two classes in a row that no import exposes.
+///
+/// Mutation-checked by following only the direct superclasses of the exposed classes in
+/// `canonical::Module::to_interface`: `g` is missing a `Top` constraint.
+#[test]
+fn a_superclass_is_given_through_a_chain_of_classes_no_import_exposes() {
+    let main = indoc::indoc! {r#"
+        module Main exposing (Top, Sh)
+
+        class Top a where
+          top : a -> Bool
+
+        class Top a => Lower a where
+          lower : a -> Bool
+
+        class Lower a => Upper a where
+          upper : a -> Bool
+
+        class Upper a => Sh a where
+          sh : a -> a -> Bool
+    "#};
+    let other = indoc::indoc! {r#"
+        module Other exposing (g)
+
+        import Main exposing (Top, Sh)
+
+        g : Sh a => a -> Bool
+        g x =
+          top x
+    "#};
+
+    let errors = sharing_errors("hidden_superclass_chain", main, other);
+
+    assert!(errors.is_empty(), "got {:?}", errors);
+}
+
 /// The context written on a derived instance provides a superclass through a class no
 /// import exposes.
 ///
@@ -10692,6 +10728,61 @@ fn a_superclass_is_given_through_a_class_of_a_package_not_depended_on() {
     "#};
 
     let package = three_packages("superclass_across_packages", [lower, middle, app]);
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// A record is answered by the derivation of a superclass that is declared in a package
+/// the module under check does not depend on, and that no constraint there names.
+///
+/// Mutation-checked by not entering a class of `Interface::superclasses` into the
+/// derivable set in `ClassTable::of`: `Top` is reported to have no instance for the record.
+#[test]
+fn a_record_is_answered_by_the_derivation_of_a_superclass_of_a_package_not_depended_on() {
+    let lower = indoc::indoc! {r#"
+        module Lower exposing (Top)
+
+        class Top a where
+          top : a -> a -> Bool
+
+          derived top
+            matched = True
+            differed _ _ = False
+            combine x y =
+              y
+
+        instance Top Bool where
+          top x _ =
+            x
+    "#};
+    let middle = indoc::indoc! {r#"
+        module Middle exposing (Sh, useTop)
+
+        import Lower.Lower exposing (Top)
+
+        class Top a => Sh a where
+          sh : a -> a -> Bool
+
+        useTop : Top a => a -> Bool
+        useTop x =
+          top x x
+    "#};
+    let app = indoc::indoc! {r#"
+        module App exposing (h)
+
+        import Middle.Middle exposing (useTop)
+
+        h : Bool
+        h =
+          useTop { x = True }
+    "#};
+
+    let package = three_packages(
+        "superclass_derivation_across_packages",
+        [lower, middle, app],
+    );
 
     let result = compile_package(&package);
 
