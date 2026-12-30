@@ -41,6 +41,7 @@ pub use classes::{
     PublishedInstance,
 };
 mod derivation;
+pub use derivation::DerivationImports;
 pub use derivation::{
     DerivationSignatureProblem, DerivedContextGap, DerivedPart, DerivedRequirement,
     DerivedShapeProblem,
@@ -95,6 +96,10 @@ pub struct Module {
     /// ([`Interface::superclasses`]). [`to_interface`](Self::to_interface) reads it for
     /// the superclasses of the module's own classes that other modules declare.
     pub imported_classes: HashMap<QualName, ClassSignature>,
+    /// What each class's derivations name of other modules, by the class's name.
+    /// [`to_interface`](Self::to_interface) publishes it for the classes the header
+    /// exposes.
+    pub derivation_imports: HashMap<Name, DerivationImports>,
     /// Every `instance` declaration that passed every check, in source order.
     pub instances: Vec<Instance>,
     /// Every instance this module's imports brought into scope, each once.
@@ -323,6 +328,10 @@ impl Module {
     /// [`Interface::opaque_declarations`]. No importer can name any of them
     /// ([Type classes](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#what-a-derivation-may-name)).
     ///
+    /// What those derivations name of other modules goes into
+    /// [`Interface::derivation_imports`], so that a module which cannot import the
+    /// declaring one still checks it.
+    ///
     /// The signature of every superclass, transitively, of the classes it exposes goes
     /// into [`Interface::superclasses`], another module's included.
     ///
@@ -485,6 +494,13 @@ impl Module {
             );
         }
 
+        let mut derivation_imports = DerivationImports::default();
+        for (name, imports) in &self.derivation_imports {
+            if classes.contains_key(name) {
+                derivation_imports.extend(imports);
+            }
+        }
+
         let derivable_classes = self
             .classes
             .iter()
@@ -527,6 +543,7 @@ impl Module {
             derivation_values,
             classes,
             derivation_classes,
+            derivation_imports,
             superclasses,
             derivable_classes,
             instances,
@@ -6196,6 +6213,15 @@ pub fn canonicalize_recovering(
             .iter()
             .any(|b| b.tpe.is_none() && unparsed.contains_key(&b.name));
 
+    let derivation_imports = classes
+        .iter()
+        .map(|(class, declaration)| {
+            let imports =
+                derivation::imported_declarations(&declaration.signature, &name, interfaces);
+            (class.clone(), imports)
+        })
+        .collect();
+
     let warnings = if errors.is_empty() && !env.is_incomplete() {
         unused_imports::unused_imports(&env, interfaces, &source.imports)
     } else {
@@ -6212,6 +6238,7 @@ pub fn canonicalize_recovering(
             aliases,
             classes,
             instances,
+            derivation_imports,
             imported_classes: env.imported_classes(),
             imported_instances: env.imported_instances().to_vec(),
             imported_uncrossable_unions: env.uncrossable_unions().clone(),

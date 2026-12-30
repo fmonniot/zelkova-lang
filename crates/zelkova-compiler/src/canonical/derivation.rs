@@ -91,8 +91,11 @@
 //! whose member they name
 //! ([`Interface::derivation_classes`](crate::Interface::derivation_classes)) and the unions
 //! it keeps to itself
-//! ([`Interface::opaque_declarations`](crate::Interface::opaque_declarations)). The typer
-//! checks the placed body against them, and name resolution reads none of them.
+//! ([`Interface::opaque_declarations`](crate::Interface::opaque_declarations)). It may also
+//! name what the class's module imports, from a module the deriving one cannot import, so
+//! the interface carries each of those declarations too
+//! ([`Interface::derivation_imports`](crate::Interface::derivation_imports)). The typer
+//! checks the placed body against them all, and name resolution reads none of them.
 //!
 //! A placed reference to a declaration of the class's module keeps the [`ExpressionKind::VarTopLevel`]
 //! it was canonicalized as there, whichever module it is placed in. [`crate::typer`]'s
@@ -144,12 +147,12 @@ use super::{
     ApplyForm, CaseBranch, ClassSignature, Constraint, DeclarationSite, Derivation,
     DerivationBindings, DerivationRole, Error, Expression, ExpressionKind, Field, HeadName,
     InstanceHead, LetBinding, Member, Pattern, PatternField, PatternKind, Type, TypeConstructor,
-    UnionType, Value, binding_value, collect_top_level_refs,
+    UnionType, Value, ValueSignature, binding_value, collect_top_level_refs,
 };
 use crate::name::{Name, QualName};
-use crate::scalars;
+use crate::{Interface, ModuleName, scalars};
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::TryFrom;
 use zelkova_syntax::parser;
 use zelkova_syntax::position::NodeSpan;
@@ -180,6 +183,233 @@ pub(super) fn named_values(class: &ClassSignature) -> Vec<(Name, NodeSpan)> {
         }
     }
     named
+}
+
+// ── What a derivation names of other modules ─────────────────────────────────
+
+/// The declarations of modules other than the class's own that derivations name, each by
+/// its declaration's name. A module that derives the class may be unable to import the
+/// module declaring one, so the class module's [`Interface`] carries them
+/// ([`Interface::derivation_imports`]) for the phases after canonicalization. Nothing here
+/// is put in scope.
+#[derive(Debug, Clone, Default)]
+pub struct DerivationImports {
+    /// The signature of each value named, an operator's function included.
+    pub values: HashMap<QualName, ValueSignature>,
+    /// Each class whose member is named.
+    pub classes: HashMap<QualName, ClassSignature>,
+    /// The whole declaration of each union a constructor is named of, in an expression
+    /// or a pattern.
+    pub unions: HashMap<QualName, UnionType>,
+}
+
+impl DerivationImports {
+    /// Add every declaration of `other`.
+    pub(super) fn extend(&mut self, other: &DerivationImports) {
+        let DerivationImports {
+            values,
+            classes,
+            unions,
+        } = other;
+        self.values
+            .extend(values.iter().map(|(k, v)| (k.clone(), v.clone())));
+        self.classes
+            .extend(classes.iter().map(|(k, v)| (k.clone(), v.clone())));
+        self.unions
+            .extend(unions.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+}
+
+/// What the derivations of `class`, a class of `module`, name of other modules, read off
+/// `interfaces`, the ones `module` was canonicalized against.
+pub(super) fn imported_declarations(
+    class: &ClassSignature,
+    module: &ModuleName,
+    interfaces: &HashMap<Name, Interface>,
+) -> DerivationImports {
+    let mut references = References::default();
+    for derivation in &class.derivations {
+        for (_, value) in derivation.bindings.roles() {
+            references.value(value);
+        }
+    }
+
+    let declaring = |name: &QualName| {
+        let declaring = ModuleName::new(name.package().clone(), name.module_name());
+        (declaring != *module)
+            .then(|| {
+                interfaces
+                    .values()
+                    .find(|interface| interface.module_name == declaring)
+            })
+            .flatten()
+    };
+
+    let mut imports = DerivationImports::default();
+    for name in references.values {
+        let Some(interface) = declaring(&name) else {
+            continue;
+        };
+        let unqualified = name.unqualified_name();
+        if let Some(signature) = interface
+            .values
+            .get(&unqualified)
+            .or_else(|| interface.infix_functions.get(&unqualified))
+        {
+            imports.values.insert(name, signature.clone());
+        } else if let Some((class, signature)) = interface.classes.iter().find(|(_, class)| {
+            class
+                .members
+                .iter()
+                .any(|member| member.name == unqualified)
+        }) {
+            imports
+                .classes
+                .insert(name.sibling(class), signature.clone());
+        }
+    }
+    for name in references.unions {
+        let Some(interface) = declaring(&name) else {
+            continue;
+        };
+        let unqualified = name.unqualified_name();
+        if let Some((_, union)) = interface
+            .declared_unions()
+            .find(|(union, _)| **union == unqualified)
+        {
+            imports.unions.insert(name, union.clone());
+        }
+    }
+
+    imports
+}
+
+/// The imported values, and the unions of every constructor, that a walk over canonical
+/// values has met.
+#[derive(Default)]
+struct References {
+    values: HashSet<QualName>,
+    unions: HashSet<QualName>,
+}
+
+impl References {
+    fn value(&mut self, value: &Value) {
+        let (patterns, body) = value_parts(value);
+        for pattern in patterns {
+            self.pattern(pattern);
+        }
+        self.expression(body);
+    }
+
+    fn expression(&mut self, expression: &Expression) {
+        match &expression.kind {
+            ExpressionKind::VarForeign(name, _, _) => {
+                self.values.insert(name.clone());
+            }
+            // A constructor's type is its parameters' arrows ending in its union.
+            ExpressionKind::VarConstructor(_, tpe) => {
+                let mut tpe = tpe;
+                while let Type::Arrow(_, result) = tpe {
+                    tpe = result;
+                }
+                if let Type::Type(union, _) = tpe {
+                    self.unions.insert(union.clone());
+                }
+            }
+            ExpressionKind::VarLocal(_)
+            | ExpressionKind::VarTopLevel(_)
+            | ExpressionKind::VarKernel(_)
+            | ExpressionKind::Char(_)
+            | ExpressionKind::String(_)
+            | ExpressionKind::Int(_)
+            | ExpressionKind::Float(_)
+            | ExpressionKind::Unit
+            | ExpressionKind::Accessor(_, _)
+            | ExpressionKind::Hole => {}
+            ExpressionKind::Access(record, _, _) => self.expression(record),
+            ExpressionKind::Apply(function, argument, _) => {
+                self.expression(function);
+                self.expression(argument);
+            }
+            ExpressionKind::If(condition, then, otherwise) => {
+                self.expression(condition);
+                self.expression(then);
+                self.expression(otherwise);
+            }
+            ExpressionKind::Case(scrutinee, branches) => {
+                self.expression(scrutinee);
+                for branch in branches {
+                    self.pattern(&branch.pattern);
+                    self.expression(&branch.expression);
+                }
+            }
+            ExpressionKind::Let(bindings, body) => {
+                for binding in bindings {
+                    match binding {
+                        LetBinding::Value(value) => self.value(value),
+                        LetBinding::Destructure { pattern, body, .. } => {
+                            self.pattern(pattern);
+                            self.expression(body);
+                        }
+                    }
+                }
+                self.expression(body);
+            }
+            ExpressionKind::Lambda(pattern, body) => {
+                self.pattern(pattern);
+                self.expression(body);
+            }
+            ExpressionKind::Tuple(tuple) => {
+                for element in tuple.iter() {
+                    self.expression(element);
+                }
+            }
+            ExpressionKind::Record(fields) => {
+                for field in fields {
+                    self.expression(&field.value);
+                }
+            }
+            ExpressionKind::Update(record, fields) => {
+                self.expression(record);
+                for field in fields {
+                    self.expression(&field.value);
+                }
+            }
+        }
+    }
+
+    fn pattern(&mut self, pattern: &Pattern) {
+        match &pattern.kind {
+            PatternKind::Constructor { ctor, args } => {
+                self.unions.insert(ctor.tpe.clone());
+                for argument in args {
+                    self.pattern(argument);
+                }
+            }
+            PatternKind::Tuple(tuple) => {
+                for element in tuple.iter() {
+                    self.pattern(element);
+                }
+            }
+            PatternKind::Record(fields) => {
+                for field in fields {
+                    self.pattern(&field.pattern);
+                }
+            }
+            PatternKind::Hole(args) => {
+                for argument in args {
+                    self.pattern(argument);
+                }
+            }
+            PatternKind::Anything
+            | PatternKind::Variable(_)
+            | PatternKind::Int(_)
+            | PatternKind::Float(_)
+            | PatternKind::Char(_)
+            | PatternKind::String(_)
+            | PatternKind::Unit => {}
+        }
+    }
 }
 
 // ── The class side ───────────────────────────────────────────────────────────

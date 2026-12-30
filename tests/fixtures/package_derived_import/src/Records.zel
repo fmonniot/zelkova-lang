@@ -1,0 +1,39 @@
+module Records exposing (..)
+
+import DepDerivedImport.Kit exposing (Valued, Built, Operated, Answered, Checked, Kept, Matched)
+import Main exposing (D(..))
+
+
+valuedRecord : Bool
+valuedRecord =
+  valued { n = G F } { n = G F }
+
+
+builtRecord : Bool
+builtRecord =
+  built { n = G F } { n = G F }
+
+
+operatedRecord : Bool
+operatedRecord =
+  operated { n = G F } { n = G F }
+
+
+answeredRecord : Bool
+answeredRecord =
+  answered { n = G F } { n = G F }
+
+
+checkedRecord : Bool
+checkedRecord =
+  checked { n = G F } { n = G F }
+
+
+keptRecord : Bool
+keptRecord =
+  kept { n = G F } { n = G F }
+
+
+agreedRecord : Bool
+agreedRecord =
+  agreed { n = G F } { n = G F }

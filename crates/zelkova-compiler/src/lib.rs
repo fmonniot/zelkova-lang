@@ -358,6 +358,13 @@ pub struct Interface {
     /// class names, for the same derived instance. Only the type checker reads it, so the
     /// class and its members cannot be named.
     pub derivation_classes: HashMap<Name, canonical::ClassSignature>,
+    /// The values, classes and unions of other modules that the derivations of the exposed
+    /// classes name. A module that derives one of those classes may be unable to import the
+    /// module declaring one of them, being in a package that does not depend on its package,
+    /// or the declaring module being private. Only the type checker reads it, so none of it
+    /// can be named. A hand-built interface that leaves it empty asks a deriving module to
+    /// reach each declaration through an interface of its own.
+    pub derivation_imports: canonical::DerivationImports,
     /// Every superclass, transitively, of each class the module exposes, by its
     /// declaration's name, whichever module declares it and whether or not any module
     /// exposes it. A constraint on an exposed class [provides its
@@ -459,6 +466,7 @@ impl Interface {
             infix_functions: HashMap::new(),
             derivation_values: HashMap::new(),
             derivation_classes: HashMap::new(),
+            derivation_imports: canonical::DerivationImports::default(),
             superclasses: HashMap::new(),
             classes: HashMap::new(),
             derivable_classes: HashSet::new(),

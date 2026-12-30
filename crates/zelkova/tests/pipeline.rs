@@ -2537,6 +2537,7 @@ fn helper_interface() -> (Name, Interface) {
         infix_functions: HashMap::new(),
         derivation_values: HashMap::new(),
         derivation_classes: HashMap::new(),
+        derivation_imports: Default::default(),
         superclasses: HashMap::new(),
         derivable_classes: HashSet::new(),
         classes: HashMap::new(),
@@ -3946,6 +3947,7 @@ fn basics_interface_with_plus() -> (Name, Interface) {
         infix_functions: HashMap::new(),
         derivation_values: HashMap::new(),
         derivation_classes: HashMap::new(),
+        derivation_imports: Default::default(),
         superclasses: HashMap::new(),
         derivable_classes: HashSet::new(),
         classes: HashMap::new(),
@@ -10969,4 +10971,180 @@ fn an_unexposed_class_asks_no_annotation_of_what_its_derivation_names() {
         check_package(&package, &Overlay::new()).expect("the manifest and the build resolve");
 
     assert!(check.errors.is_empty(), "got {:?}", check.errors);
+}
+
+// ── What a derivation names of a module the deriving package cannot import ───
+
+/// Three packages under a fresh directory: `a` depending on `b`, and `b` on `c`, both
+/// unwrapped. `b`'s `Shape` declares the class `Same`, whose derivation answers `matched`
+/// where two constructors agree, and imports `Third`, which holds `whenEqual` and `Yes`:
+/// a module of `c`, or one `b` keeps private. `a`'s `Main` derives the class, and `extra`
+/// ends it.
+fn third_party_derivation(
+    test: &str,
+    private: bool,
+    matched: &str,
+    extra: &str,
+) -> std::path::PathBuf {
+    let root = fresh_build_dir(test);
+    let manifest = |name: &str, private: &str, dependency: Option<&str>| {
+        let dependency = dependency.map_or(String::new(), |other| {
+            format!("[dependencies.{other}]\npath = \"../{other}\"\nwrapped = false\n\n")
+        });
+        format!(
+            "name = \"{name}\"\nversion = \"0.1.0\"\nprivate-modules = [{private}]\n\n\
+             [dependencies.zelkova-core]\npath = \"{}\"\n\n{dependency}[test-dependencies]\n",
+            std_package_root().display()
+        )
+    };
+    let third = "module Third exposing (Answer(..), whenEqual)\n\ntype Answer\n  = Yes\n  | No\n\n\
+                 whenEqual : Bool\nwhenEqual =\n  True\n";
+    let shape = indoc::formatdoc! {r#"
+        module Shape exposing (Same)
+
+        import Third
+
+        class Same a where
+          same : a -> a -> Bool
+
+          derived same
+            matched = {matched}
+            differed _ _ = False
+            combine x y =
+              case x of
+                True ->
+                  y
+
+                False ->
+                  False
+    "#};
+    let main = indoc::formatdoc! {r#"
+        module Main exposing (Switch, unchanged)
+
+        import Shape exposing (Same)
+
+        type Switch
+          = On
+          | Off
+
+        instance Same Switch where
+          derived
+
+        unchanged : Switch -> Bool
+        unchanged switch =
+          same switch switch
+        {extra}
+    "#};
+
+    let b_private = if private { "\"Third\"" } else { "" };
+    let a_manifest = manifest("a", "", Some("b"));
+    let b_manifest = manifest("b", b_private, (!private).then_some("c"));
+    let mut files = vec![
+        ("a/zelkova.toml", a_manifest.as_str()),
+        ("a/src/Main.zel", main.as_str()),
+        ("b/zelkova.toml", b_manifest.as_str()),
+        ("b/src/Shape.zel", shape.as_str()),
+    ];
+    let c_manifest = manifest("c", "", None);
+    if private {
+        files.push(("b/src/Third.zel", third));
+    } else {
+        files.push(("c/zelkova.toml", c_manifest.as_str()));
+        files.push(("c/src/Third.zel", third));
+    }
+    write_files(&root, &files);
+    root.join("a")
+}
+
+/// A `matched` naming the constructor `Third.Yes`, in an expression and in a pattern.
+const MATCHED_BY_CONSTRUCTOR: &str = "\n      case Third.Yes of\n        Third.Yes ->\n          True\n\n        Third.No ->\n          False\n";
+
+/// A derived instance computes with a value of a package its own does not depend on.
+///
+/// Mutation-checked by not inserting `derivation_imports.values` into the environment in
+/// `typer::type_check_recovering`: the typer says no module in reach publishes it.
+#[test]
+fn a_derivation_names_a_value_of_a_package_not_depended_on() {
+    let package = third_party_derivation("third_value", false, "Third.whenEqual", "");
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// The same, of a module the class's package keeps private.
+///
+/// Mutation-checked by publishing an empty `derivation_imports` in
+/// `canonical::Module::to_interface`: the build has errors.
+#[test]
+fn a_derivation_names_a_value_of_a_private_module() {
+    let package = third_party_derivation("private_value", true, "Third.whenEqual", "");
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// A constructor, in an expression and in a pattern, of a package not depended on.
+///
+/// Mutation-checked by not inserting `derivation_imports.unions` into the unions of
+/// `typer::Translation::of`: no type in reach declares the constructor.
+#[test]
+fn a_derivation_names_a_constructor_of_a_package_not_depended_on() {
+    let package = third_party_derivation("third_constructor", false, MATCHED_BY_CONSTRUCTOR, "");
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// The same, of a module the class's package keeps private.
+///
+/// Mutation-checked by collecting no unions in `derivation::imported_declarations`: the
+/// build has errors.
+#[test]
+fn a_derivation_names_a_constructor_of_a_private_module() {
+    let package = third_party_derivation("private_constructor", true, MATCHED_BY_CONSTRUCTOR, "");
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// What an interface carries of another module is no name its importer can write.
+///
+/// Mutation-checked by entering each value of `Interface::derivation_imports` into the
+/// scope in `canonical::environment::process_import`: `Third.whenEqual` resolves.
+#[test]
+fn what_a_derivation_imports_stays_out_of_an_importers_reach() {
+    let package = third_party_derivation(
+        "third_out_of_reach",
+        false,
+        "Third.whenEqual",
+        "\nwritten : Bool\nwritten =\n  Third.whenEqual\n",
+    );
+
+    let errors = check_package(&package, &Overlay::new())
+        .expect("the manifest and the build resolve")
+        .errors;
+
+    match sharing_canonical_errors(&errors, "Main") {
+        [canonical::Error::ModuleNotImported(name, ..)] => assert_eq!(name.as_str(), "Third"),
+        other => panic!("expected `Third` not to be imported, got {:?}", other),
+    }
+}
+
+/// An operator, a class member and a constrained value of another package, and a private
+/// module's declarations, derived and walked over records, beside modules of the deriving
+/// package with the same names.
+///
+/// Mutation-checked each on its own, the build having errors: by not looking in
+/// `infix_functions`, and by recording no class, in `derivation::imported_declarations`.
+#[test]
+fn a_derivation_names_every_kind_of_import_of_its_classs_module() {
+    let package = fixture_package("package_derived_import");
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
 }

@@ -350,6 +350,7 @@ mod tests {
                 infix_functions: HashMap::new(),
                 derivation_values: HashMap::new(),
                 derivation_classes: HashMap::new(),
+                derivation_imports: Default::default(),
                 superclasses: HashMap::new(),
                 derivable_classes: HashSet::new(),
                 classes: HashMap::new(),

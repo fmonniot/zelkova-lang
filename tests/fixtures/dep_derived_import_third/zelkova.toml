@@ -1,0 +1,11 @@
+# The package `tests/fixtures/dep_derived_import` depends on and
+# `tests/fixtures/package_derived_import` does not: what the classes' derivations import
+# from a package the deriving one cannot.
+name = "dep-derived-import-third"
+version = "0.1.0"
+private-modules = []
+
+[dependencies.zelkova-core]
+path = "../../../std/core"
+
+[test-dependencies]

@@ -1,0 +1,37 @@
+module Third exposing (Answer(..), Judge, whenEqual, reflexive, (&&&))
+
+infix left 4 (&&&) = both
+
+
+type Answer
+  = Yes
+  | No
+
+
+whenEqual : Bool
+whenEqual =
+  True
+
+
+reflexive : Eq a => a -> Bool
+reflexive value =
+  value == value
+
+
+both : Bool -> Bool -> Bool
+both x y =
+  if x then y else False
+
+
+class Judge a where
+  judge : a -> Bool
+
+
+instance Judge Answer where
+  judge answer =
+    case answer of
+      Yes ->
+        True
+
+      No ->
+        False

@@ -350,7 +350,8 @@ class HashWith a where
 ### What a derivation may name
 
 A derivation may name any declaration its class's module can name, one the module does not
-expose included. An instance derived in another module computes with that same declaration, and
+expose included, and one it imports from a module that a deriving package cannot import. An
+instance derived in another module computes with that same declaration, and
 [the name stays out of reach](modules.md#exposing-is-what-other-modules-can-see) of everything
 that module writes itself.
 
@@ -391,11 +392,6 @@ unchanged : Switch -> Bool
 unchanged switch =
   same switch switch
 ```
-
-**Known gap:** a derivation may name what its class's module imports from a module that a
-deriving package cannot import: one of a package it does not depend on, or a private module of
-the class's package. `zelkova compile` should build an instance derived there, and it refuses it
-with an error at the word `derived` ([`BUG-65`](../tickets/bug-65.md)).
 
 A top-level value named by a derivation of an exposed class **must** carry an annotation, whether
 or not the module exposes the value. A class member is the exception: it needs no annotation of
