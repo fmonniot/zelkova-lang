@@ -89,6 +89,11 @@
 //! reads only what the module it checks imports, so such a binding is left unchecked, as
 //! one naming any other name the typer cannot read is.
 //!
+//! A placed reference to a declaration of the class's module keeps the [`ExpressionKind::VarTopLevel`]
+//! it was canonicalized as there, whichever module it is placed in. [`crate::typer`]'s
+//! translation is what makes it an import in another module, when the class's interface
+//! publishes the declaration.
+//!
 //! # An answer that is a function
 //!
 //! `R` may be a function type: a member at `hashWith : a -> Int -> Int` has `R = Int ->

@@ -1,0 +1,23 @@
+module Shadow exposing (..)
+
+import Basics exposing (..)
+import Cls exposing (Rank)
+
+
+type Two
+  = T
+  | U
+
+
+instance Rank Two where
+  derived
+
+
+plus : Int -> Int -> Int
+plus a b =
+  a * 1000 + b
+
+
+a3 : Int
+a3 =
+  rank U

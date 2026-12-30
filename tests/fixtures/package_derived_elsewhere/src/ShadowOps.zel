@@ -1,0 +1,23 @@
+module ShadowOps exposing (..)
+
+import Basics exposing (..)
+import Ops exposing (Score)
+
+
+type Two
+  = T
+  | U
+
+
+instance Score Two where
+  derived
+
+
+weigh : Int -> Int -> Int
+weigh a b =
+  a * 1000 + b
+
+
+a3 : Int
+a3 =
+  score U

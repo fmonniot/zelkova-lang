@@ -1,0 +1,20 @@
+-- `weigh` backs the operator and is not exposed under its own name.
+module Ops exposing (Score, (<+>))
+
+import Basics exposing (..)
+
+
+infix left 6 (<+>) = weigh
+
+
+weigh : Int -> Int -> Int
+weigh a b =
+  a * 2 + b
+
+
+class Score a where
+  score : a -> Int
+
+  derived score
+    atConstructor p = 5 <+> 1
+    combine a b = a

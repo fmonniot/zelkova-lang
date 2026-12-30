@@ -171,7 +171,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-60 | bug | high | closed 2026-12-27 | An operator emits a call to a local name when one hides the function it stands for |
 | [BUG-61](bug-61.md) | bug | low | open | A `let` pattern that binds no variable is never compared with its value's type |
 | [BUG-62](bug-62.md) | bug | medium | open | A declaration with many type constraints overflows the compiler's stack |
-| [BUG-63](bug-63.md) | bug | high | open | An instance derived in another module calls the class module's functions by their bare names |
+| BUG-63 | bug | high | closed 2026-12-29 | An instance derived in another module calls the class module's functions by their bare names |
 | [BUG-64](bug-64.md) | bug | low | open | A deeply nested recursive union overflows the JavaScript stack at a facade |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |

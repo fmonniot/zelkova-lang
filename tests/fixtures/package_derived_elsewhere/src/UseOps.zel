@@ -1,0 +1,18 @@
+module UseOps exposing (..)
+
+import Basics exposing (..)
+import Ops exposing (Score)
+
+
+type Two
+  = T
+  | U
+
+
+instance Score Two where
+  derived
+
+
+a3 : Int
+a3 =
+  score U
