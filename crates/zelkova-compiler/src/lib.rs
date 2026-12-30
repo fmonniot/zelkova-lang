@@ -358,8 +358,9 @@ pub struct Interface {
     /// class names, for the same derived instance. Only the type checker reads it, so the
     /// class and its members cannot be named.
     pub derivation_classes: HashMap<Name, canonical::ClassSignature>,
-    /// The values, classes and unions of other modules that the derivations of the exposed
-    /// classes name. A module that derives one of those classes may be unable to import the
+    /// The values and unions of other modules that the derivations of the exposed classes
+    /// name, and the classes those derivations bring with them
+    /// ([`canonical::DerivationImports::classes`]). A module that derives one of those classes may be unable to import the
     /// module declaring one of them, being in a package that does not depend on its package,
     /// or the declaring module being private. Only the type checker reads it, so none of it
     /// can be named. A hand-built interface that leaves it empty asks a deriving module to

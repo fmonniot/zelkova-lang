@@ -93,7 +93,8 @@
 //! it keeps to itself
 //! ([`Interface::opaque_declarations`](crate::Interface::opaque_declarations)). It may also
 //! name what the class's module imports, from a module the deriving one cannot import, so
-//! the interface carries each of those declarations too
+//! the interface carries each of those declarations too,
+//! with the classes that the named members and the contexts of the named values bring
 //! ([`Interface::derivation_imports`](crate::Interface::derivation_imports)). The typer
 //! checks the placed body against them all, and name resolution reads none of them.
 //!
@@ -144,7 +145,7 @@
 use super::classes::mentions;
 use super::environment::{Environment, RootEnvironment};
 use super::{
-    ApplyForm, CaseBranch, ClassSignature, Constraint, DeclarationSite, Derivation,
+    ApplyForm, Broken, CaseBranch, Class, ClassSignature, Constraint, DeclarationSite, Derivation,
     DerivationBindings, DerivationRole, Error, Expression, ExpressionKind, Field, HeadName,
     InstanceHead, LetBinding, Member, Pattern, PatternField, PatternKind, Type, TypeConstructor,
     UnionType, Value, ValueSignature, binding_value, collect_top_level_refs,
@@ -188,16 +189,22 @@ pub(super) fn named_values(class: &ClassSignature) -> Vec<(Name, NodeSpan)> {
 // ── What a derivation names of other modules ─────────────────────────────────
 
 /// The declarations of modules other than the class's own that derivations name, each by
-/// its declaration's name. A module that derives the class may be unable to import the
-/// module declaring one, so the class module's [`Interface`] carries them
-/// ([`Interface::derivation_imports`]) for the phases after canonicalization. Nothing here
-/// is put in scope.
+/// its declaration's name, and the classes those bring with them. A module that derives the
+/// class may be unable to import the module declaring one, so the class module's
+/// [`Interface`] carries them ([`Interface::derivation_imports`]) for the phases after
+/// canonicalization. Nothing here is put in scope.
 #[derive(Debug, Clone, Default)]
 pub struct DerivationImports {
     /// The signature of each value named, an operator's function included.
     pub values: HashMap<QualName, ValueSignature>,
-    /// Each class whose member is named.
+    /// Each class whose member is named, each class in the context of a value named, and
+    /// every superclass of those, transitively. The class module's own classes are among
+    /// them when a derivation reaches them this way.
     pub classes: HashMap<QualName, ClassSignature>,
+    /// Each class reached the same way that no interface gives a signature for, and that
+    /// its declaring module's lists as derivable: an unexposed class in the context of an
+    /// exposed value.
+    pub derivable: HashSet<QualName>,
     /// The whole declaration of each union a constructor is named of, in an expression
     /// or a pattern.
     pub unions: HashMap<QualName, UnionType>,
@@ -209,8 +216,10 @@ impl DerivationImports {
         let DerivationImports {
             values,
             classes,
+            derivable,
             unions,
         } = other;
+        self.derivable.extend(derivable.iter().cloned());
         self.values
             .extend(values.iter().map(|(k, v)| (k.clone(), v.clone())));
         self.classes
@@ -220,12 +229,92 @@ impl DerivationImports {
     }
 }
 
-/// What the derivations of `class`, a class of `module`, name of other modules, read off
-/// `interfaces`, the ones `module` was canonicalized against.
+/// Each class `seeds` names, and every superclass of one, transitively, with the signature
+/// `signature_of` has for it. A class it has none for is left out: its declaration did not
+/// canonicalize, or nothing in reach publishes it.
+pub(super) fn superclass_closure<'a>(
+    seeds: impl IntoIterator<Item = &'a QualName>,
+    signature_of: impl Fn(&QualName) -> Option<&'a ClassSignature>,
+) -> HashMap<QualName, ClassSignature> {
+    let mut closure = HashMap::new();
+    let mut pending: Vec<&QualName> = seeds.into_iter().collect();
+    while let Some(name) = pending.pop() {
+        if closure.contains_key(name) {
+            continue;
+        }
+        if let Some(signature) = signature_of(name) {
+            pending.extend(signature.superclasses.iter().map(|above| &above.class));
+            closure.insert(name.clone(), signature.clone());
+        }
+    }
+    closure
+}
+
+/// The declarations of the module being canonicalized, and of what it can import, that
+/// [`imported_declarations`] reads.
+pub(super) struct Readable<'a> {
+    pub(super) module: &'a ModuleName,
+    pub(super) classes: &'a HashMap<Name, Class>,
+    pub(super) values: &'a HashMap<Name, Value>,
+    pub(super) broken: &'a [Broken],
+    pub(super) interfaces: &'a HashMap<Name, Interface>,
+}
+
+impl<'a> Readable<'a> {
+    /// The interface of the module declaring `name`, when that is not this module.
+    fn declaring(&self, name: &QualName) -> Option<&'a Interface> {
+        let declaring = ModuleName::new(name.package().clone(), name.module_name());
+        if declaring == *self.module {
+            return None;
+        }
+        self.interfaces
+            .values()
+            .find(|interface| interface.module_name == declaring)
+    }
+
+    /// What the class `name` declares: this module's own, or one an interface carries.
+    fn class(&self, name: &QualName) -> Option<&'a ClassSignature> {
+        let unqualified = name.unqualified_name();
+        if ModuleName::new(name.package().clone(), name.module_name()) == *self.module {
+            return self.classes.get(&unqualified).map(|class| &class.signature);
+        }
+        self.declaring(name)
+            .and_then(|interface| {
+                interface
+                    .classes
+                    .get(&unqualified)
+                    .or_else(|| interface.derivation_classes.get(&unqualified))
+            })
+            .or_else(|| {
+                self.interfaces.values().find_map(|interface| {
+                    interface
+                        .superclasses
+                        .get(name)
+                        .or_else(|| interface.derivation_imports.classes.get(name))
+                })
+            })
+    }
+
+    /// The context of this module's own value `name`.
+    fn own_context(&self, name: &Name) -> &'a [Constraint] {
+        match self.values.get(name) {
+            Some(Value::TypedValue { context, .. }) => context,
+            Some(Value::Value { .. }) => &[],
+            None => self
+                .broken
+                .iter()
+                .find(|broken| &broken.name == name)
+                .map_or(&[], |broken| &broken.context),
+        }
+    }
+}
+
+/// What the derivations of `class` name of other modules, and the classes a module checking
+/// them has to know: see [`DerivationImports`]. `readable` is the module that declares
+/// `class`, with the interfaces it was canonicalized against.
 pub(super) fn imported_declarations(
     class: &ClassSignature,
-    module: &ModuleName,
-    interfaces: &HashMap<Name, Interface>,
+    readable: &Readable,
 ) -> DerivationImports {
     let mut references = References::default();
     for derivation in &class.derivations {
@@ -234,20 +323,10 @@ pub(super) fn imported_declarations(
         }
     }
 
-    let declaring = |name: &QualName| {
-        let declaring = ModuleName::new(name.package().clone(), name.module_name());
-        (declaring != *module)
-            .then(|| {
-                interfaces
-                    .values()
-                    .find(|interface| interface.module_name == declaring)
-            })
-            .flatten()
-    };
-
     let mut imports = DerivationImports::default();
+    let mut seeds: Vec<QualName> = Vec::new();
     for name in references.values {
-        let Some(interface) = declaring(&name) else {
+        let Some(interface) = readable.declaring(&name) else {
             continue;
         };
         let unqualified = name.unqualified_name();
@@ -256,20 +335,83 @@ pub(super) fn imported_declarations(
             .get(&unqualified)
             .or_else(|| interface.infix_functions.get(&unqualified))
         {
+            seeds.extend(signature.context.iter().map(|on| on.class.clone()));
             imports.values.insert(name, signature.clone());
-        } else if let Some((class, signature)) = interface.classes.iter().find(|(_, class)| {
-            class
+        } else if let Some(class) = interface.classes.iter().find_map(|(class, signature)| {
+            signature
                 .members
                 .iter()
                 .any(|member| member.name == unqualified)
+                .then(|| name.sibling(class))
         }) {
+            seeds.push(class);
+        }
+    }
+    // A value or class member of this module is published by its own interface, but the
+    // classes it asks of its caller may be another module's.
+    for name in references.own {
+        let unqualified = name.unqualified_name();
+        seeds.extend(
+            readable
+                .own_context(&unqualified)
+                .iter()
+                .map(|on| on.class.clone()),
+        );
+        seeds.extend(
+            readable
+                .classes
+                .iter()
+                .filter(|(_, class)| {
+                    class
+                        .signature
+                        .members
+                        .iter()
+                        .any(|member| member.name == unqualified)
+                })
+                .map(|(class, _)| name.sibling(class)),
+        );
+    }
+    imports.classes = superclass_closure(&seeds, |name| readable.class(name));
+    imports.derivable = seeds
+        .iter()
+        .chain(
             imports
                 .classes
-                .insert(name.sibling(class), signature.clone());
+                .values()
+                .flat_map(|class| &class.superclasses)
+                .map(|superclass| &superclass.class),
+        )
+        .filter(|name| !imports.classes.contains_key(name))
+        .filter(|name| {
+            readable.declaring(name).is_some_and(|interface| {
+                interface
+                    .derivable_classes
+                    .contains(&name.unqualified_name())
+            })
+        })
+        .cloned()
+        .collect();
+
+    // The union of a constructor is found by the constructor's name: the type a
+    // `VarConstructor` holds is not the same shape wherever one is built.
+    for name in references.constructors {
+        let Some(interface) = readable.declaring(&name) else {
+            continue;
+        };
+        let unqualified = name.unqualified_name();
+        if let Some((union, declaration)) = interface.declared_unions().find(|(_, union)| {
+            union
+                .variants
+                .iter()
+                .any(|variant| variant.name == unqualified)
+        }) {
+            imports
+                .unions
+                .insert(name.sibling(union), declaration.clone());
         }
     }
     for name in references.unions {
-        let Some(interface) = declaring(&name) else {
+        let Some(interface) = readable.declaring(&name) else {
             continue;
         };
         let unqualified = name.unqualified_name();
@@ -284,11 +426,16 @@ pub(super) fn imported_declarations(
     imports
 }
 
-/// The imported values, and the unions of every constructor, that a walk over canonical
-/// values has met.
+/// What a walk over canonical values has met.
 #[derive(Default)]
 struct References {
+    /// The values and class members named of other modules.
     values: HashSet<QualName>,
+    /// The values and class members named of the module itself.
+    own: HashSet<QualName>,
+    /// The constructors named in expressions.
+    constructors: HashSet<QualName>,
+    /// The unions of the constructors matched in patterns.
     unions: HashSet<QualName>,
 }
 
@@ -306,18 +453,13 @@ impl References {
             ExpressionKind::VarForeign(name, _, _) => {
                 self.values.insert(name.clone());
             }
-            // A constructor's type is its parameters' arrows ending in its union.
-            ExpressionKind::VarConstructor(_, tpe) => {
-                let mut tpe = tpe;
-                while let Type::Arrow(_, result) = tpe {
-                    tpe = result;
-                }
-                if let Type::Type(union, _) = tpe {
-                    self.unions.insert(union.clone());
-                }
+            ExpressionKind::VarTopLevel(name) => {
+                self.own.insert(name.clone());
+            }
+            ExpressionKind::VarConstructor(name, _) => {
+                self.constructors.insert(name.clone());
             }
             ExpressionKind::VarLocal(_)
-            | ExpressionKind::VarTopLevel(_)
             | ExpressionKind::VarKernel(_)
             | ExpressionKind::Char(_)
             | ExpressionKind::String(_)

@@ -328,9 +328,9 @@ impl Module {
     /// [`Interface::opaque_declarations`]. No importer can name any of them
     /// ([Type classes](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#what-a-derivation-may-name)).
     ///
-    /// What those derivations name of other modules goes into
-    /// [`Interface::derivation_imports`], so that a module which cannot import the
-    /// declaring one still checks it.
+    /// What those derivations name of other modules, and the classes a module checking
+    /// them has to know, go into [`Interface::derivation_imports`], so that a module which
+    /// cannot import a declaring one still checks them.
     ///
     /// The signature of every superclass, transitively, of the classes it exposes goes
     /// into [`Interface::superclasses`], another module's included.
@@ -431,31 +431,22 @@ impl Module {
             .map(|(name, class)| (name.clone(), class.signature.clone()))
             .collect();
 
-        let mut superclasses: HashMap<QualName, ClassSignature> = HashMap::new();
-        let mut pending: Vec<&QualName> = classes
-            .values()
-            .flat_map(|class| &class.superclasses)
-            .map(|superclass| &superclass.class)
-            .collect();
-        while let Some(name) = pending.pop() {
-            if superclasses.contains_key(name) {
-                continue;
-            }
+        let superclasses = derivation::superclass_closure(
+            classes
+                .values()
+                .flat_map(|class| &class.superclasses)
+                .map(|superclass| &superclass.class),
             // A class of this module is in `classes` here; any other is an import's.
-            let signature = if classes::declaring_module(name) == self.name {
-                self.classes
-                    .get(&name.unqualified_name())
-                    .map(|class| &class.signature)
-            } else {
-                self.imported_classes.get(name)
-            };
-            // A class whose declaration did not canonicalize has no signature, and its
-            // module has reported why.
-            if let Some(signature) = signature {
-                pending.extend(signature.superclasses.iter().map(|above| &above.class));
-                superclasses.insert(name.clone(), signature.clone());
-            }
-        }
+            |name| {
+                if classes::declaring_module(name) == self.name {
+                    self.classes
+                        .get(&name.unqualified_name())
+                        .map(|class| &class.signature)
+                } else {
+                    self.imported_classes.get(name)
+                }
+            },
+        );
 
         // What a derived instance in another module computes with and the header leaves
         // out: see `Interface::derivation_values`, `Interface::derivation_classes` and
@@ -6213,11 +6204,17 @@ pub fn canonicalize_recovering(
             .iter()
             .any(|b| b.tpe.is_none() && unparsed.contains_key(&b.name));
 
+    let readable = derivation::Readable {
+        module: &name,
+        classes: &classes,
+        values: &values,
+        broken: &broken,
+        interfaces,
+    };
     let derivation_imports = classes
         .iter()
         .map(|(class, declaration)| {
-            let imports =
-                derivation::imported_declarations(&declaration.signature, &name, interfaces);
+            let imports = derivation::imported_declarations(&declaration.signature, &readable);
             (class.clone(), imports)
         })
         .collect();
