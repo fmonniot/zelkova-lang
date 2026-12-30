@@ -4647,31 +4647,43 @@ impl Substitution {
     /// Rewrite a constraint with everything solved so far, recording for each side
     /// which solution first reached it.
     ///
+    /// "First" is by type variable id: ids are handed out as inference walks the term,
+    /// so that order is roughly the order the user wrote things in. See
+    /// [`apply_ranked`](Self::apply_ranked).
+    fn apply(&self, c: &Constraint) -> Constraint {
+        self.apply_ranked(c, |tvar| tvar.id)
+    }
+
+    /// [`apply`](Self::apply), with "first" being the solution whose variable has the
+    /// lowest `rank`.
+    ///
     /// The two sides are tracked apart, because that is what tells a relayed type
     /// from an introduced one later on — see [`Origin::cause_of`]. A solution that
     /// rewrites only the right side has said nothing about the left, and treating it
     /// as though it had is what made a type error blame an annotation that was not
     /// load-bearing.
     ///
-    /// The solutions are visited in type-variable order rather than in `HashMap`
-    /// order: "first" has to mean the same thing on every run, or the secondary label
-    /// of a diagnostic would move between compilations of an unchanged file. Ids are
-    /// handed out as inference walks the term, so that order is roughly the order the
-    /// user wrote things in.
-    fn apply(&self, c: &Constraint) -> Constraint {
+    /// `rank` must be distinct for distinct variables: "first" has to mean the same
+    /// thing on every run, or the secondary label of a diagnostic would move between
+    /// compilations of an unchanged file.
+    fn apply_ranked<K: Ord>(
+        &self,
+        c: &Constraint,
+        rank: impl Fn(&TypeVariable) -> K,
+    ) -> Constraint {
         let mut origin = c.origin.clone();
 
-        let mut solutions: Vec<_> = self.solutions.iter().collect();
-        solutions.sort_by_key(|(tvar, _)| tvar.id);
-
-        for (tvar, solution) in solutions {
+        for (side, tpe) in [(Side::Left, &c.left), (Side::Right, &c.right)] {
+            let mut variables = HashSet::new();
+            unifier::free_variables(tpe, &mut variables);
             // A solution that does not mention a variable a side uses rewrites
             // nothing there, and explains nothing about it either.
-            if occurs(tvar, &c.left) {
-                origin.rewritten(Side::Left, solution.cause);
-            }
-            if occurs(tvar, &c.right) {
-                origin.rewritten(Side::Right, solution.cause);
+            let first = variables
+                .iter()
+                .filter_map(|tvar| self.solutions.get_key_value(tvar))
+                .min_by_key(|(tvar, _)| rank(tvar));
+            if let Some((_, solution)) = first {
+                origin.rewritten(side, solution.cause);
             }
         }
 
@@ -4682,12 +4694,44 @@ impl Substitution {
         }
     }
 
+    /// Rewrite every solved variable of `tpe`, in one walk of it.
+    ///
+    /// One walk is enough because no solution's type mentions a solved variable: the
+    /// occurs check keeps a variable out of its own solution, and [`merge`](Self::merge)
+    /// and `unifier::Solving::add` rewrite the older solutions as newer ones arrive.
     fn apply_type(&self, tpe: &Type) -> Type {
-        self.solutions
-            .iter()
-            .fold(tpe.clone(), |tpe, (tvar, solution)| {
-                Substitution::substitute(tpe, tvar, &solution.tpe)
-            })
+        match tpe {
+            Type::Literal(_) | Type::Unit => tpe.clone(),
+            Type::Variable(tvar) => match self.solutions.get(tvar) {
+                Some(solution) => solution.tpe.clone(),
+                None => tpe.clone(),
+            },
+            Type::Fun {
+                param_tpe,
+                return_tpe,
+            } => Type::Fun {
+                param_tpe: Box::new(self.apply_type(param_tpe)),
+                return_tpe: Box::new(self.apply_type(return_tpe)),
+            },
+            Type::Tuple(Tuple::Two(a, b)) => {
+                Type::Tuple(Tuple::two(self.apply_type(a), self.apply_type(b)))
+            }
+            Type::Tuple(Tuple::Three(a, b, c)) => Type::Tuple(Tuple::three(
+                self.apply_type(a),
+                self.apply_type(b),
+                self.apply_type(c),
+            )),
+            Type::Adt(name, args) => Type::Adt(
+                name.clone(),
+                args.iter().map(|a| self.apply_type(a)).collect(),
+            ),
+            Type::Record(fields) => Type::Record(
+                fields
+                    .iter()
+                    .map(|(label, tpe)| (label.clone(), self.apply_type(tpe)))
+                    .collect(),
+            ),
+        }
     }
 
     /// Rewrite **every** type in a typed term with everything solved — the *zonk*.
@@ -4928,7 +4972,6 @@ impl Substitution {
     }
 
     fn merge(&self, other: Substitution) -> Substitution {
-        // This merge means we should try sub_tail first, and then sub_head
         // Merging other in self means we apply `other` substitution to `self` solutions
         // When merging, we want `other` solutions to take precedences over `self` solutions
 
@@ -4955,10 +4998,8 @@ impl Substitution {
 
 /// Does `tvar` appear anywhere inside `tpe`?
 ///
-/// Two callers, for two different reasons: `unify_variable` uses it as the occurs
-/// check that keeps it from building an infinite type, and `Substitution::apply` uses
-/// it to tell whether a solution actually rewrites a given constraint — which is what
-/// decides whether that solution explains one of the constraint's types.
+/// `unify_variable` uses it as the occurs check that keeps it from building an infinite
+/// type.
 fn occurs(tvar: &TypeVariable, tpe: &Type) -> bool {
     match tpe {
         Type::Fun {

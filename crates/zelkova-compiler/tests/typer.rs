@@ -760,7 +760,7 @@ fn a_mistyped_bare_name_in_a_branch_is_blamed_as_the_branch() {
 /// `canonical_expr_to_term` a `NodeSpan::none()` (the labels fall back to the whole
 /// declaration); pushing the annotation constraint after the body's in
 /// `infer_annotated` (the primary lands on the `if` rather than on `'a'`); and
-/// making `Substitution::apply` keep the constraint's origin unchanged (the secondary
+/// making `Substitution::apply_ranked` keep the constraint's origin unchanged (the secondary
 /// label disappears).
 #[test]
 fn annotation_mismatch_points_at_the_expression_and_the_annotation() {
@@ -11428,4 +11428,34 @@ fn an_alias_argument_is_not_captured_by_a_later_parameter() {
         keep pair = pair
     "#})
     .expect("`Swap b a` is `(a, b)`");
+}
+
+// ── The size of a declaration ─────────────────────────────────────────────────
+
+/// A declaration's constraints are solved in a loop, so how many it holds is not bounded
+/// by the stack. A `case` of many branches is flat to every walk of its term and raises
+/// several constraints for each branch.
+///
+/// The thread is given its stack here so that `RUST_MIN_STACK` cannot widen it.
+///
+/// Mutation-checked by having `unifier::unify` solve the first constraint, apply its
+/// solution to the rest and call itself on them: the test binary aborts with a stack
+/// overflow.
+#[test]
+fn a_declaration_of_many_constraints_type_checks() {
+    let branches: String = (0..5_000)
+        .map(|n| format!("    {n} ->\n      {n}\n\n"))
+        .collect();
+    let source = format!(
+        "module Test exposing (..)\nf : Int -> Int\nf n =\n  case n of\n{branches}    _ ->\n      0\n"
+    );
+
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            run(&source).expect("every branch is an `Int`");
+        })
+        .expect("the thread starts")
+        .join()
+        .expect("the module checks");
 }
