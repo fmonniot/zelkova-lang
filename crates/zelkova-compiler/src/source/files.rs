@@ -4,6 +4,7 @@ use crate::{PackageName, PhaseError};
 use codespan_reporting::files::{Error as FilesError, Files, SimpleFile};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use zelkova_syntax::parser::tokenizer::collapse_newlines;
 
 /// A file of a [`SourceFiles`]. Ids are ordered by when each file was added.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -62,10 +63,14 @@ pub struct SourceFile {
     relative_path: PathBuf,
     /// See [`path`](Self::path).
     path: PathBuf,
-    /// `Files` implementation. Its name is what a diagnostic's location line shows: the
-    /// file's path within its package, prefixed with `package:` when the database holds
-    /// a whole build (see [`SourceFile::load`]).
+    /// The text as it was read, which is what the parser is given ([`Self::file`]).
     file: SimpleFile<String, String>,
+    /// The text a diagnostic is drawn on, and what [`SourceFiles`] hands out: the one
+    /// the compiler's byte offsets index, in which each `\r\n` is one `\n`
+    /// ([`collapse_newlines`]). Its name is what a diagnostic's location line shows:
+    /// the file's path within its package, prefixed with `package:` when the database
+    /// holds a whole build (see [`SourceFile::load`]).
+    indexed: SimpleFile<String, String>,
 }
 
 impl SourceFile {
@@ -133,10 +138,14 @@ impl SourceFile {
             root,
             relative_path,
             path: abs_path.clone(),
+            indexed: SimpleFile::new(rendered_name.clone(), collapse_newlines(&source)),
             file: SimpleFile::new(rendered_name, source),
         })
     }
 
+    /// The file with its text as it was read, `\r\n` endings included. This is the
+    /// parser's input; a span it produces does not index this text, so whatever draws
+    /// one reads [`SourceFiles::get`] instead.
     pub fn file(&self) -> &SimpleFile<String, String> {
         &self.file
     }
@@ -311,11 +320,12 @@ impl SourceFiles {
         SourceFileId(file_id)
     }
 
-    /// Get the file corresponding to the given id.
+    /// Get the file corresponding to the given id, holding the text the compiler's
+    /// byte offsets index: the one read, with each `\r\n` collapsed into `\n`.
     pub fn get(&self, file_id: SourceFileId) -> Result<&SimpleFile<String, String>, FilesError> {
         self.files
             .get(file_id.0)
-            .map(|f| &f.file)
+            .map(|f| &f.indexed)
             .ok_or(FilesError::FileMissing)
     }
 
