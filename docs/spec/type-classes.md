@@ -355,6 +355,11 @@ instance derived in another module computes with that same declaration, and
 [the name stays out of reach](modules.md#exposing-is-what-other-modules-can-see) of everything
 that module writes itself.
 
+**Known gap:** a derivation may use an instance whose context requires a class of a module the
+deriving package cannot import. Where that class reaches the type only through its derivation, as
+it does a record, the derived instance should be accepted and is refused
+([`BUG-68`](../tickets/bug-68.md)).
+
 ```zel expect=ok package=derivation-helper
 module Shape exposing (Same)
 
