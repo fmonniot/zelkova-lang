@@ -797,10 +797,10 @@ pub struct Positions {
 #[derive(Debug, Default, Clone)]
 pub struct Placement {
     /// Whether the first binding starts on the line after the one the kept annotation ends
-    /// on, with nothing but that newline and the binding's indentation in the source text
-    /// between the two: no other declaration, no comment, not even one on the annotation's
-    /// own line, and no blank line. `None` when the function has no annotation, or no
-    /// binding, or either has no position.
+    /// on, with nothing in the source text between the two but the spaces that trail the
+    /// annotation, that newline and the binding's indentation: no other declaration, no
+    /// comment, not even one on the annotation's own line, and no blank line. `None` when the
+    /// function has no annotation, or no binding, or either has no position.
     ///
     /// A binding written above its annotation is `Some(false)`.
     pub annotation_directly_above: Option<bool>,
@@ -828,14 +828,17 @@ impl TokenizedText {
         TokenizedText(tokenizer::collapse_newlines(source))
     }
 
-    /// Whether the text from the end of `above` to the start of `below` is one newline and
-    /// the spaces that indent `below`, or `None` when either has no position. A `below` that
-    /// starts before `above` ends is not.
+    /// Whether the text from the end of `above` to the start of `below` is one newline, with
+    /// nothing but spaces before it (trailing `above`) and after it (indenting `below`), or
+    /// `None` when either has no position. A `below` that starts before `above` ends is not.
     fn directly_above(&self, above: NodeSpan, below: NodeSpan) -> Option<bool> {
         let (above, below) = (above.span()?, below.span()?);
         let (from, to) = (above.end.0 as usize, below.start.0 as usize);
 
-        let gap = self.0.get(from..to).and_then(|gap| gap.strip_prefix('\n'));
+        let gap = self
+            .0
+            .get(from..to)
+            .and_then(|gap| gap.trim_start_matches(' ').strip_prefix('\n'));
         Some(gap.is_some_and(|indent| indent.bytes().all(|b| b == b' ')))
     }
 }
