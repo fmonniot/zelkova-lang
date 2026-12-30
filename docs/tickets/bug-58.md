@@ -50,22 +50,44 @@ specialise, but `g` uses it as a name that asks for an instance", under `sh` in 
 `helper` to `Main`'s `exposing` list makes the same package compile. An instance derived inside
 `Main` works either way.
 
+A value is one of the kinds of declaration this happens to. In the same two-module shape, a
+derivation that names a constructor of a type `Main` does not expose, in an expression or in a
+pattern, or a member of a class `Main` does not expose, fails in `Other` and not inside `Main`.
+So does one that names a helper with a context (`via : Eq a => a -> Bool`), which also reaches
+`ir::specialise`.
+
 **Found:** while working BUG-55, which left this the one way a declaration of a module that has
 no error can be `Solved::UnboundName`. It predates that ticket.
 
-**Fix:** undecided, because [*A class says how it is
-derived*](../spec/type-classes.md#a-class-says-how-it-is-derived) does not say whether a
-derivation may name a declaration its module keeps to itself.
+**Fix:** settled by [`DEC-33`](../decisions/dec-33.md), and the rule is [*What a derivation may
+name*](../spec/type-classes.md#what-a-derivation-may-name).
 
-1. **It may.** The interface publishes the signature of every declaration a derivation of an
-   exposed class names, apart from `values`, the way `Interface::infix_functions` carries the
-   function behind an exposed operator, and the emitter exports it. An unannotated one needs its
-   type published too, or an annotation required of it.
-2. **It may not.** Canonicalization reports the name at the derivation, in the module that
-   declares the class, when the class is exposed and the name is not.
+1. What a derivation of an exposed class names, and its module declares and does not expose,
+   reaches a module that derives the class, apart from what that module may write: the signature
+   of a value, with its context, the way `Interface::infix_functions` carries the function behind
+   an exposed operator; the declaration of a type whose constructor it names; and the signature of
+   a class whose member it names. The emitter exports what the derived member's code refers to,
+   and `ir::specialise` resolves a helper that has a context. The importer still cannot write any
+   of these names.
+2. An unannotated value is an error in the module that declares the class. It is a variant of its
+   own, as `InfixFunctionNotAnnotated` is, whose primary label is on the name in the derivation
+   and whose secondary label is on the declaration. A value the module exposes keeps the error it
+   gets today, once. The function behind an operator, exposed or not, keeps
+   `InfixFunctionNotAnnotated` as its only error. A class member needs no annotation of its own,
+   because its signature belongs to its class. A class the module does not expose is not held to
+   this.
 
-**Acceptance:** under the first, the package above compiles and `g (E D)` evaluates to `True`;
-under the second, it fails with an error whose label is on `helper` in the derivation of `sh`.
-Either way a test in `crates/zelkova/tests/pipeline.rs` pins it, the chapter states the rule, and
-`Solved::UnboundName`'s doc comment in `crates/zelkova-compiler/src/ir/mod.rs` loses its second
-bullet.
+**Acceptance:** the package above compiles and `g (E D)` evaluates to `True`, with `helper` written
+as a value and reached through an operator the module does not expose. The same holds when the
+derivation names a constructor of an unexposed type in an expression, one in a pattern, a member
+of an unexposed class, and a helper with a context. Each of these cases is tested with the class
+derived in another module of its package and in a module of another package. `Other` naming
+`helper` itself is still `VariableNotFound`; an unannotated `helper` is refused with the labels
+above; and an unexposed operator over an unannotated function reports
+`InfixFunctionNotAnnotated` alone. Tests in `crates/zelkova/tests/pipeline.rs` pin these, each
+mutation-checked, and a fixture run by `node --test 'tests/js/**/*.mjs'` pins the values. The
+section's two **Known gap:** paragraphs that cite this ticket go, the block with the unannotated
+value carries its rejection tag, `Solved::UnboundName`'s doc comment in
+`crates/zelkova-compiler/src/ir/mod.rs` loses its second bullet, and the paragraph of
+`crates/zelkova-compiler/src/canonical/derivation.rs`'s module doc comment beginning "What a
+placed body may name" says what a placed body may name now.
