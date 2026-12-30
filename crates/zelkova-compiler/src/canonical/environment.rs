@@ -877,6 +877,15 @@ fn process_import(
         env.insert_imported_instance(published);
     }
 
+    // And every superclass of a class it exposes, which a context naming one provides
+    // whether or not this module can name the superclass.
+    env.class_signatures.extend(
+        interface
+            .superclasses
+            .iter()
+            .map(|(class, signature)| (class.clone(), signature.clone())),
+    );
+
     // So is what the interface knows of the unions that may not cross into a companion: a
     // facade reaches one through the type that holds it, whatever this import exposes.
     env.uncrossable_unions.extend(
@@ -1947,8 +1956,8 @@ impl RootEnvironment {
         self.classes.get(name)
     }
 
-    /// What the class `name` declares, when it is in scope and its declaration
-    /// canonicalized.
+    /// What the class `name` declares, when its declaration canonicalized and the class is
+    /// this module's own, one an import exposes, or a superclass of one an import exposes.
     pub(crate) fn class_signature(&self, name: &QualName) -> Option<&ClassSignature> {
         self.record_declaration(name);
         self.class_signatures.get(name)
@@ -1959,6 +1968,15 @@ impl RootEnvironment {
     pub(crate) fn find_union(&self, name: &QualName) -> Option<&UnionType> {
         self.record_declaration(name);
         self.unions.get(name)
+    }
+
+    /// The signature of every class of another module that the imports brought one for.
+    pub(crate) fn imported_classes(&self) -> HashMap<QualName, ClassSignature> {
+        self.class_signatures
+            .iter()
+            .filter(|(name, _)| super::classes::declaring_module(name) != self.module_name)
+            .map(|(name, signature)| (name.clone(), signature.clone()))
+            .collect()
     }
 
     /// Every instance the imports brought into scope.
@@ -2383,6 +2401,7 @@ mod tests {
             infix_functions: HashMap::new(),
             derivation_values: HashMap::new(),
             derivation_classes: HashMap::new(),
+            superclasses: HashMap::new(),
             derivable_classes: HashSet::new(),
             classes: HashMap::new(),
             instances: Vec::new(),
@@ -2509,6 +2528,7 @@ mod tests {
                     infix_functions: HashMap::new(),
                     derivation_values: HashMap::new(),
                     derivation_classes: HashMap::new(),
+                    superclasses: HashMap::new(),
                     derivable_classes: HashSet::new(),
                     classes: HashMap::new(),
                     instances: Vec::new(),
@@ -3021,6 +3041,7 @@ mod tests {
             infix_functions: HashMap::new(),
             derivation_values: HashMap::new(),
             derivation_classes: HashMap::new(),
+            superclasses: HashMap::new(),
             derivable_classes: HashSet::new(),
             classes: HashMap::new(),
             instances: Vec::new(),

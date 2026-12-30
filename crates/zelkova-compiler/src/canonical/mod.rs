@@ -90,6 +90,11 @@ pub struct Module {
     /// Every `class` declaration that canonicalized, by name. A member is not in
     /// [`values`](Self::values): it has a signature and no body, and the class carries it.
     pub classes: HashMap<Name, Class>,
+    /// The signature of every class of another module this module's imports brought one
+    /// for: each class they expose, and each superclass they carry
+    /// ([`Interface::superclasses`]). [`to_interface`](Self::to_interface) reads it for
+    /// the superclasses of the module's own classes that other modules declare.
+    pub imported_classes: HashMap<QualName, ClassSignature>,
     /// Every `instance` declaration that passed every check, in source order.
     pub instances: Vec<Instance>,
     /// Every instance this module's imports brought into scope, each once.
@@ -318,6 +323,9 @@ impl Module {
     /// [`Interface::opaque_declarations`]. No importer can name any of them
     /// ([Type classes](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#what-a-derivation-may-name)).
     ///
+    /// The signature of every superclass, transitively, of the classes it exposes goes
+    /// into [`Interface::superclasses`], another module's included.
+    ///
     /// [`Exports::Everything`] — a `exposing (..)` header — exposes every
     /// declaration with every constructor, so nothing is dropped in that case.
     ///
@@ -414,6 +422,32 @@ impl Module {
             .map(|(name, class)| (name.clone(), class.signature.clone()))
             .collect();
 
+        let mut superclasses: HashMap<QualName, ClassSignature> = HashMap::new();
+        let mut pending: Vec<&QualName> = classes
+            .values()
+            .flat_map(|class| &class.superclasses)
+            .map(|superclass| &superclass.class)
+            .collect();
+        while let Some(name) = pending.pop() {
+            if superclasses.contains_key(name) {
+                continue;
+            }
+            // A class of this module is in `classes` here; any other is an import's.
+            let signature = if classes::declaring_module(name) == self.name {
+                self.classes
+                    .get(&name.unqualified_name())
+                    .map(|class| &class.signature)
+            } else {
+                self.imported_classes.get(name)
+            };
+            // A class whose declaration did not canonicalize has no signature, and its
+            // module has reported why.
+            if let Some(signature) = signature {
+                pending.extend(signature.superclasses.iter().map(|above| &above.class));
+                superclasses.insert(name.clone(), signature.clone());
+            }
+        }
+
         // What a derived instance in another module computes with and the header leaves
         // out: see `Interface::derivation_values`, `Interface::derivation_classes` and
         // `Interface::opaque_declarations`.
@@ -493,6 +527,7 @@ impl Module {
             derivation_values,
             classes,
             derivation_classes,
+            superclasses,
             derivable_classes,
             instances,
             uncrossable_unions,
@@ -6177,6 +6212,7 @@ pub fn canonicalize_recovering(
             aliases,
             classes,
             instances,
+            imported_classes: env.imported_classes(),
             imported_instances: env.imported_instances().to_vec(),
             imported_uncrossable_unions: env.uncrossable_unions().clone(),
             values,
