@@ -1,0 +1,64 @@
+module Far exposing (..)
+
+import DepDerivedPrivate.Kit exposing (Named, Built, Answered, Checked)
+
+
+type D
+  = F
+  | G D
+
+
+instance Named D where
+  derived
+
+
+instance Built D where
+  derived
+
+
+instance Answered D where
+  derived
+
+
+instance Checked D where
+  derived
+
+
+namedSame : Bool
+namedSame =
+  named (G F) (G F)
+
+
+namedDiffer : Bool
+namedDiffer =
+  named (G F) F
+
+
+builtSame : Bool
+builtSame =
+  built (G F) (G F)
+
+
+builtDiffer : Bool
+builtDiffer =
+  built (G F) F
+
+
+answeredSame : Bool
+answeredSame =
+  answered (G F) (G F)
+
+
+answeredDiffer : Bool
+answeredDiffer =
+  answered (G F) F
+
+
+checkedSame : Bool
+checkedSame =
+  checked (G F) (G F)
+
+
+checkedDiffer : Bool
+checkedDiffer =
+  checked (G F) F

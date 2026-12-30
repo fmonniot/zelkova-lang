@@ -312,6 +312,11 @@ pub struct Interface {
     /// same. [`declared_unions`](Self::declared_unions) is how they read it, and
     /// [`DEC-30`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-30.md) is why it is a map of its own.
     ///
+    /// It also holds each union the module does not expose at all, when the module
+    /// exposes a class that carries a derivation: the derivation may build or match its
+    /// constructors, in a derived instance of an importing module. Such a union has no
+    /// entry in [`unions`](Self::unions), so it has no name an importer can write.
+    ///
     /// [`canonical::Module::to_interface`] fills it. A hand-built interface that leaves
     /// it empty declares an opaque union with no constructors to every phase.
     pub opaque_declarations: HashMap<Name, canonical::UnionType>,
@@ -340,6 +345,19 @@ pub struct Interface {
     /// exposed operator is importable by name only when the header says so too
     /// (`BUG-9`), and then it is [`values`](Self::values) that carries it.
     pub infix_functions: HashMap<Name, canonical::ValueSignature>,
+    /// The signature of each value a derivation of an exposed class names that is not in
+    /// [`values`](Self::values), by its unqualified name: a derived instance in an
+    /// importing module holds the derivation's bindings, so it is checked against these
+    /// ([*What a derivation may
+    /// name*](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#what-a-derivation-may-name)).
+    ///
+    /// Only the type checker reads it. Like [`infix_functions`](Self::infix_functions),
+    /// which may hold the same function, it makes no name importable.
+    pub derivation_values: HashMap<Name, canonical::ValueSignature>,
+    /// Every class the module does not expose whose member a derivation of an exposed
+    /// class names, for the same derived instance. Only the type checker reads it, so the
+    /// class and its members cannot be named.
+    pub derivation_classes: HashMap<Name, canonical::ClassSignature>,
     /// Every class the module declares and exposes, by name, with its members and the
     /// derivations it carries, which are what an importer writes a `derived` instance's
     /// members out of. A member is not in [`values`](Self::values): an importer reaches it
@@ -429,6 +447,8 @@ impl Interface {
             aliases: HashMap::new(),
             infixes: HashMap::new(),
             infix_functions: HashMap::new(),
+            derivation_values: HashMap::new(),
+            derivation_classes: HashMap::new(),
             classes: HashMap::new(),
             derivable_classes: HashSet::new(),
             instances: Vec::new(),
@@ -440,7 +460,8 @@ impl Interface {
 
     /// Every union this interface carries, each with its whole declaration: the entry
     /// of [`unions`](Self::unions), or, for an opaque one, its entry of
-    /// [`opaque_declarations`](Self::opaque_declarations) when that holds one.
+    /// [`opaque_declarations`](Self::opaque_declarations) when that holds one, and then
+    /// the entries of that map for unions the module does not expose.
     ///
     /// What a phase after canonicalization reads to know every constructor of a union in
     /// reach, whether or not an importer could have named it. Canonicalization reads it
@@ -450,6 +471,11 @@ impl Interface {
         self.unions
             .iter()
             .map(|(name, union)| (name, self.opaque_declarations.get(name).unwrap_or(union)))
+            .chain(
+                self.opaque_declarations
+                    .iter()
+                    .filter(|(name, _)| !self.unions.contains_key(name)),
+            )
     }
 
     /// Pair a [`NodeSpan`] taken from this interface's own data — a value's

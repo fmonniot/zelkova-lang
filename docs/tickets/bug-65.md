@@ -68,7 +68,7 @@ constructor `Yes`: no type in reach declares it". The package compiles when `a` 
 `c`, and when `Third` is a public module of `b`.
 
 **Found:** in the review of the change that settled what a derivation may name. It is apart from
-[`BUG-58`](bug-58.md), which is about what the class's module declares and does not expose: the
+[`BUG-58`](README.md), which is about what the class's module declares and does not expose: the
 declaration here belongs to another module, whose interface the deriving package cannot read.
 
 **Fix:** what the derived member names has to reach the module that derives the class, without

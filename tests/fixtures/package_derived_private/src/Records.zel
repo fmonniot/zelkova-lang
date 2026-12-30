@@ -1,0 +1,24 @@
+module Records exposing (..)
+
+import DepDerivedPrivate.Kit exposing (Named, Built, Answered, Checked)
+import Far exposing (D(..))
+
+
+namedRecord : Bool
+namedRecord =
+  named { n = G F } { n = G F }
+
+
+builtRecord : Bool
+builtRecord =
+  built { n = G F } { n = G F }
+
+
+answeredRecord : Bool
+answeredRecord =
+  answered { n = G F } { n = G F }
+
+
+checkedRecord : Bool
+checkedRecord =
+  checked { n = G F } { n = G F }

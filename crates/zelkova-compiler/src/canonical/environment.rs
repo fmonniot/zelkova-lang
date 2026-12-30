@@ -1755,8 +1755,9 @@ pub(crate) struct RootEnvironment {
     /// import's interface carries, with no variants when the interface exposes it opaque.
     /// What a derived instance reads its type's constructors off.
     unions: HashMap<QualName, UnionType>,
-    /// The same unions as [`unions`](Self::unions), each with its whole declaration: an
-    /// import's opaque union keeps its variants here
+    /// Every union of [`unions`](Self::unions), each with its whole declaration (an
+    /// import's opaque union keeps its variants here), and each union an import does not
+    /// expose but carries for a class's derivations, which `unions` does not hold
     /// ([`Interface::declared_unions`]). Only [`Environment::declared_union`] reads it,
     /// for a constructor the compiler names by its declaration; nothing a program writes
     /// resolves through it ([`DEC-30`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-30.md)).
@@ -2380,6 +2381,8 @@ mod tests {
             opaque_unions: Default::default(),
             infixes: HashMap::new(),
             infix_functions: HashMap::new(),
+            derivation_values: HashMap::new(),
+            derivation_classes: HashMap::new(),
             derivable_classes: HashSet::new(),
             classes: HashMap::new(),
             instances: Vec::new(),
@@ -2504,6 +2507,8 @@ mod tests {
                     opaque_unions: Default::default(),
                     infixes: HashMap::new(),
                     infix_functions: HashMap::new(),
+                    derivation_values: HashMap::new(),
+                    derivation_classes: HashMap::new(),
                     derivable_classes: HashSet::new(),
                     classes: HashMap::new(),
                     instances: Vec::new(),
@@ -3014,6 +3019,8 @@ mod tests {
             opaque_unions: Default::default(),
             infixes,
             infix_functions: HashMap::new(),
+            derivation_values: HashMap::new(),
+            derivation_classes: HashMap::new(),
             derivable_classes: HashSet::new(),
             classes: HashMap::new(),
             instances: Vec::new(),

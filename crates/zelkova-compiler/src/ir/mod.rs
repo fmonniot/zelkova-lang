@@ -1233,17 +1233,15 @@ pub enum Solved {
     /// about the declaration was checked.
     ///
     /// That environment holds a type for every value in reach: the values and constructors
-    /// every imported interface exposes, this module's own constructors and annotated
-    /// declarations, and the unannotated ones that checked. Two kinds of name it does not
-    /// hold are left:
-    ///
-    /// - An unannotated declaration of this module that has no type, because inference
-    ///   rejected it, or walked past it in turn, or canonicalization recorded it as broken.
-    ///   The error is that declaration's and is reported there, which is why this is not an
-    ///   [`Error`](crate::typer::Error) too.
-    /// - In a member generated for a `derived` instance, a declaration the class's module
-    ///   does not expose, which the class's derivation names. No error stands behind this one
-    ///   ([`BUG-58`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/tickets/bug-58.md)).
+    /// every imported interface exposes or carries for a class's derivations, this
+    /// module's own constructors and annotated declarations, and the unannotated ones that
+    /// checked. One kind of name it does not hold is left: an unannotated declaration that
+    /// has no type. That is one of this module's, because inference rejected it, or walked
+    /// past it in turn, or canonicalization recorded it as broken; or, in a member
+    /// generated for a `derived` instance, one of the class's module that the class's
+    /// derivation names, which that module could not publish. The error is that
+    /// declaration's and is reported there, which is why this is not an
+    /// [`Error`](crate::typer::Error) too.
     ///
     /// A name that does not exist is caught earlier, by canonicalization, as
     /// `canonical::Error::VariableNotFound`, with a caret under the name.

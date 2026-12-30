@@ -124,6 +124,8 @@ mod tests {
             opaque_unions: Default::default(),
             infixes: HashMap::new(),
             infix_functions: HashMap::new(),
+            derivation_values: HashMap::new(),
+            derivation_classes: HashMap::new(),
             derivable_classes: HashSet::new(),
             classes: HashMap::new(),
             instances: Vec::new(),

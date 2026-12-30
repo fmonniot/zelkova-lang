@@ -1600,9 +1600,16 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
     // is the only key, so it cannot collide with a local name or with a same-named value
     // of another module, in this package or another. An operator's backing function the
     // header did not expose by name is in `infix_functions` rather than `values`, and an
-    // operator resolves to a `VarForeign` naming it all the same.
+    // operator resolves to a `VarForeign` naming it all the same. A value only a class's
+    // derivation names is in `derivation_values`, and a derived instance here refers to it;
+    // a member of an unexposed class it names is in `derivation_classes`.
     for interface in interfaces.values() {
-        for (name, signature) in interface.values.iter().chain(&interface.infix_functions) {
+        for (name, signature) in interface
+            .values
+            .iter()
+            .chain(&interface.infix_functions)
+            .chain(&interface.derivation_values)
+        {
             let scheme = scheme_of(&signature.tpe, &signature.context, &mut counter);
             let qname = interface.module_name.qualify_name(name);
             global.insert(environment_key(&qname), scheme);
@@ -1610,7 +1617,11 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
 
         // A member is in no interface's `values`: it travels with its class, and is
         // declared here the way a value is, under the name a `VarForeign` spells.
-        for (class_name, signature) in &interface.classes {
+        for (class_name, signature) in interface
+            .classes
+            .iter()
+            .chain(&interface.derivation_classes)
+        {
             insert_members(
                 &mut global,
                 &interface.module_name,
@@ -2587,7 +2598,8 @@ struct Translation<'a> {
     /// decides an application's [`Saturation`]. The rule itself — parameter count, not
     /// arrow count — is [`canonical::Value::arity`], which `ir::build` reads too.
     arities: HashMap<Name, usize>,
-    /// How many parameters each value an imported [`Interface`] exposes is emitted with
+    /// How many parameters each value an imported [`Interface`] exposes, or carries for a
+    /// class's derivations, is emitted with
     /// ([`canonical::ValueSignature::arity`]), keyed the way a `VarForeign` spells it: its name
     /// qualified by the package and module that declared it.
     ///
@@ -2615,15 +2627,24 @@ impl<'a> Translation<'a> {
 
             // Every value the typer's environment registers for this interface, so that
             // every `VarForeign` it can type has an arity here.
-            for (name, signature) in interface.values.iter().chain(&interface.infix_functions) {
+            for (name, signature) in interface
+                .values
+                .iter()
+                .chain(&interface.infix_functions)
+                .chain(&interface.derivation_values)
+            {
                 foreign_arities.insert(interface.module_name.qualify_name(name), signature.arity);
             }
 
-            // A class member is in neither map: it is no emitted function, and
+            // A class member is in none of those three maps: it is no emitted function, and
             // `ir::specialise` resolves each use to an instance's member, so it has no
             // arity of its own to record. A `VarForeign` naming one still needs a count
             // here, and 0 is the one a call never reads as saturated.
-            for class in interface.classes.values() {
+            for class in interface
+                .classes
+                .values()
+                .chain(interface.derivation_classes.values())
+            {
                 for member in &class.members {
                     foreign_arities.insert(interface.module_name.qualify_name(&member.name), 0);
                 }

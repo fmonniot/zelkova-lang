@@ -310,7 +310,13 @@ impl Module {
     /// type it names, which may be one the header does not expose.
     ///
     /// A class reaches it, with every member and the derivations it carries, when the
-    /// header names it ([`ExportType::Class`]).
+    /// header names it ([`ExportType::Class`]). The signature of each value those
+    /// derivations name and the header does not expose goes with it, in
+    /// [`Interface::derivation_values`]; so does each unexposed class whose member they
+    /// name, in [`Interface::derivation_classes`], and, when the class carries a
+    /// derivation, every union the header leaves out, in
+    /// [`Interface::opaque_declarations`]. No importer can name any of them
+    /// ([Type classes](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#what-a-derivation-may-name)).
     ///
     /// [`Exports::Everything`] — a `exposing (..)` header — exposes every
     /// declaration with every constructor, so nothing is dropped in that case.
@@ -355,7 +361,7 @@ impl Module {
 
         let mut opaque_unions = HashSet::new();
         let mut opaque_declarations = HashMap::new();
-        let unions = self
+        let unions: HashMap<Name, UnionType> = self
             .types
             .iter()
             .filter_map(|(name, union)| match self.exports.union_visibility(name) {
@@ -401,12 +407,49 @@ impl Module {
             .filter_map(|infix| self.declared_signature(&infix.function_name))
             .collect();
 
-        let classes = self
+        let classes: HashMap<Name, ClassSignature> = self
             .classes
             .iter()
             .filter(|(name, _)| self.exports.exposes(name, &ExportType::Class))
             .map(|(name, class)| (name.clone(), class.signature.clone()))
             .collect();
+
+        // What a derived instance in another module computes with and the header leaves
+        // out: see `Interface::derivation_values`, `Interface::derivation_classes` and
+        // `Interface::opaque_declarations`.
+        let named: HashSet<Name> = classes
+            .values()
+            .flat_map(derivation::named_values)
+            .map(|(name, _)| name)
+            .collect();
+        let derivation_values: HashMap<Name, ValueSignature> = named
+            .iter()
+            .filter(|name| !values.contains_key(name))
+            .filter_map(|name| self.declared_signature(name))
+            .collect();
+        let derivation_classes = self
+            .classes
+            .iter()
+            .filter(|(name, class)| {
+                !classes.contains_key(name)
+                    && class
+                        .signature
+                        .members
+                        .iter()
+                        .any(|member| named.contains(&member.name))
+            })
+            .map(|(name, class)| (name.clone(), class.signature.clone()))
+            .collect();
+        // A derivation can build or match a constructor of any union of the module, so an
+        // exposed derivation takes every union the header leaves out along.
+        if classes.values().any(|class| !class.derivations.is_empty()) {
+            opaque_declarations.extend(
+                self.types
+                    .iter()
+                    .filter(|(name, _)| !unions.contains_key(name))
+                    .map(|(name, union)| (name.clone(), union.clone())),
+            );
+        }
 
         let derivable_classes = self
             .classes
@@ -447,7 +490,9 @@ impl Module {
             aliases,
             infixes,
             infix_functions,
+            derivation_values,
             classes,
+            derivation_classes,
             derivable_classes,
             instances,
             uncrossable_unions,
@@ -2782,6 +2827,16 @@ pub enum Error {
     /// raised for a function the `exposing` header reaches, which is
     /// [`ExportedValueNotAnnotated`](Error::ExportedValueNotAnnotated).
     InfixFunctionNotAnnotated(Name, Name, NodeSpan, NodeSpan),
+    /// A value a derivation of an exposed class names, which the module does not expose,
+    /// has no type annotation ([*What a derivation may
+    /// name*](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#what-a-derivation-may-name)):
+    /// the value, the class, where the derivation names it and the declaration's span. Not
+    /// raised for a value the `exposing` header names, which is
+    /// [`ExportedValueNotAnnotated`](Error::ExportedValueNotAnnotated), nor for the
+    /// function of an `infix` declaration, which is
+    /// [`InfixFunctionNotAnnotated`](Error::InfixFunctionNotAnnotated) or, through an
+    /// exposed operator, `ExportedValueNotAnnotated`.
+    DerivationValueNotAnnotated(Name, Name, NodeSpan, NodeSpan),
     /// The declared type of the function an `infix` declaration names takes fewer than
     /// two arguments: the operator, the function, the arguments it does take, the `infix`
     /// declaration's span and the annotation's (a class member's signature).
@@ -3533,6 +3588,10 @@ impl PhaseError for Error {
                 "`{}` is declared as the function of the infix operator `{}` but has no type annotation",
                 function, operator
             ),
+            Error::DerivationValueNotAnnotated(value, class, _, _) => format!(
+                "`{}` is named by a derivation of the exposed class `{}` but has no type annotation",
+                value, class
+            ),
             Error::InfixFunctionNotBinary(operator, function, arguments, _, _) => format!(
                 "the infix operator `{}` needs a function of two arguments, but the type of `{}` takes {}",
                 operator,
@@ -4182,6 +4241,17 @@ impl PhaseError for Error {
                 labels.extend(secondary(
                     infix_span,
                     format!("`{}` is declared as `{}` here", operator, function),
+                ));
+                labels
+            }
+            Error::DerivationValueNotAnnotated(value, class, named_span, declared_span) => {
+                let mut labels = primary(
+                    named_span,
+                    &format!("a derivation of `{}` names `{}` here", class, value),
+                );
+                labels.extend(secondary(
+                    declared_span,
+                    "declared here, with no type annotation".to_owned(),
                 ));
                 labels
             }
@@ -6069,6 +6139,14 @@ pub fn canonicalize_recovering(
         &member_classes,
     );
     errors.extend(without_restated(export_errors, env.is_incomplete()));
+    errors.extend(unannotated_derivation_values(
+        &source.exposing,
+        &exports,
+        &classes,
+        &infixes,
+        &values,
+        &unannotated_broken,
+    ));
 
     // A declaration written with an annotation that did not canonicalize is recorded
     // with no type, and the interface cannot publish it. That is a name missing from
@@ -6447,9 +6525,9 @@ fn is_parameterless(value: &Value) -> bool {
 /// `insert_top_level_value` sets only for a declaration of *this* module — a
 /// local pattern binding resolves to `VarLocal` and an imported name to
 /// `VarForeign`, neither of which this pass has any business following.
-fn collect_top_level_refs(expr: &Expression, out: &mut Vec<Name>) {
+fn collect_top_level_refs(expr: &Expression, out: &mut Vec<(Name, NodeSpan)>) {
     match &expr.kind {
-        ExpressionKind::VarTopLevel(qual) => out.push(qual.unqualified_name()),
+        ExpressionKind::VarTopLevel(qual) => out.push((qual.unqualified_name(), expr.span)),
         ExpressionKind::VarLocal(_)
         | ExpressionKind::VarKernel(_)
         | ExpressionKind::VarForeign(_, _, _)
@@ -6559,7 +6637,7 @@ fn dependency_graph(values: &HashMap<Name, Value>) -> DiGraph<(&Name, &Value), (
         let mut refs = Vec::new();
         collect_top_level_refs(body, &mut refs);
 
-        for referenced in &refs {
+        for (referenced, _) in &refs {
             if let Some(&to) = nodes.get(referenced) {
                 graph.update_edge(from, to, ());
             }
@@ -7983,6 +8061,58 @@ fn declared_infix<'a>(env: &'a RootEnvironment, name: &Name) -> Option<&'a Infix
     env.find_infix(name)
         .and_then(Provided::single)
         .filter(|entry| matches!(entry.function, InfixFunction::Local))
+}
+
+/// Every value with no annotation that a derivation of an exposed class names, once each,
+/// blamed at the first place a derivation names it. An importer that derives the class
+/// computes with the value, so it needs a type that was written
+/// ([`DEC-33`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-33.md#2--a-value-it-names-is-annotated-when-the-class-is-exposed)).
+///
+/// A value the header names, and the function of an `infix` declaration, are left out:
+/// [`do_exports`] and [`do_infixes`] report those. The header is read rather than
+/// `exports`, which lacks an entry `do_exports` rejected. `exposing (..)` names every
+/// value, so it leaves nothing here.
+fn unannotated_derivation_values(
+    exposing: &parser::Exposing,
+    exports: &Exports,
+    classes: &HashMap<Name, Class>,
+    infixes: &HashMap<Name, Infix>,
+    values: &HashMap<Name, Value>,
+    unannotated_broken: &HashMap<Name, NodeSpan>,
+) -> Vec<Error> {
+    let parser::Exposing::Explicit(entries) = exposing else {
+        return Vec::new();
+    };
+    let exposed_by_name = |value: &Name| {
+        entries
+            .iter()
+            .any(|entry| matches!(&entry.kind, parser::ExposedKind::Lower(name) if name == value))
+    };
+
+    let mut named: Vec<(Name, NodeSpan, &Name)> = classes
+        .iter()
+        .filter(|(class, _)| exports.exposes(class, &ExportType::Class))
+        .flat_map(|(class_name, class)| {
+            derivation::named_values(&class.signature)
+                .into_iter()
+                .map(move |(value, span)| (value, span, class_name))
+        })
+        .collect();
+    // `classes` is a `HashMap`: source order makes the first mention the one blamed.
+    named.sort_by_key(|(_, span, _)| span.span().map(|span| span.start.0));
+
+    let mut seen = HashSet::new();
+    named
+        .into_iter()
+        .filter(|(value, _, _)| !exposed_by_name(value))
+        .filter(|(value, _, _)| !infixes.values().any(|i| &i.function_name == value))
+        .filter_map(|(value, named_at, class)| {
+            let declared_at = unannotated_declaration(&value, values, unannotated_broken)?;
+            seen.insert(value.clone()).then(|| {
+                Error::DerivationValueNotAnnotated(value, class.clone(), named_at, declared_at)
+            })
+        })
+        .collect()
 }
 
 /// Where this module declared `name` with no type annotation, if it did: a sound

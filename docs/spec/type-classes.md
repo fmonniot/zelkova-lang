@@ -392,9 +392,6 @@ unchanged switch =
   same switch switch
 ```
 
-**Known gap:** `zelkova compile` should build the two modules above, and it refuses them with an
-error at the use of `same` in `Main` ([`BUG-58`](../tickets/bug-58.md)).
-
 **Known gap:** a derivation may name what its class's module imports from a module that a
 deriving package cannot import: one of a package it does not depend on, or a private module of
 the class's package. `zelkova compile` should build an instance derived there, and it refuses it
@@ -405,7 +402,7 @@ or not the module exposes the value. A class member is the exception: it needs n
 its own, because its signature belongs to its class. A class the module does not expose asks
 nothing of the values its derivations name.
 
-```zel expect=ok
+```zel expect=canonical-error:DerivationValueNotAnnotated
 module Shape exposing (Same)
 
 class Same a where
@@ -424,9 +421,6 @@ class Same a where
 
 whenEqual = True
 ```
-
-**Known gap:** `whenEqual` has no annotation, so the module above should be rejected, and it is
-accepted ([`BUG-58`](../tickets/bug-58.md)).
 
 ### What a derived instance computes
 
