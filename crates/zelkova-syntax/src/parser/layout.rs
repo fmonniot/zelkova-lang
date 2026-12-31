@@ -1660,16 +1660,17 @@ mod tests {
                             false
                         }
                         "  " => {
-                            pos.increment_by(2);
+                            pos.increment();
+                            pos.increment();
                             false
                         }
                         _ => {
-                            pos.increment_by(name.len());
+                            name.chars().for_each(|c| pos.advance(c));
                             true
                         }
                     }
                 } else {
-                    pos.increment_by(inc);
+                    (0..inc).for_each(|_| pos.increment());
                     true
                 };
 
@@ -2287,7 +2288,7 @@ mod tests {
         let source = std::iter::from_fn(move || {
             let token = steps.next()??;
             let start = pos;
-            pos.increment_by(1);
+            pos.increment();
             Some(Ok(spanned(start, pos, token)))
         });
 

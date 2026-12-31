@@ -49,7 +49,7 @@ A line's first character is in column 1, and each Unicode scalar value moves the
 however many bytes it takes in the file and however wide it is drawn. The `é` below is one
 column, so the two branches start on the same one:
 
-```zel expect=parse-error:LayoutError
+```zel expect=ok
 module Example exposing ()
 
 type Flag
@@ -59,10 +59,6 @@ type Flag
 f é = case é of On -> 1
                 Off -> 0
 ```
-
-**Known gap:** the block above should be accepted and is rejected, because the compiler counts a
-column for each byte of the UTF-8 encoding and `é` is two.
-[`docs/tickets/bug-70.md`](../tickets/bug-70.md) tracks it.
 
 ## Tabs are legal only inside a comment
 

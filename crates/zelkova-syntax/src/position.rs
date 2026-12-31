@@ -2,7 +2,9 @@
 pub struct Position {
     /// The byte index in the original source code
     pub absolute: BytePos,
-    /// Column is a 1-indexed value telling us where the character is on a line
+    /// Column is a 1-indexed value telling us where the character is on a line. Each
+    /// Unicode scalar value moves it by one, however many bytes it takes, so it is not an
+    /// offset: [`absolute`](Position::absolute) is the byte offset
     pub column: usize,
     /// Line is a 1-indexed value telling us on which line the character is
     pub line: usize,
@@ -17,13 +19,16 @@ impl Position {
         }
     }
 
+    /// Step past one character of one byte.
     pub fn increment(&mut self) {
-        self.increment_by(1);
+        self.advance(' ');
     }
 
-    pub fn increment_by(&mut self, inc: usize) {
-        self.absolute += inc as u32;
-        self.column += inc;
+    /// Step past `c`, which is not a line ending: the byte offset moves by the bytes `c`
+    /// takes in UTF-8, the column by one.
+    pub fn advance(&mut self, c: char) {
+        self.absolute += c.len_utf8() as u32;
+        self.column += 1;
     }
 
     pub fn new_line(&mut self) {
@@ -376,8 +381,22 @@ mod tests {
         position.increment();
         assert_eq!(position, Position::new(1, 2, 1));
 
-        position.increment_by(3);
-        assert_eq!(position, Position::new(4, 5, 1));
+        position.advance('a');
+        assert_eq!(position, Position::new(2, 3, 1));
+    }
+
+    /// A character of several bytes moves the offset by all of them and the column by one.
+    ///
+    /// Verified to fail by making `advance` add `c.len_utf8()` to the column.
+    #[test]
+    fn position_advances_one_column_per_character() {
+        let mut position = Position::new(0, 1, 1);
+
+        position.advance('é');
+        assert_eq!(position, Position::new(2, 2, 1));
+
+        position.advance('𝑥');
+        assert_eq!(position, Position::new(6, 3, 1));
     }
 
     #[test]

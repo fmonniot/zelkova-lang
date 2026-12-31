@@ -1256,3 +1256,91 @@ fn every_misaligned_branch_of_a_file_is_reported() {
     };
     assert_eq!(reports, [report("B ->", 7, 5), report("_ ->", 9, 7)]);
 }
+
+/// Assert that `source` parses.
+fn assert_parses(source: &str) {
+    let file = SimpleFile::new("test".to_owned(), source.to_owned());
+
+    if let Err(error) = parser::parse(&file) {
+        panic!("expected the source to parse, got {error:?}\n{source}");
+    }
+}
+
+/// A column is one Unicode scalar value (`docs/spec/layout.md`, *A column is one
+/// character*), so a character of several bytes earlier on a line, in an identifier, a
+/// literal or a comment, leaves the column of what follows it at the count of characters.
+/// Each source lines its second branch or binding up under the first that way.
+///
+/// Verified to fail by making `Position::advance` add `c.len_utf8()` to the column: every
+/// source is then rejected.
+#[test]
+fn a_character_of_several_bytes_is_one_column() {
+    let header = "module P exposing ()\n\n";
+
+    for (first_line, spaces, second_line) in [
+        ("f é = case é of On -> 1", 16, "Off -> 0"),
+        ("f é = let a = 1", 10, "b = 2\n      in a"),
+        ("f naïve = case naïve of On -> 1", 24, "Off -> 0"),
+        ("f x = case \"é𝑥é\" of On -> 1", 20, "Off -> 0"),
+        ("f x = case 'é' of On -> 1", 18, "Off -> 0"),
+        ("f x = case x {- é -} of On -> 1", 24, "Off -> 0"),
+    ] {
+        assert_parses(&format!(
+            "{header}{first_line}\n{}{second_line}\n",
+            " ".repeat(spaces)
+        ));
+    }
+}
+
+/// The column that takes one more level of indentation than the branches' own is right of
+/// them, whatever is earlier on the first branch's line.
+///
+/// Verified to fail by making `Position::advance` add `c.len_utf8()` to the column: the
+/// source then parses.
+#[test]
+fn a_branch_is_not_lined_up_by_bytes() {
+    let source = "module P exposing ()\n\nf é = case é of On -> 1\n                  Off -> 0\n";
+    let (error, range) = layout_error(source);
+
+    let LayoutError::MisalignedBranch {
+        token,
+        branch_column,
+        ..
+    } = error
+    else {
+        panic!("expected a misaligned branch, got {error:?}");
+    };
+    assert_eq!(branch_column, 17);
+    assert_eq!(token.span.start.column, 19);
+    assert_eq!(&source[range], "Off");
+}
+
+/// The column a layout message states counts characters, and the range its label covers
+/// stays in bytes.
+///
+/// Verified to fail by making `Position::advance` add `c.len_utf8()` to the column: the
+/// column is then 10.
+#[test]
+fn a_message_states_a_column_in_characters() {
+    let source = "{- é -} module P exposing ()\n";
+    let (error, range) = layout_error(source);
+
+    let LayoutError::LeadingIndentation { token } = error else {
+        panic!("expected leading indentation, got {error:?}");
+    };
+    assert_eq!(token.span.start.column, 9);
+    assert_eq!(&source[range], "module");
+
+    assert_eq!(
+        label_message(source),
+        "this token starts at column 9, but the first token of a file starts in column 1"
+    );
+}
+
+/// The primary label's message of the error `source` is rejected with.
+fn label_message(source: &str) -> String {
+    let file = SimpleFile::new("test".to_owned(), source.to_owned());
+    let diagnostic = parser::parse(&file).expect_err(source).diagnostic(());
+
+    diagnostic.labels[0].message.clone()
+}
