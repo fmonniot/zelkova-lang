@@ -591,7 +591,7 @@ pub(crate) fn new_environment(
         imported_modules: HashSet::new(),
         instances: Vec::new(),
         uncrossable_unions: HashMap::new(),
-        imported_derivable_classes: HashSet::new(),
+        imported_derivable_classes: HashMap::new(),
         import_prefixes: HashMap::new(),
         incomplete: false,
         uses: RefCell::default(),
@@ -896,10 +896,14 @@ fn process_import(
             .map(|(union, held)| (union.clone(), held.clone())),
     );
 
-    // And so is what it knows to be derivable: a context names a class this module may
-    // have no other account of.
-    env.imported_derivable_classes
-        .extend(interface.derivable_classes.iter().cloned());
+    // And so is what it knows to be derivable, with its superclasses: a context names a class
+    // this module may have no other account of.
+    env.imported_derivable_classes.extend(
+        interface
+            .derivable_classes
+            .iter()
+            .map(|(class, superclasses)| (class.clone(), superclasses.clone())),
+    );
 
     // Every union the interface carries is known by its declaration, which is how a
     // derived instance finds the constructors of a type however it was spelled.
@@ -1791,10 +1795,10 @@ pub(crate) struct RootEnvironment {
     /// ([`Interface::uncrossable_unions`]). The module's own are not here, since the one
     /// reader is a facade's signatures and a facade declares none.
     uncrossable_unions: HashMap<QualName, Uncrossable>,
-    /// Every class an import knows to be derivable
+    /// Every class an import knows to be derivable, with its direct superclasses
     /// ([`Interface::derivable_classes`]). The module's own are not here, their signatures
     /// saying it.
-    imported_derivable_classes: HashSet<QualName>,
+    imported_derivable_classes: HashMap<QualName, Vec<QualName>>,
     /// The qualifier each import registered — its alias, or its module's name when it
     /// wrote none — and the name of the module it qualifies. See
     /// [`has_import_prefix`](Environment::has_import_prefix).
@@ -2000,7 +2004,7 @@ impl RootEnvironment {
     }
 
     /// Every class the imports know to be derivable.
-    pub(crate) fn imported_derivable_classes(&self) -> &HashSet<QualName> {
+    pub(crate) fn imported_derivable_classes(&self) -> &HashMap<QualName, Vec<QualName>> {
         &self.imported_derivable_classes
     }
 
@@ -2453,7 +2457,7 @@ mod tests {
             derivation_classes: HashMap::new(),
             derivation_imports: Default::default(),
             superclasses: HashMap::new(),
-            derivable_classes: HashSet::new(),
+            derivable_classes: HashMap::new(),
             classes: HashMap::new(),
             instances: Vec::new(),
             file: None,
@@ -2581,7 +2585,7 @@ mod tests {
                     derivation_classes: HashMap::new(),
                     derivation_imports: Default::default(),
                     superclasses: HashMap::new(),
-                    derivable_classes: HashSet::new(),
+                    derivable_classes: HashMap::new(),
                     classes: HashMap::new(),
                     instances: Vec::new(),
                     file: None,
@@ -3095,7 +3099,7 @@ mod tests {
             derivation_classes: HashMap::new(),
             derivation_imports: Default::default(),
             superclasses: HashMap::new(),
-            derivable_classes: HashSet::new(),
+            derivable_classes: HashMap::new(),
             classes: HashMap::new(),
             instances: Vec::new(),
             file: None,

@@ -100,7 +100,7 @@ pub fn collect(modules: &[Interface]) -> Vec<ModuleTests> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashMap;
     use zelkova_compiler::PackageName;
     use zelkova_compiler::canonical::ValueSignature;
     use zelkova_syntax::position::NodeSpan;
@@ -128,7 +128,7 @@ mod tests {
             derivation_classes: HashMap::new(),
             derivation_imports: Default::default(),
             superclasses: HashMap::new(),
-            derivable_classes: HashSet::new(),
+            derivable_classes: HashMap::new(),
             classes: HashMap::new(),
             instances: Vec::new(),
             file: None,

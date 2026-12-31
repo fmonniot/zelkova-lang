@@ -513,5 +513,41 @@ A record is walked because it has no instance to delegate to. A record type is
 so `instance Eq { x : Int }` is not writable. Each field's *value* still goes through its own
 type's instance in the ordinary way.
 
+A record has no instance to stand for a class's
+[superclasses](type-classes.md#superclasses) either, so a record satisfies a class only when the
+class and every superclass of it, however many classes away, carry a derivation. `Top` below
+carries one and its superclass `Base` none, so no record satisfies `Top`:
+
+```zel expect=type-error:NoRecordInstance
+module Example exposing (h)
+
+class Base a where
+  base : a -> Bool
+
+class Base a => Top a where
+  top : a -> Bool
+
+  derived top
+    atConstructor _ = True
+    combine x y =
+      y
+
+instance Base Bool where
+  base _ =
+    True
+
+instance Top Bool where
+  top _ =
+    True
+
+useTop : Top a => a -> Bool
+useTop x =
+  top x
+
+h : Bool
+h =
+  useTop { x = True }
+```
+
 [Structural equality](evaluation-semantics.md#what-structural-equality-computes) over two records
 is that walk with `Eq`'s answers filled in: equal when every field is equal.

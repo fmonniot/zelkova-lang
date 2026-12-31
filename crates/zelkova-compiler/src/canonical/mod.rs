@@ -110,9 +110,10 @@ pub struct Module {
     /// companion, by its declaration's name. [`to_interface`](Self::to_interface)
     /// publishes them beside the module's own.
     pub imported_uncrossable_unions: HashMap<QualName, Uncrossable>,
-    /// Every class this module's imports know to be derivable, by its declaration's name.
-    /// [`to_interface`](Self::to_interface) publishes them beside the module's own.
-    pub imported_derivable_classes: HashSet<QualName>,
+    /// Every class this module's imports know to be derivable, by its declaration's name,
+    /// with its direct superclasses. [`to_interface`](Self::to_interface) publishes them
+    /// beside the module's own.
+    pub imported_derivable_classes: HashMap<QualName, Vec<QualName>>,
     /// How this module writes each constructor in scope, by the union that declares it and
     /// the constructor's own name; a constructor no name of the module reaches has no
     /// entry. Read by `exhaustiveness::check` to name a missing constructor.
@@ -358,9 +359,9 @@ impl Module {
     /// and its imports' alike ([`Interface::uncrossable_unions`]): an exposed type can hold
     /// one the header leaves out.
     ///
-    /// So does the name of every derivable class, the module's own and its imports' alike
-    /// ([`Interface::derivable_classes`]): an exposed value or an instance can require a
-    /// class the importer has no other account of.
+    /// So does the name of every derivable class and of its superclasses, the module's own
+    /// and its imports' alike ([`Interface::derivable_classes`]): an exposed value or an
+    /// instance can require a class the importer has no other account of.
     ///
     /// An exposed infix whose backing function is not itself separately exposed
     /// — `infix left 6 (+) = add` with `(+)` in the header and `add` not, which
@@ -508,7 +509,15 @@ impl Module {
             self.classes
                 .iter()
                 .filter(|(_, class)| class.signature.derivable())
-                .map(|(name, _)| self.name.qualify_name(name)),
+                .map(|(name, class)| {
+                    let superclasses = class
+                        .signature
+                        .superclasses
+                        .iter()
+                        .map(|superclass| superclass.class.clone())
+                        .collect();
+                    (self.name.qualify_name(name), superclasses)
+                }),
         );
 
         let instances = self

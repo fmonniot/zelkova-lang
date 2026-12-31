@@ -395,8 +395,8 @@ unchanged switch =
 
 A derivation may use an instance whose context requires a class of a module that a deriving
 package cannot import. The instance answers in a derived instance as it does in the module that
-declares the derivation: where the class its context requires carries a derivation,
-[a record satisfies it by that derivation](records.md#records-and-derivation).
+declares the derivation, and a record satisfies the class its context requires as
+[*Records and derivation*](records.md#records-and-derivation) states.
 
 A top-level value named by a derivation of an exposed class **must** carry an annotation, whether
 or not the module exposes the value. A class member is the exception: it needs no annotation of
