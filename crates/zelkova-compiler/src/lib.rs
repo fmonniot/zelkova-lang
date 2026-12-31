@@ -2542,7 +2542,16 @@ pub fn check_module_recovering(
         derivations,
     );
 
-    dependencies::Outcome::Module(CheckedModule { canonical, ir }, errors)
+    let spellings = typer::Spellings::of(&canonical.name, interfaces);
+
+    dependencies::Outcome::Module(
+        CheckedModule {
+            canonical,
+            ir,
+            spellings,
+        },
+        errors,
+    )
 }
 
 /// One module the checks built a tree for, in both the forms the compiler still needs
@@ -2559,6 +2568,9 @@ pub fn check_module_recovering(
 pub struct CheckedModule {
     pub canonical: canonical::Module,
     pub ir: ir::Module,
+    /// How this module's package spells each module that was in reach when it was
+    /// checked, which [`ir::specialise`] writes the types of an error in this module by.
+    pub(crate) spellings: typer::Spellings,
 }
 
 impl CheckedModule {
