@@ -45,7 +45,7 @@ use crate::ir::{
     Unchecked, UncheckedDerivation, destructured_value, pattern_parameter,
 };
 use crate::name::{Name, QualName};
-use crate::{Interface, ModuleName, PhaseError, SpanLabel};
+use crate::{Interface, ModuleName, PackageName, PhaseError, SpanLabel};
 use log::debug;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1024,6 +1024,24 @@ impl std::fmt::Display for Spelled<'_> {
             self.0.write(f, AdtNames::Unqualified, None)
         }
     }
+}
+
+/// Types as one message lists them, `Box Colour, Int`: bare, unless two of the unions
+/// named anywhere in the list share a spelling, and then every one by its module (see
+/// [`AdtNames`]).
+pub(crate) fn spelled_list(types: &[Type], spellings: &Spellings) -> String {
+    let qualified = AdtNames::collide(types);
+    types
+        .iter()
+        .map(|tpe| {
+            if qualified {
+                Qualified(tpe, spellings).to_string()
+            } else {
+                tpe.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// A type error: what went wrong, where, and in which declaration.
@@ -4086,6 +4104,27 @@ impl Spellings {
         spellings.insert(module.clone(), module.name().clone());
 
         Spellings(spellings)
+    }
+
+    /// These spellings, and the own name of each of `modules` that is a module of
+    /// `package` and has none. A package writes its own modules by their names.
+    ///
+    /// The map a module is checked against holds the modules of its package checked
+    /// before it. A message about a whole build can name a type of one checked after it,
+    /// which this gives its spelling.
+    pub(crate) fn with_modules_of<'a>(
+        mut self,
+        package: &PackageName,
+        modules: impl IntoIterator<Item = &'a ModuleName>,
+    ) -> Spellings {
+        for module in modules {
+            if module.package() == package {
+                self.0
+                    .entry(module.clone())
+                    .or_insert_with(|| module.name().clone());
+            }
+        }
+        self
     }
 
     /// `name` as the checked package writes it: its module's spelling, then its own

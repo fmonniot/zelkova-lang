@@ -118,7 +118,8 @@
 //! ([`DEC-24` decision 9](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-24.md#9--a-constrained-function-whose-specialisations-never-end-is-an-error)).
 //! The pass reads one chain of specialisations to its end before the next, and a chain
 //! that holds one declaration [`SPECIALISATION_LIMIT`] times is stopped and reported as
-//! [`Error::Unbounded`], naming the declaration and the type it had reached. The count is of
+//! [`Error::Unbounded`], naming the declaration and the type it had reached, its unions
+//! qualified as a mismatch qualifies them. The count is of
 //! one declaration within one chain: a chain through a hundred different functions is a finite
 //! set, and the same loop written through two functions is caught the same way.
 //!
@@ -166,7 +167,7 @@ use super::{
 };
 use crate::canonical::HeadName;
 use crate::name::{Name, QualName};
-use crate::typer::{Type, TypeVariable, head_of};
+use crate::typer::{Type, TypeVariable, head_of, spelled_list};
 use crate::{CheckedModule, ModuleName, PhaseError, SpanLabel};
 use zelkova_syntax::position::NodeSpan;
 use zelkova_syntax::tuple::Tuple;
@@ -219,6 +220,10 @@ pub enum Error {
         /// The ground types it had been reached at when the limit was: its
         /// [key](super::Specialisation::key).
         types: Vec<Type>,
+        /// `types` as the note writes them: each union by its own name, unless two of
+        /// those named share one, and then each by its module, as the package of the
+        /// module the declaration was written in spells it.
+        written: String,
         /// Where the declaration was written.
         span: NodeSpan,
         /// The module whose use began the chain.
@@ -368,7 +373,7 @@ impl PhaseError for Error {
         match self {
             Error::Unbounded {
                 declaration,
-                types,
+                written,
                 used_in,
                 ..
             } => vec![
@@ -376,7 +381,7 @@ impl PhaseError for Error {
                     "{} nested specialisations of `{}`, the limit, were reached at `{}`, while compiling `{}`",
                     SPECIALISATION_LIMIT,
                     declaration.as_str(),
-                    join(types),
+                    written,
                     used_in.as_str()
                 ),
                 "a constrained function is compiled once for each type it is used at, so the types it is used at have to be finite".to_string(),
@@ -474,15 +479,6 @@ fn cycle_labels(members: &[CycleMember]) -> Vec<SpanLabel> {
         });
     }
     labels
-}
-
-/// Types as a message writes a list of them: `Box Colour, Int`.
-fn join(types: &[Type]) -> String {
-    types
-        .iter()
-        .map(|tpe| tpe.to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// The errors one module of the build has, by the module the code that raised them was
@@ -691,6 +687,17 @@ impl<'a> World<'a> {
         self.index
             .get(&ModuleName::new(name.package().clone(), name.module_name()))
             .copied()
+    }
+
+    /// `types` as a message drawn in module `at` lists them: by the spellings that module
+    /// was checked with, and those of the rest of its package.
+    fn spelled(&self, at: usize, types: &[Type]) -> String {
+        let module = self.modules[at];
+        let spellings = module.spellings.clone().with_modules_of(
+            module.ir.name.package(),
+            self.modules.iter().map(|other| &other.ir.name),
+        );
+        spelled_list(types, &spellings)
     }
 
     /// The declaration at `location`.
@@ -1814,9 +1821,11 @@ impl Reader<'_, '_> {
             });
             if !reported {
                 let used_in = self.used_in();
+                let spelled = self.world.spelled(source.module(), &key);
                 self.errors[source.module()].push(Error::Unbounded {
                     declaration: written.name.clone(),
                     types: key,
+                    written: spelled,
                     span: written.span,
                     used_in,
                 });
