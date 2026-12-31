@@ -623,6 +623,7 @@ mod tests {
             derivation_imports: HashMap::new(),
             imported_instances: Vec::new(),
             imported_uncrossable_unions: HashMap::new(),
+            imported_derivable_classes: HashSet::new(),
             values: HashMap::new(),
             broken: Vec::new(),
             binding_foreign: false,

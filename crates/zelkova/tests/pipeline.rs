@@ -10739,8 +10739,9 @@ fn a_superclass_is_given_through_a_class_of_a_package_not_depended_on() {
 /// A record is answered by the derivation of a superclass that is declared in a package
 /// the module under check does not depend on, and that no constraint there names.
 ///
-/// Mutation-checked by not entering a class of `Interface::superclasses` into the
-/// derivable set in `ClassTable::of`: `Top` is reported to have no instance for the record.
+/// Mutation-checked by having `ClassTable::derivable` read neither the signature of a class
+/// nor what the imports brought: `Top` is reported to have no instance for the record.
+/// Either one alone answers here.
 #[test]
 fn a_record_is_answered_by_the_derivation_of_a_superclass_of_a_package_not_depended_on() {
     let lower = indoc::indoc! {r#"
@@ -10789,6 +10790,220 @@ fn a_record_is_answered_by_the_derivation_of_a_superclass_of_a_package_not_depen
     let result = compile_package(&package);
 
     assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// A module whose `Top` is derivable and has an instance for `Bool`, and a module that
+/// only constrains a function by it: `app` depends on the second alone.
+const MIDDLE_USE_TOP: &str = indoc::indoc! {r#"
+    module Middle exposing (useTop)
+
+    import Lower.Lower exposing (Top)
+
+    useTop : Top a => a -> Bool
+    useTop x =
+      top x x
+"#};
+
+/// A record is answered by the derivation of a class declared in a package the module
+/// under check does not depend on, which it meets in the constraint of an imported value.
+///
+/// Mutation-checked by publishing only the module's own derivable classes in
+/// `canonical::Module::to_interface`: `Top` is said to carry no derivation.
+#[test]
+fn a_record_is_answered_by_a_class_met_in_an_imported_constraint() {
+    let app = indoc::indoc! {r#"
+        module App exposing (h)
+
+        import Middle.Middle exposing (useTop)
+
+        h : Bool
+        h =
+          useTop { x = True }
+    "#};
+    let package = three_packages(
+        "constraint_derivation_across_packages",
+        [LOWER_TOP, MIDDLE_USE_TOP, app],
+    );
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// `Middle`, whose instance of `Has` for `Box` asks `Top` of what the box holds.
+const MIDDLE_HAS_BOX: &str = indoc::indoc! {r#"
+    module Middle exposing (Has, Box(..))
+
+    import Lower.Lower exposing (Top)
+
+    type Box a
+      = Box a
+
+    class Has a where
+      has : a -> a -> Bool
+
+      derived has
+        matched = True
+        differed _ _ = False
+        combine x y =
+          y
+
+    instance Top a => Has (Box a) where
+      has _ _ =
+        True
+"#};
+
+/// The same class met in the context of an imported instance.
+///
+/// Mutation-checked by publishing only the module's own derivable classes in
+/// `canonical::Module::to_interface`: `Top` is said to carry no derivation.
+#[test]
+fn a_record_is_answered_by_a_class_met_in_an_imported_instances_context() {
+    let app = indoc::indoc! {r#"
+        module App exposing (h)
+
+        import Middle.Middle exposing (Has, Box(..))
+
+        h : Bool
+        h =
+          has (Box { x = True }) (Box { x = False })
+    "#};
+    let package = three_packages(
+        "instance_context_derivation_across_packages",
+        [LOWER_TOP, MIDDLE_HAS_BOX, app],
+    );
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// The same class asked of a record while the context of a derived instance is inferred.
+///
+/// Mutation-checked by testing only the signature of the class, and not
+/// `RootEnvironment::imported_derivable_classes`, in the record arm of
+/// `derivation::reduce`: the record is said to have no instance of `Top`.
+#[test]
+fn a_derived_instance_reaches_a_record_through_a_class_out_of_reach() {
+    let app = indoc::indoc! {r#"
+        module App exposing (h)
+
+        import Middle.Middle exposing (Has, Box(..))
+
+        type Holder
+          = Holder (Box { x : Bool })
+
+        instance Has Holder where
+          derived
+
+        h : Bool
+        h =
+          has (Holder (Box { x = True })) (Holder (Box { x = False }))
+    "#};
+    let package = three_packages(
+        "derived_instance_derivation_across_packages",
+        [LOWER_TOP, MIDDLE_HAS_BOX, app],
+    );
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// That a class is derivable is passed on by a module that neither declares it nor can
+/// name it: `app` imports `c`, `c` imports `b`, and `Top` is `d`'s.
+///
+/// Mutation-checked by not extending `imported_derivable_classes` in
+/// `canonical::environment`, which leaves each interface publishing only its module's own:
+/// `Top` is said to carry no derivation.
+#[test]
+fn that_a_class_is_derivable_travels_through_every_import() {
+    let has = indoc::indoc! {r#"
+        module Has exposing (Has, Box(..))
+
+        import Lower exposing (Top)
+
+        type Box a
+          = Box a
+
+        class Has a where
+          has : a -> Bool
+
+        instance Top a => Has (Box a) where
+          has _ =
+            True
+    "#};
+    let relay = indoc::indoc! {r#"
+        module Relay exposing (useHas, box)
+
+        import Has exposing (Has, Box(..))
+
+        useHas : Has a => a -> Bool
+        useHas x =
+          has x
+
+        box : a -> Box a
+        box x =
+          Box x
+    "#};
+    let main = indoc::indoc! {r#"
+        module Main exposing (h)
+
+        import Relay exposing (useHas, box)
+
+        h : Bool
+        h =
+          useHas (box { x = True })
+    "#};
+    let package = package_graph(
+        "derivable_through_two_imports",
+        &[
+            ("a", &["c"], &[], &[("Main", main)]),
+            ("c", &["b"], &[], &[("Relay", relay)]),
+            ("b", &["d"], &[], &[("Has", has)]),
+            ("d", &[], &[], &[("Lower", LOWER_TOP)]),
+        ],
+    );
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// What travels is that the class is derivable, not the class: a module that meets `Top`
+/// only so cannot name it, nor its member.
+///
+/// Mutation-checked by having `environment::process_import` enter a class `Top` and a
+/// value `top` into the scope of a module that imports `useTop`: the compiles below no
+/// longer report the name as one that cannot be found.
+#[test]
+fn a_class_known_only_to_be_derivable_cannot_be_named() {
+    for (test, declaration, expected) in [
+        (
+            "naming_a_derivable_class",
+            "g : Top a => a -> Bool\ng x =\n  useTop x",
+            "Top",
+        ),
+        (
+            "naming_a_derivable_classes_member",
+            "g : Bool\ng =\n  top True True",
+            "App.top",
+        ),
+    ] {
+        let app = format!(
+            "module App exposing (g)\n\nimport Middle.Middle exposing (useTop)\n\n{declaration}\n"
+        );
+        let package = three_packages(test, [LOWER_TOP, MIDDLE_USE_TOP, &app]);
+
+        let error = compile_package(&package).expect_err(test);
+
+        let messages = diagnostic_messages(&error);
+        assert_eq!(messages.len(), 1, "{test}: got {messages:?}");
+        assert!(
+            messages[0].contains(&format!("`{expected}`")),
+            "{test}: got {messages:?}"
+        );
+    }
 }
 
 /// The same four in a module of another package than the class's, and walked over a
@@ -11422,8 +11637,8 @@ fn a_derivation_carries_the_classes_of_a_values_context() {
 /// A class in a carried value's context that its own module does not expose: all that is
 /// published of it is that it is derivable.
 ///
-/// Mutation-checked by not extending `derivable` with `derivation_imports.derivable` in
-/// `typer::classes::ClassTable::of`: `Top` is said to carry no derivation.
+/// Mutation-checked by publishing only the module's own derivable classes in
+/// `canonical::Module::to_interface`: `Top` is said to carry no derivation.
 #[test]
 fn a_derivation_carries_that_an_unexposed_class_is_derivable() {
     let third = indoc::indoc! {r#"

@@ -381,19 +381,22 @@ pub struct Interface {
     /// members out of. A member is not in [`values`](Self::values): an importer reaches it
     /// through its class.
     pub classes: HashMap<Name, canonical::ClassSignature>,
-    /// Every class the module declares whose instances can be derived, exposed or not
-    /// ([`ClassSignature::derivable`](canonical::ClassSignature::derivable)).
+    /// Every class known in the module whose instances can be derived
+    /// ([`ClassSignature::derivable`](canonical::ClassSignature::derivable)), by its
+    /// declaration's name: the ones the module declares, exposed or not, and every one an
+    /// import brought the news of.
     ///
-    /// The one part of an interface's classes the module's `exposing` header does not
-    /// filter, and for the reason [`instances`](Self::instances) is not filtered: an
-    /// exposed constrained function can name a class its module does not expose, and an
-    /// importer that uses the function at a record has to know whether the class walks a
-    /// record's fields ([*Records and
-    /// derivation*](https://francois.monniot.eu/zelkova-lang/spec/records.html#records-and-derivation)). Name resolution
-    /// never reads it, so it makes no class nameable. Only the type checker reads it. A
-    /// hand-built interface that leaves it empty withholds nothing from
-    /// [`classes`](Self::classes), whose derivable entries count as well.
-    pub derivable_classes: HashSet<Name>,
+    /// The `exposing` header does not filter it, and it travels through every import,
+    /// transitively, as [`instances`](Self::instances) does. A module can meet a class only
+    /// in the context of an imported value or instance, its declaring module being of a
+    /// package it does not depend on, and whether the class walks a record's fields decides
+    /// whether a record satisfies that context ([*Records and
+    /// derivation*](https://francois.monniot.eu/zelkova-lang/spec/records.html#records-and-derivation)).
+    /// The type checker and the inference of a derived instance's context read it. It holds
+    /// names and no signature, and makes nothing nameable. A hand-built interface that
+    /// leaves it empty withholds nothing from [`classes`](Self::classes), whose derivable
+    /// entries count as well.
+    pub derivable_classes: HashSet<QualName>,
     /// Every instance in scope in the module: the ones it declares, and every one an
     /// import brought into it.
     ///

@@ -60,7 +60,7 @@ error: [Main] there is no instance of `Top` for the record type `{ x : Bool }`
 `a` has the instance, which every importer of a module is given, and no signature for `Top`.
 
 **Found:** while addressing the review of the pull request that closed `BUG-65`, and left there.
-[BUG-67](bug-67.md) is the same refusal where the class is met through something the module itself
+[BUG-67](README.md) is the same refusal where the class is met through something the module itself
 imports; a fix that travels with a module's imports may not reach this one.
 
 **Fix:** the interface carries the classes the contexts of the instances a derivation can use name,

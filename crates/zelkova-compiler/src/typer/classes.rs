@@ -117,9 +117,10 @@ impl Obligation {
 pub(super) struct ClassTable<'a> {
     classes: HashMap<QualName, &'a ClassSignature>,
     instances: HashMap<(QualName, HeadName), &'a InstanceSignature>,
-    /// Every class in reach that carries a derivation, whether or not a module exposes
-    /// it: a constrained function can name one its module does not.
-    derivable: HashSet<QualName>,
+    /// Every class the imports know to be derivable, which says so of a class `classes`
+    /// holds no signature for: a constrained function can name one its module does not
+    /// expose, or one of a package this module's does not depend on.
+    imported_derivable: HashSet<QualName>,
 }
 
 impl<'a> ClassTable<'a> {
@@ -131,21 +132,16 @@ impl<'a> ClassTable<'a> {
     /// ([`Interface::derivation_classes`]), of each class those derivations bring with them
     /// ([`Interface::derivation_imports`]), and of every superclass
     /// of a class it exposes ([`Interface::superclasses`]), so the superclasses of a class a
-    /// constraint can name here are followed all the way up. A class is derivable when any
-    /// of those signatures says so, when its declaring module's interface lists it
-    /// ([`Interface::derivable_classes`]), or when a class module's interface carries that
-    /// fact ([`DerivationImports::derivable`](crate::canonical::DerivationImports::derivable)).
+    /// constraint can name here are followed all the way up. A class is derivable when its
+    /// signature says so, or when an import brought the news of it
+    /// ([`Module::imported_derivable_classes`](CanonicalModule::imported_derivable_classes)).
     pub(super) fn of(
         module: &'a CanonicalModule,
         interfaces: &'a HashMap<Name, Interface>,
     ) -> ClassTable<'a> {
         let mut classes = HashMap::new();
-        let mut derivable = HashSet::new();
         for interface in interfaces.values() {
             for (name, signature) in &interface.superclasses {
-                if signature.derivable() {
-                    derivable.insert(name.clone());
-                }
                 classes.insert(name.clone(), signature);
             }
             for (name, signature) in interface
@@ -153,29 +149,14 @@ impl<'a> ClassTable<'a> {
                 .iter()
                 .chain(&interface.derivation_classes)
             {
-                let qualified = interface.module_name.qualify_name(name);
-                if signature.derivable() {
-                    derivable.insert(qualified.clone());
-                }
-                classes.insert(qualified, signature);
+                classes.insert(interface.module_name.qualify_name(name), signature);
             }
             for (name, signature) in &interface.derivation_imports.classes {
-                if signature.derivable() {
-                    derivable.insert(name.clone());
-                }
                 classes.insert(name.clone(), signature);
-            }
-            derivable.extend(interface.derivation_imports.derivable.iter().cloned());
-            for name in &interface.derivable_classes {
-                derivable.insert(interface.module_name.qualify_name(name));
             }
         }
         for (name, class) in &module.classes {
-            let qualified = module.name.qualify_name(name);
-            if class.signature.derivable() {
-                derivable.insert(qualified.clone());
-            }
-            classes.insert(qualified, &class.signature);
+            classes.insert(module.name.qualify_name(name), &class.signature);
         }
 
         // The module's own instances go in last, so that were one reachable by both
@@ -193,7 +174,7 @@ impl<'a> ClassTable<'a> {
         ClassTable {
             classes,
             instances,
-            derivable,
+            imported_derivable: module.imported_derivable_classes.clone(),
         }
     }
 
@@ -203,7 +184,7 @@ impl<'a> ClassTable<'a> {
         ClassTable {
             classes: HashMap::new(),
             instances: HashMap::new(),
-            derivable: HashSet::new(),
+            imported_derivable: HashSet::new(),
         }
     }
 
@@ -216,7 +197,8 @@ impl<'a> ClassTable<'a> {
 
     /// Whether `class` carries a derivation, which is what lets it answer for a record.
     fn derivable(&self, class: &QualName) -> bool {
-        self.derivable.contains(class)
+        self.imported_derivable.contains(class)
+            || self.class(class).is_some_and(ClassSignature::derivable)
     }
 
     /// `class` required of `tpe`, and every superclass that implies, added to `into`.
