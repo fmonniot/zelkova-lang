@@ -896,8 +896,8 @@ fn process_import(
             .map(|(union, held)| (union.clone(), held.clone())),
     );
 
-    // And so is what it knows to be derivable, with its superclasses: a context names a class this module may
-    // have no other account of.
+    // And so is what it knows to be derivable, with its superclasses: a context names a class
+    // this module may have no other account of.
     env.imported_derivable_classes.extend(
         interface
             .derivable_classes

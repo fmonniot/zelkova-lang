@@ -394,9 +394,9 @@ pub struct Interface {
     /// whether a record satisfies that context ([*Records and
     /// derivation*](https://francois.monniot.eu/zelkova-lang/spec/records.html#records-and-derivation)).
     /// The type checker reads both halves, and the inference of a derived instance's
-    /// context reads the names of the derivable classes. It holds names and no signature, and makes nothing nameable. A hand-built interface that
-    /// leaves it empty withholds nothing from [`classes`](Self::classes), whose derivable
-    /// entries count as well.
+    /// context reads the names of the derivable classes. It holds names and no signature, and
+    /// makes nothing nameable. A hand-built interface that leaves it empty withholds nothing
+    /// from [`classes`](Self::classes), whose derivable entries count as well.
     pub derivable_classes: HashMap<QualName, Vec<QualName>>,
     /// Every instance in scope in the module: the ones it declares, and every one an
     /// import brought into it.
