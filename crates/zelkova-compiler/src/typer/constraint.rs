@@ -240,12 +240,12 @@ fn walk(term: &TypedTerm, out: &mut Constraints) {
             walk(false_branch, out);
         }
         TypedTermKind::Let { groups, body } => {
-            // The let expression has the body type.
+            // The let expression has the body type, and a mismatch is blamed at the body.
             out.equations.push(Constraint::new(
                 tpe.clone(),
                 body.tpe.clone(),
                 Reason::LetBody,
-                span,
+                body.span,
             ));
             // Each binder has the type of its value. An annotated one's binder is the
             // annotation's type, so the equations are the annotation's, declared side
