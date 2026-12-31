@@ -126,15 +126,13 @@ impl<'a> ClassTable<'a> {
     /// The classes of `module` and of each interface it was checked against, and every
     /// instance in scope in `module`: its own and the ones its imports brought.
     ///
-    /// An interface carries the signature of each class its module exposes, and of each
+    /// An interface carries the signature of each class its module exposes, of each
     /// unexposed class whose member an exposed class's derivations name
-    /// ([`Interface::derivation_classes`]). Any other class that no import exposes has no
-    /// signature here, and neither has the superclass of one that is, when its declaring
-    /// module is not imported. A superclass of a superclass is then left out of the givens
-    /// when the class in the middle has no signature here
-    /// ([`BUG-66`](https://github.com/fmonniot/zelkova-lang/blob/main/docs/tickets/bug-66.md)).
-    /// Whether a class is derivable is known for every class, because an interface lists
-    /// those it declares ([`Interface::derivable_classes`]).
+    /// ([`Interface::derivation_classes`]), and of every superclass of a class it exposes
+    /// ([`Interface::superclasses`]), so the superclasses of a class a constraint can name
+    /// here are followed all the way up. A class is derivable when its signature in any of
+    /// the three says so, or when its declaring module's interface lists it
+    /// ([`Interface::derivable_classes`]).
     pub(super) fn of(
         module: &'a CanonicalModule,
         interfaces: &'a HashMap<Name, Interface>,
@@ -142,6 +140,12 @@ impl<'a> ClassTable<'a> {
         let mut classes = HashMap::new();
         let mut derivable = HashSet::new();
         for interface in interfaces.values() {
+            for (name, signature) in &interface.superclasses {
+                if signature.derivable() {
+                    derivable.insert(name.clone());
+                }
+                classes.insert(name.clone(), signature);
+            }
             for (name, signature) in interface
                 .classes
                 .iter()
@@ -194,8 +198,9 @@ impl<'a> ClassTable<'a> {
         }
     }
 
-    /// The signature of `class`, when a module in reach exposes it, or publishes it for a
-    /// derivation that names one of its members.
+    /// The signature of `class`, when it is this module's own, or a module in reach exposes
+    /// it, publishes it for a derivation that names one of its members, or publishes it as
+    /// a superclass.
     pub(super) fn class(&self, class: &QualName) -> Option<&'a ClassSignature> {
         self.classes.get(class).copied()
     }

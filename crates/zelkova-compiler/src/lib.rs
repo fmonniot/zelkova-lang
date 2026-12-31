@@ -358,6 +358,16 @@ pub struct Interface {
     /// class names, for the same derived instance. Only the type checker reads it, so the
     /// class and its members cannot be named.
     pub derivation_classes: HashMap<Name, canonical::ClassSignature>,
+    /// Every superclass, transitively, of each class the module exposes, by its
+    /// declaration's name, whichever module declares it and whether or not any module
+    /// exposes it. A constraint on an exposed class [provides its
+    /// superclasses](https://francois.monniot.eu/zelkova-lang/spec/type-classes.html#superclasses), and reaching
+    /// one above a class the importer cannot name takes that class's signature.
+    ///
+    /// The type checker and canonicalization's check of a written context on a derived
+    /// instance read it for the superclasses of a class, and the type checker for whether a
+    /// class in it is derivable. It puts no class and no member in scope.
+    pub superclasses: HashMap<QualName, canonical::ClassSignature>,
     /// Every class the module declares and exposes, by name, with its members and the
     /// derivations it carries, which are what an importer writes a `derived` instance's
     /// members out of. A member is not in [`values`](Self::values): an importer reaches it
@@ -449,6 +459,7 @@ impl Interface {
             infix_functions: HashMap::new(),
             derivation_values: HashMap::new(),
             derivation_classes: HashMap::new(),
+            superclasses: HashMap::new(),
             classes: HashMap::new(),
             derivable_classes: HashSet::new(),
             instances: Vec::new(),

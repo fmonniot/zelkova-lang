@@ -817,7 +817,9 @@ pub(super) fn derive_all<'a>(
 /// Whether `context` provides `class` of `variable`: it writes that constraint, or one on
 /// the same variable for a class `class` is a superclass of, however many classes away.
 ///
-/// A class whose declaration is not in scope has no superclasses to follow here.
+/// A class `env` holds no signature for
+/// ([`class_signature`](RootEnvironment::class_signature)) has no superclasses to follow
+/// here.
 fn provides(
     env: &RootEnvironment,
     context: &[Constraint],

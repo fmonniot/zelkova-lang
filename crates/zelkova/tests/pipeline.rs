@@ -2537,6 +2537,7 @@ fn helper_interface() -> (Name, Interface) {
         infix_functions: HashMap::new(),
         derivation_values: HashMap::new(),
         derivation_classes: HashMap::new(),
+        superclasses: HashMap::new(),
         derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
@@ -3945,6 +3946,7 @@ fn basics_interface_with_plus() -> (Name, Interface) {
         infix_functions: HashMap::new(),
         derivation_values: HashMap::new(),
         derivation_classes: HashMap::new(),
+        superclasses: HashMap::new(),
         derivable_classes: HashSet::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
@@ -10487,6 +10489,304 @@ fn a_superclass_is_given_through_an_unexposed_class_a_derivation_names() {
     let errors = sharing_errors("derivation_superclass", main, other);
 
     assert!(errors.is_empty(), "got {:?}", errors);
+}
+
+/// `Sh`'s superclass `Middle` is one the module keeps to itself, and `Top` above it is
+/// exposed.
+const HIDDEN_MIDDLE: &str = indoc::indoc! {r#"
+    module Main exposing (Top, Sh)
+
+    class Top a where
+      top : a -> Bool
+
+    class Top a => Middle a where
+      middle : a -> Bool
+
+    class Middle a => Sh a where
+      sh : a -> a -> Bool
+"#};
+
+/// A superclass is given through a class no import exposes, and neither that class nor its
+/// member can be named for it.
+///
+/// Mutation-checked by dropping the `superclasses` of an interface from what
+/// `ClassTable::of` reads: `g` is missing a `Top` constraint.
+#[test]
+fn a_superclass_is_given_through_a_class_no_import_exposes() {
+    let other = indoc::indoc! {r#"
+        module Other exposing (g)
+
+        import Main exposing (Top, Sh)
+
+        g : Sh a => a -> Bool
+        g x =
+          top x
+    "#};
+
+    let errors = sharing_errors("hidden_superclass", HIDDEN_MIDDLE, other);
+
+    assert!(errors.is_empty(), "got {:?}", errors);
+
+    let other = indoc::indoc! {r#"
+        module Other exposing (g)
+
+        import Main exposing (Top, Sh)
+
+        member : ()
+        member =
+          middle ()
+
+        qualifiedMember : ()
+        qualifiedMember =
+          Main.middle ()
+
+        g : Main.Middle a => a -> ()
+        g _ =
+          ()
+    "#};
+
+    let errors = sharing_errors("hidden_superclass_names", HIDDEN_MIDDLE, other);
+
+    let mut missing: Vec<String> = sharing_canonical_errors(&errors, "Other")
+        .iter()
+        .map(|error| match error {
+            canonical::Error::VariableNotFound(name, _, _) => format!("value {}", name),
+            canonical::Error::ClassNotFound(name, _) => format!("class {}", name),
+            error => format!("{:?}", error),
+        })
+        .collect();
+    missing.sort();
+
+    assert_eq!(
+        missing,
+        vec![
+            "class Main.Middle",
+            "value Main.middle",
+            "value Other.middle"
+        ],
+    );
+}
+
+/// A superclass is given through two classes in a row that no import exposes.
+///
+/// Mutation-checked by following only the direct superclasses of the exposed classes in
+/// `canonical::Module::to_interface`: `g` is missing a `Top` constraint.
+#[test]
+fn a_superclass_is_given_through_a_chain_of_classes_no_import_exposes() {
+    let main = indoc::indoc! {r#"
+        module Main exposing (Top, Sh)
+
+        class Top a where
+          top : a -> Bool
+
+        class Top a => Lower a where
+          lower : a -> Bool
+
+        class Lower a => Upper a where
+          upper : a -> Bool
+
+        class Upper a => Sh a where
+          sh : a -> a -> Bool
+    "#};
+    let other = indoc::indoc! {r#"
+        module Other exposing (g)
+
+        import Main exposing (Top, Sh)
+
+        g : Sh a => a -> Bool
+        g x =
+          top x
+    "#};
+
+    let errors = sharing_errors("hidden_superclass_chain", main, other);
+
+    assert!(errors.is_empty(), "got {:?}", errors);
+}
+
+/// The context written on a derived instance provides a superclass through a class no
+/// import exposes.
+///
+/// Mutation-checked by not entering an interface's `superclasses` into the scope in
+/// `canonical::environment::process_import`: the context does not provide `Top a`.
+#[test]
+fn a_written_context_provides_a_superclass_through_a_class_no_import_exposes() {
+    let main = indoc::indoc! {r#"
+        module Main exposing (Top, Sh)
+
+        class Top a where
+          top : a -> a -> Bool
+
+          derived top
+            matched = True
+            differed _ _ = False
+            combine x y =
+              y
+
+        class Top a => Middle a where
+          middle : a -> Bool
+
+        class Middle a => Sh a where
+          sh : a -> a -> Bool
+    "#};
+    let other = indoc::indoc! {r#"
+        module Other exposing (Box)
+
+        import Main exposing (Top, Sh)
+
+        type Box a
+          = Box a
+
+        instance Sh a => Top (Box a) where
+          derived
+    "#};
+
+    let errors = sharing_errors("hidden_superclass_derived", main, other);
+
+    assert!(errors.is_empty(), "got {:?}", errors);
+}
+
+/// A build of the packages `lower`, `middle` and `app`, each depending on `std/core` and on
+/// the one before it, so that `app` cannot import a module of `lower`.
+fn three_packages(name: &str, files: [&str; 3]) -> std::path::PathBuf {
+    let build = fresh_build_dir(name);
+    let mut below: Option<&str> = None;
+    for (package, text) in ["lower", "middle", "app"].into_iter().zip(files) {
+        let mut manifest = format!(
+            "name = \"{}\"\nversion = \"0.1.0\"\nprivate-modules = []\n\n[dependencies.zelkova-core]\npath = \"{}\"\n\n",
+            package,
+            std_package_root().display()
+        );
+        if let Some(below) = below {
+            manifest.push_str(&format!(
+                "[dependencies.{below}]\npath = \"../{below}\"\n\n"
+            ));
+        }
+        manifest.push_str("[test-dependencies]\n");
+        let source = build.join(package).join("src");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(build.join(package).join("zelkova.toml"), manifest).unwrap();
+        let module = format!("{}{}.zel", package[..1].to_uppercase(), &package[1..]);
+        std::fs::write(source.join(module), text).unwrap();
+        below = Some(package);
+    }
+    build.join("app")
+}
+
+/// A superclass is given through a class declared in a package the module under check does
+/// not depend on, which it cannot import.
+///
+/// Mutation-checked twice, each on its own: by publishing no `superclasses` in
+/// `canonical::Module::to_interface`, and by looking up only the module's own classes
+/// there. `g` is missing a `Top` constraint.
+#[test]
+fn a_superclass_is_given_through_a_class_of_a_package_not_depended_on() {
+    let lower = indoc::indoc! {r#"
+        module Lower exposing (Top, Middle)
+
+        class Top a where
+          top : a -> Bool
+
+        class Top a => Middle a where
+          middle : a -> Bool
+
+        instance Top Bool where
+          top b =
+            b
+
+        instance Middle Bool where
+          middle b =
+            b
+    "#};
+    let middle = indoc::indoc! {r#"
+        module Middle exposing (Sh, useTop)
+
+        import Lower.Lower exposing (Top, Middle)
+
+        class Middle a => Sh a where
+          sh : a -> a -> Bool
+
+        instance Sh Bool where
+          sh x _ =
+            x
+
+        useTop : Top a => a -> Bool
+        useTop x =
+          top x
+    "#};
+    let app = indoc::indoc! {r#"
+        module App exposing (g, h)
+
+        import Middle.Middle exposing (Sh, useTop)
+
+        g : Sh a => a -> Bool
+        g x =
+          useTop x
+
+        h : Bool
+        h =
+          g True
+    "#};
+
+    let package = three_packages("superclass_across_packages", [lower, middle, app]);
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// A record is answered by the derivation of a superclass that is declared in a package
+/// the module under check does not depend on, and that no constraint there names.
+///
+/// Mutation-checked by not entering a class of `Interface::superclasses` into the
+/// derivable set in `ClassTable::of`: `Top` is reported to have no instance for the record.
+#[test]
+fn a_record_is_answered_by_the_derivation_of_a_superclass_of_a_package_not_depended_on() {
+    let lower = indoc::indoc! {r#"
+        module Lower exposing (Top)
+
+        class Top a where
+          top : a -> a -> Bool
+
+          derived top
+            matched = True
+            differed _ _ = False
+            combine x y =
+              y
+
+        instance Top Bool where
+          top x _ =
+            x
+    "#};
+    let middle = indoc::indoc! {r#"
+        module Middle exposing (Sh, useTop)
+
+        import Lower.Lower exposing (Top)
+
+        class Top a => Sh a where
+          sh : a -> a -> Bool
+
+        useTop : Top a => a -> Bool
+        useTop x =
+          top x x
+    "#};
+    let app = indoc::indoc! {r#"
+        module App exposing (h)
+
+        import Middle.Middle exposing (useTop)
+
+        h : Bool
+        h =
+          useTop { x = True }
+    "#};
+
+    let package = three_packages(
+        "superclass_derivation_across_packages",
+        [lower, middle, app],
+    );
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
 }
 
 /// The same four in a module of another package than the class's, and walked over a
