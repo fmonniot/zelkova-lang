@@ -4840,6 +4840,112 @@ fn a_declaration_with_a_self_tail_call_is_a_loop() {
     );
 }
 
+/// A function a `let` binds that calls itself in tail position is a loop, inside its `let`'s
+/// block and indented with it, whose temporaries are its own.
+///
+/// Mutation-checked by passing no `Looping` to `Emitter::function` in
+/// `Emitter::let_statements`: there is no `for` in the text.
+#[test]
+fn a_let_bound_function_with_a_self_tail_call_is_a_loop() {
+    let text = emitted(&format!(
+        indoc! {r#"
+            module Test exposing (count)
+
+            {}
+
+            count : Nat -> Nat
+            count n =
+              let
+                go acc m =
+                  case m of
+                    Zero ->
+                      acc
+
+                    Succ k ->
+                      go (Succ acc) k
+              in
+              go Zero n
+        "#},
+        NAT
+    ));
+
+    assert_eq!(
+        function_of(&text, "count"),
+        indoc! {r#"
+            function count(n) {
+              {
+                function go(acc, m) {
+                  let $next0, $next1;
+                  for (;; acc = $next0, m = $next1) {
+                    {
+                      const $scrutinee = m;
+                      if ($scrutinee.$ === "Zero") {
+                        {
+                          return acc;
+                        }
+                      } else {
+                        if ($scrutinee.$ === "Succ") {
+                          {
+                            const k = $scrutinee.a;
+                            $next0 = {$: "Succ", a: acc};
+                            $next1 = k;
+                            continue;
+                          }
+                        } else {
+                          return $abort("`count`'s case matched no branch");
+                        }
+                      }
+                    }
+                  }
+                }
+                return go($test_project$Test$Zero, n);
+              }
+            }
+        "#}
+    );
+}
+
+/// A function that takes nothing and calls itself in tail position is a loop of its own, and
+/// not a block its callers jump to. Such a call never ends where it is reached, so no test can
+/// run one to see that the stack holds.
+///
+/// Mutation-checked by dropping the `calls_itself` test ahead of `Emitter::jumping_let`: there
+/// is no `for` in the text.
+#[test]
+fn a_function_taking_nothing_that_calls_itself_is_a_loop() {
+    let text = emitted(&format!(
+        indoc! {r#"
+            module Test exposing (count)
+
+            {}
+
+            count : Nat -> Nat
+            count n =
+              let
+                go _ =
+                  case n of
+                    Zero ->
+                      go ()
+
+                    Succ k ->
+                      k
+              in
+              case n of
+                Zero ->
+                  go ()
+
+                Succ k ->
+                  count k
+        "#},
+        NAT
+    ));
+
+    let count = function_of(&text, "count");
+    let go = &count[position(count, "function go(")..];
+    assert!(go.contains("for (;;"), "got:\n{}", count);
+    assert!(!count.contains("$jump"), "got:\n{}", count);
+}
+
 /// A declaration with no marked call is emitted as it was before the loop existed: no `for`,
 /// no temporary. A self call that is an argument is not in tail position, so a declaration
 /// whose only self call is one has none.

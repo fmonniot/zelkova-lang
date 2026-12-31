@@ -411,7 +411,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | GEN-28 | task | — | closed 2026-12-26 | A companion module that throws as it loads does not abort naming its export |
 | GEN-29 | task | — | closed 2026-12-27 | A list crosses the JavaScript facade boundary as a `Cons` chain, not as an array |
 | GEN-30 | task | — | closed 2026-12-26 | A record walked by a function-answering derivation is an anonymous function the backend refuses |
-| [GEN-31](gen-31.md) | task | — | open | A `let`-bound function's self tail call uses stack |
+| GEN-31 | task | — | closed 2026-12-31 | A `let`-bound function's self tail call uses stack |
 | AST-1 | task | — | closed 2026-08-25 | Remove `Box<Vec<_>>` from the parser AST |
 | AST-2 | task | — | closed 2026-08-26 | Unify the tuple representation across the parser and canonical ASTs |
 | AST-3 | task | — | closed 2026-08-26 | Unify the typer's tuple representation with `Tuple<T>` |

@@ -1,0 +1,335 @@
+-- Functions a `let` binds that call themselves in tail position, each of which the backend turns
+-- into a loop of its own.
+module Locals exposing (..)
+
+import Basics exposing (..)
+import List exposing (List, (::))
+import Loops exposing (collect)
+
+
+sumTo : Int -> Int
+sumTo n =
+  let
+    go acc m =
+      if m == 0 then acc else go (acc + m) (m - 1)
+  in
+  go 0 n
+
+
+-- A loop of its own inside a declaration that is a loop.
+loopsInALoop : Int -> Int -> Int
+loopsInALoop acc n =
+  if n == 0 then
+    acc
+  else
+    let
+      go a m = if m == 0 then a else go (a + 1) (m - 1)
+    in
+    loopsInALoop (go acc (if n == 1 then 1000000 else 1)) (n - 1)
+
+
+-- The call of the declaration from inside `go` is a call.
+throughTheDeclaration : Int -> Int -> Int
+throughTheDeclaration acc n =
+  let
+    go m =
+      if m == 0 then acc else if m == 1 then throughTheDeclaration (acc + n) (n - 1) else go (m - 1)
+  in
+  if n == 0 then acc else go 3
+
+
+nestedLoops : Int -> Int
+nestedLoops n =
+  let
+    outer acc i =
+      let
+        inner a j = if j == 0 then a else inner (a + i) (j - 1)
+      in
+      if i == 0 then acc else outer (inner acc (if i == 1 then 1000000 else 3)) (i - 1)
+  in
+  outer 0 n
+
+
+-- The local function takes the declaration's name, a parameter's, and another local's.
+namedAsItsDeclaration : Int -> Int
+namedAsItsDeclaration n =
+  let
+    namedAsItsDeclaration acc m =
+      if m == 0 then acc else namedAsItsDeclaration (acc + 1) (m - 1)
+  in
+  namedAsItsDeclaration 0 n
+
+
+namedAsAParameter : Int -> Int
+namedAsAParameter n =
+  let
+    n m = if m == 0 then 7 else n (m - 1)
+  in
+  n 1000000
+
+
+namedAsAnOuterLocal : Int -> Int
+namedAsAnOuterLocal n =
+  let
+    go m = m + 100
+    other x =
+      let
+        go acc m = if m == 0 then acc else go (acc + 1) (m - 1)
+      in
+      go x 1000000
+  in
+  go (other n)
+
+
+-- A parameter, and a pattern's variable, of the function's own name is not the function.
+reboundByAParameter : Int -> Int
+reboundByAParameter n =
+  let
+    go go = if go == 0 then 1 else go - 1
+  in
+  go n
+
+
+reboundByAPattern : (Int -> Int) -> Int -> Int
+reboundByAPattern f n =
+  let
+    go m =
+      case (f, m) of
+        (_, 0) ->
+          0
+
+        (go, _) ->
+          go m
+  in
+  go n
+
+
+-- Each function keeps the values of the iteration that made it.
+localKeepers : Int -> List (Int -> Int)
+localKeepers count =
+  let
+    go n acc =
+      if n == 0 then
+        acc
+      else
+        let
+          tens = n * 10
+          keep x = x + tens + n
+        in
+        go (n - 1) (keep :: acc)
+  in
+  go count []
+
+
+keptByTheLoop : Int -> Int
+keptByTheLoop n =
+  collect 0 (localKeepers n)
+
+
+-- A parameter a lambda captures, with no `let` around it.
+lambdaKeepers : Int -> List (Int -> Int)
+lambdaKeepers count =
+  let
+    go n acc =
+      if n == 0 then acc else go (n - 1) ((\x -> x + n) :: acc)
+  in
+  go count []
+
+
+keptByALambda : Int -> Int
+keptByALambda n =
+  collect 0 (lambdaKeepers n)
+
+
+patterned : Int -> Int
+patterned n =
+  let
+    go (acc, m) step =
+      if m == 0 then acc else go (acc + step, m - 1) step
+  in
+  go (0, n) 2
+
+
+swapped : Int -> (Int, Int)
+swapped n =
+  let
+    go a b m = if m == 0 then (a, b) else go b a (m - 1)
+  in
+  go 1 2 n
+
+
+mutual : Int -> Int
+mutual n =
+  let
+    even m = if m == 0 then 1 else odd (m - 1)
+    odd m = if m == 0 then 0 else even (m - 1)
+  in
+  even n
+
+
+apply : (Int -> Int -> Int) -> Int -> Int
+apply f n =
+  f 0 n
+
+
+loopAndValue : Int -> (Int, Int, Int)
+loopAndValue n =
+  let
+    go acc m = if m == 0 then acc else go (acc + 1) (m - 1)
+    half = go 5
+  in
+  (go 0 n, apply go n, half n)
+
+
+clauses : Int -> Int
+clauses n =
+  let
+    go acc 0 = acc
+    go acc m = go (acc + 1) (m - 1)
+  in
+  go 0 n
+
+
+annotated : Int -> Int
+annotated n =
+  let
+    go : Int -> Int -> Int
+    go acc m = if m == 0 then acc else go (acc + 1) (m - 1)
+  in
+  go 0 n
+
+
+writtenAsALambda : Int -> Int
+writtenAsALambda n =
+  let
+    go acc = \m -> if m == 0 then acc else go (acc + 1) (m - 1)
+  in
+  go 0 n
+
+
+-- The call inside the lambda is a call: it runs when the lambda is applied.
+underALambda : Int -> Int
+underALambda n =
+  let
+    go m =
+      if m == 0 then 0 else (\k -> go k) (m - 1)
+  in
+  go n
+
+
+-- `k` takes nothing and calls `go` in tail position, so its call jumps to its body, which
+-- continues the loop of `go`.
+jumpInALoop : Int -> Int
+jumpInALoop n =
+  let
+    go acc m =
+      if m == 0 then
+        acc
+      else
+        let
+          k _ = go (acc + 1) (m - 1)
+        in
+        if m == 5 then k () else k ()
+  in
+  go 0 n
+
+
+-- A jump to a function that jumps on to another.
+jumpThroughAJump : Int -> Int
+jumpThroughAJump n =
+  let
+    go acc m =
+      if m == 0 then
+        acc
+      else
+        let
+          k _ = go (acc + 1) (m - 1)
+        in
+        let
+          h _ = k ()
+        in
+        h ()
+  in
+  go 0 n
+
+
+-- `k` calls itself, so it is a loop of its own and `go` is called from it.
+takesNothing : Int -> Int
+takesNothing n =
+  let
+    k _ = if n <= 0 then 0 else if n < 0 then k () else takesNothing (n - 1)
+  in
+  k ()
+
+
+-- A call of itself that never ends would overflow, so it is one that is not reached.
+takesNothingInALoop : Int -> Int -> Int
+takesNothingInALoop acc n =
+  if n == 0 then
+    acc
+  else
+    let
+      k _ = if acc < 0 then k () else acc + 1
+    in
+    takesNothingInALoop (k ()) (n - 1)
+
+
+-- A constrained function, an instance's member and a derivation, each with a loop of its own.
+repeatedly : Eq a => a -> a -> Int -> Int
+repeatedly x y n =
+  let
+    go acc m =
+      if m == 0 then acc else go (if x == y then acc + 1 else acc) (m - 1)
+  in
+  go 0 n
+
+
+repeatedAtTwoTypes : (Int, Int)
+repeatedAtTwoTypes =
+  (repeatedly 1 1 1000000, repeatedly True False 1000000)
+
+
+class Walks a where
+  walk : a -> Int -> Int
+
+  derived walk
+    atConstructor p n =
+      let
+        go acc m = if m == 0 then acc else go (acc + 1) (m - 1)
+      in
+      go 0 n
+
+    combine x y =
+      let
+        go f acc m = if m == 0 then f acc else go f (acc + 1) (m - 1)
+      in
+      \n -> go y (x n) 1000000
+
+
+instance Walks Int where
+  walk a n =
+    let
+      go acc m = if m == 0 then acc else go (acc + 1) (m - 1)
+    in
+    go a n
+
+
+type Unit
+  = Unit
+
+
+instance Walks Unit where
+  derived
+
+
+type Twice a
+  = Twice a a
+
+
+instance Walks a => Walks (Twice a) where
+  derived
+
+
+stepped : (Int, Int, Int)
+stepped =
+  (walk 1 1000000, walk Unit 1000000, walk (Twice 1 2) 1000000)

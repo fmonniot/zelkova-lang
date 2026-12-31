@@ -5,6 +5,7 @@ import Basics exposing (..)
 import Hashing exposing (..)
 import Lets exposing (..)
 import List exposing (List)
+import Locals exposing (..)
 import Loops exposing (..)
 import Maybe exposing (Maybe(..))
 import Shadows exposing (..)
@@ -226,3 +227,118 @@ aConstrainedFunctionsLetIsCopied =
 aCopysLoopRunsThroughALet : Test
 aCopysLoopRunsThroughALet =
   Test.equal (countEqual 3 3 0 1000000, countEqual True False 0 3) (1000000, 0)
+
+
+aLocalFunctionIsALoop : Test
+aLocalFunctionIsALoop =
+  Test.equal (sumTo 1000000) 500000500000
+
+
+aLocalLoopRunsInADeclarationsLoop : Test
+aLocalLoopRunsInADeclarationsLoop =
+  Test.equal (loopsInALoop 0 100000) 1099999
+
+
+aLocalFunctionCallsItsDeclaration : Test
+aLocalFunctionCallsItsDeclaration =
+  Test.equal (throughTheDeclaration 0 4) 10
+
+
+nestedLocalFunctionsEachLoop : Test
+nestedLocalFunctionsEachLoop =
+  Test.equal (nestedLoops 1000) 2501497
+
+
+aLoopIsNamedAsItsDeclaration : Test
+aLoopIsNamedAsItsDeclaration =
+  Test.equal (namedAsItsDeclaration 1000000) 1000000
+
+
+aLoopIsNamedAsAParameter : Test
+aLoopIsNamedAsAParameter =
+  Test.equal (namedAsAParameter 3) 7
+
+
+aLoopIsNamedAsAnOuterLocal : Test
+aLoopIsNamedAsAnOuterLocal =
+  Test.equal (namedAsAnOuterLocal 1) 1000101
+
+
+aParameterOfTheFunctionsNameIsNotTheFunction : Test
+aParameterOfTheFunctionsNameIsNotTheFunction =
+  Test.equal (reboundByAParameter 9, reboundByAPattern (\x -> x + 1) 3) (8, 4)
+
+
+aLocalLoopsFunctionsKeepTheirIteration : Test
+aLocalLoopsFunctionsKeepTheirIteration =
+  Test.equal (keptByTheLoop 3) 12023034
+
+
+aLocalLoopsLambdasKeepTheirIteration : Test
+aLocalLoopsLambdasKeepTheirIteration =
+  Test.equal (keptByALambda 3) 2003004
+
+
+aLocalLoopTakesAPattern : Test
+aLocalLoopTakesAPattern =
+  Test.equal (patterned 1000000) 2000000
+
+
+aLocalLoopSwapsItsArguments : Test
+aLocalLoopSwapsItsArguments =
+  Test.equal (swapped 1000001) (2, 1)
+
+
+localFunctionsCallEachOther : Test
+localFunctionsCallEachOther =
+  Test.equal (mutual 100, mutual 7) (1, 0)
+
+
+aLocalLoopIsAlsoAValue : Test
+aLocalLoopIsAlsoAValue =
+  Test.equal (loopAndValue 1000000) (1000000, 1000000, 1000005)
+
+
+aLocalFunctionOfSeveralClausesIsALoop : Test
+aLocalFunctionOfSeveralClausesIsALoop =
+  Test.equal (clauses 1000000) 1000000
+
+
+anAnnotatedLocalFunctionIsALoop : Test
+anAnnotatedLocalFunctionIsALoop =
+  Test.equal (annotated 1000000) 1000000
+
+
+aParameterWrittenAsALambdaIsOne : Test
+aParameterWrittenAsALambdaIsOne =
+  Test.equal (writtenAsALambda 1000000) 1000000
+
+
+aCallUnderALambdaIsACall : Test
+aCallUnderALambdaIsACall =
+  Test.equal (underALambda 100) 0
+
+
+aJumpRunsInALocalLoop : Test
+aJumpRunsInALocalLoop =
+  Test.equal (jumpInALoop 1000000) 1000000
+
+
+aFunctionTakingNothingCallsItself : Test
+aFunctionTakingNothingCallsItself =
+  Test.equal (takesNothing 10, takesNothingInALoop 0 1000000) (0, 1000000)
+
+
+aConstrainedFunctionsLocalLoopIsCopied : Test
+aConstrainedFunctionsLocalLoopIsCopied =
+  Test.equal repeatedAtTwoTypes (1000000, 0)
+
+
+instancesAndDerivationsLoopLocally : Test
+instancesAndDerivationsLoopLocally =
+  Test.equal stepped (1000001, 1000000, 3000003)
+
+
+aJumpThroughAJumpRunsInALocalLoop : Test
+aJumpThroughAJumpRunsInALocalLoop =
+  Test.equal (jumpThroughAJump 1000000) 1000000

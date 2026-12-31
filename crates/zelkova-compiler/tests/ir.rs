@@ -4835,10 +4835,8 @@ fn the_body_of_a_let_in_tail_position_is_a_self_tail_call() {
 /// would leave `go`'s frame for `count`'s. The `let` binding written with a parameter is a
 /// `Fun` in the binding's value, which is how the walk reaches a `Fun` today.
 ///
-/// Mutation-checked by passing `tail` instead of `false` to both a `Fun`'s body and a `let`
-/// binding's value in `Walk::term`: `count acc x` is marked. Either change alone leaves it
-/// green, since each rule hides the other's mistake for a binding written this way: the
-/// `let` arm already hands the `Fun` a false bit, and the `Fun` arm already hands its body one.
+/// Mutation-checked by setting `declaration` in the scope `Walk::function` walks a binding's
+/// body with: `count acc x` is marked.
 #[test]
 fn a_self_call_inside_a_let_bound_function_is_not_a_self_tail_call() {
     let marked = marked_in(
@@ -4862,8 +4860,8 @@ fn a_self_call_inside_a_let_bound_function_is_not_a_self_tail_call() {
 /// that reaches it. A call of it that is an operand is not marked, and neither is a call of
 /// another binding of its name.
 ///
-/// Mutation-checked in `tail.rs` by dropping the push onto `targets` (no call of `go` is marked)
-/// and by answering no name bound again in `without` (`go ()` under the pattern `go` is marked).
+/// Mutation-checked in `tail.rs` by dropping the push onto `jumps` (no call of `go` is marked)
+/// and by keeping every `jumps` in `Scope::without` (`go ()` under the pattern `go` is marked).
 #[test]
 fn a_call_of_a_let_bound_function_that_takes_nothing_is_marked_where_its_body_holds_a_self_call() {
     let marked = marked_in(
@@ -4897,7 +4895,7 @@ fn a_call_of_a_let_bound_function_that_takes_nothing_is_marked_where_its_body_ho
 
 /// A call of a `let`-bound function whose body holds no self tail call is an ordinary call.
 ///
-/// Mutation-checked by pushing onto `targets` whatever `Walk::term` answers for the function's
+/// Mutation-checked by setting `jumped_to` whatever `Walk::term` answers for the function's
 /// body: `go ()` is marked.
 #[test]
 fn a_call_of_a_let_bound_function_with_no_self_call_is_not_marked() {
@@ -4915,6 +4913,177 @@ fn a_call_of_a_let_bound_function_with_no_self_call_is_not_marked() {
     );
 
     assert_eq!(marked, Vec::<String>::new());
+}
+
+/// A function a `let` binds that calls itself in tail position is marked, whether or not its
+/// declaration is. The declaration's own call is marked beside it, and the two are told apart
+/// by the head's name.
+///
+/// Mutation-checked by giving `Walk::function`'s scope no `local`: `go`'s call is not marked.
+#[test]
+fn a_let_bound_functions_call_to_itself_is_a_self_tail_call() {
+    let marked = marked_in(
+        indoc! {"
+            count : Nat -> Nat -> Nat
+            count acc n =
+              let
+                go a m =
+                  case m of
+                    Zero ->
+                      count a m
+
+                    Succ k ->
+                      go (Succ a) k
+              in
+              case n of
+                Zero ->
+                  go acc n
+
+                Succ k ->
+                  count (go acc k) k
+        "},
+        "count",
+    );
+
+    assert_eq!(
+        marked,
+        vec![
+            "go (Succ a) k".to_string(),
+            "count (go acc k) k".to_string()
+        ]
+    );
+}
+
+/// The walk starts again at each function a `let` binds, however deep: each of two nested
+/// loops marks its own call, and a call of the outer one from the inner one is a call.
+///
+/// Mutation-checked by giving the scope of `Walk::function` to the bindings inside it: `outer
+/// b` is marked.
+#[test]
+fn nested_let_bound_functions_each_mark_their_own_calls() {
+    let marked = marked_in(
+        indoc! {"
+            count : Nat -> Nat
+            count n =
+              let
+                outer a =
+                  let
+                    inner b =
+                      case b of
+                        Zero ->
+                          outer b
+
+                        Succ k ->
+                          inner k
+                  in
+                  outer (inner a)
+              in
+              outer n
+        "},
+        "count",
+    );
+
+    assert_eq!(
+        marked,
+        vec!["inner k".to_string(), "outer (inner a)".to_string()]
+    );
+}
+
+/// A call of the function's name is not marked where the name is bound again, by a parameter
+/// or by a pattern, inside a lambda, or where it calls another binding of the `let`.
+///
+/// Mutation-checked in `tail.rs`: by making `local` `Some` whatever the parameters are (`go k`
+/// under the parameter `go` is marked), by keeping `local` in `Scope::without` (`again k`
+/// under the pattern `again` is marked). `lambda k` stands in a lambda that is applied, and
+/// `odd k` calls another binding.
+#[test]
+fn a_call_that_is_not_to_the_let_bound_function_is_not_marked() {
+    let marked = marked_in(
+        indoc! {"
+            count : (Nat -> Nat) -> Nat -> Nat
+            count f n =
+              let
+                go go =
+                  go n
+
+                again k =
+                  case f of
+                    again ->
+                      again k
+
+                lambda m =
+                  (\\k -> lambda k) m
+
+                even k =
+                  odd k
+
+                odd k =
+                  even k
+              in
+              go f
+        "},
+        "count",
+    );
+
+    assert_eq!(marked, Vec::<String>::new());
+}
+
+/// A function that takes nothing and calls itself in tail position is a loop of its own: the
+/// call of it from around it is not a jump, and its call of the declaration is a call.
+///
+/// Mutation-checked by walking such a binding only as a candidate, without the second walk:
+/// `count k` and `go ()` in the body of the `let` are marked too.
+#[test]
+fn a_function_taking_nothing_that_calls_itself_is_not_jumped_to() {
+    let marked = marked_in(
+        indoc! {"
+            count : Nat -> Nat
+            count n =
+              let
+                go _ =
+                  case n of
+                    Zero ->
+                      go ()
+
+                    Succ k ->
+                      count k
+              in
+              go ()
+        "},
+        "count",
+    );
+
+    assert_eq!(marked, vec!["go ()".to_string()]);
+}
+
+/// A function that takes nothing, bound in tail position of a `let`-bound function, is jumped
+/// to from it as from a declaration.
+///
+/// Mutation-checked by walking such a binding with `Walk::function` whatever `local` is: only
+/// nothing is marked.
+#[test]
+fn a_let_bound_function_that_takes_nothing_is_jumped_to_from_a_let_bound_function() {
+    let marked = marked_in(
+        indoc! {"
+            count : Nat -> Nat
+            count n =
+              let
+                go m =
+                  let
+                    next _ =
+                      go (Succ m)
+                  in
+                  next ()
+              in
+              go n
+        "},
+        "count",
+    );
+
+    assert_eq!(
+        marked,
+        vec!["go (Succ m)".to_string(), "next ()".to_string()]
+    );
 }
 
 /// A call through an operator bound to the enclosing declaration is a saturated call to that
@@ -6400,7 +6569,7 @@ fn a_member_copys_call_to_itself_is_a_self_tail_call() {
 /// itself in tail position through its last argument: the calls that reach the rest are marked, and
 /// so is the call to itself at the end of it, which is written in each branch.
 ///
-/// Mutation-checked by dropping the push onto `targets` in `tail.rs`: no call is marked, since
+/// Mutation-checked by dropping the push onto `jumps` in `tail.rs`: no call is marked, since
 /// every one of them is in a function a `let` binds or reaches one.
 #[test]
 fn a_derived_member_that_names_the_rest_twice_still_calls_itself_in_tail_position() {

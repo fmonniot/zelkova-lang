@@ -394,6 +394,8 @@
 //!   with no variable, `_` alone apart, has one `const` that is the value again,
 //!   `const $let2 = $let1;`. Nothing is tested, because canonicalization has rejected a
 //!   pattern that can fail.
+//! - **A function that calls itself in tail position** is a loop, written as a declaration's
+//!   is (`Emitter::function`).
 //! - **A function of no arguments that a tail call jumps to**, which the
 //!   `ir::tail` module's doc comment is the account of, is a labelled
 //!   block and the function's body after it, and no function unless something else names it
@@ -440,7 +442,7 @@ use std::path::PathBuf;
 use zelkova_compiler::canonical::{self, ExportType, Exports, HeadName, Value};
 use zelkova_compiler::ir::{
     self, CaseForm, Decision, Item, LiteralValue, Occurrence, Outcome, ReferenceKind, Saturation,
-    Step, TypedLetTerm, TypedTerm, TypedTermKind, decision_tree,
+    Step, TypedLetTerm, TypedTerm, TypedTermKind, decision_tree, local_function,
 };
 use zelkova_compiler::name::{Name, QualName};
 use zelkova_compiler::source::files::SourceFileId;
@@ -884,7 +886,7 @@ const RESERVED: &[&str] = &[
 ///   is handed, and the names a boundary
 ///   check binds — `$returned`, the value a companion handed back; `$thrown`, the value
 ///   a function's companion threw; `$argument0`, `$argument1`, … for a parameter whose lists
-///   are converted, by its place; in a declaration emitted as a loop, `$next0`, `$next1`, …
+///   are converted, by its place; in a function emitted as a loop, `$next0`, `$next1`, …
 ///   ([`next_argument`]), one per parameter, and, when its body holds a lambda, `$loop0`,
 ///   `$loop1`, … ([`loop_parameter`]), one per parameter too; and, inside a union predicate or
 ///   conversion, `$v0`, `$v1`, … for the value and `$p0`, `$p1`, … for the predicates or the
@@ -1617,6 +1619,7 @@ pub fn emit(
         errors,
         declaration: None,
         loop_parameters: 0,
+        loop_function: None,
         labels: Vec::new(),
         read: BTreeSet::new(),
         locals: HashMap::new(),
@@ -2691,11 +2694,14 @@ struct Emitter {
     errors: Vec<Error>,
     /// The declaration being emitted, which an [`Error::Unsupported`] names.
     declaration: Option<Name>,
-    /// How many parameters the loop of the declaration being emitted reassigns, which is how
+    /// How many parameters the loop of the function being emitted reassigns, which is how
     /// many arguments a marked call has to supply to be a `continue` (see
-    /// [`Emitter::binding`]). Nought outside a declaration that loops.
+    /// [`Emitter::function`]). Nought outside a function that loops.
     loop_parameters: usize,
-    /// The labelled blocks being written inside the loop, outermost first
+    /// The `let`-bound function the loop being written is of, or `None` where it is a
+    /// declaration's or there is no loop.
+    loop_function: Option<String>,
+    /// The labelled blocks being written in the function being emitted, outermost first
     /// ([`Emitter::jumping_let`]).
     labels: Vec<Label>,
     /// The names of the locals the emitted text has read or called.
@@ -2708,6 +2714,14 @@ struct Emitter {
     /// The declarations of this module that the emitted text reads by their second name
     /// ([`Emitter::top_level`]).
     hidden: BTreeSet<Name>,
+}
+
+/// The function a loop is written for.
+#[derive(Clone)]
+enum Looping {
+    Declaration,
+    /// The function a `let` binds to this name.
+    Local(String),
 }
 
 /// A labelled block being written, which a marked call of `function` breaks out of.
@@ -2829,6 +2843,13 @@ impl Emitter {
     /// accessor captures nothing, and a constructor used as a value takes arguments of its
     /// own. A function a `let` binds is counted with the lambdas, since the IR holds it as
     /// one, and the immediately invoked function of a `let` runs before the iteration ends.
+    ///
+    /// # A function a `let` binds
+    ///
+    /// A `let`-bound function whose body holds a marked call of itself is emitted as the same
+    /// loop, by [`Emitter::function`], inside the block of its `let`. It is a JavaScript
+    /// function of its own, so its temporaries and its `$loop0`, `$loop1`, … may repeat the
+    /// names of a loop around it, and a `continue` in it is for its own loop.
     fn binding(
         &mut self,
         item: Item,
@@ -2843,32 +2864,68 @@ impl Emitter {
             return;
         }
 
-        let parameters: Vec<String> = body
+        let parameters: Vec<&str> = body
             .parameters
             .iter()
-            .enumerate()
-            .map(|(position, parameter)| parameter_name(position, &parameter.name))
+            .map(|parameter| parameter.name.as_str())
             .collect();
         let locals = body
             .parameters
             .iter()
             .map(|parameter| (parameter.name.clone(), None))
             .collect();
+        let looping = has_tail_call(&body.expression).then_some(Looping::Declaration);
 
-        if !has_tail_call(&body.expression) {
-            let statements = self.scoped(locals, |emitter| emitter.returned(&body.expression, 1));
-            functions.push(format!(
-                "function {}({}) {{\n{}\n}}",
+        functions.push(self.scoped(locals, |emitter| {
+            emitter.function(name, &parameters, &body.expression, looping, 0)
+        }));
+    }
+
+    /// The text of the JavaScript function `name` at `depth` levels of two spaces, of the
+    /// parameters the source names and the body `body`: a declaration's, or a `let`-bound
+    /// function's. The caller puts the parameters in scope. `looping` says that the body
+    /// holds a marked call of this function, and which kind of function it is; the loop is
+    /// the one [`Emitter::binding`] describes.
+    fn function(
+        &mut self,
+        name: &str,
+        source: &[&str],
+        body: &TypedTerm,
+        looping: Option<Looping>,
+        depth: usize,
+    ) -> String {
+        let pad = "  ".repeat(depth);
+        let parameters: Vec<String> = source
+            .iter()
+            .enumerate()
+            .map(|(position, parameter)| parameter_name(position, parameter))
+            .collect();
+
+        // A JavaScript function of its own: no `continue` and no `break` crosses into it.
+        let (loop_parameters, loop_function) = match &looping {
+            None => (0, None),
+            Some(Looping::Declaration) => (parameters.len(), None),
+            Some(Looping::Local(function)) => (parameters.len(), Some(function.clone())),
+        };
+        let outer_parameters = std::mem::replace(&mut self.loop_parameters, loop_parameters);
+        let outer_function = std::mem::replace(&mut self.loop_function, loop_function);
+        let outer_labels = std::mem::take(&mut self.labels);
+        let statements = match looping {
+            None => self.returned(body, depth + 1),
+            Some(_) => self.tail(body, depth + 2),
+        };
+        self.loop_parameters = outer_parameters;
+        self.loop_function = outer_function;
+        self.labels = outer_labels;
+
+        if looping.is_none() {
+            return format!(
+                "{pad}function {}({}) {{\n{}\n{pad}}}",
                 name,
                 parameters.join(", "),
                 statements
-            ));
-            return;
+            );
         }
-
-        let outer = std::mem::replace(&mut self.loop_parameters, parameters.len());
-        let statements = self.scoped(locals, |emitter| emitter.tail(&body.expression, 2));
-        self.loop_parameters = outer;
 
         let temporaries: Vec<String> = (0..parameters.len()).map(next_argument).collect();
         let assign = |to: &[String], from: &[String]| {
@@ -2880,27 +2937,27 @@ impl Emitter {
             assignments.join(", ")
         };
         // What the function takes and the loop reassigns, and what opens each iteration.
-        let (reassigned, opening) = if holds_lambda(&body.expression) {
+        let (reassigned, opening) = if holds_lambda(body) {
             let reassigned: Vec<String> = (0..parameters.len()).map(loop_parameter).collect();
-            let opening = format!("    const {};\n", assign(&parameters, &reassigned));
+            let opening = format!("{pad}    const {};\n", assign(&parameters, &reassigned));
             (reassigned, opening)
         } else {
             (parameters, String::new())
         };
-        functions.push(format!(
-            "function {}({}) {{\n  let {};\n  for (;; {}) {{\n{}{}\n  }}\n}}",
+        format!(
+            "{pad}function {}({}) {{\n{pad}  let {};\n{pad}  for (;; {}) {{\n{}{}\n{pad}  }}\n{pad}}}",
             name,
             reassigned.join(", "),
             temporaries.join(", "),
             assign(&reassigned, &temporaries),
             opening,
             statements
-        ));
+        )
     }
 
-    /// `term`, which is in tail position of a declaration that loops, as the statements of
+    /// `term`, which is in tail position of a function that loops, as the statements of
     /// the loop body at `depth` levels of two spaces: each path through them ends in a
-    /// `return` of the declaration's value or in a marked call's `continue`.
+    /// `return` of the function's value or in a marked call's `continue`.
     ///
     /// A term with no marked call in it is what [`Emitter::returned`] makes of it, however it
     /// is built, so an arm that never calls the declaration is emitted as it would be with no
@@ -2988,6 +3045,7 @@ impl Emitter {
             && let (parameters, value) = local_function(&binding.value)
             && parameters == ["_"]
             && has_tail_call(value)
+            && !calls_itself(value, &binding.binder.name)
         {
             return self.jumping_let(&binding.binder.name, value, body, depth);
         }
@@ -3021,16 +3079,11 @@ impl Emitter {
                     .iter()
                     .map(|parameter| (parameter.to_string(), None))
                     .collect();
-                let body = emitter.scoped(shadowed, |emitter| emitter.returned(value, depth + 1));
-                let parameters: Vec<String> = parameters
-                    .iter()
-                    .enumerate()
-                    .map(|(position, parameter)| parameter_name(position, parameter))
-                    .collect();
-                functions.push(format!(
-                    "{pad}function {name}({}) {{\n{body}\n{pad}}}",
-                    parameters.join(", ")
-                ));
+                let looping = calls_itself(value, &binding.binder.name)
+                    .then(|| Looping::Local(binding.binder.name.clone()));
+                functions.push(emitter.scoped(shadowed, |emitter| {
+                    emitter.function(&name, &parameters, value, looping, depth)
+                }));
             }
 
             let mut statements = functions;
@@ -3056,7 +3109,8 @@ impl Emitter {
     ///
     /// Both are written by [`Emitter::tail`]: every path of the labelled block that does not
     /// `break` out of it `return`s or `continue`s, so the function's body is reached by those
-    /// calls alone, and a marked call in it still reaches the loop. With no such call there is
+    /// calls alone, and a marked call in it still reaches the loop of the function the `let`
+    /// is written in. With no such call there is
     /// neither the label nor that body. Labels nest and a label is not a binding, so the count of
     /// the ones open is enough to name each. A use of the function that is not a jump needs the
     /// function, which is then declared ahead of them, as it is where nothing jumps to it.
@@ -3200,8 +3254,8 @@ impl Emitter {
     /// the mark does not allow — is emitted as the call it is, so that a disagreement
     /// between the two passes costs the stack and not the answer.
     ///
-    /// A marked call of a function a `let` binds is a `break` out of the block that function's
-    /// body follows ([`Emitter::jumping_let`]).
+    /// A marked call of a function a `let` binds that is jumped to is a `break` out of the
+    /// block that function's body follows ([`Emitter::jumping_let`]).
     fn tail_call(&mut self, term: &TypedTerm, depth: usize) -> String {
         let pad = "  ".repeat(depth);
 
@@ -3220,13 +3274,13 @@ impl Emitter {
                 .labels
                 .iter_mut()
                 .rfind(|label| label.function == reference.name);
-            return match label {
-                Some(label) => {
-                    label.reached = true;
-                    format!("{}break {};", pad, label.name)
-                }
-                None => format!("{}return {};", pad, self.expression(term)),
-            };
+            if let Some(label) = label {
+                label.reached = true;
+                return format!("{}break {};", pad, label.name);
+            }
+            if self.loop_function.as_ref() != Some(&reference.name) {
+                return format!("{}return {};", pad, self.expression(term));
+            }
         }
 
         if arguments.len() != self.loop_parameters {
@@ -3847,7 +3901,7 @@ impl Emitter {
         )
     }
 
-    /// A `case … of` in tail position of a declaration that loops, holding a marked call, as
+    /// A `case … of` in tail position of a function that loops, holding a marked call, as
     /// the statements [`Emitter::tail`] returns: the same tree [`Emitter::case_expression`]
     /// walks, in a block of its own at `depth`, with each leaf's body emitted by
     /// [`Emitter::tail`] in place of a `return` of an expression. There is no arrow function
@@ -4031,28 +4085,6 @@ fn loop_parameter(position: usize) -> String {
     format!("$loop{}", position)
 }
 
-/// The parameters and the body a `let` binding's `value` is emitted as a function of, and no
-/// parameters for a value that is not a function: the source names of the [`Fun`]s the value
-/// begins with, whether the binding wrote them as parameters or as a lambda's.
-///
-/// [`Fun`]: ir::TypedTermKind::Fun
-///
-/// It stops ahead of a name that is already a parameter, since a JavaScript function's may not
-/// repeat: `f x = \x -> x` is a function of one parameter that answers with a lambda.
-fn local_function(value: &TypedTerm) -> (Vec<&str>, &TypedTerm) {
-    let mut parameters: Vec<&str> = Vec::new();
-    let mut rest = value;
-    while let TypedTermKind::Fun { param, body } = &rest.kind {
-        let name = param.name.as_str();
-        if name != "_" && parameters.contains(&name) {
-            break;
-        }
-        parameters.push(name);
-        rest = body;
-    }
-    (parameters, rest)
-}
-
 /// Whether `term` holds a function value written as one, an [`ir::TypedTermKind::Fun`], at
 /// any depth.
 fn holds_lambda(term: &TypedTerm) -> bool {
@@ -4098,7 +4130,7 @@ fn holds_lambda(term: &TypedTerm) -> bool {
 /// only ever set in tail position, which is reached from the body through an `if`'s arms, a
 /// `case`'s branch bodies and the expression after `in` of a `let`, so those are the positions
 /// read here. The body of a function a `let` binds can hold a mark too, and is not one of them:
-/// [`Emitter::jumping_let`] asks about it on its own.
+/// [`Emitter::let_statements`] asks about it on its own.
 fn has_tail_call(term: &TypedTerm) -> bool {
     match &term.kind {
         TypedTermKind::Apply { self_tail_call, .. } => *self_tail_call,
@@ -4112,6 +4144,93 @@ fn has_tail_call(term: &TypedTerm) -> bool {
         }
         TypedTermKind::Let { body, .. } => has_tail_call(body),
         _ => false,
+    }
+}
+
+/// Whether `term`, the body of the function a `let` binds to `name` or a part of it in tail
+/// position, holds a marked call that is of that function, written on the path or in the body
+/// of a function taking nothing that the path jumps to.
+fn calls_itself(term: &TypedTerm, name: &str) -> bool {
+    marked_locals(term).contains(name)
+}
+
+/// The `let`-bound functions from around `term` that its marked calls name, in the positions
+/// [`has_tail_call`] reads. A marked call of a function taking nothing that `term` binds is a
+/// jump, and stands for the marked calls of that function's body. A name `term` binds again
+/// is another function, so its calls are left out.
+fn marked_locals(term: &TypedTerm) -> BTreeSet<&str> {
+    match &term.kind {
+        TypedTermKind::Apply {
+            fun,
+            self_tail_call: true,
+            ..
+        } => {
+            let mut head = fun;
+            while let TypedTermKind::Apply { fun, .. } = &head.kind {
+                head = fun;
+            }
+            match &head.kind {
+                TypedTermKind::Identifier { reference, .. }
+                    if reference.kind == ReferenceKind::Local =>
+                {
+                    BTreeSet::from([reference.name.as_str()])
+                }
+                _ => BTreeSet::new(),
+            }
+        }
+        TypedTermKind::If {
+            true_branch,
+            false_branch,
+            ..
+        } => {
+            let mut names = marked_locals(true_branch);
+            names.extend(marked_locals(false_branch));
+            names
+        }
+        TypedTermKind::Case { branches, .. } => branches
+            .iter()
+            .flat_map(|(pattern, body)| {
+                marked_locals(body)
+                    .into_iter()
+                    .filter(|name| !binds(pattern, name))
+            })
+            .collect(),
+        TypedTermKind::Let { groups, body } => {
+            let mut names = marked_locals(body);
+            let bindings: Vec<&TypedLetTerm> = groups.iter().flatten().collect();
+            if let [binding] = bindings.as_slice()
+                && names.contains(binding.binder.name.as_str())
+            {
+                let (parameters, value) = local_function(&binding.value);
+                if parameters == ["_"] {
+                    names.extend(marked_locals(value));
+                }
+            }
+            for binding in bindings {
+                names.remove(binding.binder.name.as_str());
+            }
+            names
+        }
+        _ => BTreeSet::new(),
+    }
+}
+
+/// Whether `pattern` binds `name`.
+fn binds(pattern: &ir::TermPattern, name: &str) -> bool {
+    match &pattern.kind {
+        ir::TermPatternKind::Bind(bound) => bound == name,
+        ir::TermPatternKind::Constructor { args, .. } | ir::TermPatternKind::Hole { args } => {
+            args.iter().any(|arg| binds(&arg.pattern, name))
+        }
+        ir::TermPatternKind::Tuple { elements } => {
+            elements.iter().any(|element| binds(&element.pattern, name))
+        }
+        ir::TermPatternKind::Record { fields } => {
+            fields.iter().any(|field| binds(&field.value.pattern, name))
+        }
+        ir::TermPatternKind::Anything
+        | ir::TermPatternKind::Unit
+        | ir::TermPatternKind::Literal { .. } => false,
     }
 }
 

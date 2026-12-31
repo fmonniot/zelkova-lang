@@ -543,9 +543,6 @@ add left right =
   go left right
 ```
 
-**Known gap:** the block above should run in constant stack, and uses stack proportional to
-`right`. [`docs/tickets/gen-31.md`](../tickets/gen-31.md) tracks it.
-
 The guarantee covers a call to the function the call is written in, the innermost one where
 functions nest: a call to a declaration from inside a function its own `let` binds is not a call
 to itself, and neither is one from inside a lambda. An instance's binding is
