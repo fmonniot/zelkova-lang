@@ -263,6 +263,15 @@ impl Reason {
         )
     }
 
+    /// Whether the text of a constraint with this reason gives its type by what is written
+    /// in it, so that a failure inside that text is not explained by it: a branch does not
+    /// say what the types inside it are. An `if` condition and an application do: the text
+    /// is what requires the type, and a failure inside `if x + 1 then ..` is explained by
+    /// the condition.
+    fn gives_type_by_content(&self) -> bool {
+        self.passes_through() || matches!(self, Reason::TupleElements | Reason::RecordFields)
+    }
+
     /// What goes under the caret when this reason is not the failure itself but the
     /// explanation for one side of it — see [`Origin::explanation`].
     ///
@@ -370,10 +379,12 @@ impl Reason {
 /// One piece of source text, and why it required a type: the answer to "where did
 /// this type come from".
 ///
-/// Deliberately flat — no chain. A cause names the constraint that *introduced* a
+/// Deliberately flat — no chain. A cause aims to name the constraint that *introduced* a
 /// type rather than one that relayed it, and that is arranged as the cause is built, by
-/// `Origin::cause_of`, or when a variable that was only linked is given its type, by
-/// `Solution::rewrite`, rather than by walking a chain afterwards.
+/// `Origin::cause_of` and `unifier::unify_variable`, or when a variable that was only
+/// linked is given its type, by `Solution::rewrite`, rather than by walking a chain
+/// afterwards. A link that is never given a type through `rewrite`, and a part of a
+/// compound type, can still carry the cause of a constraint that introduced no type.
 // No `Eq`: `NodeSpan`'s `PartialEq` is deliberately blind (see its documentation), so
 // equality here is a claim about the reason and not about the position.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -387,6 +398,11 @@ pub struct Cause {
     /// the rule note is read off it ([`rule`](Self::rule)), and its text is the one the
     /// type was supplied to ([`explains_beside`](Self::explains_beside)).
     link: Option<(Reason, NodeSpan)>,
+    /// Whether this is the cause of a [bare link](Solution::is_bare_link) that rewrote
+    /// the side of a constraint, or of a type solved from such a side. A link brought no
+    /// type in, so a type read off the side is not credited to it
+    /// (`unifier::unify_variable`).
+    untyped: bool,
 }
 
 impl Cause {
@@ -407,7 +423,11 @@ impl Cause {
     ///   further in, as in `if c then 2 else idc Red`, is labelled.
     fn explains_beside(&self, primary: Span<BytePos>) -> Option<Span<BytePos>> {
         let span = self.span.span()?;
-        let holds_the_failure = span.start.0 <= primary.start.0 && primary.end.0 <= span.end.0;
+        let holds_the_failure = if self.reason.gives_type_by_content() {
+            span.start.0 <= primary.start.0 && primary.end.0 <= span.end.0
+        } else {
+            span == primary
+        };
         let failed_whole = self.link.and_then(|(_, link)| link.span()) == Some(primary);
 
         (!holds_the_failure && !failed_whole).then_some(span)
@@ -435,7 +455,7 @@ pub struct Origin {
     /// The source text this constraint is about. A failure here draws its caret at
     /// this span.
     pub span: NodeSpan,
-    /// The constraint whose solution first rewrote the left type, if any.
+    /// The cause of the first solution to rewrite the left type, if any.
     ///
     /// `unify` solves a constraint by substituting a type for a variable and then
     /// applying that substitution to every constraint left. Once that has happened,
@@ -444,9 +464,10 @@ pub struct Origin {
     /// annotation two lines up" — and it is what the secondary label of a type error
     /// renders.
     ///
-    /// The *first* rewrite is kept and later ones are dropped: the first substitution
-    /// to reach a side is the one that brought a foreign type into it, and later ones
-    /// only rewrite what is already there.
+    /// The *first* rewrite is kept and later ones are dropped, since later ones only
+    /// rewrite what is already there. A first solution that is a bare link brought no
+    /// type in: its cause is kept for the rule note, and marked so that a type read off
+    /// this side is not credited to it (`Cause::untyped`).
     left_from: Option<Cause>,
     /// The same, for the right type.
     right_from: Option<Cause>,
@@ -474,6 +495,7 @@ impl Origin {
             reason: self.reason,
             span: self.span,
             link: None,
+            untyped: false,
         }
     }
 
@@ -4790,17 +4812,23 @@ struct Solution {
 }
 
 impl Solution {
+    /// Whether the type is a flexible variable and no other, solved by a constraint that
+    /// only [passes a type on](Reason::passes_through): a link that brings no type in.
+    fn is_bare_link(&self) -> bool {
+        self.cause.reason.passes_through()
+            && matches!(&self.tpe, Type::Variable(link) if !link.is_rigid())
+    }
+
     /// Rewrite the type with `newer`, the solutions of a later constraint.
     ///
-    /// A type that was a flexible variable and no other is a link. Where the constraint
-    /// that made it only [passes a type on](Reason::passes_through), the type `newer`
-    /// gives it is credited to what supplied that type and not to the link. In
-    /// `if c then 2 else let y = 1 in Red`, the two branches are linked through the
-    /// `if`'s type before the literal gives it `Int`; the `else` branch's `Int` is the
-    /// literal's.
+    /// The type `newer` gives a [bare link](Self::is_bare_link) is credited to what
+    /// supplied that type and not to the link. In `if c then 2 else let y = 1 in Red`,
+    /// the two branches are linked through the `if`'s type before the literal gives it
+    /// `Int`; the `else` branch's `Int` is the literal's.
     ///
-    /// A variable inside a compound type keeps the compound's cause, which is what
-    /// supplied the type around it.
+    /// A compound type keeps its one cause, whatever later supplies the types of the
+    /// variables inside it, so what fails against one of those parts is explained by the
+    /// compound's cause (`ERR-52`).
     fn rewrite(&mut self, newer: &Substitution) {
         if let Type::Variable(link) = &self.tpe
             && !link.is_rigid()
@@ -4813,6 +4841,7 @@ impl Solution {
                     .cause
                     .link
                     .or(Some((self.cause.reason, self.cause.span))),
+                untyped: false,
                 ..solution.cause
             };
         }
@@ -4883,7 +4912,11 @@ impl Substitution {
                 .filter_map(|tvar| self.solutions.get_key_value(tvar))
                 .min_by_key(|(tvar, _)| rank(tvar));
             if let Some((_, solution)) = first {
-                origin.rewritten(side, solution.cause);
+                let cause = Cause {
+                    untyped: solution.cause.untyped || solution.is_bare_link(),
+                    ..solution.cause
+                };
+                origin.rewritten(side, cause);
             }
         }
 
@@ -5649,6 +5682,7 @@ fn infer_annotated(
                 reason: annotation.reason,
                 span: annotation.span,
                 link: None,
+                untyped: false,
             },
         ));
     }

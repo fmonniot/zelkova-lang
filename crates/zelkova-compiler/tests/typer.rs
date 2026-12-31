@@ -12223,3 +12223,82 @@ fn a_secondary_label_is_not_drawn_around_the_failure() {
         None,
     )]);
 }
+
+/// An `if` condition and an applied lambda are what require the type of what is inside them,
+/// so a failure inside one is explained by it.
+///
+/// Mutation-checked by answering `true` in `typer::Reason::gives_type_by_content`: every
+/// secondary label is gone.
+#[test]
+fn a_text_that_requires_a_type_explains_a_failure_inside_it() {
+    let condition = "expected because this is an `if` condition";
+    let applied = "expected because of this application";
+    assert_branch_labels(&[
+        (
+            "f x =\n  if x == 1 && Red then 1 else 2",
+            (2, "&&", "the expression being applied"),
+            Some((2, "x == 1 && Red", condition)),
+        ),
+        (
+            "f x =\n  if x + 1 then 1 else 2",
+            (2, "1", "this literal"),
+            Some((2, "x + 1", condition)),
+        ),
+        (
+            "f =\n  (\\x -> x + 1) Red",
+            (2, "1", "this literal"),
+            Some((2, "\\x -> x + 1", applied)),
+        ),
+    ]);
+
+    assert_branch_labels(&[(
+        "ci : Color -> Int\nci c = 1\n\nf = if ci Red then 1 else 2",
+        (4, "ci", "the expression being applied"),
+        Some((4, "ci Red", condition)),
+    )]);
+}
+
+/// A link that has no type yet brought none into the text it links, so a type read beside it
+/// is credited to the constraint that reads it: the `+` that takes the `Int`, and not the
+/// branch the link is.
+///
+/// Mutation-checked by dropping the replacement of an untyped cause in `unify_variable`
+/// (`typer/unifier.rs`): the first label lands on `x` or is gone.
+#[test]
+fn a_type_read_beside_a_link_is_not_credited_to_the_link() {
+    let applied = "expected because of this application";
+    assert_branch_labels(&[
+        (
+            "f c x y =\n  if c then x else if c then x + n else idc y",
+            (2, "idc", "the expression being applied"),
+            Some((2, "+", applied)),
+        ),
+        (
+            "f c x =\n  if c then x else if c then n + 1 else idc Red",
+            (2, "idc", "the expression being applied"),
+            Some((2, "+", applied)),
+        ),
+        (
+            "f c x =\n  (if c then x else x + n, idc x)",
+            (2, "idc", "the expression being applied"),
+            Some((2, "+", applied)),
+        ),
+    ]);
+}
+
+/// A sibling inside the failing branch that did supply the type is what is labelled: the `2`
+/// that `pair` is given first.
+///
+/// Mutation-checked twice in `typer/unifier.rs` and `typer/mod.rs`: answering `true` in
+/// `brings_a_type`, and dropping `solution.cause.untyped ||` in `apply_ranked`. The first
+/// labels `pair 2`; the second is caught by
+/// `a_type_read_beside_a_link_is_not_credited_to_the_link`.
+#[test]
+fn a_sibling_in_the_failing_branch_that_supplied_the_type_is_labelled() {
+    let pair = "pair : a -> a -> a\npair x y = x\n\nf c x =\n  if c then x else pair 2 (idc Red)";
+    assert_branch_labels(&[(
+        pair,
+        (5, "idc", "the expression being applied"),
+        Some((5, "2", LITERAL)),
+    )]);
+}
