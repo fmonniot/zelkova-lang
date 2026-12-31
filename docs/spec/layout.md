@@ -282,7 +282,7 @@ Here the error is reported on `Off`, and names the column the branches start on.
 A first branch on the line of the `of` fixes the column in the same way. Where that leaves an
 odd number of spaces before the column, no line can be indented to it
 ([*Indentation is measured in two-space levels*](#indentation-is-measured-in-two-space-levels)),
-so no branch can follow on a line of its own. One column right is already too far:
+so indentation cannot put a later branch there. One column right is already too far:
 
 ```zel expect=parse-error:LayoutError
 module Example exposing ()

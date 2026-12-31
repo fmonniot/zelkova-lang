@@ -1258,13 +1258,14 @@ where
                 // against the `CloseBlock` instead of this arm blaming the
                 // closing token for a misindented branch it never wrote.
                 //
-                // The price is reach: since `offside.indent` is the enclosing
-                // block's indent plus one, the check below only ever fires for a
-                // `case` whose own column is strictly greater than that — and
-                // for anything shallower, a branch really written level with its
-                // `case` is left to the grammar too, whether or not it was meant
-                // as a branch. A `case` nested directly under an enclosing
-                // branch is the common shape that falls out this way.
+                // The price is reach: `offside.indent` is the enclosing block's indent
+                // plus one — plus two for a `case` in a branch body (see the
+                // `Token::Of` push arm below) — so the check below only ever fires
+                // for a `case` whose own column is strictly greater than that. For
+                // anything shallower, a branch really written level with its `case`
+                // is left to the grammar too, whether or not it was meant as a
+                // branch. A `case` nested directly under an enclosing branch is the
+                // common shape that falls out this way.
                 if column > offside.indent && column <= case_col {
                     // `indent` reports `case_col + 1` — the floor this error is
                     // actually about — rather than `offside.indent`, which

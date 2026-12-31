@@ -2010,7 +2010,21 @@ fn a_recursive_parameterised_union_calls_itself_with_its_variable() {
     .unwrap_or_else(|errors| panic!("expected the facade to emit, got {:?}", errors));
 
     assert!(
-        text.contains("function $is$test_project$Tree$Tree($v0, $p0) {"),
+        text.contains(indoc! {r#"
+            function $is$test_project$Tree$Tree($v0, $p0) {
+              let $saved;
+              let $steps = 0;
+              let $period = 1;
+              for (;;) {
+                if (typeof $v0 !== "object" || $v0 === null || $v0 === $saved) {
+                  return false;
+                }
+                if (++$steps === $period) {
+                  $saved = $v0;
+                  $period *= 2;
+                  $steps = 0;
+                }
+        "#}),
         "got:\n{}",
         text
     );

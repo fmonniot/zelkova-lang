@@ -28,6 +28,7 @@ export {
   answers as plainPair,
   answers as chain,
   answers as strand,
+  answers as perm,
   answers as consume,
   answers as soon,
 };
