@@ -221,10 +221,11 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-42 | task | — | closed 2026-12-27 | A list literal that disagrees with its context as a whole is blamed under its first element, as "this element" |
 | ERR-43 | task | — | closed 2026-12-31 | An exhaustiveness error suggests a constructor by a name the module cannot use |
 | ERR-44 | task | — | closed 2026-12-31 | A mistyped bare accessor body gets no caret of its own |
-| [ERR-45](err-45.md) | task | — | open | A mistyped `let` body is blamed across the whole `let` |
+| ERR-45 | task | — | closed 2026-12-31 | A mistyped `let` body is blamed across the whole `let` |
 | [ERR-46](err-46.md) | task | — | open | An operator in a pattern with no pattern after it is not what the error points at |
 | [ERR-47](err-47.md) | task | — | open | The specialisation-limit note writes two types of one name alike |
 | [ERR-48](err-48.md) | task | — | open | A misaligned `case` branch is told of a column no line can be indented to |
+| [ERR-49](err-49.md) | task | — | open | "expected because of this branch" is drawn on the branch that is wrong |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |

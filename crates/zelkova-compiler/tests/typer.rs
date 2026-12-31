@@ -892,6 +892,41 @@ fn annotation_mismatch_points_at_the_expression_and_the_annotation() {
     );
 }
 
+/// A `let` whose body is a name is blamed at the body, which is the text its label
+/// describes. A name has no equation of its own, so the `let`'s is what fails.
+///
+/// Mutation-checked by giving the `Reason::LetBody` equation the `let`'s span: the primary
+/// label runs from `let` to `Red`.
+#[test]
+fn let_body_mismatch_points_at_the_body() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (..)
+
+        type Color = Red
+
+        f : Int
+        f =
+          let
+            y = 1
+          in
+            Red
+    "#};
+    let error = one_type_error(source);
+
+    let labels = error.labels();
+    assert_eq!(
+        ranges(&labels),
+        vec![
+            range_within(source, "    Red", "Red"),
+            range_of(source, "f : Int")
+        ]
+    );
+    assert_eq!(labels[0].message, "the body of this `let`");
+    assert!(labels[0].primary);
+    assert!(!labels[1].primary);
+    assert_eq!(error.message(), "cannot match `Int` with `Color`");
+}
+
 /// An argument of the wrong type is explained by the *function*, not by whatever
 /// annotation happens to be in scope.
 ///
