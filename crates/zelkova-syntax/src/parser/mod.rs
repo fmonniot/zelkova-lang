@@ -267,8 +267,10 @@ type LayoutItem = Result<(BytePos, tokenizer::Token, BytePos), Error>;
 /// same entry point, on a `Layout` that ends where that line starts. [`branch_arrow`]
 /// answers the other question it asks.
 ///
-/// Before that, [`expecting_a_cons`] corrects what the error says it expected, which takes
-/// at most one more parse of the chunk, up to the rejected token. If the error is still the
+/// Before that, two functions correct the error where it is about the `::` of a cons:
+/// [`blaming_the_operator`] moves it to the operator before the rejected token, and
+/// [`expecting_a_cons`] corrects what it says it expected. Each takes at most one more
+/// parse of the chunk, up to the token it asks about. If the error is still the
 /// grammar's once the layout pass has had its say, [`naming_the_keywords`] says which of the
 /// soft keywords it expected are keywords there, which takes at most three more. `in_facade`
 /// is whether the module is a `module foreign`, which only that function reads.
@@ -282,20 +284,36 @@ fn parse_chunk<T>(
     let mut indented = layout::Layout::new(chunk.tokens.iter().cloned(), chunk.end);
 
     entry(&mut indented).map_err(|e| {
+        // The layout pass's tokens of the chunk, up to the first one with `stop`'s value and
+        // start. Two `CloseBlock`s injected at one offset are alike in both, so for the
+        // second of them these end before the first.
+        let tokens_before = |stop: &Spanned<BytePos, tokenizer::Token>| {
+            let start = stop.span.start;
+            let value = stop.value.clone();
+
+            layout::Layout::new(chunk.tokens.iter().cloned(), chunk.end).take_while(
+                move |item| !matches!(item, Ok((at, token, _)) if *at == start && *token == value),
+            )
+        };
         let reparse = |rejected: &Spanned<BytePos, tokenizer::Token>,
                        instead: &[tokenizer::Token]| {
             let start = rejected.span.start;
             let end = rejected.span.end;
-            let mut tokens = layout::Layout::new(chunk.tokens.iter().cloned(), chunk.end)
-                .take_while(|item| {
-                    !matches!(item, Ok((at, token, _)) if *at == start && *token == rejected.value)
-                })
+            let mut tokens = tokens_before(rejected)
                 .chain(instead.iter().map(|token| Ok((start, token.clone(), end))));
 
             entry(&mut tokens).err().map(Error::from)
         };
+        // The last token of `tokens_before(rejected)`, an injected one included.
+        let token_before = |rejected: &Spanned<BytePos, tokenizer::Token>| {
+            tokens_before(rejected)
+                .filter_map(Result::ok)
+                .last()
+                .map(|(start, token, end)| crate::position::spanned(start, end, token))
+        };
 
         let error = after_a_name(e.into(), &chunk.tokens);
+        let error = blaming_the_operator(error, token_before, reparse);
         let error = expecting_a_cons(error, reparse);
         let error = indented.explain(
             error,
@@ -313,6 +331,54 @@ fn parse_chunk<T>(
     })
 }
 
+/// What `ConsSeparator` returns: an operator, with nothing listed as expected.
+fn rejected_by_the_cons(token: &tokenizer::Token, expected: &[String]) -> bool {
+    matches!(token, tokenizer::Token::Operator(_)) && expected.is_empty()
+}
+
+/// `error`, moved to the operator before the rejected token where `ConsSeparator` rejects
+/// that operator, as the error `ConsSeparator` returns.
+///
+/// `ConsSeparator` runs only when a pattern can begin with the token after the operator.
+/// Otherwise the grammar rejects that token, as in `a ++ ->`, and the mistake is the
+/// operator.
+///
+/// `token_before` gives the token before the rejected one. When that is an operator other
+/// than `::`, `reparse`, which is [`expecting_a_cons`]'s, parses the chunk up to the
+/// operator with the operator and a `_` after it. `ConsSeparator` rejects the operator there
+/// only where a cons was meant; in an expression, a type, an `infix` declaration or an
+/// `exposing` list the grammar rejects a token itself.
+fn blaming_the_operator(
+    error: Error,
+    token_before: impl FnOnce(
+        &Spanned<BytePos, tokenizer::Token>,
+    ) -> Option<Spanned<BytePos, tokenizer::Token>>,
+    reparse: impl FnOnce(&Spanned<BytePos, tokenizer::Token>, &[tokenizer::Token]) -> Option<Error>,
+) -> Error {
+    use tokenizer::Token;
+
+    let Error::UnexpectedToken { token, .. } = &error else {
+        return error;
+    };
+    let operator = match token_before(token) {
+        Some(before) if matches!(&before.value, Token::Operator(name) if name != "::") => before,
+        _ => return error,
+    };
+
+    match reparse(&operator, &[operator.value.clone(), Token::Underscore]) {
+        Some(Error::UnexpectedToken {
+            token: rejected,
+            expected,
+            keywords,
+        }) if rejected_by_the_cons(&rejected.value, &expected) => Error::UnexpectedToken {
+            token: rejected,
+            expected,
+            keywords,
+        },
+        _ => error,
+    }
+}
+
 /// `error`, with `::` among its expected tokens where the rejected token stands after a
 /// pattern a cons could continue, and an operator nowhere in them.
 ///
@@ -324,9 +390,9 @@ fn parse_chunk<T>(
 /// `reparse` parses the chunk again with the given tokens in place of the rejected one and
 /// everything after it, and returns the error that gives. It is called at most once:
 ///
-/// - For an operator `ConsSeparator` rejected, with a token no production reads. The
-///   grammar then stops in the state it met the operator in, and its error lists what that
-///   state accepts.
+/// - For an operator `ConsSeparator` rejected, here or in [`blaming_the_operator`]'s
+///   parse, with a token no production reads. The grammar then stops in the state it met
+///   the operator in, and its error lists what that state accepts.
 /// - For any other token where an operator was expected, with an operator and a pattern
 ///   after it. `ConsSeparator` is what rejects that operator only where a cons was meant; in
 ///   an expression the pattern is rejected in its turn.
@@ -339,11 +405,6 @@ fn expecting_a_cons(
     reparse: impl FnOnce(&Spanned<BytePos, tokenizer::Token>, &[tokenizer::Token]) -> Option<Error>,
 ) -> Error {
     use tokenizer::Token;
-
-    // What `ConsSeparator` returns.
-    fn rejected_by_the_cons(token: &Token, expected: &[String]) -> bool {
-        matches!(token, Token::Operator(_)) && expected.is_empty()
-    }
 
     let Error::UnexpectedToken {
         token,

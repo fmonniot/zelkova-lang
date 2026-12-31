@@ -507,7 +507,8 @@ ConsPattern: Pattern = {
 // knows this error by, and it fills the list in.
 //
 // The action runs once the token after the operator is read, and only when a pattern can
-// begin with it. In `a ++ ->` it is the `->` that is unexpected (`ERR-46`).
+// begin with it. In `a ++ ->` the parser rejects the `->`, and
+// `parser::blaming_the_operator` moves the error to the `++`.
 ConsSeparator: () = {
     <l:@L> <operator: "op"> <r:@R> =>? {
         if operator == "::" {
