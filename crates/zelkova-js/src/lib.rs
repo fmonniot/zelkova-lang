@@ -262,9 +262,11 @@
 //! `$is$…$Maybe(v, ($v0) => …)`. A recursive union's function calls itself, except
 //! that a constructor whose last argument is the union at its own variables
 //! (`ends_in_itself`) tests its other arguments and goes round a `for (;;)` loop on the
-//! last, so a chain's length costs no stack; a union that branches still recurses once per
-//! level of its depth. The walk terminates because a Zelkova value holds no cycle, and it
-//! costs the size of the value at every crossing.
+//! last, so a chain through such a last argument costs no stack; a recursion through any
+//! other argument, or through a second union, still takes a frame per level. The walk
+//! terminates because a Zelkova value holds no cycle, and it costs the size of the value at
+//! every crossing. A companion can still return an object that holds itself: the loop
+//! answers `false` for one that does so along those last arguments (Brent's cycle check).
 //!
 //! A record is decided by what it has and by what it has not: an object that is not an
 //! array and not `null`, whose own keys are the record's labels and no others, each
@@ -2153,6 +2155,11 @@ impl Predicates<'_> {
     /// for them, and a `$` naming no constructor of the declaration is `false`. Where a
     /// constructor [`ends_in_itself`], the body is a loop, and that constructor reassigns
     /// `$v0` to its last argument instead of calling the function on it.
+    ///
+    /// The loop also answers `false` when the links it goes round come back to one of
+    /// themselves, which is Brent's cycle check: `$saved` holds one link it has passed,
+    /// compared by identity with each later one, and is moved up to the current link after
+    /// twice as many steps as the time before.
     fn union(&mut self, union: &QualName) -> Result<String, NoPredicate> {
         let name = predicate(union);
         if self.functions.contains_key(&name) {
@@ -2255,12 +2262,23 @@ impl Predicates<'_> {
         let signature: Vec<&str> = std::iter::once("$v0")
             .chain(predicates.iter().map(String::as_str))
             .collect();
+        let mut refused = "typeof $v0 !== \"object\" || $v0 === null".to_string();
+        let mut advance = "";
+        if loops {
+            refused.push_str(" || $v0 === $saved");
+            advance = "  if (++$steps === $period) {\n    $saved = $v0;\n    $period *= 2;\n    $steps = 0;\n  }\n";
+        }
         let mut body = format!(
-            "  if (typeof $v0 !== \"object\" || $v0 === null) {{\n    return false;\n  }}\n  switch ($v0.$) {{\n{}\n  }}",
+            "  if ({}) {{\n    return false;\n  }}\n{}  switch ($v0.$) {{\n{}\n  }}",
+            refused,
+            advance,
             cases.join("\n")
         );
         if loops {
-            body = forever(&body);
+            body = format!(
+                "  let $saved;\n  let $steps = 0;\n  let $period = 1;\n{}",
+                forever(&body)
+            );
         }
         Ok(format!(
             "function {}({}) {{\n{}\n}}",
