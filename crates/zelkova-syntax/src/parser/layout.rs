@@ -341,7 +341,7 @@ impl Offside {
     /// A `case … of` block takes its minimum from the first token which followed
     /// the block opening, recorded in `CaseBlock`; every other context uses its
     /// own indentation. `layout_token` enforces this, and
-    /// [`Layout::required_column`] builds what the error reports from it.
+    /// `Layout::required_column` builds what the error reports from it.
     pub fn min_indent(&self) -> usize {
         match self.context {
             Context::CaseBlock(Some(min)) => min,
