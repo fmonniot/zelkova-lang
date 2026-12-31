@@ -169,7 +169,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-58 | bug | medium | closed 2026-12-29 | A derived instance in another module cannot reach a declaration its class's derivation names and the class's module does not expose |
 | BUG-59 | bug | low | closed 2026-12-31 | A `case` branch one column right of its siblings is accepted |
 | BUG-60 | bug | high | closed 2026-12-27 | An operator emits a call to a local name when one hides the function it stands for |
-| BUG-61 | bug | — | closed 2026-12-31 | A `let` pattern that binds no variable is never compared with its value's type |
+| BUG-61 | bug | low | closed 2026-12-31 | A `let` pattern that binds no variable is never compared with its value's type |
 | BUG-62 | bug | medium | closed 2026-12-29 | A declaration with many type constraints overflows the compiler's stack |
 | BUG-63 | bug | high | closed 2026-12-29 | An instance derived in another module calls the class module's functions by their bare names |
 | BUG-64 | bug | low | closed 2026-12-31 | A deeply nested recursive union overflows the JavaScript stack at a facade |
@@ -177,6 +177,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-66 | bug | low | closed 2026-12-30 | A superclass is not given through a class no import exposes |
 | BUG-67 | bug | low | closed 2026-12-31 | A record is refused where the class required of it is declared in a package not depended on |
 | BUG-68 | bug | low | closed 2026-12-31 | A derivation that uses an instance cannot be derived where the class its context requires is out of reach |
+| [BUG-69](bug-69.md) | bug | low | open | A record is accepted for a class whose superclass has no answer for it |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |
@@ -223,6 +224,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | [ERR-45](err-45.md) | task | — | open | A mistyped `let` body is blamed across the whole `let` |
 | [ERR-46](err-46.md) | task | — | open | An operator in a pattern with no pattern after it is not what the error points at |
 | [ERR-47](err-47.md) | task | — | open | The specialisation-limit note writes two types of one name alike |
+| [ERR-48](err-48.md) | task | — | open | A misaligned `case` branch is told of a column no line can be indented to |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |
