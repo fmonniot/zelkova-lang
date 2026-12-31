@@ -1,4 +1,4 @@
-use super::layout::LayoutError;
+use super::layout::{self, LayoutError, RequiredColumn};
 use super::tokenizer::{Token, TokenizerError, TokenizerErrorType};
 use super::{Context, MAX_INFIX_PRECEDENCE, Type, TypeKind};
 use crate::position::{BytePos, Position, Span, Spanned};
@@ -246,7 +246,11 @@ impl Error {
                 }
             }
 
-            Error::Layout(LayoutError::LayoutError { offside, token }) => {
+            Error::Layout(LayoutError::LayoutError {
+                offside,
+                token,
+                column,
+            }) => {
                 // A layout token carries `Position`s rather than `BytePos`, so the
                 // range is built from their byte offsets. The layout pass injects
                 // `OpenBlock`/`CloseBlock` tokens whose start and end are equal and
@@ -254,19 +258,83 @@ impl Error {
                 let start = token.span.start.absolute.0 as usize;
                 let end = token.span.end.absolute.0 as usize;
 
+                let found = token.span.start.column;
+                let block = format!(
+                    "the block it belongs to ({}) starts on line {}",
+                    offside.context().description(),
+                    offside.line()
+                );
+                // Only a `case`'s branches and a `let`'s bindings are on one column.
+                let of_a_let = matches!(
+                    offside.context(),
+                    layout::Context::LetBinding | layout::Context::LetBindings
+                );
+
+                let (message, label, notes) = match *column {
+                    RequiredColumn::AtLeast(column) => (
+                        "this line is not indented far enough",
+                        format!(
+                            "this token starts at column {found}, but its block requires column \
+                             {column} or more"
+                        ),
+                        vec![block],
+                    ),
+                    RequiredColumn::On {
+                        column,
+                        around: None,
+                    } => {
+                        let (item, advice) = if of_a_let {
+                            ("a binding of this `let`", unreachable_binding_note(column))
+                        } else {
+                            (
+                                "a branch of this `case`",
+                                unreachable_column_note(column, None),
+                            )
+                        };
+                        let mut notes = vec![block];
+                        notes.extend(advice);
+
+                        (
+                            "this line is not indented far enough",
+                            format!(
+                                "this token starts at column {found}, but {item} has to start on \
+                                 column {column}"
+                            ),
+                            notes,
+                        )
+                    }
+                    RequiredColumn::On {
+                        column,
+                        around: Some(around),
+                    } => {
+                        let mut notes = vec![
+                            "every branch of a `case … of` starts on the column of the first one"
+                                .to_owned(),
+                            format!(
+                                "the block of the `case` nested above starts on line {}",
+                                offside.line()
+                            ),
+                        ];
+                        notes.extend(unreachable_column_note(around, Some(column)));
+
+                        (
+                            "this line is not on the column of either `case` it could belong to",
+                            format!(
+                                "this token starts at column {found}: a branch of the `case` \
+                                 nested above has to start on column {column}, and one of the \
+                                 `case` around it on column {around}"
+                            ),
+                            notes,
+                        )
+                    }
+                };
+
                 Diagnostic::error()
-                    .with_message("this line is not indented far enough")
-                    .with_labels(vec![Label::primary(name, non_empty(start..end))
-                        .with_message(format!(
-                        "this token starts at column {}, but its block requires column {} or more",
-                        token.span.start.column,
-                        offside.min_indent()
-                    ))])
-                    .with_notes(vec![format!(
-                        "the block it belongs to ({}) starts on line {}",
-                        offside.context().description(),
-                        offside.line()
-                    )])
+                    .with_message(message)
+                    .with_labels(vec![
+                        Label::primary(name, non_empty(start..end)).with_message(label),
+                    ])
+                    .with_notes(notes)
             }
 
             Error::Layout(LayoutError::IndentedDeclaration {
@@ -494,15 +562,31 @@ impl Error {
     }
 }
 
-/// The note [`LayoutError::MisalignedBranch`] adds when no line can be indented to
-/// `branch_column` or to `nested_column`, or `None` when both can be reached.
+/// Whether a line can be indented to `column`.
 ///
 /// Columns count from 1 and indentation is in steps of two spaces
 /// (`docs/spec/layout.md`, *Indentation is measured in two-space levels*), so a line can
-/// start on an odd column and on no even one. A `case`'s branches are on an even column
-/// only when the first of them does not start its line.
+/// start on an odd column and on no even one. A `case`'s branches, and a `let`'s bindings,
+/// are on an even column only when the first of them does not start its line.
+fn reachable(column: usize) -> bool {
+    column % 2 == 1
+}
+
+/// The note a `let` binding's column takes when no line can be indented to it, or `None`
+/// when one can.
+fn unreachable_binding_note(column: usize) -> Option<String> {
+    (!reachable(column)).then(|| {
+        format!(
+            "no line can be indented to column {column}, as indentation goes in steps of two \
+             spaces: start the first binding on a line of its own, indented past its `let`"
+        )
+    })
+}
+
+/// The note about a `case`'s branches when no line can be indented to `branch_column` or to
+/// `nested_column`, or `None` when both can be reached. `nested_column` is that of a `case`
+/// written in a branch body of the one on `branch_column`.
 fn unreachable_column_note(branch_column: usize, nested_column: Option<usize>) -> Option<String> {
-    let reachable = |column: usize| column % 2 == 1;
     let around = !reachable(branch_column);
     let nested = nested_column.filter(|&column| !reachable(column));
 
@@ -772,7 +856,7 @@ mod tests {
         assert_points_at_source(&diagnostic);
         assert_eq!(
             diagnostic.labels[0].message,
-            "this token starts at column 3, but its block requires column 5 or more"
+            "this token starts at column 3, but a branch of this `case` has to start on column 5"
         );
         assert_eq!(
             diagnostic.notes,

@@ -11,9 +11,14 @@ use std::iter::FusedIterator;
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum LayoutError {
+    /// A token left of the column the block it is in allows. `offside` is that block, and
+    /// `column` what the block asks of the token's column.
     LayoutError {
         offside: Offside,
-        token: Spanned<Position, Token>,
+        /// Boxed to keep `parser::Error` under the size clippy's `result_large_err`
+        /// allows.
+        token: Box<Spanned<Position, Token>>,
+        column: RequiredColumn,
     },
     /// A line indented past column 1 at the top level, which the grammar read
     /// as a continuation of the declaration above it although that declaration
@@ -93,6 +98,21 @@ pub enum LayoutError {
     /// column 1*, has the rule. `token` is that first token, and its start column is how
     /// far in it sits.
     LeadingIndentation { token: Spanned<Position, Token> },
+}
+
+/// The column a [`LayoutError::LayoutError`] token had to start on.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum RequiredColumn {
+    /// This column or any to its right.
+    AtLeast(usize),
+    /// This column and no other: every branch of a `case` starts on the column of the
+    /// first one, and every binding of a `let` likewise.
+    On {
+        column: usize,
+        /// Set for a `case` written in the body of a branch of another: the column that
+        /// one's branches start on, which the token is to the right of.
+        around: Option<usize>,
+    },
 }
 
 /// What [`Layout::members_step`], [`Layout::let_step`] and [`Layout::bracket_step`] did
@@ -478,7 +498,8 @@ pub(crate) struct Layout<I> {
     /// tell a `then` or an `else` of an `if` inside a lambda from one the lambda is inside.
     open_ifs: usize,
     /// Whether the last written token leaves an expression unfinished, so that what
-    /// follows it has to be part of that expression. Only `lambda_step` reads it.
+    /// follows it has to be part of that expression. `lambda_step` sets it, and it and
+    /// [`required_column`](Self::required_column) read it.
     unfinished: bool,
     /// Where the input ends. The blocks still open when `tokens` runs out are
     /// closed here, so a declaration left unfinished is reported where its text
@@ -857,7 +878,8 @@ where
                     if start.line > top.line && start.column < top.indent {
                         return Err(LayoutError::LayoutError {
                             offside: top,
-                            token,
+                            token: Box::new(token),
+                            column: RequiredColumn::AtLeast(top.indent),
                         }
                         .into());
                     }
@@ -898,6 +920,70 @@ where
                 }
                 _ => return Ok(MembersStep::Pass(token)),
             }
+        }
+    }
+
+    /// What `offside`, the innermost context, asks of the column of a token left of its
+    /// [`Offside::min_indent`].
+    ///
+    /// A `case`'s branches and a `let`'s bindings each start on exactly that column. A
+    /// `let` binding left unfinished by the token before is the exception: the next token
+    /// is more of that binding, and on the column itself it would start another one, so it
+    /// has to be right of it.
+    fn required_column(&self, offside: Offside) -> RequiredColumn {
+        let column = offside.min_indent();
+
+        match offside.context {
+            Context::CaseBlock(Some(_)) => RequiredColumn::On {
+                column,
+                around: self.around_branch_column(),
+            },
+            Context::LetBinding if self.unfinished => RequiredColumn::AtLeast(column + 1),
+            Context::LetBinding | Context::LetBindings => RequiredColumn::On {
+                column,
+                around: None,
+            },
+            // Each of these takes any column from `min_indent` rightwards. No error is
+            // raised against the body of a branch or a top level declaration, which a
+            // token left of them closes or cannot be, nor against the members' contexts:
+            // `members_step` takes every token left of their column first.
+            Context::CaseExpression(_)
+            | Context::CaseBlock(None)
+            | Context::CaseBranch
+            | Context::Let(_)
+            | Context::TopLevelDeclaration
+            | Context::FirstMember
+            | Context::Members
+            | Context::Member => RequiredColumn::AtLeast(column),
+        }
+    }
+
+    /// The column of the branches of the `case` around the innermost one, when the innermost
+    /// context is the block of a `case` written in a branch body of that other `case`, and no
+    /// bracket opened in that body is still open: a line cannot start a branch inside one.
+    fn around_branch_column(&self) -> Option<usize> {
+        let depth = self.contexts.stack.len();
+
+        match self.contexts.stack.as_slice() {
+            [
+                ..,
+                Offside {
+                    context: Context::CaseBlock(Some(around)),
+                    ..
+                },
+                Offside {
+                    context: Context::CaseBranch,
+                    ..
+                },
+                _,
+            ] if self
+                .brackets
+                .last()
+                .is_none_or(|opened| *opened < depth - 1) =>
+            {
+                Some(*around)
+            }
+            _ => None,
         }
     }
 
@@ -1279,7 +1365,8 @@ where
                     };
                     return Err(LayoutError::LayoutError {
                         offside: error_offside,
-                        token,
+                        token: Box::new(token),
+                        column: RequiredColumn::AtLeast(case_col + 1),
                     }
                     .into());
                 }
@@ -1393,7 +1480,14 @@ where
             // fuses the iterator on `Err` anyway, so the token has no reader
             // left; keeping it buffered would only make the loop reachable
             // again for anyone who removes that fuse.
-            return Err(LayoutError::LayoutError { offside, token }.into());
+            let column = self.required_column(offside);
+
+            return Err(LayoutError::LayoutError {
+                offside,
+                token: Box::new(token),
+                column,
+            }
+            .into());
         };
 
         // A token opening a line indented past column 1, with a top-level
@@ -2225,7 +2319,7 @@ mod tests {
         );
 
         match items.last() {
-            Some(Err(Error::Layout(LayoutError::LayoutError { token, offside }))) => {
+            Some(Err(Error::Layout(LayoutError::LayoutError { token, offside, .. }))) => {
                 assert_eq!(token.value, ident_token("y"));
                 assert_eq!(token.start().column, 3);
                 assert_eq!(offside.context, Context::CaseBlock(Some(5)));
