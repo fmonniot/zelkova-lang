@@ -65,31 +65,20 @@ label says "this token starts at column 10".
   UTF-8 bytes or UTF-16 units as the client negotiates). Neither reads `Position::column`.
   The byte offsets must stay bytes.
 
-**The spec:** [Layout](../spec/layout.md) states its rules in columns and does not say what
-one column is. [*Source text*](../spec/lexical-structure.md#source-text) says a file is UTF-8
-and says nothing about columns.
+**Decided ([*A column is one character*](../spec/layout.md#a-column-is-one-character),
+[`DEC-34` decision 1](../decisions/dec-34.md#1--a-column-is-one-unicode-scalar-value)):** a column
+is one Unicode scalar value.
 
-**Fix:** Count `Position::column` in something other than bytes, keep `Position::absolute` in
-bytes, and state the unit in `docs/spec/layout.md`.
-
-The ticket does not pick the unit. The candidates:
-
-- A Unicode scalar value. It needs no table, and is what the diagnostic header counts. A
-  combining mark or a wide character still shifts the columns after it against the screen.
-- A grapheme cluster. A combining sequence counts once. It needs the segmentation tables of a
-  crate or of our own.
-- A display width, two for East Asian wide characters and emoji. It is closest to what a
-  monospace editor shows, and editors and fonts disagree on it.
-
-An identifier holds no combining mark
-([*Identifiers*](../spec/lexical-structure.md#identifiers)), so the first two differ only for
-text in a literal or a comment.
+**Fix:** Advance `Position::column` by one for each `char`, and keep `Position::absolute` in
+bytes. The chapter already states the rule: its example is tagged for what the compiler does today,
+and becomes `expect=ok` when this lands, with the **Known gap:** paragraph removed.
 
 Found in the review of the pull request that closed `ERR-48`. The counting predates it and is
 outside what that ticket asked for.
 
-**Acceptance:** `docs/spec/layout.md` says what one column counts, with a tagged example
-holding `é` before a first branch and a second branch lined up under it. Tests in
+**Acceptance:** the example in [*A column is one
+character*](../spec/layout.md#a-column-is-one-character) is `expect=ok` and has no **Known gap:**
+paragraph. Tests in
 `crates/zelkova-syntax/tests/parser/layout.rs` show that the layout pass accepts both programs
 above, rejects the first with 18 spaces before `Off`, and states column 9 for the `module` in
 `{- é -} module P exposing ()`. `cargo test --workspace` passes.

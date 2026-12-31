@@ -519,10 +519,39 @@ Nothing else is — not an argument, not an operand, not a scrutinee, not an `if
 `count (Succ acc) m` above is in tail position; `Succ (count acc m)` would not be, and would
 use stack proportional to `n`.
 
-The guarantee covers a call to the declaration the call is written in. An instance's binding is
-such a declaration: a call it makes to the member it defines, at the type the binding is running
+The same holds of a function a `let` binds: a call it makes to itself, in tail position in its own
+body, runs in constant stack. `go` is a loop here:
+
+```zel expect=ok
+module Example exposing ()
+
+type Nat
+  = Zero
+  | Succ Nat
+
+add : Nat -> Nat -> Nat
+add left right =
+  let
+    go acc n =
+      case n of
+        Zero ->
+          acc
+
+        Succ m ->
+          go (Succ acc) m
+  in
+  go left right
+```
+
+**Known gap:** the block above should run in constant stack, and uses stack proportional to
+`right`. [`docs/tickets/gen-31.md`](../tickets/gen-31.md) tracks it.
+
+The guarantee covers a call to the function the call is written in, the innermost one where
+functions nest: a call to a declaration from inside a function its own `let` binds is not a call
+to itself, and neither is one from inside a lambda. An instance's binding is
+such a function: a call it makes to the member it defines, at the type the binding is running
 at, is a call to itself. A call to that member at any other type is not, and neither is a call from
-one of an instance's bindings to another. Mutual tail recursion between two declarations carries no
+one of an instance's bindings to another. Mutual tail recursion between two functions carries no
 guarantee.
 
 ## Sharing

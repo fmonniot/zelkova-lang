@@ -35,7 +35,13 @@ is rejected, as it should be, with a note saying that the copies "were reached a
 **Approach:** qualify a union in the note when two of one name are in it, as a mismatch does
 (`AdtNames`), and spell its module as the package under check does. The pass reads every module of
 the build at once, so the spellings have to be those of the package whose module the error is drawn
-in. How they reach the pass is open.
+in.
+
+**Decided:** the spellings travel with the module. `CheckedModule` carries the `Spellings` its
+check built from the interfaces it was checked against, and `ir::specialise` reads those of the
+module the error is drawn in. Passing the pass a table of every package's spellings was the
+alternative, and needs the driver to build one it has no other use for. Only the note of
+`Error::Unbounded` changes.
 
 **Acceptance:** a test pins that the note for the source above writes the two unions differently,
 and that a note with one `Box` still writes `Box`. It is mutation-checked.

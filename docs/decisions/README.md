@@ -133,3 +133,4 @@ holds the citations is checked too — [DEC-4](dec-4.md) decision 3.
 | [DEC-31](dec-31.md) | Prefix negation names `Basics.negate` by its declaration | live |
 | [DEC-32](dec-32.md) | Fourteen questions open tickets were waiting on | live |
 | [DEC-33](dec-33.md) | A derivation may name what its module keeps to itself: two decisions | live |
+| [DEC-34](dec-34.md) | What a column counts, and which functions loop: two decisions | live |
