@@ -591,6 +591,7 @@ pub(crate) fn new_environment(
         imported_modules: HashSet::new(),
         instances: Vec::new(),
         uncrossable_unions: HashMap::new(),
+        imported_derivable_classes: HashSet::new(),
         import_prefixes: HashMap::new(),
         incomplete: false,
         uses: RefCell::default(),
@@ -894,6 +895,11 @@ fn process_import(
             .iter()
             .map(|(union, held)| (union.clone(), held.clone())),
     );
+
+    // And so is what it knows to be derivable: a context names a class this module may
+    // have no other account of.
+    env.imported_derivable_classes
+        .extend(interface.derivable_classes.iter().cloned());
 
     // Every union the interface carries is known by its declaration, which is how a
     // derived instance finds the constructors of a type however it was spelled.
@@ -1785,6 +1791,10 @@ pub(crate) struct RootEnvironment {
     /// ([`Interface::uncrossable_unions`]). The module's own are not here, since the one
     /// reader is a facade's signatures and a facade declares none.
     uncrossable_unions: HashMap<QualName, Uncrossable>,
+    /// Every class an import knows to be derivable
+    /// ([`Interface::derivable_classes`]). The module's own are not here, their signatures
+    /// saying it.
+    imported_derivable_classes: HashSet<QualName>,
     /// The qualifier each import registered — its alias, or its module's name when it
     /// wrote none — and the name of the module it qualifies. See
     /// [`has_import_prefix`](Environment::has_import_prefix).
@@ -1987,6 +1997,11 @@ impl RootEnvironment {
     /// Every union the imports know to hold a type that may not cross into a companion.
     pub(crate) fn uncrossable_unions(&self) -> &HashMap<QualName, Uncrossable> {
         &self.uncrossable_unions
+    }
+
+    /// Every class the imports know to be derivable.
+    pub(crate) fn imported_derivable_classes(&self) -> &HashSet<QualName> {
+        &self.imported_derivable_classes
     }
 
     /// Bring an imported instance into scope, unless another route already did.

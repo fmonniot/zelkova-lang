@@ -6781,9 +6781,9 @@ fn a_class_with_no_derivation_has_no_instance_at_a_record() {
 /// exposed constrained function that names it is used at a record from another module, and
 /// the record is walked.
 ///
-/// Mutation-checked by making `ClassTable::of` read only `Interface::classes` for what is
-/// derivable (leaving out the `derivable_classes` loop): `Hid.h { a = 1 } { a = 1 }` is then a
-/// `NoRecordInstance` and the first assertion goes red. A class with no derivation, also
+/// Mutation-checked by not reading `imported_derivable` in `ClassTable::derivable`:
+/// `Hid.h { a = 1 } { a = 1 }` is then a `NoRecordInstance` and the first assertion goes
+/// red. A class with no derivation, also
 /// unexposed, stays an error with the note that says so (second half).
 #[test]
 fn an_unexposed_class_with_a_derivation_discharges_a_record() {

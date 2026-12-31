@@ -175,8 +175,9 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-64 | bug | low | closed 2026-12-31 | A deeply nested recursive union overflows the JavaScript stack at a facade |
 | BUG-65 | bug | medium | closed 2026-12-30 | A derivation that names an import of its class's module cannot be derived in a package that cannot import the declaring module |
 | BUG-66 | bug | low | closed 2026-12-30 | A superclass is not given through a class no import exposes |
-| [BUG-67](bug-67.md) | bug | low | open | A record is refused where the class required of it is declared in a package not depended on |
+| BUG-67 | bug | low | closed 2026-12-31 | A record is refused where the class required of it is declared in a package not depended on |
 | [BUG-68](bug-68.md) | bug | low | open | A derivation that uses an instance cannot be derived where the class its context requires is out of reach |
+| [BUG-69](bug-69.md) | bug | low | open | A record is accepted for a class whose superclass has no answer for it |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |

@@ -110,6 +110,9 @@ pub struct Module {
     /// companion, by its declaration's name. [`to_interface`](Self::to_interface)
     /// publishes them beside the module's own.
     pub imported_uncrossable_unions: HashMap<QualName, Uncrossable>,
+    /// Every class this module's imports know to be derivable, by its declaration's name.
+    /// [`to_interface`](Self::to_interface) publishes them beside the module's own.
+    pub imported_derivable_classes: HashSet<QualName>,
     pub values: HashMap<Name, Value>,
     /// The value declarations that were written and have no canonical form, sorted by name.
     ///
@@ -351,6 +354,10 @@ impl Module {
     /// and its imports' alike ([`Interface::uncrossable_unions`]): an exposed type can hold
     /// one the header leaves out.
     ///
+    /// So does the name of every derivable class, the module's own and its imports' alike
+    /// ([`Interface::derivable_classes`]): an exposed value or an instance can require a
+    /// class the importer has no other account of.
+    ///
     /// An exposed infix whose backing function is not itself separately exposed
     /// — `infix left 6 (+) = add` with `(+)` in the header and `add` not, which
     /// is every operator `std/core` declares — still needs `add`'s type
@@ -492,12 +499,13 @@ impl Module {
             }
         }
 
-        let derivable_classes = self
-            .classes
-            .iter()
-            .filter(|(_, class)| class.signature.derivable())
-            .map(|(name, _)| name.clone())
-            .collect();
+        let mut derivable_classes = self.imported_derivable_classes.clone();
+        derivable_classes.extend(
+            self.classes
+                .iter()
+                .filter(|(_, class)| class.signature.derivable())
+                .map(|(name, _)| self.name.qualify_name(name)),
+        );
 
         let instances = self
             .instances
@@ -6239,6 +6247,7 @@ pub fn canonicalize_recovering(
             imported_classes: env.imported_classes(),
             imported_instances: env.imported_instances().to_vec(),
             imported_uncrossable_unions: env.uncrossable_unions().clone(),
+            imported_derivable_classes: env.imported_derivable_classes().clone(),
             values,
             broken,
             binding_foreign: source.binding_foreign,

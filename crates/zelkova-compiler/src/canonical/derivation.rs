@@ -201,10 +201,6 @@ pub struct DerivationImports {
     /// every superclass of those, transitively. The class module's own classes are among
     /// them when a derivation reaches them this way.
     pub classes: HashMap<QualName, ClassSignature>,
-    /// Each class reached the same way that no interface gives a signature for, and that
-    /// its declaring module's lists as derivable: an unexposed class in the context of an
-    /// exposed value.
-    pub derivable: HashSet<QualName>,
     /// The whole declaration of each union a constructor is named of, in an expression
     /// or a pattern.
     pub unions: HashMap<QualName, UnionType>,
@@ -216,10 +212,8 @@ impl DerivationImports {
         let DerivationImports {
             values,
             classes,
-            derivable,
             unions,
         } = other;
-        self.derivable.extend(derivable.iter().cloned());
         self.values
             .extend(values.iter().map(|(k, v)| (k.clone(), v.clone())));
         self.classes
@@ -372,26 +366,6 @@ pub(super) fn imported_declarations(
         );
     }
     imports.classes = superclass_closure(&seeds, |name| readable.class(name));
-    imports.derivable = seeds
-        .iter()
-        .chain(
-            imports
-                .classes
-                .values()
-                .flat_map(|class| &class.superclasses)
-                .map(|superclass| &superclass.class),
-        )
-        .filter(|name| !imports.classes.contains_key(name))
-        .filter(|name| {
-            readable.declaring(name).is_some_and(|interface| {
-                interface
-                    .derivable_classes
-                    .contains(&name.unqualified_name())
-            })
-        })
-        .cloned()
-        .collect();
-
     // The union of a constructor is found by the constructor's name: the type a
     // `VarConstructor` holds is not the same shape wherever one is built.
     for name in references.constructors {
@@ -1367,8 +1341,10 @@ fn rename(tpe: &Type, renamed: &HashMap<&Name, &Name>) -> Type {
 /// A record has no instance either, and
 /// [a class that says how it is derived](https://francois.monniot.eu/zelkova-lang/spec/records.html#records-and-derivation)
 /// asks the same of each of its fields: the record needs what its fields need. A class that
-/// is not derivable, or whose declaration `env` does not hold, has no way to answer for one,
-/// and the record is the type with no instance.
+/// is not derivable has no way to answer for one, and the record is the type with no
+/// instance. That a class is derivable is read off its declaration, or off what the imports
+/// brought ([`Interface::derivable_classes`](crate::Interface::derivable_classes)) where an
+/// instance's context names a class `env` holds no declaration of.
 fn reduce(
     env: &RootEnvironment,
     table: &Table,
@@ -1386,10 +1362,11 @@ fn reduce(
         }
         Type::Arrow(..) => return Err(tpe.clone()),
         Type::Record(fields) => {
-            if !env
+            let derivable = env
                 .class_signature(class)
                 .is_some_and(|signature| signature.derivable())
-            {
+                || env.imported_derivable_classes().contains(class);
+            if !derivable {
                 return Err(tpe.clone());
             }
             for field in fields.values() {
