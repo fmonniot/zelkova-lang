@@ -1088,6 +1088,100 @@ fn a_branch_that_ends_a_nested_case_names_both_columns() {
     }
 }
 
+/// The notes of the error `source` is rejected with.
+fn notes(source: &str) -> Vec<String> {
+    let file = SimpleFile::new("test".to_owned(), source.to_owned());
+    parser::parse(&file).expect_err(source).diagnostic(()).notes
+}
+
+/// A first branch on the line of its `of` can leave the branches on a column no line can be
+/// indented to, and the note says to move that branch. Moving it, past the `case`, gives a
+/// program that parses.
+///
+/// Mutation-checked by having `unreachable_column_note` return `None`.
+#[test]
+fn a_column_no_line_can_reach_says_to_move_the_first_branch() {
+    let header = "module Example exposing ()\n\n";
+    let source =
+        format!("{header}describe f = case f of On -> 1\n                        Off -> 0\n");
+
+    assert_eq!(
+        notes(&source),
+        [
+            "every branch of a `case … of` starts on the column of the first one",
+            "no line can be indented to column 24, as indentation goes in steps of two \
+             spaces: start the first branch on a line of its own, indented past its `case`",
+        ]
+    );
+
+    let followed =
+        format!("{header}describe f = case f of\n              On -> 1\n              Off -> 0\n");
+    let file = SimpleFile::new("test".to_owned(), followed);
+    parser::parse(&file).expect("the advice leads to a program that parses");
+}
+
+/// A column that an even number of spaces leads to gets no advice about it.
+///
+/// Mutation-checked by counting every column out of reach in `unreachable_column_note`.
+#[test]
+fn a_column_a_line_can_reach_gets_no_advice() {
+    for body in [
+        "  case m of\n    A -> 1\n      B -> 2\n",
+        // Both `case`s of the nested form.
+        "  case m of\n    A ->\n      case m of\n        X -> 1\n      Y -> 2\n",
+    ] {
+        let source = format!("module Example exposing (f)\n\nf m =\n{body}");
+
+        assert_eq!(
+            notes(&source),
+            ["every branch of a `case … of` starts on the column of the first one"],
+            "{body}"
+        );
+    }
+}
+
+/// Of the two columns of a line that ends a nested `case`, the note names those no line can
+/// be indented to, and says whose first branch to move.
+///
+/// Mutation-checked by ignoring `nested_column` in `unreachable_column_note`, which turns all
+/// three cases red.
+#[test]
+fn a_nested_form_names_the_columns_no_line_can_reach() {
+    for (body, note) in [
+        // The `case` around.
+        (
+            "gg a b = case a of On -> case b of\n\
+             \x20                           On -> 1\n\
+             \x20                   Off -> 3\n",
+            "column 20, as indentation goes in steps of two spaces: if this branch belongs to \
+             the `case` around, start the first branch of that `case` on a line of its own, \
+             indented past the `case`",
+        ),
+        // The `case` nested above.
+        (
+            "f a b =\n  case a of\n    Off -> case b of On -> 1\n      Off -> 2\n",
+            "column 22, as indentation goes in steps of two spaces: if this branch belongs to \
+             the `case` nested above, start the first branch of that `case` on a line of its \
+             own, indented past the `case`",
+        ),
+        // Both.
+        (
+            "gg a b = case a of On -> case b of On -> 1\n                    Off -> 2\n",
+            "column 36 or column 20, as indentation goes in steps of two spaces: start the \
+             first branch of the `case` this branch belongs to on a line of its own, indented \
+             past that `case`",
+        ),
+    ] {
+        let source = format!("module Example exposing ()\n\n{body}");
+
+        assert_eq!(
+            notes(&source)[1..],
+            [format!("no line can be indented to {note}")],
+            "{body}"
+        );
+    }
+}
+
 /// A branch left of its siblings is still the block's own indentation error.
 ///
 /// Mutation-checked by dropping the `min_indent_required` check in `Layout::layout_token`.

@@ -343,15 +343,17 @@ impl Error {
                     ),
                 };
 
+                let mut notes = vec![
+                    "every branch of a `case … of` starts on the column of the first one".to_owned(),
+                ];
+                notes.extend(unreachable_column_note(*branch_column, *nested_column));
+
                 Diagnostic::error()
                     .with_message(message)
                     .with_labels(vec![
                         Label::primary(name, non_empty(token_range(token))).with_message(label),
                     ])
-                    .with_notes(vec![
-                        "every branch of a `case … of` starts on the column of the first one"
-                            .to_owned(),
-                    ])
+                    .with_notes(notes)
             }
 
             Error::Layout(LayoutError::LambdaSpansLines {
@@ -490,6 +492,47 @@ impl Error {
                     .with_message("a `.` cannot be used here")]),
         }
     }
+}
+
+/// The note [`LayoutError::MisalignedBranch`] adds when no line can be indented to
+/// `branch_column` or to `nested_column`, or `None` when both can be reached.
+///
+/// Columns count from 1 and indentation is in steps of two spaces
+/// (`docs/spec/layout.md`, *Indentation is measured in two-space levels*), so a line can
+/// start on an odd column and on no even one. A `case`'s branches are on an even column
+/// only when the first of them does not start its line.
+fn unreachable_column_note(branch_column: usize, nested_column: Option<usize>) -> Option<String> {
+    let reachable = |column: usize| column % 2 == 1;
+    let around = !reachable(branch_column);
+    let nested = nested_column.filter(|&column| !reachable(column));
+
+    let (columns, advice) = match (nested_column, nested, around) {
+        (None, _, true) => (
+            format!("column {branch_column}"),
+            "start the first branch on a line of its own, indented past its `case`",
+        ),
+        (Some(_), None, true) => (
+            format!("column {branch_column}"),
+            "if this branch belongs to the `case` around, start the first branch of that \
+             `case` on a line of its own, indented past the `case`",
+        ),
+        (Some(_), Some(nested), false) => (
+            format!("column {nested}"),
+            "if this branch belongs to the `case` nested above, start the first branch of \
+             that `case` on a line of its own, indented past the `case`",
+        ),
+        (Some(_), Some(nested), true) => (
+            format!("column {nested} or column {branch_column}"),
+            "start the first branch of the `case` this branch belongs to on a line of its \
+             own, indented past that `case`",
+        ),
+        _ => return None,
+    };
+
+    Some(format!(
+        "no line can be indented to {columns}, as indentation goes in steps of two spaces: \
+         {advice}"
+    ))
 }
 
 /// Widen a single position into a one byte range.

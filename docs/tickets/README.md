@@ -178,6 +178,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-67 | bug | low | closed 2026-12-31 | A record is refused where the class required of it is declared in a package not depended on |
 | BUG-68 | bug | low | closed 2026-12-31 | A derivation that uses an instance cannot be derived where the class its context requires is out of reach |
 | BUG-69 | bug | low | closed 2026-12-31 | A record is accepted for a class whose superclass has no answer for it |
+| [BUG-70](bug-70.md) | bug | low | open | A non-ASCII character earlier on a line moves the column the layout pass compares |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |
@@ -224,8 +225,9 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-45 | task | — | closed 2026-12-31 | A mistyped `let` body is blamed across the whole `let` |
 | ERR-46 | task | — | closed 2026-12-31 | An operator in a pattern with no pattern after it is not what the error points at |
 | [ERR-47](err-47.md) | task | — | open | The specialisation-limit note writes two types of one name alike |
-| [ERR-48](err-48.md) | task | — | open | A misaligned `case` branch is told of a column no line can be indented to |
+| ERR-48 | task | — | closed 2026-12-31 | A misaligned `case` branch is told of a column no line can be indented to |
 | [ERR-49](err-49.md) | task | — | open | "expected because of this branch" is drawn on the branch that is wrong |
+| [ERR-50](err-50.md) | task | — | open | "Not indented far enough" states a minimum for a block that has one column |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |
