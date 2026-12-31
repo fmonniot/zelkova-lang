@@ -70,9 +70,10 @@ pub(super) fn let_binding_equations(binding: &TypedLetTerm) -> Vec<Constraint> {
 /// an instance or a derivation. The declared side is `left`.
 ///
 /// One equation between the two types says all of it, and is blamed on `because`. It is
-/// the only one unless the body is a bare name. [`walk`] writes no equation for a name, so
-/// a name of the wrong type would have nothing at its own span to be blamed: what it has to
-/// be is then an equation at that span, whose declared side is explained by `because`.
+/// the only one unless the body is a bare name or a bare accessor. [`walk`] writes no
+/// equation for either, so a body of the wrong type would have nothing at its own span to be
+/// blamed: what it has to be is then an equation at that span, carrying [`Reason::Name`],
+/// whose declared side is explained by `because`.
 ///
 /// The body is what is left of `value` and `declared` once each parameter is taken off
 /// both. The parameters are given their declared types first, so that `f x = x` compares
@@ -108,14 +109,17 @@ pub(super) fn annotation_equations(
         body = inner;
     }
 
-    if !matches!(body.kind, TypedTermKind::Identifier { .. }) {
+    if !matches!(
+        body.kind,
+        TypedTermKind::Identifier { .. } | TypedTermKind::Accessor { .. }
+    ) {
         return vec![equation(declared, &value.tpe)];
     }
 
     let mut name = Constraint::new(result.clone(), body.tpe.clone(), Reason::Name, body.span);
     name.origin.rewritten(Side::Left, because);
     if parameters.is_empty() {
-        // The name is the whole value, so its equation is the whole of what is said.
+        // The body is the whole value, so its equation is the whole of what is said.
         return vec![name];
     }
 
