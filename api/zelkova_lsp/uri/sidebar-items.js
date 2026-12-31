@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["file_path","from_path"]};

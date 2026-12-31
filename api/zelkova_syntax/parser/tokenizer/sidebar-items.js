@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Token","TokenizerErrorType"],"fn":["collapse_newlines","make_tokenizer"],"struct":["TokenizerError"],"type":["Result"]};

@@ -1,0 +1,48 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/zelkova-lsp/src/main.rs`."><title>main.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-020b02a2.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="zelkova_lsp" data-themes="" data-resource-suffix="" data-rustdoc-version="1.101.0 (4fe83d837 2026-12-22)" data-channel="1.101.0" data-search-js="search-835b9732.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-9b351432.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-b2682d9c.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-101b5a15.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">zelkova_lsp/</div>main.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-2"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! `zelkova-lsp`, the Zelkova language server: it speaks the Language Server Protocol on
+<a href=#2 id=2 data-nosnippet>2</a>//! stdin and stdout, and shows what a check finds in an editor's Problems list.
+<a href=#3 id=3 data-nosnippet>3</a>//!
+<a href=#4 id=4 data-nosnippet>4</a>//! What it checks, when, and what it publishes is [`server`]'s account; how an error of the
+<a href=#5 id=5 data-nosnippet>5</a>//! compiler becomes a diagnostic of the protocol is [`diagnostics`]'s; how a byte offset
+<a href=#6 id=6 data-nosnippet>6</a>//! becomes a line and a character is [`position`]'s.
+<a href=#7 id=7 data-nosnippet>7</a>//!
+<a href=#8 id=8 data-nosnippet>8</a>//! It runs [`zelkova_compiler::check_package_with_tests`], which prints and writes nothing,
+<a href=#9 id=9 data-nosnippet>9</a>//! so stdout carries the protocol and nothing else, and no file is ever written. It
+<a href=#10 id=10 data-nosnippet>10</a>//! therefore knows what a check knows: the errors only a build raises, after the check has
+<a href=#11 id=11 data-nosnippet>11</a>//! passed — a specialisation that never ends, a facade with no companion — are
+<a href=#12 id=12 data-nosnippet>12</a>//! `zelkova compile`'s to report.
+<a href=#13 id=13 data-nosnippet>13</a>
+<a href=#14 id=14 data-nosnippet>14</a></span><span class="kw">mod </span>diagnostics;
+<a href=#15 id=15 data-nosnippet>15</a><span class="kw">mod </span>position;
+<a href=#16 id=16 data-nosnippet>16</a><span class="kw">mod </span>server;
+<a href=#17 id=17 data-nosnippet>17</a><span class="kw">mod </span>uri;
+<a href=#18 id=18 data-nosnippet>18</a>
+<a href=#19 id=19 data-nosnippet>19</a><span class="kw">use </span>std::process::ExitCode;
+<a href=#20 id=20 data-nosnippet>20</a>
+<a href=#21 id=21 data-nosnippet>21</a><span class="kw">use </span>lsp_server::Connection;
+<a href=#22 id=22 data-nosnippet>22</a><span class="kw">use </span>server::Ended;
+<a href=#23 id=23 data-nosnippet>23</a>
+<a href=#24 id=24 data-nosnippet>24</a><span class="kw">fn </span>main() -&gt; ExitCode {
+<a href=#25 id=25 data-nosnippet>25</a>    <span class="kw">let </span>(connection, io_threads) = Connection::stdio();
+<a href=#26 id=26 data-nosnippet>26</a>    <span class="kw">let </span>ended = server::run(<span class="kw-2">&amp;</span>connection);
+<a href=#27 id=27 data-nosnippet>27</a>    <span class="comment">// The writer thread ends when the connection's sender does, and not before.
+<a href=#28 id=28 data-nosnippet>28</a>    </span>drop(connection);
+<a href=#29 id=29 data-nosnippet>29</a>
+<a href=#30 id=30 data-nosnippet>30</a>    <span class="kw">match </span>ended {
+<a href=#31 id=31 data-nosnippet>31</a>        Ended::Exited { after_shutdown } =&gt; {
+<a href=#32 id=32 data-nosnippet>32</a>            <span class="comment">// Waits for the last message to be written. A failure is input that was not the
+<a href=#33 id=33 data-nosnippet>33</a>            // protocol, which is what ended the server.
+<a href=#34 id=34 data-nosnippet>34</a>            </span><span class="kw">if let </span><span class="prelude-val">Err</span>(error) = io_threads.join() {
+<a href=#35 id=35 data-nosnippet>35</a>                <span class="macro">eprintln!</span>(<span class="string">"zelkova-lsp: {error}"</span>);
+<a href=#36 id=36 data-nosnippet>36</a>                <span class="kw">return </span>ExitCode::FAILURE;
+<a href=#37 id=37 data-nosnippet>37</a>            }
+<a href=#38 id=38 data-nosnippet>38</a>            <span class="kw">if </span>after_shutdown {
+<a href=#39 id=39 data-nosnippet>39</a>                ExitCode::SUCCESS
+<a href=#40 id=40 data-nosnippet>40</a>            } <span class="kw">else </span>{
+<a href=#41 id=41 data-nosnippet>41</a>                ExitCode::FAILURE
+<a href=#42 id=42 data-nosnippet>42</a>            }
+<a href=#43 id=43 data-nosnippet>43</a>        }
+<a href=#44 id=44 data-nosnippet>44</a>        <span class="comment">// The reader thread may still be waiting for a message, so nothing is joined.
+<a href=#45 id=45 data-nosnippet>45</a>        </span>Ended::OutputClosed =&gt; ExitCode::FAILURE,
+<a href=#46 id=46 data-nosnippet>46</a>    }
+<a href=#47 id=47 data-nosnippet>47</a>}
+</code></pre></div></section></main></body></html>

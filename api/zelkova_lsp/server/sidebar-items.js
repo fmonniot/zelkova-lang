@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CHECK_STACK","SETTLE"],"enum":["After","Ended"],"fn":["initialize_result","isolated","owner","run"],"struct":["Document","Gone","Server"]};
