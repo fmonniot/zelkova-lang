@@ -932,6 +932,117 @@ fn an_expected_operator_is_a_double_colon_only_in_a_pattern() {
     }
 }
 
+/// An operator with no pattern after it is rejected at the operator, with `::` and whatever
+/// ends the pattern expected, in each position a pattern has: the token the grammar stops at
+/// is a later one.
+///
+/// Mutation-checked by having `blaming_the_operator` return the error it is given: the first
+/// row goes red. And by dropping `::` from `expecting_a_cons`'s answer
+/// (`with_the_cons` returning its argument): the lists go red.
+#[test]
+fn an_operator_with_no_pattern_after_it_is_what_is_rejected() {
+    for (body, operator, wanted) in [
+        (
+            "f xs =\n  case xs of\n    a ++ -> One\n",
+            "++",
+            &["::", "->"][..],
+        ),
+        ("f xs =\n  case xs of\n    a ++\n", "++", &["::", "->"]),
+        (
+            "f xs =\n  case xs of\n    a ++\n\ng = One\n",
+            "++",
+            &["::", "->"],
+        ),
+        (
+            "f xs =\n  case xs of\n    a :: b ++ -> One\n",
+            "++",
+            &["::", "->"],
+        ),
+        (
+            "f xs =\n  case xs of\n    a ++ - b -> One\n",
+            "++",
+            &["::", "->"],
+        ),
+        // `++` begins no pattern, so the `+` before it is the mistake.
+        (
+            "f xs =\n  case xs of\n    a + ++ b -> One\n",
+            "+",
+            &["::", "->"],
+        ),
+        ("f (a ++) = One\n", "++", &["::", ")", ","]),
+        ("f (a, b ++) = One\n", "++", &["::", ")", ","]),
+        ("f [a ++] = One\n", "++", &["::", "]", ","]),
+        ("f { l = a ++ } = One\n", "++", &["::", "}", ","]),
+        ("f = \\(a ++) -> One\n", "++", &["::", ")", ","]),
+        (
+            "f xs =\n  let\n    _ ++ = xs\n  in\n    One\n",
+            "++",
+            &["::", "="],
+        ),
+    ] {
+        let source = format!("module Example exposing (f)\n\n{body}");
+        let (token, position, expected) = rejected_at(&source);
+
+        assert_eq!(token, Token::Operator(operator.to_owned()), "{body}");
+        assert_eq!(position as usize, offset(&source, operator), "{body}");
+        assert_same_tokens(&expected, wanted, body);
+    }
+}
+
+/// A token rejected after an operator that stands for no cons is still what the error is at:
+/// after `::`, after `-`, and after an operator in an expression, a type, an `infix`
+/// declaration or an `exposing` list.
+///
+/// Mutation-checked by having `blaming_the_operator` move the error without asking what
+/// rejects the operator: the expressions go red.
+#[test]
+fn a_token_after_an_operator_that_is_no_cons_is_what_is_rejected() {
+    let arrow = Token::Arrow;
+    for (body, token, at) in [
+        (
+            "f xs =\n  case xs of\n    a :: -> One\n",
+            arrow.clone(),
+            "->",
+        ),
+        (
+            "f xs =\n  case xs of\n    a - -> One\n",
+            Token::Minus,
+            "- ->",
+        ),
+        ("f (a -) = One\n", Token::Minus, "-)"),
+        ("f x = (x ++)\n", Token::RPar, ")\n"),
+        ("f x = [x ++, x]\n", Token::Comma, ", x]"),
+        ("f x = x ++ -> x\n", arrow.clone(), "->"),
+        (
+            "f x =\n  case x of\n    a -> a ++ = a\n",
+            Token::Equal,
+            "= a\n",
+        ),
+        (
+            "f x =\n  let\n    y = x ++\n  in\n    y\n",
+            Token::CloseBlock,
+            "in\n",
+        ),
+        (
+            "f : Int ++ -> Int\n",
+            Token::Operator("++".to_owned()),
+            "++",
+        ),
+        ("infix left 5 (++ =) = f\n", Token::Equal, "=) ="),
+    ] {
+        let source = format!("module Example exposing (f)\n\n{body}");
+        let (rejected, position, _) = rejected_at(&source);
+
+        assert_eq!(rejected, token, "{body}");
+        assert_eq!(position as usize, offset(&source, at), "{body}");
+    }
+
+    let source = "module Example exposing ((++ ,), f)\n\nf = One\n";
+    let (rejected, position, _) = rejected_at(source);
+    assert_eq!(rejected, Token::Comma);
+    assert_eq!(position as usize, source.find(",)").expect("it is there"));
+}
+
 /// Each operator in a pattern is one error, and the declarations around it are still read.
 ///
 /// Mutation-checked by accepting any operator in `ConsSeparator`: nothing fails.
