@@ -105,7 +105,7 @@ impl Solving {
             .collect();
         for dependent in dependents {
             if let Some(solution) = self.solution.solutions.get_mut(&dependent) {
-                solution.tpe = solved.apply_type(&solution.tpe);
+                solution.rewrite(&solved);
                 mention(&mut self.mentioned_in, &dependent, &solution.tpe);
             }
         }
@@ -505,20 +505,41 @@ pub(super) fn free_variables(tpe: &Type, into: &mut HashSet<TypeVariable>) {
     }
 }
 
+/// Whether `tpe` holds anything but flexible variables and the shapes built over them.
+fn brings_a_type(tpe: &Type) -> bool {
+    match tpe {
+        Type::Variable(v) => v.is_rigid(),
+        Type::Fun {
+            param_tpe,
+            return_tpe,
+        } => brings_a_type(param_tpe) || brings_a_type(return_tpe),
+        Type::Tuple(tuple) => tuple.iter().any(brings_a_type),
+        Type::Record(fields) => fields.values().any(brings_a_type),
+        Type::Literal(_) | Type::Unit | Type::Adt(..) => true,
+    }
+}
+
 /// Solve `tvar` to `tpe`, remembering on the solution where `tpe` came from.
 ///
 /// That cause is what a *later* constraint reports as the explanation for a type it
 /// never mentioned itself — see [`super::Origin::left_from`]. It is read off the side
 /// `tpe` sits on, so a constraint that was merely handed this type by an earlier
 /// substitution passes the credit on instead of taking it — see
-/// [`super::Origin::cause_of`].
+/// [`super::Origin::cause_of`]. Where `tpe` is a variable too, the solution is only a link,
+/// and the cause may be replaced when that variable gets a type (`Solution::rewrite`).
 fn unify_variable(
     tvar: &TypeVariable,
     tpe: &Type,
     side: Side,
     constraint: &Constraint,
 ) -> Result<Substitution, ErrorKind> {
-    let cause = constraint.origin.cause_of(side);
+    let mut cause = constraint.origin.cause_of(side);
+    // A link brought no type into the side it rewrote, so a type this constraint reads
+    // off that side is its own. A side that is all flexible variables holds no type yet:
+    // the link's cause stays with it, to be replaced when one arrives (`Solution::rewrite`).
+    if cause.untyped && brings_a_type(tpe) {
+        cause = constraint.origin.own_cause();
+    }
 
     match tpe {
         Type::Variable(tvar2) => {
@@ -559,6 +580,8 @@ mod tests {
         Cause {
             reason: Reason::Annotation,
             span: NodeSpan::none(),
+            link: None,
+            untyped: false,
         }
     }
 

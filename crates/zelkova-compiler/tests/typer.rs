@@ -12062,3 +12062,243 @@ fn a_record_satisfies_a_class_whose_superclasses_all_carry_a_derivation() {
 
     assert!(run(&source).is_ok(), "got {:?}", run(&source).err());
 }
+
+/// The labels of the one type error of `declarations`, the primary one first, each as the
+/// line of `declarations` it starts on, counted from 1, its text and its message; and the
+/// error's notes. The module it is checked in declares `type Color = Red`, `idc : Color ->
+/// Color` and `n : Int`.
+fn branch_error(declarations: &str) -> (Vec<(usize, String, String)>, Vec<String>) {
+    let preamble = indoc::indoc! {r#"
+        module Test exposing ()
+
+        type Color
+          = Red
+
+        idc : Color -> Color
+        idc c = c
+
+        n : Int
+        n = 1
+    "#};
+    let source = format!("{}\n{}\n", preamble, declarations);
+    let start = preamble.len() + 1;
+    let error = one_core_type_error(&source);
+    let mut labels = error.labels();
+    labels.sort_by_key(|label| !label.primary);
+    let labels = labels
+        .into_iter()
+        .map(|label| {
+            let range = label.span.to_range();
+            (
+                source[start..range.start].matches('\n').count() + 1,
+                source[range].to_owned(),
+                label.message,
+            )
+        })
+        .collect();
+    (labels, error.notes())
+}
+
+/// A source, the primary label of its error, and the secondary one if it has one, each as
+/// [`branch_error`] gives them.
+type BranchCase = (
+    &'static str,
+    (usize, &'static str, &'static str),
+    Option<(usize, &'static str, &'static str)>,
+);
+
+fn assert_branch_labels(cases: &[BranchCase]) {
+    for (declarations, primary, because) in cases {
+        let expected: Vec<_> = std::iter::once(*primary)
+            .chain(*because)
+            .map(|(line, text, message)| (line, text.to_owned(), message.to_owned()))
+            .collect();
+        assert_eq!(branch_error(declarations).0, expected, "{}", declarations);
+    }
+}
+
+const LITERAL: &str = "expected because of this literal";
+
+/// A branch whose failure is inside it is explained by what supplied the type, in another
+/// branch, and not by the branch's own equation.
+///
+/// Mutation-checked by dropping the assignment to `self.cause` in `Solution::rewrite`
+/// (`typer/mod.rs`): the secondary label of each row is gone.
+#[test]
+fn a_type_that_reaches_a_branch_through_a_link_is_explained_by_what_supplied_it() {
+    assert_branch_labels(&[
+        (
+            "f =\n  if True then\n    2\n  else\n    let\n      y = 1\n    in\n      Red",
+            (8, "Red", "the body of this `let`"),
+            Some((3, "2", LITERAL)),
+        ),
+        (
+            "f =\n  if True then\n    2\n  else\n    idc Red",
+            (5, "idc", "the expression being applied"),
+            Some((3, "2", LITERAL)),
+        ),
+        (
+            "f =\n  case Red of\n    Red -> 2\n    _ -> idc Red",
+            (4, "idc", "the expression being applied"),
+            Some((3, "2", LITERAL)),
+        ),
+        (
+            "f Red =\n  2\nf _ =\n  idc Red",
+            (4, "idc", "the expression being applied"),
+            Some((2, "2", LITERAL)),
+        ),
+        // The link is a lambda's body and its result, and a value and its binder.
+        (
+            "f p =\n  ((\\Red -> p), p == 1, idc p)",
+            (2, "idc", "the expression being applied"),
+            Some((2, "1", LITERAL)),
+        ),
+        (
+            "f p =\n  let\n    v = p\n  in\n    (v == 1, idc p)",
+            (5, "idc", "the expression being applied"),
+            Some((5, "1", LITERAL)),
+        ),
+        // The supplier is a later branch, a name.
+        (
+            "f =\n  if True then\n    idc Red\n  else\n    n",
+            (3, "idc", "the expression being applied"),
+            Some((5, "n", "expected because of this branch")),
+        ),
+    ]);
+}
+
+/// The rule note is the one of the constraint that linked the failing text to the source of
+/// the type, which the literal that supplied it has none of.
+///
+/// Mutation-checked by answering `self.reason` in `typer::Cause::rule`: the note is gone.
+#[test]
+fn a_supplied_type_keeps_the_rule_of_the_link_it_went_through() {
+    let (_, notes) = branch_error("f =\n  if True then\n    2\n  else\n    idc Red");
+
+    assert_eq!(
+        notes,
+        vec![
+            "in the declaration of `f`".to_owned(),
+            "every branch of an `if` must have the same type".to_owned(),
+        ]
+    );
+}
+
+/// Where a whole branch is what disagrees with another, there is no secondary label, and
+/// the branch written first still explains the one after it.
+///
+/// Mutation-checked by answering `false` for `failed_whole` in
+/// `typer::Cause::explains_beside`: the first two rows gain a label on `Red`.
+#[test]
+fn a_whole_branch_is_not_explained_by_the_branch_after_it() {
+    assert_branch_labels(&[
+        (
+            "f =\n  if True then\n    2\n  else\n    Red",
+            (3, "2", "this literal"),
+            None,
+        ),
+        (
+            "f =\n  case Red of\n    Red -> 2\n    _ -> Red",
+            (3, "2", "this literal"),
+            None,
+        ),
+        (
+            "f =\n  if True then\n    Red\n  else\n    2",
+            (5, "2", "this literal"),
+            Some((3, "Red", "expected because of this branch")),
+        ),
+    ]);
+}
+
+/// A secondary label is never drawn under text that holds the failure: the second branch's
+/// tuple is not what says its own `p` is an `Int`.
+///
+/// Mutation-checked by comparing `span == primary` in place of `holds_the_failure` in
+/// `typer::Cause::explains_beside`: the tuple is labelled.
+#[test]
+fn a_secondary_label_is_not_drawn_around_the_failure() {
+    assert_branch_labels(&[(
+        "f p =\n  if True then\n    (p, 1)\n  else\n    (2, idc p)",
+        (5, "idc", "the expression being applied"),
+        None,
+    )]);
+}
+
+/// An `if` condition and an applied lambda are what require the type of what is inside them,
+/// so a failure inside one is explained by it.
+///
+/// Mutation-checked by answering `true` in `typer::Reason::gives_type_by_content`: every
+/// secondary label is gone.
+#[test]
+fn a_text_that_requires_a_type_explains_a_failure_inside_it() {
+    let condition = "expected because this is an `if` condition";
+    let applied = "expected because of this application";
+    assert_branch_labels(&[
+        (
+            "f x =\n  if x == 1 && Red then 1 else 2",
+            (2, "&&", "the expression being applied"),
+            Some((2, "x == 1 && Red", condition)),
+        ),
+        (
+            "f x =\n  if x + 1 then 1 else 2",
+            (2, "1", "this literal"),
+            Some((2, "x + 1", condition)),
+        ),
+        (
+            "f =\n  (\\x -> x + 1) Red",
+            (2, "1", "this literal"),
+            Some((2, "\\x -> x + 1", applied)),
+        ),
+    ]);
+
+    assert_branch_labels(&[(
+        "ci : Color -> Int\nci c = 1\n\nf = if ci Red then 1 else 2",
+        (4, "ci", "the expression being applied"),
+        Some((4, "ci Red", condition)),
+    )]);
+}
+
+/// A link that has no type yet brought none into the text it links, so a type read beside it
+/// is credited to the constraint that reads it: the `+` that takes the `Int`, and not the
+/// branch the link is.
+///
+/// Mutation-checked by dropping the replacement of an untyped cause in `unify_variable`
+/// (`typer/unifier.rs`): the first label lands on `x` or is gone.
+#[test]
+fn a_type_read_beside_a_link_is_not_credited_to_the_link() {
+    let applied = "expected because of this application";
+    assert_branch_labels(&[
+        (
+            "f c x y =\n  if c then x else if c then x + n else idc y",
+            (2, "idc", "the expression being applied"),
+            Some((2, "+", applied)),
+        ),
+        (
+            "f c x =\n  if c then x else if c then n + 1 else idc Red",
+            (2, "idc", "the expression being applied"),
+            Some((2, "+", applied)),
+        ),
+        (
+            "f c x =\n  (if c then x else x + n, idc x)",
+            (2, "idc", "the expression being applied"),
+            Some((2, "+", applied)),
+        ),
+    ]);
+}
+
+/// A sibling inside the failing branch that did supply the type is what is labelled: the `2`
+/// that `pair` is given first.
+///
+/// Mutation-checked twice in `typer/unifier.rs` and `typer/mod.rs`: answering `true` in
+/// `brings_a_type`, and dropping `solution.cause.untyped ||` in `apply_ranked`. The first
+/// labels `pair 2`; the second is caught by
+/// `a_type_read_beside_a_link_is_not_credited_to_the_link`.
+#[test]
+fn a_sibling_in_the_failing_branch_that_supplied_the_type_is_labelled() {
+    let pair = "pair : a -> a -> a\npair x y = x\n\nf c x =\n  if c then x else pair 2 (idc Red)";
+    assert_branch_labels(&[(
+        pair,
+        (5, "idc", "the expression being applied"),
+        Some((5, "2", LITERAL)),
+    )]);
+}

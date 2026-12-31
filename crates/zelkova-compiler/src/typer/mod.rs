@@ -49,7 +49,7 @@ use crate::{Interface, ModuleName, PackageName, PhaseError, SpanLabel};
 use log::debug;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use zelkova_syntax::position::{DeclarationSpans, NodeSpan};
+use zelkova_syntax::position::{BytePos, DeclarationSpans, NodeSpan, Span};
 use zelkova_syntax::tuple::Tuple;
 
 // ── Provenance ────────────────────────────────────────────────────────────────
@@ -244,6 +244,34 @@ impl Reason {
         }
     }
 
+    /// Whether a constraint with this reason hands the type of one text on to another and
+    /// gives it none: a branch or a clause to the whole construct, a lambda's body to its
+    /// result, a value to its `let` binder. Between two variables such a constraint is only a link,
+    /// so it is not what a diagnostic names as the source of a type supplied later
+    /// (`Solution::rewrite`).
+    ///
+    /// An application and a list element also link two variables, and are not here: that
+    /// the two have one type is what they require, and `1 + [1]` is explained by `+`.
+    fn passes_through(&self) -> bool {
+        matches!(
+            self,
+            Reason::IfBranch
+                | Reason::CaseBranch
+                | Reason::ClauseBody
+                | Reason::LambdaBody
+                | Reason::LetBinding
+        )
+    }
+
+    /// Whether the text of a constraint with this reason gives its type by what is written
+    /// in it, so that a failure inside that text is not explained by it: a branch does not
+    /// say what the types inside it are. An `if` condition and an application do: the text
+    /// is what requires the type, and a failure inside `if x + 1 then ..` is explained by
+    /// the condition.
+    fn gives_type_by_content(&self) -> bool {
+        self.passes_through() || matches!(self, Reason::TupleElements | Reason::RecordFields)
+    }
+
     /// What goes under the caret when this reason is not the failure itself but the
     /// explanation for one side of it — see [`Origin::explanation`].
     ///
@@ -351,9 +379,12 @@ impl Reason {
 /// One piece of source text, and why it required a type: the answer to "where did
 /// this type come from".
 ///
-/// Deliberately flat — no chain. A cause names the constraint that *introduced* a
-/// type, never one that relayed it, and that is arranged when the cause is built
-/// rather than by walking a chain afterwards. See `Origin::cause_of`.
+/// Deliberately flat — no chain. A cause aims to name the constraint that *introduced* a
+/// type rather than one that relayed it, and that is arranged as the cause is built, by
+/// `Origin::cause_of` and `unifier::unify_variable`, or when a variable that was only
+/// linked is given its type, by `Solution::rewrite`, rather than by walking a chain
+/// afterwards. A link that is never given a type through `rewrite`, and a part of a
+/// compound type, can still carry the cause of a constraint that introduced no type.
 // No `Eq`: `NodeSpan`'s `PartialEq` is deliberately blind (see its documentation), so
 // equality here is a claim about the reason and not about the position.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -362,6 +393,45 @@ pub struct Cause {
     pub reason: Reason,
     /// The source text it is about.
     pub span: NodeSpan,
+    /// The constraint that had linked the variable this one supplied a type to, when the
+    /// two differ (`Solution::rewrite`). The link says which rule joins the two texts, so
+    /// the rule note is read off it ([`rule`](Self::rule)), and its text is the one the
+    /// type was supplied to ([`explains_beside`](Self::explains_beside)).
+    link: Option<(Reason, NodeSpan)>,
+    /// Whether this is the cause of a [bare link](Solution::is_bare_link) that rewrote
+    /// the side of a constraint, or of a type solved from such a side. A link brought no
+    /// type in, so a type read off the side is not credited to it
+    /// (`unifier::unify_variable`).
+    untyped: bool,
+}
+
+impl Cause {
+    /// The reason whose rule note a diagnostic explained by this cause carries.
+    fn rule(&self) -> Reason {
+        self.link.map_or(self.reason, |(reason, _)| reason)
+    }
+
+    /// The text to draw this cause under, beside a primary label at `primary`, or `None`
+    /// when it is not to be drawn:
+    ///
+    /// - its text holds the failure: the two are the same text, or the failure is inside
+    ///   it, as inside the branch whose equation this is;
+    /// - the failure is the whole of the text the type was supplied to through a link. In
+    ///   `if c then 2 else Red` the failure is the whole of the branch `2`, and in
+    ///   `if c then 3 else [1]` the whole of the branch `[1]`: each is one side of two
+    ///   branches that disagree, and neither is said to expect the other's type. A failure
+    ///   further in, as in `if c then 2 else idc Red`, is labelled.
+    fn explains_beside(&self, primary: Span<BytePos>) -> Option<Span<BytePos>> {
+        let span = self.span.span()?;
+        let holds_the_failure = if self.reason.gives_type_by_content() {
+            span.start.0 <= primary.start.0 && primary.end.0 <= span.end.0
+        } else {
+            span == primary
+        };
+        let failed_whole = self.link.and_then(|(_, link)| link.span()) == Some(primary);
+
+        (!holds_the_failure && !failed_whole).then_some(span)
+    }
 }
 
 /// Which side of a constraint a type sits on.
@@ -385,7 +455,7 @@ pub struct Origin {
     /// The source text this constraint is about. A failure here draws its caret at
     /// this span.
     pub span: NodeSpan,
-    /// The constraint whose solution first rewrote the left type, if any.
+    /// The cause of the first solution to rewrite the left type, if any.
     ///
     /// `unify` solves a constraint by substituting a type for a variable and then
     /// applying that substitution to every constraint left. Once that has happened,
@@ -394,9 +464,10 @@ pub struct Origin {
     /// annotation two lines up" — and it is what the secondary label of a type error
     /// renders.
     ///
-    /// The *first* rewrite is kept and later ones are dropped: the first substitution
-    /// to reach a side is the one that brought a foreign type into it, and later ones
-    /// only rewrite what is already there.
+    /// The *first* rewrite is kept and later ones are dropped, since later ones only
+    /// rewrite what is already there. A first solution that is a bare link brought no
+    /// type in: its cause is kept for the rule note, and marked so that a type read off
+    /// this side is not credited to it (`Cause::untyped`).
     left_from: Option<Cause>,
     /// The same, for the right type.
     right_from: Option<Cause>,
@@ -423,6 +494,8 @@ impl Origin {
         Cause {
             reason: self.reason,
             span: self.span,
+            link: None,
+            untyped: false,
         }
     }
 
@@ -1126,7 +1199,7 @@ impl PhaseError for Error {
             let rule = origin
                 .reason
                 .note()
-                .or_else(|| origin.explanation().and_then(|c| c.reason.note()));
+                .or_else(|| origin.explanation().and_then(|c| c.rule().note()));
 
             if let Some(rule) = rule {
                 notes.push(rule.to_owned());
@@ -1380,16 +1453,14 @@ impl PhaseError for Error {
                 // As a mismatch's below, and for the same two reasons drawn only beside
                 // a primary label on other text.
                 if let (Some(primary), Some(because)) = (labels.first(), kind.record_use_because())
+                    && let Some(span) = because.explains_beside(primary.span)
                 {
-                    match because.span.span() {
-                        Some(span) if span != primary.span => labels.push(SpanLabel {
-                            span,
-                            message: because.reason.explains().to_owned(),
-                            primary: false,
-                            file: None,
-                        }),
-                        _ => (),
-                    }
+                    labels.push(SpanLabel {
+                        span,
+                        message: because.reason.explains().to_owned(),
+                        primary: false,
+                        file: None,
+                    });
                 }
             }
             kind => {
@@ -1405,19 +1476,17 @@ impl PhaseError for Error {
 
                     // Only worth drawing once the primary one exists: on its own it
                     // would be a caret under the annotation with nothing to contrast
-                    // it against. And not worth drawing at all when it lands on the
-                    // same text — a literal that is its own explanation renders as two
-                    // carets under one word saying the same thing twice.
-                    if let (Some(primary), Some(because)) = (labels.first(), origin.explanation()) {
-                        match because.span.span() {
-                            Some(span) if span != primary.span => labels.push(SpanLabel {
-                                span,
-                                message: because.reason.explains().to_owned(),
-                                primary: false,
-                                file: None,
-                            }),
-                            _ => (),
-                        }
+                    // it against. `Cause::explains_beside` says which causes are not
+                    // worth drawing at all.
+                    if let (Some(primary), Some(because)) = (labels.first(), origin.explanation())
+                        && let Some(span) = because.explains_beside(primary.span)
+                    {
+                        labels.push(SpanLabel {
+                            span,
+                            message: because.reason.explains().to_owned(),
+                            primary: false,
+                            file: None,
+                        });
                     }
 
                     // The name's own side, unless it says nothing new: a parameter's
@@ -4442,7 +4511,7 @@ impl Constraint {
     /// `push [flag] 1` wants a `Bool` because of `[flag]`, not of an element beside the `1`.
     fn component(&self, left: Type, right: Type) -> Constraint {
         let mut origin = self.origin.clone();
-        if let Some(Cause { reason, span }) = origin.component.take() {
+        if let Some(Cause { reason, span, .. }) = origin.component.take() {
             origin.rewritten(Side::Right, self.origin.own_cause());
             origin.reason = reason;
             origin.span = span;
@@ -4719,6 +4788,10 @@ impl FieldConstraint {
 
 /// What one type variable was solved to, and where that type came from.
 ///
+/// A variable solved to another flexible one has no type yet, only a link, and its cause
+/// is that of the constraint that made the link. When a later solution gives it a type,
+/// [`rewrite`](Self::rewrite) says which cause it has from then on.
+///
 /// The cause is not used by inference at all. It is carried so that when this
 /// solution is substituted into another constraint and *that* constraint then fails,
 /// the failure can say where the type it failed against came from — see
@@ -4726,7 +4799,8 @@ impl FieldConstraint {
 ///
 /// It is a [`Cause`] and not an `Origin` because the question it answers is already
 /// settled: [`Origin::cause_of`] resolved, at the moment the variable was solved,
-/// whether the solving constraint introduced this type or was handed it. Nothing
+/// whether the solving constraint introduced this type or was handed it, and
+/// [`rewrite`](Self::rewrite) replaces the cause of a link when the type arrives. Nothing
 /// downstream has to walk anything.
 // No `Eq`: a `Cause` holds a `NodeSpan`, whose `PartialEq` is deliberately blind
 // (see its documentation), so equality here is a claim about the types and the
@@ -4735,6 +4809,44 @@ impl FieldConstraint {
 struct Solution {
     tpe: Type,
     cause: Cause,
+}
+
+impl Solution {
+    /// Whether the type is a flexible variable and no other, solved by a constraint that
+    /// only [passes a type on](Reason::passes_through): a link that brings no type in.
+    fn is_bare_link(&self) -> bool {
+        self.cause.reason.passes_through()
+            && matches!(&self.tpe, Type::Variable(link) if !link.is_rigid())
+    }
+
+    /// Rewrite the type with `newer`, the solutions of a later constraint.
+    ///
+    /// The type `newer` gives a [bare link](Self::is_bare_link) is credited to what
+    /// supplied that type and not to the link. In `if c then 2 else let y = 1 in Red`,
+    /// the two branches are linked through the `if`'s type before the literal gives it
+    /// `Int`; the `else` branch's `Int` is the literal's.
+    ///
+    /// A compound type keeps its one cause, whatever later supplies the types of the
+    /// variables inside it, so what fails against one of those parts is explained by the
+    /// compound's cause (`ERR-52`).
+    fn rewrite(&mut self, newer: &Substitution) {
+        if let Type::Variable(link) = &self.tpe
+            && !link.is_rigid()
+            && self.cause.reason.passes_through()
+            && let Some(solution) = newer.solutions.get(link)
+            && !matches!(&solution.tpe, Type::Variable(next) if !next.is_rigid())
+        {
+            self.cause = Cause {
+                link: self
+                    .cause
+                    .link
+                    .or(Some((self.cause.reason, self.cause.span))),
+                untyped: false,
+                ..solution.cause
+            };
+        }
+        self.tpe = newer.apply_type(&self.tpe);
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -4800,7 +4912,11 @@ impl Substitution {
                 .filter_map(|tvar| self.solutions.get_key_value(tvar))
                 .min_by_key(|(tvar, _)| rank(tvar));
             if let Some((_, solution)) = first {
-                origin.rewritten(side, solution.cause);
+                let cause = Cause {
+                    untyped: solution.cause.untyped || solution.is_bare_link(),
+                    ..solution.cause
+                };
+                origin.rewritten(side, cause);
             }
         }
 
@@ -5093,15 +5209,9 @@ impl Substitution {
         // When merging, we want `other` solutions to take precedences over `self` solutions
 
         let self_solutions = self.solutions.iter().map(|(k, v)| {
-            (
-                k.clone(),
-                Solution {
-                    tpe: other.apply_type(&v.tpe),
-                    // The cause says where this variable's type came from, which
-                    // rewriting the type does not change.
-                    cause: v.cause,
-                },
-            )
+            let mut solution = v.clone();
+            solution.rewrite(&other);
+            (k.clone(), solution)
         });
 
         let mut sub = Substitution::empty();
@@ -5571,6 +5681,8 @@ fn infer_annotated(
             Cause {
                 reason: annotation.reason,
                 span: annotation.span,
+                link: None,
+                untyped: false,
             },
         ));
     }

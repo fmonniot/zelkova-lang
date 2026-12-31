@@ -226,8 +226,11 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-46 | task | — | closed 2026-12-31 | An operator in a pattern with no pattern after it is not what the error points at |
 | ERR-47 | task | — | closed 2026-12-31 | The specialisation-limit note writes two types of one name alike |
 | ERR-48 | task | — | closed 2026-12-31 | A misaligned `case` branch is told of a column no line can be indented to |
-| [ERR-49](err-49.md) | task | — | open | "expected because of this branch" is drawn on the branch that is wrong |
+| ERR-49 | task | — | closed 2026-12-31 | "expected because of this branch" is drawn on the branch that is wrong |
 | ERR-50 | task | — | closed 2026-12-31 | "Not indented far enough" states a minimum for a block that has one column |
+| [ERR-51](err-51.md) | task | — | open | A branch mismatch in an argument or a list element is not explained by the other branch |
+| [ERR-52](err-52.md) | task | — | open | A compound type's label can name a text that did not supply the failing part |
+| [ERR-53](err-53.md) | task | — | open | A branch mismatch explained by an operator does not say the branches must agree |
 | SPEC-1 | task | — | closed 2026-08-28 | Scaffold `docs/spec/` with an executable-example harness, and write the Layout chapter |
 | SPEC-2 | task | — | closed 2026-08-29 | Make `docs/spec/` self-contained, and write the Lexical structure chapter |
 | SPEC-3 | task | — | closed 2026-08-29 | Write the Modules, `exposing` and imports chapter, and settle multi-module examples |
