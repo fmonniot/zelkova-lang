@@ -11724,6 +11724,37 @@ fn a_derivation_carries_the_superclasses_of_its_modules_own_classes() {
     assert!(result.is_ok(), "got {:?}", result);
 }
 
+/// An instance a derivation uses asks, in its context, a class that `a` cannot import, and
+/// the record it is used at is walked by that class's derivation. `a` is never given a
+/// signature for `Top`: `b` imports neither `Lower` nor a value or member naming it.
+///
+/// Mutation-checked by publishing only the module's own derivable classes in
+/// `canonical::Module::to_interface`: `Top` is said to carry no derivation.
+#[test]
+fn a_derivation_uses_an_instance_whose_context_is_out_of_reach() {
+    let third = indoc::indoc! {r#"
+        module Third exposing (Has, Box(..))
+
+        import Lower exposing (Top)
+
+        type Box a
+          = Box a
+
+        class Has a where
+          has : a -> Bool
+
+        instance Top a => Has (Box a) where
+          has _ =
+            True
+    "#};
+    let shape = shape_module("import Third", "Third.has (Third.Box { x = True })", "");
+    let package = above_third("instance_context_class", third, &shape);
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
 /// A carried member's class that a record reaches through its derivation.
 ///
 /// Mutation-checked by deleting the `derivation_imports.classes` loop of
