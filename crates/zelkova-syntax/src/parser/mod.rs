@@ -82,7 +82,8 @@ pub(crate) fn lambda(start: BytePos, parameters: Vec<Pattern>, body: Expression)
 /// order. Every caller that only wants to know whether a file parses, and why not, keeps
 /// that meaning.
 pub fn parse(source_file: &SimpleFile<String, String>) -> Result<Module, Error> {
-    let (header, imports, declarations, failures) = parse_chunks(source_file.source());
+    let text = TokenizedText::of(source_file.source());
+    let (header, imports, declarations, failures) = parse_chunks(source_file.source(), &text);
 
     match (header, failures.into_iter().next()) {
         (Err(failure), _) | (Ok(_), Some(failure)) => Err(failure.error),
@@ -91,7 +92,7 @@ pub fn parse(source_file: &SimpleFile<String, String>) -> Result<Module, Error> 
             imports,
             declarations,
             vec![],
-            &TokenizedText::of(source_file.source()),
+            &text,
         )),
     }
 }
@@ -149,7 +150,8 @@ pub struct Failed {
 /// rule a whole module followed before the cut. The other chunks are parsed regardless,
 /// for their declarations or their errors.
 pub fn parse_recovering(source_file: &SimpleFile<String, String>) -> Parsed {
-    let (header, imports, declarations, failures) = parse_chunks(source_file.source());
+    let text = TokenizedText::of(source_file.source());
+    let (header, imports, declarations, failures) = parse_chunks(source_file.source(), &text);
 
     match header {
         Ok(header) => Parsed {
@@ -164,7 +166,7 @@ pub fn parse_recovering(source_file: &SimpleFile<String, String>) -> Parsed {
                         declares: failure.declares.clone(),
                     })
                     .collect(),
-                &TokenizedText::of(source_file.source()),
+                &text,
             )),
             failures,
         },
@@ -190,7 +192,8 @@ type Chunked = (
 
 /// Cut `source` into chunks and parse each: the header, the imports and the other
 /// declarations that parsed, each in source order, and the failures among the chunks
-/// after the header, in source order.
+/// after the header, in source order. `text` is [`TokenizedText::of`] `source`, which the
+/// grammar reads where the annotations of a `let` stand from.
 ///
 /// Every `import` sits between the header and the first other declaration
 /// (`docs/spec/modules.md`, *Where imports go*). A chunk opening on `import` is read with
@@ -198,9 +201,9 @@ type Chunked = (
 /// with `Decls` after it, which has no `import` among its alternatives and rejects it
 /// as an unexpected token. A chunk counts as "another declaration" whether or not it
 /// parsed, so an `import` after a broken declaration is still misplaced.
-fn parse_chunks(source: &str) -> Chunked {
+fn parse_chunks(source: &str, text: &TokenizedText) -> Chunked {
     // Of the collapsed text, which is what the tokens' offsets index.
-    let end = chunk::end_of(&tokenizer::collapse_newlines(source));
+    let end = chunk::end_of(&text.0);
     let tokens = tokenizer::make_tokenizer(source).map(|r| r.map_err(Error::from));
     let mut chunks = chunk::Chunks::new(tokens, end);
     let mut imports = vec![];
@@ -211,8 +214,8 @@ fn parse_chunks(source: &str) -> Chunked {
     // A source with no tokens at all still has a header to fail, at its end.
     let header_chunk = chunks.next().unwrap_or_else(|| chunk::Chunk::empty(end));
     let in_facade = header_chunk.opens_facade();
-    let header = match parse_chunk(&header_chunk, in_facade, |tokens| {
-        grammar::HeaderParser::new().parse(tokens)
+    let header = match parse_chunk(&header_chunk, in_facade, text, |tokens| {
+        grammar::HeaderParser::new().parse(text, tokens)
     }) {
         Ok((header, header_declarations)) => {
             declared_something = !header_declarations.is_empty();
@@ -228,16 +231,16 @@ fn parse_chunks(source: &str) -> Chunked {
 
     for chunk in chunks {
         let result = if chunk.opens_import() && !declared_something {
-            parse_chunk(&chunk, in_facade, |tokens| {
-                grammar::ImportsParser::new().parse(tokens)
+            parse_chunk(&chunk, in_facade, text, |tokens| {
+                grammar::ImportsParser::new().parse(text, tokens)
             })
             .map(|chunk_imports| {
                 imports.extend(chunk_imports);
             })
         } else {
             declared_something |= !chunk.opens_import();
-            parse_chunk(&chunk, in_facade, |tokens| {
-                grammar::DeclsParser::new().parse(tokens)
+            parse_chunk(&chunk, in_facade, text, |tokens| {
+                grammar::DeclsParser::new().parse(text, tokens)
             })
             .map(|chunk_declarations| {
                 declarations.extend(chunk_declarations);
@@ -277,6 +280,7 @@ type LayoutItem = Result<(BytePos, tokenizer::Token, BytePos), Error>;
 fn parse_chunk<T>(
     chunk: &chunk::Chunk,
     in_facade: bool,
+    text: &TokenizedText,
     entry: impl Fn(
         &mut dyn Iterator<Item = LayoutItem>,
     ) -> Result<T, ParseError<BytePos, tokenizer::Token, Error>>,
@@ -324,7 +328,9 @@ fn parse_chunk<T>(
                 });
                 entry(&mut layout::Layout::new(before.cloned(), line_start)).is_ok()
             },
-            |line_start, branch_column| branch_arrow(&chunk.tokens, line_start, branch_column),
+            |line_start, branch_column| {
+                branch_arrow(&chunk.tokens, text, line_start, branch_column)
+            },
         );
 
         naming_the_keywords(error, in_facade, reparse)
@@ -535,6 +541,7 @@ fn with_the_cons(expected: Vec<String>) -> Vec<String> {
 /// `branch_column`, makes a whole pattern with what runs up to the `->`.
 fn branch_arrow(
     tokens: &[chunk::RawToken],
+    text: &TokenizedText,
     line_start: Position,
     branch_column: usize,
 ) -> Option<BytePos> {
@@ -582,7 +589,7 @@ fn branch_arrow(
             ))
         });
 
-        grammar::PatternParser::new().parse(pattern).is_ok()
+        grammar::PatternParser::new().parse(text, pattern).is_ok()
     };
 
     if !is_pattern(first) {
@@ -847,9 +854,10 @@ pub struct Positions {
     pub placement: Placement,
 }
 
-/// Where the annotation of one [`Function`] stands in relation to its first binding, read
-/// off the source text, which the [`Positions`] index and the grammar's spans cannot say:
-/// the grammar keeps neither a comment nor a blank line.
+/// Where an annotation stands in relation to the first binding of its name, read off the
+/// source text, which the [`Positions`] index and the grammar's spans cannot say: the
+/// grammar keeps neither a comment nor a blank line. A module's [`Function`] carries one in
+/// its [`Positions`], and a `let`'s annotation in [`LetBinding::Annotation`].
 ///
 /// `PartialEq` always returns `true`, for the reason [`NodeSpan`]'s does: this is where
 /// something was written, which a module literal built by hand in a parser test cannot
@@ -857,16 +865,16 @@ pub struct Positions {
 /// which is what a `Function` built by hand has.
 #[derive(Debug, Default, Clone)]
 pub struct Placement {
-    /// Whether the first binding starts on the line after the one the kept annotation ends
+    /// Whether the first binding starts on the line after the one the annotation ends
     /// on, with nothing in the source text between the two but the spaces that trail the
     /// annotation, that newline and the binding's indentation: no other declaration, no
-    /// comment, not even one on the annotation's own line, and no blank line. `None` when the
-    /// function has no annotation, or no binding, or either has no position.
+    /// comment, not even one on the annotation's own line, and no blank line. `None` when
+    /// there is no annotation, or no binding, or either has no position.
     ///
     /// A binding written above its annotation is `Some(false)`.
     pub annotation_directly_above: Option<bool>,
     /// The first binding as written, name included, which the `Match` it holds does not
-    /// cover ([`Match::span`]). `NodeSpan::none()` when the function has no binding.
+    /// cover ([`Match::span`]). `NodeSpan::none()` when there is no binding.
     pub first_binding: NodeSpan,
 }
 
@@ -901,6 +909,31 @@ impl TokenizedText {
             .get(from..to)
             .and_then(|gap| gap.trim_start_matches(' ').strip_prefix('\n'));
         Some(gap.is_some_and(|indent| indent.bytes().all(|b| b == b' ')))
+    }
+
+    /// Fill the [`Placement`] of each annotation among the bindings of one `let`, against
+    /// the first binding of its name. An annotation of a name no
+    /// [`Function`](LetBinding::Function) binds is left as it is.
+    fn place_let_annotations(&self, bindings: &mut [LetBinding]) {
+        let mut first_bindings = HashMap::<Name, NodeSpan>::new();
+        for binding in bindings.iter() {
+            if let LetBinding::Function(function) = binding {
+                first_bindings
+                    .entry(function.name.clone())
+                    .or_insert(function.span);
+            }
+        }
+
+        for binding in bindings.iter_mut() {
+            let LetBinding::Annotation(annotation, placement) = binding else {
+                continue;
+            };
+            if let Some(&first_binding) = first_bindings.get(&annotation.name) {
+                placement.first_binding = first_binding;
+                placement.annotation_directly_above =
+                    self.directly_above(annotation.span, first_binding);
+            }
+        }
     }
 }
 
@@ -1630,8 +1663,10 @@ pub enum ExpressionKind {
 /// One binding of a `let`, as written (`docs/spec/expressions.md`, *`let … in`*).
 #[derive(Debug, PartialEq, Clone)]
 pub enum LetBinding {
-    /// `name : Type`, the production a module's annotation is read with.
-    Annotation(FunType),
+    /// `name : Type`, the production a module's annotation is read with, and where it
+    /// stands in relation to the first [`Function`](LetBinding::Function) of the `let`
+    /// that binds `name`. With no such binding the [`Placement`] records nothing.
+    Annotation(FunType, Placement),
     /// `name patterns = expression`, the production a module's binding is read with.
     Function(FunBinding),
     /// `pattern = expression`, where the pattern is not a lone variable: a lone variable

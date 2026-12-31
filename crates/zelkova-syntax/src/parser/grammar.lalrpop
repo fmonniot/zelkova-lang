@@ -7,7 +7,7 @@ use crate::tuple::Tuple;
 use std::convert::TryFrom;
 use lalrpop_util::ParseError;
 
-grammar;
+grammar<'t>(text: &'t TokenizedText);
 
 extern {
     type Location = BytePos;
@@ -611,7 +611,7 @@ LetPattern: Pattern = {
 // which is what tells one binding from the next. A destructuring binding ends where its
 // expression does, for the reason `FunBinding` gives.
 LetBinding: LetBinding = {
-    <FunType> => LetBinding::Annotation(<>),
+    <FunType> => LetBinding::Annotation(<>, Placement::default()),
     <FunBinding> => LetBinding::Function(<>),
     <l:@L> <pattern: LetPattern> "=" <body: Expr> => {
         let span = NodeSpan::to_end_of(l, body.span);
@@ -674,11 +674,15 @@ CaseExpr: Expression = {
 // value of. The layout pass emits the blocks and leaves `in` in place, so `in` is
 // what ends the bindings. The end comes from `body`, for the reason `if` gives.
 LetExpr: Expression = {
-    <l:@L> "let" <bindings: ("open block" <LetBinding> "close block")+> "in" <body: Expr> =>
+    <l:@L> "let" <bindings: ("open block" <LetBinding> "close block")+> "in" <body: Expr> => {
+        let mut bindings = bindings;
+        text.place_let_annotations(&mut bindings);
+
         Expression::new(
             NodeSpan::to_end_of(l, body.span),
             ExpressionKind::Let(bindings, Box::new(body)),
-        ),
+        )
+    },
 }
 
 // A lambda, `\x y -> e`. Its body is a whole `Expr`, so it extends as far to the right as

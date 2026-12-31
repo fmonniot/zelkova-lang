@@ -377,7 +377,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | LANG-98 | task | — | closed 2026-12-27 | A type error in a multi-clause declaration speaks of a `case` and a tuple the source never wrote |
 | LANG-99 | task | — | closed 2026-12-16 | The clauses of a `let` binding may stand apart, where the chapter makes them an error |
 | LANG-100 | task | — | closed 2026-12-27 | A record pattern in a multi-clause head is read after the body, so a body's misuse of its binding is blamed on the pattern |
-| [LANG-101](lang-101.md) | task | — | open | A `let` binding's annotation may stand apart from its binding |
+| LANG-101 | task | — | closed 2026-12-31 | A `let` binding's annotation may stand apart from its binding |
 | SITE-1 | task | — | closed 2026-09-11 | Publish a landing page and the rendered spec alongside the rustdoc on GitHub Pages |
 | SITE-2 | task | — | closed 2026-12-14 | An image reference in a chapter is not rewritten, and has nowhere to land |
 | SITE-3 | task | — | closed 2026-12-27 | A doc comment's link into `docs/` resolves nowhere, and nothing checks it |
