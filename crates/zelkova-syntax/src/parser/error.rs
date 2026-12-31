@@ -282,17 +282,24 @@ impl Error {
                     RequiredColumn::On {
                         column,
                         around: None,
+                        after_body,
                     } => {
-                        let (item, advice) = if of_a_let {
-                            ("a binding of this `let`", unreachable_binding_note(column))
+                        let (item, advice, body) = if of_a_let {
+                            (
+                                "a binding of this `let`",
+                                unreachable_binding_note(column),
+                                "binding",
+                            )
                         } else {
                             (
                                 "a branch of this `case`",
                                 unreachable_column_note(column, None),
+                                "branch body",
                             )
                         };
                         let mut notes = vec![block];
                         notes.extend(advice);
+                        notes.extend(after_body.then(|| continuation_note(body, column)));
 
                         (
                             "this line is not indented far enough",
@@ -306,6 +313,7 @@ impl Error {
                     RequiredColumn::On {
                         column,
                         around: Some(around),
+                        after_body,
                     } => {
                         let mut notes = vec![
                             "every branch of a `case … of` starts on the column of the first one"
@@ -316,6 +324,7 @@ impl Error {
                             ),
                         ];
                         notes.extend(unreachable_column_note(around, Some(column)));
+                        notes.extend(after_body.then(|| continuation_note("branch body", column)));
 
                         (
                             "this line is not on the column of either `case` it could belong to",
@@ -560,6 +569,12 @@ impl Error {
                     .with_message("a `.` cannot be used here")]),
         }
     }
+}
+
+/// The note for a line that was meant to go on with the `body` above it, in a block whose
+/// branches or bindings start on `column`, rather than to start another one.
+fn continuation_note(body: &str, column: usize) -> String {
+    format!("a line that continues the {body} above has to be indented past column {column}")
 }
 
 /// Whether a line can be indented to `column`.
@@ -862,6 +877,8 @@ mod tests {
             diagnostic.notes,
             vec![
                 "the block it belongs to (the branches of a `case … of`) starts on line 4"
+                    .to_string(),
+                "a line that continues the branch body above has to be indented past column 5"
                     .to_string()
             ]
         );
