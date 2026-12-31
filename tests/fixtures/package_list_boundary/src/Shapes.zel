@@ -1,4 +1,4 @@
-module Shapes exposing (Bag(..), Spine(..), Tree(..), Pair(..), Mixed(..), Nest(..), Tag(..))
+module Shapes exposing (Bag(..), Spine(..), Tree(..), Pair(..), Mixed(..), Nest(..), Tag(..), Chain(..), Strand(..), Perm(..))
 
 
 type Bag
@@ -33,3 +33,26 @@ type Nest a
 {-| No value of it holds an `a`. -}
 type Tag a
   = Tag Int
+
+
+{-| A chain holding no list. -}
+type Chain
+  = Nought
+  | Link Int Chain
+
+
+{-| Three constructors end in the union itself, and `Twist` holds it in another place. -}
+type Strand a
+  = Stop
+  | Bead a (Strand a)
+  | Knot Int (Strand a)
+  | Loop (Strand a)
+  | Twist (Strand a) a
+
+
+{-| `PSwap`'s last argument is the union with its variables exchanged, so it is not the type
+being walked. -}
+type Perm a b
+  = PEnd
+  | PSame a (Perm a b)
+  | PSwap b (Perm b a)

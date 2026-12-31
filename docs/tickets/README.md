@@ -172,7 +172,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-61 | bug | low | closed 2026-12-31 | A `let` pattern that binds no variable is never compared with its value's type |
 | BUG-62 | bug | medium | closed 2026-12-29 | A declaration with many type constraints overflows the compiler's stack |
 | BUG-63 | bug | high | closed 2026-12-29 | An instance derived in another module calls the class module's functions by their bare names |
-| [BUG-64](bug-64.md) | bug | low | open | A deeply nested recursive union overflows the JavaScript stack at a facade |
+| BUG-64 | bug | low | closed 2026-12-31 | A deeply nested recursive union overflows the JavaScript stack at a facade |
 | BUG-65 | bug | medium | closed 2026-12-30 | A derivation that names an import of its class's module cannot be derived in a package that cannot import the declaring module |
 | BUG-66 | bug | low | closed 2026-12-30 | A superclass is not given through a class no import exposes |
 | [BUG-67](bug-67.md) | bug | low | open | A record is refused where the class required of it is declared in a package not depended on |
