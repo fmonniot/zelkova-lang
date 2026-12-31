@@ -113,6 +113,10 @@ pub struct Module {
     /// Every class this module's imports know to be derivable, by its declaration's name.
     /// [`to_interface`](Self::to_interface) publishes them beside the module's own.
     pub imported_derivable_classes: HashSet<QualName>,
+    /// How this module writes each constructor in scope, by the union that declares it and
+    /// the constructor's own name; a constructor no name of the module reaches has no
+    /// entry. Read by `exhaustiveness::check` to name a missing constructor.
+    pub constructor_spellings: HashMap<(QualName, Name), Name>,
     pub values: HashMap<Name, Value>,
     /// The value declarations that were written and have no canonical form, sorted by name.
     ///
@@ -6248,6 +6252,7 @@ pub fn canonicalize_recovering(
             imported_instances: env.imported_instances().to_vec(),
             imported_uncrossable_unions: env.uncrossable_unions().clone(),
             imported_derivable_classes: env.imported_derivable_classes().clone(),
+            constructor_spellings: env.constructor_spellings(),
             values,
             broken,
             binding_foreign: source.binding_foreign,

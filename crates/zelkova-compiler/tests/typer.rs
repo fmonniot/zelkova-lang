@@ -11614,3 +11614,241 @@ fn a_declaration_of_many_constraints_type_checks() {
         .join()
         .expect("the module checks");
 }
+
+// ── How a missing constructor is written ──────────────────────────────────────
+
+const TREE_LIB: &str = indoc::indoc! {r#"
+    module Lib exposing (Tree(..))
+
+    type Tree a
+      = Leaf
+      | Node a (Tree a)
+"#};
+
+/// Another union with a constructor `Node`.
+const GRAPH_LIB: &str = indoc::indoc! {r#"
+    module Other exposing (Graph(..))
+
+    type Graph
+      = Node
+"#};
+
+/// The head of a module `Test` that declares `Flag`, after `imports`.
+fn test_header(imports: &str) -> String {
+    format!("module Test exposing (Flag)\n\n{imports}\n\ntype Flag\n  = On\n  | Off\n")
+}
+
+/// What `Test`, after `TREE_LIB` and `GRAPH_LIB`, has no branch or clause for, or the
+/// empty list when it checks.
+fn missing_in_package(source: &str) -> Vec<String> {
+    match check_package_module(&[TREE_LIB, GRAPH_LIB, source], "Test") {
+        Ok(_) => Vec::new(),
+        Err(errors) => errors
+            .into_iter()
+            .flat_map(|error| match error {
+                CompilationError::Exhaustiveness(errors, _) => errors,
+                other => panic!("expected only exhaustiveness errors, got {:?}", other),
+            })
+            .flat_map(
+                |zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch {
+                     missing, ..
+                 }| missing,
+            )
+            .collect(),
+    }
+}
+
+/// A `case` and a declaration of clauses over `tree`, a type naming `Lib`'s `Tree Flag`,
+/// each covering `covered` alone, both report `missing`, and each with the suggestion
+/// added to it checks.
+fn assert_suggested(header: &str, tree: &str, covered: &str, missing: &str) {
+    let case =
+        format!("{header}\nf : {tree} -> Flag\nf t =\n  case t of\n    {covered} ->\n      On\n");
+    assert_eq!(
+        missing_in_package(&case),
+        vec![missing.to_string()],
+        "{case}"
+    );
+    let case = format!("{case}\n    {missing} ->\n      Off\n");
+    assert_eq!(missing_in_package(&case), Vec::<String>::new(), "{case}");
+
+    // A clause's parameter that is more than one word is parenthesised.
+    let parameter = |pattern: &str| {
+        if pattern.contains(' ') && !pattern.starts_with('(') {
+            format!("({pattern})")
+        } else {
+            pattern.to_string()
+        }
+    };
+    let clause = format!("leaf {}", parameter(missing));
+    let clauses = format!(
+        "{header}\nleaf : {tree} -> Flag\nleaf {} = On\n",
+        parameter(covered)
+    );
+    assert_eq!(
+        missing_in_package(&clauses),
+        vec![clause.clone()],
+        "{clauses}"
+    );
+    let clauses = format!("{clauses}{clause} = Off\n");
+    assert_eq!(
+        missing_in_package(&clauses),
+        Vec::<String>::new(),
+        "{clauses}"
+    );
+}
+
+/// A constructor that only an import's qualifier reaches is suggested with it: under an
+/// alias, under the module's own name, and when the `exposing` list names the type
+/// without its constructors.
+///
+/// Mutation-checked by having `Checker::witness` use `name` in place of the spelling: each
+/// is suggested as `Node _ _`.
+#[test]
+fn a_missing_constructor_is_written_with_the_qualifier_that_reaches_it() {
+    assert_suggested(
+        &test_header("import Lib as L"),
+        "L.Tree Flag",
+        "L.Leaf",
+        "L.Node _ _",
+    );
+    assert_suggested(
+        &test_header("import Lib"),
+        "Lib.Tree Flag",
+        "Lib.Leaf",
+        "Lib.Node _ _",
+    );
+    assert_suggested(
+        &test_header("import Lib exposing (Tree)"),
+        "Tree Flag",
+        "Lib.Leaf",
+        "Lib.Node _ _",
+    );
+    // Nullary, where the constructor is the whole suggestion.
+    assert_suggested(
+        &test_header("import Lib as L"),
+        "L.Tree Flag",
+        "L.Node _ _",
+        "L.Leaf",
+    );
+}
+
+/// An exposed constructor is suggested by its bare name, whether or not a qualifier
+/// reaches it too.
+///
+/// Mutation-checked by ordering a qualified spelling before the bare one in
+/// `constructor_spellings`: the suggestion is `L.Node _ _` for the second.
+#[test]
+fn an_exposed_constructor_is_written_bare() {
+    assert_suggested(
+        &test_header("import Lib exposing (Tree(..))"),
+        "Tree Flag",
+        "Leaf",
+        "Node _ _",
+    );
+    assert_suggested(
+        &test_header("import Lib as L exposing (Tree(..))"),
+        "L.Tree Flag",
+        "Leaf",
+        "Node _ _",
+    );
+}
+
+/// A bare name that resolves to another union's constructor, or to none because two
+/// imports expose it, is not suggested.
+///
+/// Mutation-checked, the first by having `Checker::witness` use `name` in place of the
+/// spelling, the second by having `constructor_spellings` read the first entry of a
+/// `Provided::Many` rather than skip it: each is suggested as `Node _ _`.
+#[test]
+fn a_bare_name_that_is_not_the_missing_constructor_is_not_suggested() {
+    let own = format!("{}\ntype Own\n  = Node\n", test_header("import Lib as L"));
+    assert_suggested(&own, "L.Tree Flag", "L.Leaf", "L.Node _ _");
+
+    assert_suggested(
+        &test_header("import Lib as L exposing (Tree(..))\nimport Other exposing (Graph(..))"),
+        "L.Tree Flag",
+        "Leaf",
+        "L.Node _ _",
+    );
+}
+
+/// A qualified constructor with arguments is parenthesised where it is itself an argument,
+/// and a tuple holds it as it is.
+///
+/// Mutation-checked by having `Checker::witness` use `name` in place of the spelling.
+#[test]
+fn a_qualified_constructor_nests() {
+    let header = format!(
+        "{}\ntype Box\n  = Box (L.Tree Flag)\n",
+        test_header("import Lib as L")
+    );
+    assert_suggested(&header, "Box", "Box L.Leaf", "Box (L.Node _ _)");
+    assert_suggested(
+        &test_header("import Lib as L"),
+        "( L.Tree Flag, Flag )",
+        "( L.Leaf, _ )",
+        "(L.Node _ _, _)",
+    );
+}
+
+/// A constructor of a default import, written out with no `exposing` list, is qualified as
+/// any other: the line replaces the default one.
+///
+/// Mutation-checked by having `Checker::witness` use `name` in place of the spelling.
+#[test]
+fn a_default_import_written_without_exposing_is_qualified() {
+    let source = indoc::indoc! {r#"
+        module Test exposing (ignore)
+
+        import Maybe
+
+        ignore : Maybe.Maybe Int -> Int
+        ignore m =
+          case m of
+            Maybe.Nothing ->
+              0
+    "#};
+
+    let (_, _, missing) = one_uncovered_case(source);
+    assert_eq!(missing, vec!["Maybe.Just _".to_string()]);
+}
+
+/// One module under two keys of the interface map is reached by two qualifiers, and the
+/// first qualifier in alphabetical order is the one written: `A` before `A.B`, though
+/// `A.B.Node` sorts before `A.Node`.
+///
+/// Mutation-checked by keeping the later qualifier in `constructor_spellings`, and by
+/// comparing the whole spellings there: each writes `A.B.Node _ _`.
+#[test]
+fn of_several_qualifiers_the_first_is_written() {
+    let lib = check_package_modules(&[TREE_LIB])
+        .remove(0)
+        .to_interface(None);
+    let mut interfaces = HashMap::from([basics_interface(), char_interface()]);
+    interfaces.insert(Name::new("A"), lib.clone());
+    interfaces.insert(Name::new("A.B"), lib);
+
+    let source = indoc::indoc! {r#"
+        module Test exposing ()
+
+        import A.B
+        import A
+
+        f : A.Tree Int -> Int
+        f t =
+          case t of
+            A.Leaf ->
+              0
+    "#};
+    let module = canonicalize_with_interfaces(source, &interfaces).expect("canonicalizes");
+
+    let errors = zelkova_compiler::exhaustiveness::check(&module, &interfaces)
+        .expect_err("`Node` has no branch");
+    let [zelkova_compiler::exhaustiveness::Error::NonExhaustiveMatch { missing, .. }] =
+        errors.as_slice()
+    else {
+        panic!("expected one error, got {:?}", errors);
+    };
+    assert_eq!(missing, &vec!["A.Node _ _".to_string()]);
+}

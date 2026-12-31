@@ -2015,6 +2015,41 @@ impl RootEnvironment {
         }
     }
 
+    /// How the module writes each constructor in scope, by the union that declares it and
+    /// the constructor's own name: the bare name when it resolves to that constructor,
+    /// and otherwise the qualified spelling an import makes available, the first
+    /// qualifier in alphabetical order when there are several, as the typer's
+    /// `Spellings` picks a module's.
+    ///
+    /// A spelling two imports expose resolves to neither constructor, so it is nobody's.
+    /// A constructor no spelling reaches, an opaque type's, is absent. Records no
+    /// [use](Uses): nothing the source wrote is looked up.
+    pub(crate) fn constructor_spellings(&self) -> HashMap<(QualName, Name), Name> {
+        // A bare spelling has no qualifier, and `None` orders before any `Some`.
+        fn qualifier(spelling: &Name) -> Option<&str> {
+            spelling
+                .as_str()
+                .rsplit_once('.')
+                .map(|(qualifier, _)| qualifier)
+        }
+
+        let mut spellings: HashMap<(QualName, Name), Name> = HashMap::new();
+        for (spelling, provided) in &self.constructors {
+            let (Provided::Own(ctor) | Provided::One(ctor, _)) = provided else {
+                continue;
+            };
+            spellings
+                .entry((ctor.tpe.clone(), ctor.name.clone()))
+                .and_modify(|kept| {
+                    if qualifier(spelling) < qualifier(kept) {
+                        *kept = spelling.clone();
+                    }
+                })
+                .or_insert_with(|| spelling.clone());
+        }
+        spellings
+    }
+
     // TODO Use insert_foreign_union_type (and rename to remove the foreign part)
     pub(crate) fn insert_union_type(&mut self, name: Name, union: UnionType) {
         self.unions
