@@ -67,11 +67,12 @@ pub enum Reason {
     Annotation,
     /// A literal's own type: `'a'` is a `Char`, and `[1]` is a `List` of something.
     Literal,
-    /// A declaration's whole body, or a `let` binding's, is a name, whose type has to be the
-    /// one the annotation gives the body: `True` in `answer = True`. The name may be a
-    /// value's, a constructor's or an operator's, and `[]` is one too, because it is
-    /// canonicalized into `Nil`: the label says "value" to be true of it. Carried only where something declares the
-    /// body's type (`constraint::annotation_equations`); a name anywhere else is blamed as
+    /// A declaration's whole body, or a `let` binding's, is a name or an accessor, whose type
+    /// has to be the one the annotation gives the body: `True` in `answer = True`, `.x` in
+    /// `get = .x`. The name may be a value's, a constructor's or an operator's, and `[]` is one
+    /// too, because it is canonicalized into `Nil`: the label says "value" to be true of all of
+    /// these. Carried only where something declares the body's type
+    /// (`constraint::annotation_equations`); a name or an accessor anywhere else is blamed as
     /// part of the expression around it.
     Name,
     /// A function's type is its parameter's type arrow its body's type.
@@ -472,11 +473,13 @@ impl Origin {
         self.left_from.or(self.right_from)
     }
 
-    /// Where the type of a bare name came from, for a [`Reason::Name`] constraint.
+    /// Where the type of a [`Reason::Name`] constraint's body came from: a bare name's
+    /// declaration or binder. An accessor's type is written by `annotate` and comes from
+    /// nowhere else.
     ///
     /// Such a constraint is written with its declared side already explained
     /// (`constraint::annotation_equations`), so [`explanation`](Self::explanation)
-    /// answers for that side and never for the name's, which is the other half of the
+    /// answers for that side and never for the body's, which is the other half of the
     /// disagreement. A diagnostic draws both.
     fn name_explanation(&self) -> Option<Cause> {
         match self.reason {

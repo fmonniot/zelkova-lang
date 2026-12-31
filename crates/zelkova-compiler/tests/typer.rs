@@ -693,6 +693,104 @@ fn a_mistyped_bare_name_also_shows_where_its_type_came_from() {
     }
 }
 
+/// A bare accessor body of a type that is not a function is blamed at the accessor, under
+/// every kind of binding that declares its body's type, and what declared the type is behind
+/// it, with its rule.
+///
+/// Mutation-checked, each red on its own: having `constraint::annotation_equations` treat
+/// only a name this way (every row), and answering the annotation's one equation in
+/// `constraint::let_binding_equations` (the `let` rows).
+#[test]
+fn a_mistyped_bare_accessor_body_is_blamed_on_the_accessor() {
+    let annotation = (
+        "expected because of this type annotation",
+        "a declaration's body must have the type its annotation declares",
+    );
+    let instance = (
+        "expected because this instance gives the member this type",
+        "an instance's binding must have the type its class gives the member, at the type the instance is for",
+    );
+    let derivation = (
+        "expected because this derivation gives the binding this type",
+        "a derivation's binding has the type its role gives it over the type the member answers with",
+    );
+
+    // The declaration, what is behind the accessor, the message, and how it is explained.
+    let cases = [
+        (
+            "f : Int\nf = .x",
+            "f : Int",
+            "cannot match `Int` with `t",
+            annotation,
+        ),
+        // Under a parameter, and under a lambda.
+        (
+            "f : Int -> Color\nf n = .x",
+            "f : Int -> Color",
+            "cannot match `Color` with `t",
+            annotation,
+        ),
+        (
+            "f : Int -> Color\nf = \\n -> .x",
+            "f : Int -> Color",
+            "cannot match `Color` with `t",
+            annotation,
+        ),
+        // An annotated `let` binding, with and without a parameter.
+        (
+            "m =\n  let\n    g : Int\n    g = .x\n  in\n    g",
+            "g : Int",
+            "cannot match `Int` with `t",
+            annotation,
+        ),
+        (
+            "m =\n  let\n    g : Int -> Color\n    g n = .x\n  in\n    g",
+            "g : Int -> Color",
+            "cannot match `Color` with `t",
+            annotation,
+        ),
+        // An instance's binding.
+        (
+            "instance Named Color where\n  named c = 1\n  thing = .x",
+            "instance Named Color where",
+            "cannot match `Color` with `t",
+            instance,
+        ),
+        // A derivation's binding.
+        (
+            "class Same a where\n  same : a -> a -> Int\n\n  derived same\n    matched = .x\n    differed _ _ = 0\n    combine first rest = rest",
+            "derived same",
+            "cannot match `Int` with `t",
+            derivation,
+        ),
+    ];
+
+    for (declaration, declared, message, (explains, rule)) in cases {
+        let (error, labels) = bare_body_error(declaration);
+        assert_eq!(
+            labels,
+            vec![
+                (true, "this value".to_string(), ".x".to_string()),
+                (false, explains.to_string(), declared.to_string()),
+            ],
+            "{}",
+            declaration
+        );
+        assert!(
+            error.message().starts_with(message),
+            "{}: {}",
+            declaration,
+            error.message()
+        );
+        assert!(
+            error.notes().contains(&rule.to_string()),
+            "{}: {:?}",
+            declaration,
+            error.notes()
+        );
+    }
+}
+
 /// A bare name that is a branch or a clause's body is blamed as that, by the construct
 /// around it, and an unannotated declaration's bare body is not blamed for the uses of it.
 ///
