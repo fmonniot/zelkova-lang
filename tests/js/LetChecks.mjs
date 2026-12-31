@@ -19,7 +19,9 @@
 //   - `Emitter::let_block` writing no block: the module does not load;
 //   - `holds_lambda` answering `false`: `aLocalFunctionKeepsItsIteration`;
 //   - `has_tail_call` without its `Let` arm: `aLoopRunsThroughALet` and
-//     `aCopysLoopRunsThroughALet`, out of stack.
+//     `aCopysLoopRunsThroughALet`, out of stack;
+//   - `Emitter::let_statements` passing no `Looping` to `Emitter::function`: the loops of
+//     `src/Locals.zel`, `aLocalFunctionIsALoop` among them, out of stack.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -59,6 +61,9 @@ describe("zelkova test over the fixture", () => {
       "aLocalFunctionKeepsItsIteration",
       "aDerivedAnswerIsALocalFunction",
       "aCopysLoopRunsThroughALet",
+      "aLocalFunctionIsALoop",
+      "aLocalLoopsLambdasKeepTheirIteration",
+      "instancesAndDerivationsLoopLocally",
     ]) {
       assert.match(tests.stdout, new RegExp(`^pass {2}LetTests\\.${name}$`, "m"));
     }

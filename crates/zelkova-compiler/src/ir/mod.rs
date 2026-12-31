@@ -137,10 +137,12 @@ pub use decision::{Binding, Decision, Occurrence, Outcome, Step, build as decisi
 mod specialise;
 mod tail;
 mod walk;
+
 pub use specialise::{
     CycleMember, Error as SpecialiseError, Item, ModuleErrors, SPECIALISATION_LIMIT,
     initialisation_items, mentioned_by_copies, specialise,
 };
+pub use tail::local_function;
 
 // ── A module ──────────────────────────────────────────────────────────────────
 
@@ -1117,21 +1119,23 @@ pub enum TypedTermKind {
         saturation: Saturation,
         /// Whether this node is a [self tail
         /// call](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#recursion-and-tail-calls): in tail
-        /// position, [`Saturated`](Saturation::Saturated), and a call to the very function
-        /// whose body it is in, with every parameter that function takes. A backend may
-        /// emit it as a jump back to the top of that function with new arguments.
+        /// position, and a call to the very function whose body it is in, with every
+        /// parameter that function takes. A backend may emit it as a jump back to the top of
+        /// that function with new arguments. The function is the declaration, where the node
+        /// is [`Saturated`](Saturation::Saturated), or one a `let` binds, where the head is a
+        /// [`Local`](ReferenceKind::Local) name and the node is
+        /// [`Partial`](Saturation::Partial).
         ///
-        /// A call of a function a `let` binds is marked too, where that function takes nothing,
-        /// the call is in tail position and the function's body holds a marked call in turn. Its
-        /// head is a [`Local`](ReferenceKind::Local) name, and a backend jumps to that body.
-        /// The marked calls in the body name the function this field's first paragraph means,
-        /// not the local one, and hold only where such a jump reached them: where a backend
-        /// emits the local function as a function, each is a plain call.
+        /// A call of a function a `let` binds is marked too, where that function takes
+        /// nothing, the call is in tail position and the function's body holds a marked call
+        /// of the function around it. A backend jumps to that body. Those calls in the body
+        /// hold only where such a jump reached them: where a backend emits the local function
+        /// as a function, each is a plain call.
         ///
         /// Only the outermost node of a spine is ever marked. The typer builds every node
-        /// unmarked; [`build`] marks a declaration's calls to itself, and [`specialise`]
-        /// marks a copy's calls to the same copy and an instance's member's calls to itself.
-        /// The `tail` module's doc comment is the account of which calls those are.
+        /// unmarked; [`build`] marks the calls in a declaration, and [`specialise`] works
+        /// them out again for a copy and for an instance's member. The `tail` module's doc
+        /// comment is the account of which calls those are.
         self_tail_call: bool,
         /// See [`TermKind::Apply`]. Carried through [`specialise`] and left alone by the
         /// tail-call pass, since it says what the source wrote and not what the call does.

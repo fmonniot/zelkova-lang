@@ -1,6 +1,7 @@
 # The fixture `tests/js/LetChecks.mjs` runs `zelkova test` against and then loads.
 # `src/Lets.zel` writes a `let` in every place one may stand, `src/Shadows.zel` ones that bind a
-# name already taken, `src/Loops.zel` ones in self tail-recursive declarations, `src/Order.zel`
+# name already taken, `src/Loops.zel` ones in self tail-recursive declarations,
+# `src/Locals.zel` `let`-bound functions that call themselves in tail position, `src/Order.zel`
 # ones whose bindings call the facade `src/Trace.zel`, which records each call, and
 # `src/Hashing.zel` ones in an instance, a constrained function and a derivation;
 # `tests/LetTests.zel` holds the Zelkova tests, each judged by the value it computes.
