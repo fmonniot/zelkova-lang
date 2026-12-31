@@ -177,7 +177,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-66 | bug | low | closed 2026-12-30 | A superclass is not given through a class no import exposes |
 | BUG-67 | bug | low | closed 2026-12-31 | A record is refused where the class required of it is declared in a package not depended on |
 | BUG-68 | bug | low | closed 2026-12-31 | A derivation that uses an instance cannot be derived where the class its context requires is out of reach |
-| [BUG-69](bug-69.md) | bug | low | open | A record is accepted for a class whose superclass has no answer for it |
+| BUG-69 | bug | — | closed 2026-12-31 | A record is accepted for a class whose superclass has no answer for it |
 | ERR-2 | task | — | closed 2026-08-26 | Unify the error-handling strategy across compiler phases |
 | ERR-3 | task | — | closed 2026-08-27 | Give the parser and canonical ASTs spans, so diagnostics can point at source |
 | ERR-4 | task | — | closed 2026-08-27 | Type errors point at the sub-expression, not at the whole declaration |

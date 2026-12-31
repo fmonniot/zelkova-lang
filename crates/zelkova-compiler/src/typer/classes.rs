@@ -29,7 +29,11 @@
 //!   answered as any other is. A field whose type has no instance is [`ErrorKind::NoInstance`]
 //!   naming the field. A class that carries none has no way to answer for a record, and
 //!   that is [`ErrorKind::NoRecordInstance`]. Whether a class carries one is known of every
-//!   class a module in reach declares, exposed or not.
+//!   class a module in reach declares, exposed or not. A record satisfies a class only if
+//!   it satisfies its superclasses, so each superclass, however many classes away, has to
+//!   carry a derivation too, and one that carries none is
+//!   [`ErrorKind::NoRecordInstance`] naming it. The fields are asked the class alone: what
+//!   satisfies a class at a type satisfies its superclasses there.
 //! - **A variable.** It is answered if a *given* provides it, and otherwise it is left for
 //!   the declaration to account for: see below.
 //!
@@ -83,7 +87,7 @@ use crate::canonical::{
 use crate::ir::Predicate;
 use crate::name::{Name, QualName};
 use crate::{Interface, scalars};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use zelkova_syntax::position::NodeSpan;
 use zelkova_syntax::tuple::Tuple;
 
@@ -117,10 +121,11 @@ impl Obligation {
 pub(super) struct ClassTable<'a> {
     classes: HashMap<QualName, &'a ClassSignature>,
     instances: HashMap<(QualName, HeadName), &'a InstanceSignature>,
-    /// Every class the imports know to be derivable, which says so of a class `classes`
-    /// holds no signature for: a constrained function can name one its module does not
-    /// expose, or one of a package this module's does not depend on.
-    imported_derivable: HashSet<QualName>,
+    /// Every class the imports know to be derivable, with its direct superclasses, which
+    /// says both of a class `classes` holds no signature for: a constrained function can
+    /// name one its module does not expose, or one of a package this module's does not
+    /// depend on. `None` for a table of no module.
+    imported_derivable: Option<&'a HashMap<QualName, Vec<QualName>>>,
 }
 
 impl<'a> ClassTable<'a> {
@@ -174,7 +179,7 @@ impl<'a> ClassTable<'a> {
         ClassTable {
             classes,
             instances,
-            imported_derivable: module.imported_derivable_classes.clone(),
+            imported_derivable: Some(&module.imported_derivable_classes),
         }
     }
 
@@ -184,7 +189,7 @@ impl<'a> ClassTable<'a> {
         ClassTable {
             classes: HashMap::new(),
             instances: HashMap::new(),
-            imported_derivable: HashSet::new(),
+            imported_derivable: None,
         }
     }
 
@@ -197,8 +202,46 @@ impl<'a> ClassTable<'a> {
 
     /// Whether `class` carries a derivation, which is what lets it answer for a record.
     fn derivable(&self, class: &QualName) -> bool {
-        self.imported_derivable.contains(class)
+        self.imported_derivable
+            .is_some_and(|classes| classes.contains_key(class))
             || self.class(class).is_some_and(ClassSignature::derivable)
+    }
+
+    /// The direct superclasses of `class`: off its signature, or else off what the imports
+    /// brought of a derivable class.
+    fn superclasses(&self, class: &QualName) -> Vec<&'a QualName> {
+        match self.class(class) {
+            Some(signature) => signature
+                .superclasses
+                .iter()
+                .map(|superclass| &superclass.class)
+                .collect(),
+            None => self
+                .imported_derivable
+                .and_then(|classes| classes.get(class))
+                .map_or_else(Vec::new, |superclasses| superclasses.iter().collect()),
+        }
+    }
+
+    /// The first superclass of `class`, however many classes away, that carries no
+    /// derivation: depth first, in the order each head writes them.
+    fn underivable_superclass(&self, class: &QualName) -> Option<&'a QualName> {
+        let mut pending = self.superclasses(class);
+        pending.reverse();
+        let mut seen: Vec<&QualName> = Vec::new();
+
+        while let Some(superclass) = pending.pop() {
+            if seen.contains(&superclass) {
+                continue;
+            }
+            seen.push(superclass);
+            if !self.derivable(superclass) {
+                return Some(superclass);
+            }
+            pending.extend(self.superclasses(superclass).into_iter().rev());
+        }
+
+        None
     }
 
     /// `class` required of `tpe`, and every superclass that implies, added to `into`.
@@ -402,6 +445,15 @@ fn entail(
                 return Err(ErrorKind::NoRecordInstance {
                     class: predicate.class.clone(),
                     record: Box::new(predicate.tpe.clone()),
+                    superclass_of: None,
+                    origin: Box::new(origin.clone()),
+                });
+            }
+            if let Some(superclass) = table.underivable_superclass(&predicate.class) {
+                return Err(ErrorKind::NoRecordInstance {
+                    class: superclass.clone(),
+                    record: Box::new(predicate.tpe.clone()),
+                    superclass_of: Some(Box::new(predicate.class.clone())),
                     origin: Box::new(origin.clone()),
                 });
             }

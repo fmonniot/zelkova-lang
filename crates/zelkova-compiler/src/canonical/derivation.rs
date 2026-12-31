@@ -1365,7 +1365,7 @@ fn reduce(
             let derivable = env
                 .class_signature(class)
                 .is_some_and(|signature| signature.derivable())
-                || env.imported_derivable_classes().contains(class);
+                || env.imported_derivable_classes().contains_key(class);
             if !derivable {
                 return Err(tpe.clone());
             }

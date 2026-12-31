@@ -639,6 +639,8 @@ pub enum ErrorKind {
         class: QualName,
         /// The record type, boxed for the reason `UnificationFailed`'s types are.
         record: Box<Type>,
+        /// The class that was required of the record, when `class` is a superclass of it.
+        superclass_of: Option<Box<QualName>>,
         origin: Box<Origin>,
     },
     /// A class is required of a type variable the declaration's type holds, and the
@@ -1190,7 +1192,18 @@ impl PhaseError for Error {
                 "a record pattern names some of the fields of the record it matches, and each label it names must be one of them"
                     .to_string(),
             ),
-            ErrorKind::NoRecordInstance { class, .. } => {
+            ErrorKind::NoRecordInstance {
+                class,
+                superclass_of,
+                ..
+            } => {
+                if let Some(subclass) = superclass_of {
+                    notes.push(format!(
+                        "`{}` is a superclass of `{}`, which is required of the record",
+                        class.unqualified_name(),
+                        subclass.unqualified_name()
+                    ));
+                }
                 notes.push(
                     "a record type is the head of no instance, so a class reaches one only by saying how it is derived, and a derivation walks a record's fields"
                         .to_string(),

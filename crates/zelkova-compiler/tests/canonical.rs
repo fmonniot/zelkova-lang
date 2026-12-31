@@ -4,7 +4,7 @@
 //! and then asserts on the exact structure of the resulting `canonical::Module` —
 //! the pattern bindings, expression bodies, and types — not just that the value
 //! key is present.
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use zelkova_compiler::canonical;
 use zelkova_compiler::name::QualName;
@@ -7358,7 +7358,7 @@ fn widgets_task_interface() -> (zelkova_compiler::name::Name, Interface) {
         derivation_classes: HashMap::new(),
         derivation_imports: Default::default(),
         superclasses: HashMap::new(),
-        derivable_classes: HashSet::new(),
+        derivable_classes: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -9330,7 +9330,7 @@ fn lib_interface(incomplete: bool) -> HashMap<zelkova_compiler::name::Name, Inte
         derivation_classes: HashMap::new(),
         derivation_imports: Default::default(),
         superclasses: HashMap::new(),
-        derivable_classes: HashSet::new(),
+        derivable_classes: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -17995,7 +17995,7 @@ fn a_list_literal_is_not_reported_when_the_list_module_is_what_failed() {
         derivation_classes: HashMap::new(),
         derivation_imports: Default::default(),
         superclasses: HashMap::new(),
-        derivable_classes: HashSet::new(),
+        derivable_classes: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -18415,7 +18415,7 @@ fn a_list_pattern_is_not_reported_when_the_list_module_is_what_failed() {
         derivation_classes: HashMap::new(),
         derivation_imports: Default::default(),
         superclasses: HashMap::new(),
-        derivable_classes: HashSet::new(),
+        derivable_classes: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -18843,7 +18843,7 @@ fn prefix_negation_is_not_reported_when_basics_is_what_failed() {
         derivation_classes: HashMap::new(),
         derivation_imports: Default::default(),
         superclasses: HashMap::new(),
-        derivable_classes: HashSet::new(),
+        derivable_classes: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,

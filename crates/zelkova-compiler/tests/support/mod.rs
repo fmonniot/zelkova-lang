@@ -9,7 +9,7 @@
 #![allow(dead_code)]
 
 use codespan_reporting::files::SimpleFile;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use zelkova_compiler::canonical;
 use zelkova_compiler::dependencies::{ModuleWalker, Outcome};
 use zelkova_compiler::name::{Name, QualName};
@@ -199,7 +199,7 @@ pub fn maybe_interface() -> (Name, Interface) {
         derivation_classes: HashMap::new(),
         derivation_imports: Default::default(),
         superclasses: HashMap::new(),
-        derivable_classes: HashSet::new(),
+        derivable_classes: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -266,7 +266,7 @@ pub fn basics_interface() -> (Name, Interface) {
         derivation_classes: HashMap::new(),
         derivation_imports: Default::default(),
         superclasses: HashMap::new(),
-        derivable_classes: HashSet::new(),
+        derivable_classes: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -305,7 +305,7 @@ pub fn char_interface() -> (Name, Interface) {
         derivation_classes: HashMap::new(),
         derivation_imports: Default::default(),
         superclasses: HashMap::new(),
-        derivable_classes: HashSet::new(),
+        derivable_classes: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -343,7 +343,7 @@ pub fn string_interface() -> (Name, Interface) {
         derivation_classes: HashMap::new(),
         derivation_imports: Default::default(),
         superclasses: HashMap::new(),
-        derivable_classes: HashSet::new(),
+        derivable_classes: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -395,7 +395,7 @@ pub fn result_interface() -> (Name, Interface) {
         derivation_classes: HashMap::new(),
         derivation_imports: Default::default(),
         superclasses: HashMap::new(),
-        derivable_classes: HashSet::new(),
+        derivable_classes: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -466,7 +466,7 @@ pub fn task_interface() -> (Name, Interface) {
         derivation_classes: HashMap::new(),
         derivation_imports: Default::default(),
         superclasses: HashMap::new(),
-        derivable_classes: HashSet::new(),
+        derivable_classes: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,

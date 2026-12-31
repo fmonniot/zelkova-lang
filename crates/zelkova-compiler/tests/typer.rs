@@ -11852,3 +11852,80 @@ fn of_several_qualifiers_the_first_is_written() {
     };
     assert_eq!(missing, &vec!["A.Node _ _".to_string()]);
 }
+
+/// `useTop` constrained by `Top`, under the classes `above` declares between `Top` and
+/// `Base`, and `h`, which calls it at a record. `Base` is derived only when
+/// `base_derivation` says so.
+fn record_under_superclasses(base_derivation: &str, above: &[(&str, &str, &str)]) -> String {
+    let above: String = above
+        .iter()
+        .map(|(class, superclass, member)| {
+            format!(
+                "class {superclass} a => {class} a where\n  {member} : a -> Bool\n\n  derived {member}\n    atConstructor _ = True\n    combine x y =\n      y\n\ninstance {class} Bool where\n  {member} _ =\n    True\n\n"
+            )
+        })
+        .collect();
+
+    format!(
+        "module Test exposing ()\n\nclass Base a where\n  base : a -> Bool\n{base_derivation}\ninstance Base Bool where\n  base _ =\n    True\n\n{above}useTop : Top a => a -> Bool\nuseTop x =\n  top x\n\nh : Bool\nh =\n  useTop {{ x = True }}\n"
+    )
+}
+
+const BASE_DERIVATION: &str =
+    "\n  derived base\n    atConstructor _ = True\n    combine x y =\n      y\n";
+
+/// A record satisfies a class only if it satisfies the class's superclasses, so one that
+/// carries no derivation refuses it, at the use that asked for the subclass.
+///
+/// Mutation-checked by not asking about superclasses in the `Type::Record` arm of
+/// `entail`: the module checks.
+#[test]
+fn a_record_has_no_instance_for_a_class_whose_superclass_carries_no_derivation() {
+    for above in [
+        &[("Top", "Base", "top")][..],
+        &[("Mid", "Base", "mid"), ("Top", "Mid", "top")][..],
+    ] {
+        let source = record_under_superclasses("", above);
+
+        let error = one_type_error(&source);
+        match &error.kind {
+            typer::ErrorKind::NoRecordInstance {
+                class,
+                record,
+                superclass_of,
+                ..
+            } => {
+                assert_eq!(class.unqualified_name().as_str(), "Base");
+                assert_eq!(format!("{}", record), "{ x : Bool }");
+                assert_eq!(
+                    superclass_of
+                        .as_ref()
+                        .map(|class| class.unqualified_name().to_string()),
+                    Some("Top".to_string())
+                );
+            }
+            other => panic!("expected `NoRecordInstance`, got {:?}", other),
+        }
+        assert_eq!(
+            error.notes()[1],
+            "`Base` is a superclass of `Top`, which is required of the record"
+        );
+        let start = range_of(&source, "useTop {").start;
+        assert_eq!(ranges(&error.labels()), vec![start..start + "useTop".len()]);
+    }
+}
+
+/// With a derivation on every superclass the record is accepted.
+///
+/// Mutation-checked by reporting the first superclass in
+/// `ClassTable::underivable_superclass` whether or not it is derivable: the module does
+/// not check.
+#[test]
+fn a_record_satisfies_a_class_whose_superclasses_all_carry_a_derivation() {
+    let source = record_under_superclasses(
+        BASE_DERIVATION,
+        &[("Mid", "Base", "mid"), ("Top", "Mid", "top")],
+    );
+
+    assert!(run(&source).is_ok(), "got {:?}", run(&source).err());
+}

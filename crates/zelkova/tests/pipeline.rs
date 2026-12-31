@@ -8,7 +8,7 @@
 //! The last section goes one level up and drives `compile_package`, the
 //! whole-package entry point, over the fixture packages in `tests/fixtures/`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 use codespan_reporting::diagnostic::{LabelStyle, Severity};
@@ -2539,7 +2539,7 @@ fn helper_interface() -> (Name, Interface) {
         derivation_classes: HashMap::new(),
         derivation_imports: Default::default(),
         superclasses: HashMap::new(),
-        derivable_classes: HashSet::new(),
+        derivable_classes: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -3949,7 +3949,7 @@ fn basics_interface_with_plus() -> (Name, Interface) {
         derivation_classes: HashMap::new(),
         derivation_imports: Default::default(),
         superclasses: HashMap::new(),
-        derivable_classes: HashSet::new(),
+        derivable_classes: HashMap::new(),
         classes: HashMap::new(),
         instances: Vec::new(),
         file: None,
@@ -10823,6 +10823,95 @@ fn a_record_is_answered_by_a_class_met_in_an_imported_constraint() {
     let package = three_packages(
         "constraint_derivation_across_packages",
         [LOWER_TOP, MIDDLE_USE_TOP, app],
+    );
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// `Top`, which has a derivation and whose superclass `Mid` has one, over `Base`, whose
+/// derivation is `base_derivation`.
+fn lower_chain(base_derivation: &str) -> String {
+    let base = format!(
+        "class Base a where\n  base : a -> a -> Bool\n{base_derivation}\ninstance Base Bool where\n  base x _ =\n    x\n"
+    );
+    let above: String = [("Mid", "Base", "mid"), ("Top", "Mid", "top")]
+        .iter()
+        .map(|(class, superclass, member)| {
+            format!(
+                "\nclass {superclass} a => {class} a where\n  {member} : a -> a -> Bool\n\n  derived {member}\n    matched = True\n    differed _ _ = False\n    combine x y =\n      y\n\ninstance {class} Bool where\n  {member} x _ =\n    x\n"
+            )
+        })
+        .collect();
+
+    format!("module Lower exposing (Top)\n\n{base}{above}")
+}
+
+const APP_USES_TOP_AT_A_RECORD: &str = indoc::indoc! {r#"
+    module App exposing (h)
+
+    import Middle.Middle exposing (useTop)
+
+    h : Bool
+    h =
+      useTop { x = True }
+"#};
+
+/// A record is refused for a class whose superclass, two classes up and declared in a
+/// package the module under check does not depend on, carries no derivation.
+///
+/// Mutation-checked twice, each on its own: by publishing every class of
+/// `Interface::derivable_classes` with no superclasses in
+/// `canonical::Module::to_interface`, and by not asking about superclasses in the
+/// `Type::Record` arm of `entail`. The build succeeds.
+#[test]
+fn a_record_is_refused_for_an_out_of_reach_superclass_with_no_derivation() {
+    let package = three_packages(
+        "superclass_without_derivation_across_packages",
+        [&lower_chain(""), MIDDLE_USE_TOP, APP_USES_TOP_AT_A_RECORD],
+    );
+
+    let error = compile_package(&package).expect_err("`Base` carries no derivation");
+
+    let errors = type_errors(&error);
+    let [(module, error)] = errors.as_slice() else {
+        panic!("expected one type error, got {:?}", errors);
+    };
+    assert_eq!(module.as_str(), "App");
+    let typer::ErrorKind::NoRecordInstance {
+        class,
+        superclass_of,
+        ..
+    } = &error.kind
+    else {
+        panic!("expected `NoRecordInstance`, got {:?}", error.kind);
+    };
+    assert_eq!(class.unqualified_name().as_str(), "Base");
+    assert_eq!(
+        superclass_of
+            .as_ref()
+            .map(|class| class.unqualified_name().to_string()),
+        Some("Top".to_string())
+    );
+    assert_eq!(primary_range(error), {
+        let start = APP_USES_TOP_AT_A_RECORD.find("useTop {").unwrap();
+        start..start + "useTop".len()
+    });
+}
+
+/// The same chain with a derivation on `Base` too is accepted.
+///
+/// Mutation-checked by having `ClassTable::derivable` answer `false` for every class it
+/// holds no signature for: `Top` is said to carry no derivation.
+#[test]
+fn a_record_is_answered_for_a_class_whose_out_of_reach_superclasses_all_derive() {
+    let lower = lower_chain(
+        "\n  derived base\n    matched = True\n    differed _ _ = False\n    combine x y =\n      y\n",
+    );
+    let package = three_packages(
+        "superclass_with_derivation_across_packages",
+        [&lower, MIDDLE_USE_TOP, APP_USES_TOP_AT_A_RECORD],
     );
 
     let result = compile_package(&package);

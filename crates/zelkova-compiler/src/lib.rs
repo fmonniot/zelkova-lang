@@ -384,7 +384,8 @@ pub struct Interface {
     /// Every class known in the module whose instances can be derived
     /// ([`ClassSignature::derivable`](canonical::ClassSignature::derivable)), by its
     /// declaration's name: the ones the module declares, exposed or not, and every one an
-    /// import brought the news of.
+    /// import brought the news of. Each comes with the names of its direct superclasses,
+    /// which a record satisfying the class has to satisfy too.
     ///
     /// The `exposing` header does not filter it, and it travels through every import,
     /// transitively, as [`instances`](Self::instances) does. A module can meet a class only
@@ -392,11 +393,11 @@ pub struct Interface {
     /// package it does not depend on, and whether the class walks a record's fields decides
     /// whether a record satisfies that context ([*Records and
     /// derivation*](https://francois.monniot.eu/zelkova-lang/spec/records.html#records-and-derivation)).
-    /// The type checker and the inference of a derived instance's context read it. It holds
-    /// names and no signature, and makes nothing nameable. A hand-built interface that
+    /// The type checker reads both halves, and the inference of a derived instance's
+    /// context reads the names of the derivable classes. It holds names and no signature, and makes nothing nameable. A hand-built interface that
     /// leaves it empty withholds nothing from [`classes`](Self::classes), whose derivable
     /// entries count as well.
-    pub derivable_classes: HashSet<QualName>,
+    pub derivable_classes: HashMap<QualName, Vec<QualName>>,
     /// Every instance in scope in the module: the ones it declares, and every one an
     /// import brought into it.
     ///
@@ -473,7 +474,7 @@ impl Interface {
             derivation_imports: canonical::DerivationImports::default(),
             superclasses: HashMap::new(),
             classes: HashMap::new(),
-            derivable_classes: HashSet::new(),
+            derivable_classes: HashMap::new(),
             instances: Vec::new(),
             uncrossable_unions: HashMap::new(),
             file: Some(file),
