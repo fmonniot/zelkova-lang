@@ -105,7 +105,7 @@ impl Solving {
             .collect();
         for dependent in dependents {
             if let Some(solution) = self.solution.solutions.get_mut(&dependent) {
-                solution.tpe = solved.apply_type(&solution.tpe);
+                solution.rewrite(&solved);
                 mention(&mut self.mentioned_in, &dependent, &solution.tpe);
             }
         }
@@ -511,7 +511,8 @@ pub(super) fn free_variables(tpe: &Type, into: &mut HashSet<TypeVariable>) {
 /// never mentioned itself — see [`super::Origin::left_from`]. It is read off the side
 /// `tpe` sits on, so a constraint that was merely handed this type by an earlier
 /// substitution passes the credit on instead of taking it — see
-/// [`super::Origin::cause_of`].
+/// [`super::Origin::cause_of`]. Where `tpe` is a variable too, the solution is only a link,
+/// and the cause may be replaced when that variable gets a type (`Solution::rewrite`).
 fn unify_variable(
     tvar: &TypeVariable,
     tpe: &Type,
@@ -559,6 +560,7 @@ mod tests {
         Cause {
             reason: Reason::Annotation,
             span: NodeSpan::none(),
+            link: None,
         }
     }
 

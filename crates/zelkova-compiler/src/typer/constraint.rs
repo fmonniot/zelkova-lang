@@ -54,6 +54,7 @@ pub(super) fn let_binding_equations(binding: &TypedLetTerm) -> Vec<Constraint> {
             Cause {
                 reason: Reason::Annotation,
                 span: annotation,
+                link: None,
             },
         ),
         None => vec![Constraint::new(
@@ -495,6 +496,7 @@ fn list_literal(literal: &TypedTerm, first: &TypedTerm, out: &mut Constraints) {
     whole.origin.component = Some(Cause {
         reason: Reason::ListElement,
         span: first.span,
+        link: None,
     });
     out.equations.push(whole);
 
