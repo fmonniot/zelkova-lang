@@ -1197,7 +1197,7 @@ fn a_branch_left_of_its_siblings_is_not_indented_far_enough() {
     "};
     let (error, range) = layout_error(source);
 
-    let LayoutError::LayoutError { offside, token } = error else {
+    let LayoutError::LayoutError { offside, token, .. } = error else {
         panic!("expected an offside violation, got {error:?}");
     };
     assert_eq!(token.value, Token::UpperIdentifier("B".to_string()));
@@ -1343,4 +1343,294 @@ fn label_message(source: &str) -> String {
     let diagnostic = parser::parse(&file).expect_err(source).diagnostic(());
 
     diagnostic.labels[0].message.clone()
+}
+
+/// The message, primary label and notes of the diagnostic `source` is rejected with.
+fn rendered(source: &str) -> (String, String, Vec<String>) {
+    let file = SimpleFile::new("test".to_owned(), source.to_owned());
+    let diagnostic = parser::parse(&file).expect_err(source).diagnostic(());
+
+    (
+        diagnostic.message.clone(),
+        diagnostic.labels[0].message.clone(),
+        diagnostic.notes.clone(),
+    )
+}
+
+/// `source` with `{}` standing for `spaces` spaces.
+fn indented_by(source: &str, spaces: usize) -> String {
+    format!(
+        "module P exposing ()\n\n{}",
+        source.replace("{}", &" ".repeat(spaces))
+    )
+}
+
+const NOT_FAR_ENOUGH: &str = "this line is not indented far enough";
+const ON_NEITHER_COLUMN: &str =
+    "this line is not on the column of either `case` it could belong to";
+
+/// The branches of a `case` start on one column, so a line left of it is told that column,
+/// and, the column being even, that no line can be indented to it.
+///
+/// Verified to fail by making `Layout::required_column` answer `AtLeast` for a
+/// `CaseBlock`.
+#[test]
+fn a_line_left_of_the_branches_is_told_their_column() {
+    let source = indented_by("describe f = case f of On -> 1\n{}Off -> 0\n", 22);
+
+    assert_eq!(
+        rendered(&source),
+        (
+            NOT_FAR_ENOUGH.to_owned(),
+            "this token starts at column 23, but a branch of this `case` has to start on \
+             column 24"
+                .to_owned(),
+            vec![
+                "the block it belongs to (the branches of a `case … of`) starts on line 3"
+                    .to_owned(),
+                "no line can be indented to column 24, as indentation goes in steps of two \
+                 spaces: start the first branch on a line of its own, indented past its `case`"
+                    .to_owned(),
+                "a line that continues the branch body above has to be indented past column 24"
+                    .to_owned(),
+            ]
+        )
+    );
+}
+
+/// A line between the branch columns of a `case` and of one written in a branch of it is
+/// told both.
+///
+/// Verified to fail by making `Layout::around_branch_column` return `None`.
+#[test]
+fn a_line_between_two_nested_cases_is_told_both_columns() {
+    let source = indented_by(
+        "gg a b = case a of On -> case b of On -> 1\n{}Off -> 3\n",
+        26,
+    );
+
+    assert_eq!(
+        rendered(&source),
+        (
+            ON_NEITHER_COLUMN.to_owned(),
+            "this token starts at column 27: a branch of the `case` nested above has to start \
+             on column 36, and one of the `case` around it on column 20"
+                .to_owned(),
+            vec![
+                "every branch of a `case … of` starts on the column of the first one".to_owned(),
+                "the block of the `case` nested above starts on line 3".to_owned(),
+                "no line can be indented to column 36 or column 20, as indentation goes in \
+                 steps of two spaces: start the first branch of the `case` this branch belongs \
+                 to on a line of its own, indented past that `case`"
+                    .to_owned(),
+                "a line that continues the branch body above has to be indented past column 36"
+                    .to_owned(),
+            ]
+        )
+    );
+}
+
+/// Of three nested `case`s, the two a line falls between are named; a line left of all
+/// three is told the outermost column alone.
+///
+/// Verified to fail by making `Layout::around_branch_column` return the outermost block's
+/// column, and by making it return `None`.
+#[test]
+fn a_line_among_three_nested_cases_is_told_the_columns_it_falls_between() {
+    let source = "g a = case a of On -> case a of On -> case a of On -> 1\n{}Off -> 3\n";
+
+    for (spaces, nested, around) in [(36, 49, 33), (20, 33, 17)] {
+        let (message, label, _) = rendered(&indented_by(source, spaces));
+
+        assert_eq!(message, ON_NEITHER_COLUMN);
+        assert_eq!(
+            label,
+            format!(
+                "this token starts at column {}: a branch of the `case` nested above has to \
+                 start on column {nested}, and one of the `case` around it on column {around}",
+                spaces + 1
+            )
+        );
+    }
+
+    let (message, label, _) = rendered(&indented_by(source, 8));
+    assert_eq!(message, NOT_FAR_ENOUGH);
+    assert_eq!(
+        label,
+        "this token starts at column 9, but a branch of this `case` has to start on column 17"
+    );
+}
+
+/// A line meant to go on with a branch body reads the same to the layout pass as a branch,
+/// so it is also told how far right such a line has to be: past the column of the branches,
+/// and past that of the nested ones between two `case`s. Written there, it parses.
+///
+/// Verified to fail by making `Layout::required_column` answer `after_body: false` for a
+/// `CaseBlock`.
+#[test]
+fn a_line_left_of_a_branch_body_is_told_how_far_right_it_goes_on() {
+    let source = "f g m =\n  case m of\n      On -> g\n{}m\n      Off -> m\n";
+    let note = |column| {
+        format!(
+            "a line that continues the branch body above has to be indented past column {column}"
+        )
+    };
+
+    let (_, _, notes) = rendered(&indented_by(source, 4));
+    assert_eq!(notes.last(), Some(&note(7)));
+    assert_parses(&indented_by(source, 8));
+
+    let source = "gg a b = case a of On -> case b of On -> a\n{}b\n";
+    let (message, _, notes) = rendered(&indented_by(source, 26));
+    assert_eq!(message, ON_NEITHER_COLUMN);
+    assert_eq!(notes.last(), Some(&note(36)));
+    assert_parses(&indented_by(source, 36));
+}
+
+/// A line inside a branch's pattern has no body above it to go on with.
+///
+/// Verified to fail by making `Layout::required_column` answer `after_body: true` for a
+/// `CaseBlock`.
+#[test]
+fn a_line_inside_a_pattern_is_not_told_of_a_body() {
+    let source = indented_by("f m =\n  case m of\n      Just\n{}x -> x\n", 4);
+
+    assert_eq!(rendered(&source).2.len(), 1);
+}
+
+/// A bracket opened in the branch body and still open leaves the `case` around no branch to
+/// start, so its column is not named.
+///
+/// Verified to fail by dropping the bracket guard in `Layout::around_branch_column`.
+#[test]
+fn a_line_inside_a_bracket_is_told_the_nested_column_alone() {
+    let source = indented_by(
+        "g a = case a of On -> g (case a of On -> 1\n{}Off -> 3)\n",
+        28,
+    );
+    let (message, label, _) = rendered(&source);
+
+    assert_eq!(message, NOT_FAR_ENOUGH);
+    assert_eq!(
+        label,
+        "this token starts at column 29, but a branch of this `case` has to start on column 36"
+    );
+}
+
+/// The bindings of a `let` start on one column too.
+///
+/// Verified to fail by making `Layout::required_column` answer `AtLeast` for a
+/// `LetBinding`.
+#[test]
+fn a_line_left_of_the_bindings_is_told_their_column() {
+    let source = indented_by("fg e = let a = 1\n{}b = 2\n      in a\n", 10);
+
+    assert_eq!(
+        rendered(&source),
+        (
+            NOT_FAR_ENOUGH.to_owned(),
+            "this token starts at column 11, but a binding of this `let` has to start on \
+             column 12"
+                .to_owned(),
+            vec![
+                "the block it belongs to (a binding of a `let`) starts on line 3".to_owned(),
+                "no line can be indented to column 12, as indentation goes in steps of two \
+                 spaces: start the first binding on a line of its own, indented past its `let`"
+                    .to_owned(),
+                "a line that continues the binding above has to be indented past column 12"
+                    .to_owned(),
+            ]
+        )
+    );
+}
+
+/// A `let` in a branch body and a `case` in a `let` binding: the line is told the column of
+/// the block it breaks, the innermost one open.
+///
+/// Verified to fail by making `Layout::required_column` answer `AtLeast` for a
+/// `LetBinding`, and for a `CaseBlock`.
+#[test]
+fn a_let_and_a_case_in_one_another_are_told_the_inner_column() {
+    let let_in_case = indented_by(
+        "f m =\n  case m of\n    On ->\n      let\n        a = 1\n{}b = 2\n      in a\n",
+        6,
+    );
+    let case_in_let = indented_by(
+        "f m =\n  let a = case m of On -> 1\n{}Off -> 2\n  in a\n",
+        18,
+    );
+
+    assert_eq!(
+        rendered(&let_in_case).1,
+        "this token starts at column 7, but a binding of this `let` has to start on column 9"
+    );
+    assert_eq!(
+        rendered(&case_in_let).1,
+        "this token starts at column 19, but a branch of this `case` has to start on column 21"
+    );
+}
+
+/// A binding that looks whole may still go on over the next line, so a line left of the
+/// bindings is also told how far right one that continues the binding has to be.
+///
+/// Verified to fail by making `Layout::required_column` answer `after_body: false` for a
+/// `LetBinding`.
+#[test]
+fn a_line_left_of_a_binding_is_told_how_far_right_it_goes_on() {
+    for source in [
+        "f g m =\n  let\n    a = g m\n{}m\n  in\n  a\n",
+        "f m =\n  let\n    a = if True then m\n{}else m\n  in\n  a\n",
+    ] {
+        let (_, _, notes) = rendered(&indented_by(source, 2));
+
+        assert_eq!(
+            notes.last().map(String::as_str),
+            Some("a line that continues the binding above has to be indented past column 5")
+        );
+        assert_parses(&indented_by(source, 6));
+    }
+}
+
+/// A binding left unfinished, by its last token or by an open bracket, takes the next line
+/// only right of the bindings' column, since on the column it would start another binding.
+/// It is told the first column there that a line can start on.
+///
+/// Verified to fail by dropping the `LetBinding` arm with the guard from
+/// `Layout::required_column`; by dropping the guard's bracket test; by dropping
+/// `Token::Colon`, and `Token::FatArrow`, from the tokens `lambda_step` calls unfinished;
+/// and by answering `column + 1` in that arm.
+#[test]
+fn a_binding_left_unfinished_is_told_a_minimum() {
+    for source in [
+        "f m =\n  let\n    a =\n{}m\n  in\n  a\n",
+        "f m =\n  let\n    a :\n{}Flag\n    a = m\n  in\n  a\n",
+        "f m =\n  let\n    a : Eq a =>\n{}a\n    a = m\n  in\n  a\n",
+        "f g m =\n  let\n    a = g (m\n{}m)\n  in\n  a\n",
+    ] {
+        let (message, label, notes) = rendered(&indented_by(source, 2));
+
+        assert_eq!(message, NOT_FAR_ENOUGH, "{source}");
+        assert_eq!(
+            label, "this token starts at column 3, but its block requires column 7 or more",
+            "{source}"
+        );
+        assert_eq!(notes.len(), 1, "{source}");
+        assert_parses(&indented_by(source, 6));
+    }
+}
+
+/// A bracket opened around the `let` is not one the binding leaves open.
+///
+/// Verified to fail by making the guard's bracket test hold for any open bracket.
+#[test]
+fn a_bracket_around_the_let_leaves_the_binding_its_column() {
+    let source = indented_by(
+        "f g m =\n  g (let\n        a = m\n{}b = m\n      in a)\n",
+        6,
+    );
+
+    assert_eq!(
+        rendered(&source).1,
+        "this token starts at column 7, but a binding of this `let` has to start on column 9"
+    );
 }
