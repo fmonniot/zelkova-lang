@@ -112,6 +112,10 @@ pub enum RequiredColumn {
         /// Set for a `case` written in the body of a branch of another: the column that
         /// one's branches start on, which the token is to the right of.
         around: Option<usize>,
+        /// Set when the block has a branch body or a binding above the token, which the
+        /// token's line may have been meant to go on with: it then has to be right of
+        /// `column`.
+        after_body: bool,
     },
 }
 
@@ -336,8 +340,8 @@ impl Offside {
     ///
     /// A `case … of` block takes its minimum from the first token which followed
     /// the block opening, recorded in `CaseBlock`; every other context uses its
-    /// own indentation. `handle_next_token` enforces this, and
-    /// `Error::diagnostic` reports it, so the rule is written here once.
+    /// own indentation. `layout_token` enforces this, and
+    /// `Layout::required_column` builds what the error reports from it.
     pub fn min_indent(&self) -> usize {
         match self.context {
             Context::CaseBlock(Some(min)) => min,
@@ -471,6 +475,8 @@ pub(crate) struct Layout<I> {
     /// The token that last closed a block of `case` branches by where it stands, and the
     /// column those branches start on. A token closing several leaves the outermost.
     closed_case: Option<(Position, usize)>,
+    /// The token that last ended the body of a `case` branch by where it stands.
+    ended_branch: Option<Position>,
     /// Set while the declaration this `Layout` is reading has opened on `class` or
     /// `instance` and has not yet reached its `where`. The `where` that clears it opens the
     /// declaration's [`Context::Members`]; a `where` met when it is not set is an ordinary
@@ -525,6 +531,7 @@ where
             top_level_continuation: None,
             branch_continuation: None,
             closed_case: None,
+            ended_branch: None,
             awaiting_where: false,
             in_class: false,
             after_derived: false,
@@ -923,25 +930,39 @@ where
         }
     }
 
-    /// What `offside`, the innermost context, asks of the column of a token left of its
-    /// [`Offside::min_indent`].
+    /// What `offside`, the innermost context, asks of the column of the token at `start`,
+    /// which is left of its [`Offside::min_indent`].
     ///
     /// A `case`'s branches and a `let`'s bindings each start on exactly that column. A
-    /// `let` binding left unfinished by the token before is the exception: the next token
-    /// is more of that binding, and on the column itself it would start another one, so it
-    /// has to be right of it.
-    fn required_column(&self, offside: Offside) -> RequiredColumn {
+    /// `let` binding the token before left unfinished, or with a bracket still open, is
+    /// the exception: the next token is more of that binding, and on the column itself it
+    /// would start another one. It has to be right of it, and the column answered is the
+    /// first such a line can start on: indentation goes in steps of two spaces, so that
+    /// is an odd one.
+    fn required_column(&self, offside: Offside, start: Position) -> RequiredColumn {
         let column = offside.min_indent();
 
         match offside.context {
             Context::CaseBlock(Some(_)) => RequiredColumn::On {
                 column,
                 around: self.around_branch_column(),
+                after_body: self
+                    .ended_branch
+                    .is_some_and(|ended_by| ended_by.absolute == start.absolute),
             },
-            Context::LetBinding if self.unfinished => RequiredColumn::AtLeast(column + 1),
+            Context::LetBinding
+                if self.unfinished
+                    || self
+                        .brackets
+                        .last()
+                        .is_some_and(|opened| *opened >= self.contexts.stack.len()) =>
+            {
+                RequiredColumn::AtLeast((column + 1) | 1)
+            }
             Context::LetBinding | Context::LetBindings => RequiredColumn::On {
                 column,
                 around: None,
+                after_body: true,
             },
             // Each of these takes any column from `min_indent` rightwards. No error is
             // raised against the body of a branch or a top level declaration, which a
@@ -1180,6 +1201,8 @@ where
                 | Token::LBrace
                 | Token::Comma
                 | Token::Pipe
+                | Token::Colon
+                | Token::FatArrow
                 | Token::If
                 | Token::Then
                 | Token::Else
@@ -1453,6 +1476,9 @@ where
                     if let Context::CaseBlock(Some(column)) = offside.context {
                         self.closed_case = Some((start, column));
                     }
+                    if offside.context == Context::CaseBranch {
+                        self.ended_branch = Some(start);
+                    }
                     self.contexts.pop();
                     self.reprocess_tokens.push(token);
                     return Ok(spanned(start, end, Token::CloseBlock));
@@ -1480,7 +1506,7 @@ where
             // fuses the iterator on `Err` anyway, so the token has no reader
             // left; keeping it buffered would only make the loop reachable
             // again for anyone who removes that fuse.
-            let column = self.required_column(offside);
+            let column = self.required_column(offside, token.span.start);
 
             return Err(LayoutError::LayoutError {
                 offside,
