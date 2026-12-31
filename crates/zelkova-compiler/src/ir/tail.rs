@@ -92,6 +92,8 @@
 //!
 //! A binding that calls itself in tail position is not jumped to. It is a loop of its own,
 //! and a call it makes to the function around it is a call, as for any `let`-bound function.
+//! Its calls of itself are read in its own body alone: one written in the body of a function
+//! it binds is not marked, though that function is one it jumps to.
 //!
 //! A derived member whose `combine` names the rest of the walk more than once is made of
 //! functions that are jumped to (`Generated::place_combine`), so one that ends in its last

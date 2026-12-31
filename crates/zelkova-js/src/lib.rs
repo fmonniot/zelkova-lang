@@ -3250,9 +3250,10 @@ impl Emitter {
     /// its own `$next` temporary, in the order written, then `continue`. The loop's update
     /// clause assigns the parameters from them ([`Emitter::binding`]).
     ///
-    /// A call that supplies a number of arguments other than the loop's parameters — which
-    /// the mark does not allow — is emitted as the call it is, so that a disagreement
-    /// between the two passes costs the stack and not the answer.
+    /// A call of a function other than the one the loop is of, or one that supplies a number
+    /// of arguments other than the loop's parameters — neither of which the mark allows — is
+    /// emitted as the call it is, so that a disagreement between the two passes costs the
+    /// stack and not the answer.
     ///
     /// A marked call of a function a `let` binds that is jumped to is a `break` out of the
     /// block that function's body follows ([`Emitter::jumping_let`]).
@@ -3267,20 +3268,25 @@ impl Emitter {
         }
         arguments.reverse();
 
-        if let TypedTermKind::Identifier { reference, .. } = &head.kind
-            && reference.kind == ReferenceKind::Local
+        // The `let`-bound function the call is of, or `None` for a declaration.
+        let local = match &head.kind {
+            TypedTermKind::Identifier { reference, .. }
+                if reference.kind == ReferenceKind::Local =>
+            {
+                Some(reference.name.as_str())
+            }
+            _ => None,
+        };
+        if let Some(name) = local
+            && let Some(label) = self.labels.iter_mut().rfind(|label| label.function == name)
         {
-            let label = self
-                .labels
-                .iter_mut()
-                .rfind(|label| label.function == reference.name);
-            if let Some(label) = label {
-                label.reached = true;
-                return format!("{}break {};", pad, label.name);
-            }
-            if self.loop_function.as_ref() != Some(&reference.name) {
-                return format!("{}return {};", pad, self.expression(term));
-            }
+            label.reached = true;
+            return format!("{}break {};", pad, label.name);
+        }
+        // A `continue` starts the loop being written again, so the call has to be of the
+        // function that loop is of.
+        if self.loop_function.as_deref() != local {
+            return format!("{}return {};", pad, self.expression(term));
         }
 
         if arguments.len() != self.loop_parameters {
@@ -4187,13 +4193,10 @@ fn marked_locals(term: &TypedTerm) -> BTreeSet<&str> {
             names.extend(marked_locals(false_branch));
             names
         }
+        // A pattern that binds a name leaves no call of it marked in its branch.
         TypedTermKind::Case { branches, .. } => branches
             .iter()
-            .flat_map(|(pattern, body)| {
-                marked_locals(body)
-                    .into_iter()
-                    .filter(|name| !binds(pattern, name))
-            })
+            .flat_map(|(_, body)| marked_locals(body))
             .collect(),
         TypedTermKind::Let { groups, body } => {
             let mut names = marked_locals(body);
@@ -4212,25 +4215,6 @@ fn marked_locals(term: &TypedTerm) -> BTreeSet<&str> {
             names
         }
         _ => BTreeSet::new(),
-    }
-}
-
-/// Whether `pattern` binds `name`.
-fn binds(pattern: &ir::TermPattern, name: &str) -> bool {
-    match &pattern.kind {
-        ir::TermPatternKind::Bind(bound) => bound == name,
-        ir::TermPatternKind::Constructor { args, .. } | ir::TermPatternKind::Hole { args } => {
-            args.iter().any(|arg| binds(&arg.pattern, name))
-        }
-        ir::TermPatternKind::Tuple { elements } => {
-            elements.iter().any(|element| binds(&element.pattern, name))
-        }
-        ir::TermPatternKind::Record { fields } => {
-            fields.iter().any(|field| binds(&field.value.pattern, name))
-        }
-        ir::TermPatternKind::Anything
-        | ir::TermPatternKind::Unit
-        | ir::TermPatternKind::Literal { .. } => false,
     }
 }
 
@@ -4381,6 +4365,64 @@ fn tagged(name: &Name, arguments: Vec<String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A marked call starts the loop again only where it is of the function the loop is of.
+    /// The `tail` pass marks nothing else in a loop, so no source reaches the other case, and
+    /// the term is built by hand.
+    ///
+    /// Mutation-checked by comparing `loop_function` for a local head only, in
+    /// `Emitter::tail_call`: the call of the declaration is a `continue`.
+    #[test]
+    fn a_marked_call_of_another_function_is_not_a_continue() {
+        let term = |kind| TypedTerm {
+            span: NodeSpan::none(),
+            tpe: Type::Unit,
+            kind,
+        };
+        let call = |name: &str, kind: ReferenceKind| {
+            let head = term(TypedTermKind::Identifier {
+                reference: ir::Reference {
+                    name: name.to_owned(),
+                    kind,
+                },
+                context: Vec::new(),
+            });
+            term(TypedTermKind::Apply {
+                fun: Box::new(head),
+                arg: Box::new(term(TypedTermKind::Unit)),
+                saturation: Saturation::Saturated,
+                self_tail_call: true,
+                form: canonical::ApplyForm::Call,
+            })
+        };
+        let test = module("test-project", "Test");
+        let mut emitter = Emitter {
+            arities: HashMap::new(),
+            specialisations: Vec::new(),
+            runtime: BTreeSet::new(),
+            imports: BTreeMap::new(),
+            module: test.clone(),
+            imported_constructors: BTreeMap::new(),
+            errors: Vec::new(),
+            declaration: None,
+            loop_parameters: 1,
+            loop_function: Some("go".to_owned()),
+            labels: Vec::new(),
+            read: BTreeSet::new(),
+            locals: HashMap::new(),
+            hidden: BTreeSet::new(),
+        };
+        let top = ReferenceKind::TopLevel(test.qualify_name(&Name::new("count")));
+
+        let own = emitter.tail_call(&call("go", ReferenceKind::Local), 0);
+        assert!(own.ends_with("continue;"), "got: {}", own);
+
+        let declaration = emitter.tail_call(&call("count", top), 0);
+        assert_eq!(declaration, "return count(undefined);");
+
+        let another = emitter.tail_call(&call("other", ReferenceKind::Local), 0);
+        assert_eq!(another, "return other(undefined);");
+    }
 
     /// A reserved word is renamed and a name that merely starts with one is not.
     #[test]

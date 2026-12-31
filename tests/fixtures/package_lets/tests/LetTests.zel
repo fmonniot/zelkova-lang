@@ -342,3 +342,8 @@ instancesAndDerivationsLoopLocally =
 aJumpThroughAJumpRunsInALocalLoop : Test
 aJumpThroughAJumpRunsInALocalLoop =
   Test.equal (jumpThroughAJump 1000000) 1000000
+
+
+aJumpUnderAJumpOfItsNameRuns : Test
+aJumpUnderAJumpOfItsNameRuns =
+  Test.equal (jumpUnderAJumpOfItsName 1000000) 0

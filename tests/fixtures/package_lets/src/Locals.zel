@@ -253,6 +253,20 @@ jumpThroughAJump n =
   go 0 n
 
 
+-- The inner `k` calls `count` and the outer one jumps to it: the name is bound again, so the
+-- outer `k` does not call itself.
+jumpUnderAJumpOfItsName : Int -> Int
+jumpUnderAJumpOfItsName n =
+  let
+    k _ =
+      let
+        k _ = jumpUnderAJumpOfItsName (n - 1)
+      in
+      if n <= 0 then 0 else k ()
+  in
+  k ()
+
+
 -- `k` calls itself, so it is a loop of its own and `go` is called from it.
 takesNothing : Int -> Int
 takesNothing n =
