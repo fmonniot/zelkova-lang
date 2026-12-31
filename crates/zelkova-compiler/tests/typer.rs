@@ -9689,6 +9689,161 @@ fn a_destructuring_let_binds_each_variable_at_its_position_s_type() {
     );
 }
 
+/// A destructuring pattern that binds no variable is held to its value's type all the same,
+/// and the error points at the pattern: a tuple, a unit, a constructor, one in a `let`
+/// inside a `let`, and one inside an instance's member.
+///
+/// Mutation-checked by dropping the `matches.is_empty()` arm of `translate_let`: every
+/// module here then checks.
+#[test]
+fn a_let_pattern_with_no_variable_must_have_its_value_s_type() {
+    for (source, pattern) in [
+        (
+            indoc::indoc! {r#"
+                module Test exposing (..)
+
+                f : Int -> Int
+                f n =
+                  let
+                    (_, _) = n
+                  in
+                  n
+            "#},
+            "(_, _)",
+        ),
+        (
+            indoc::indoc! {r#"
+                module Test exposing (..)
+
+                f : Int -> Int
+                f n =
+                  let
+                    () = 4
+                  in
+                  n
+            "#},
+            "()",
+        ),
+        (
+            indoc::indoc! {r#"
+                module Test exposing (..)
+
+                type Box
+                  = Box Int
+
+                make : Int -> Int
+                make n =
+                  n
+
+                f : Int -> Int
+                f n =
+                  let
+                    Box _ = make n
+                  in
+                  n
+            "#},
+            "Box _",
+        ),
+        (
+            indoc::indoc! {r#"
+                module Test exposing (..)
+
+                f : Int -> Int
+                f n =
+                  let
+                    a =
+                      let
+                        (_, _, _) = (n, n)
+                      in
+                      n
+                  in
+                  a
+            "#},
+            "(_, _, _)",
+        ),
+        (
+            indoc::indoc! {r#"
+                module Test exposing (..)
+
+                class Sized a where
+                  size : a -> Int
+
+                instance Sized Int where
+                  size n =
+                    let
+                      (_, _) = n
+                    in
+                    n
+            "#},
+            "(_, _)",
+        ),
+    ] {
+        let error = one_type_error(source);
+
+        assert!(
+            ranges(&error.labels()).contains(&range_of(source, pattern)),
+            "{}: {:?}",
+            pattern,
+            error
+        );
+    }
+}
+
+/// A record pattern that binds no variable asks its value for its fields.
+///
+/// Mutation-checked by dropping the `matches.is_empty()` arm of `translate_let`: the module
+/// then checks.
+#[test]
+fn a_let_record_pattern_with_no_variable_needs_a_record() {
+    let error = one_type_error(indoc::indoc! {r#"
+        module Test exposing (..)
+
+        f : Int -> Int
+        f n =
+          let
+            { x = _ } = n
+          in
+          n
+    "#});
+
+    assert!(
+        matches!(error.kind, typer::ErrorKind::NotARecord { .. }),
+        "{:?}",
+        error
+    );
+}
+
+/// A pattern with no variable that has its value's type is accepted.
+///
+/// Mutation-checked by giving the match of a pattern with no variable a `()` for its
+/// scrutinee in `translate_let`: the tuple is then rejected.
+#[test]
+fn a_let_pattern_with_no_variable_of_its_value_s_type_is_accepted() {
+    let solved = solved(indoc::indoc! {r#"
+        module Test exposing (..)
+
+        type Box a
+          = Box a
+
+        f : Int -> Int
+        f n =
+          let
+            _ = n
+            (_, _) = (n, 'c')
+            () = ()
+            Box _ = Box 'c'
+            { x = _ } = { x = n }
+          in
+          n
+    "#});
+
+    assert!(
+        matches!(solved.get(&Name::new("f")), Some(Solved::Typed { .. })),
+        "{:?}",
+        solved.get(&Name::new("f"))
+    );
+}
+
 /// A `let` binding's annotation is what its value is held to, and the error says so: the
 /// secondary label is the annotation.
 ///

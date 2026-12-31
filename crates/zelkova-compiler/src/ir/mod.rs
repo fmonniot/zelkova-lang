@@ -758,7 +758,9 @@ pub enum TermKind {
     ///
     /// Every binding binds one name. A destructuring binding is several: the value under
     /// a name `destructured_value` gives it, then each variable of the pattern as a
-    /// [`CaseForm::Destructure`] match on that name.
+    /// [`CaseForm::Destructure`] match on that name, or, for a pattern with no variable
+    /// that is not `_` alone, one such match that answers the value and is bound under
+    /// another of those names.
     Let {
         groups: Vec<Vec<LetTerm>>,
         body: Box<Term>,
@@ -843,9 +845,10 @@ pub enum CaseForm {
     /// The parameter of a lambda written as a pattern, a [`Parameter`](Self::Parameter) in
     /// every way but whose it is. Canonicalization has rejected a pattern that can fail here.
     LambdaParameter,
-    /// One variable of a destructuring `let` binding. The `Case` has exactly one branch,
-    /// the binding's pattern, whose body is the variable; its scrutinee is the local
-    /// reference `destructured_value` names.
+    /// The match of a destructuring `let` binding's pattern. The `Case` has exactly one
+    /// branch, the binding's pattern, whose body is one of the pattern's variables, or the
+    /// scrutinee over again for a pattern with none; its scrutinee is the local reference
+    /// `destructured_value` names.
     Destructure,
 }
 
