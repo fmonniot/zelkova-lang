@@ -11877,3 +11877,322 @@ fn a_derivation_walks_a_record_with_a_carried_class() {
 
     assert!(result.is_ok(), "got {:?}", result);
 }
+
+// ── How the specialisation limit's note writes its types ─────────────────────
+
+/// What the note of the one [`SpecialiseError::Unbounded`] a build of `root` fails with
+/// says the declaration was reached at, after the name of the declaration.
+///
+/// [`SpecialiseError::Unbounded`]: zelkova_compiler::ir::SpecialiseError::Unbounded
+fn reached_at(root: &Path) -> (String, String) {
+    let error = compile_package(root).expect_err("the specialisations never end");
+    let mut error = only_error(root, error);
+    while let BuildError::InFile(inner, _) = error {
+        error = *inner;
+    }
+    let BuildError::Specialise(errors, _) = &error else {
+        panic!("expected the limit's error, got {:?}", error);
+    };
+    let [error @ zelkova_compiler::ir::SpecialiseError::Unbounded { declaration, .. }] =
+        errors.as_slice()
+    else {
+        panic!("expected one limit error, got {:?}", errors);
+    };
+    let note = zelkova_compiler::PhaseError::notes(error).remove(0);
+    let (_, rest) = note
+        .split_once(&format!(
+            "`{}`, the limit, were reached at `",
+            declaration.as_str()
+        ))
+        .unwrap_or_else(|| panic!("the note names the declaration: {}", note));
+    let (types, _) = rest
+        .split_once("`, while compiling")
+        .unwrap_or_else(|| panic!("the note says what was compiled: {}", note));
+    (declaration.as_str().to_string(), types.to_string())
+}
+
+/// `inner` wrapped as `grow` wraps its argument: in every union of `wrappers`, the first
+/// innermost, once for each of the specialisations the limit allows.
+fn boxed(wrappers: &[&str], inner: &str) -> String {
+    let mut written = inner.to_string();
+    for _ in 0..zelkova_compiler::ir::SPECIALISATION_LIMIT {
+        for wrapper in wrappers {
+            if written.contains(' ') {
+                written = format!("({written})");
+            }
+            written = format!("{wrapper} {written}");
+        }
+    }
+    written
+}
+
+/// A module whose `grow` asks for itself at `wrap` of its argument's type, called on `start`.
+/// `imports` and `declarations` come before it.
+fn growing(name: &str, imports: &str, declarations: &str, wrap: &str, start: &str) -> String {
+    indoc::formatdoc! {r#"
+        module {name} exposing (f)
+
+        {imports}
+
+        {declarations}
+
+        grow : Eq a => a -> Int -> Int
+        grow x n =
+          if x == x then
+            grow ({wrap}) n
+          else
+            n
+
+        f : Int
+        f =
+          grow {start} 2
+    "#}
+}
+
+/// A union named `Box`, with an `Eq` instance.
+const EQ_BOX: &str = "type Box a\n  = Box a\n\ninstance Eq (Box a) where\n  derived\n";
+
+/// `Other`: [`EQ_BOX`] in a module of its own.
+fn other_box() -> String {
+    format!("module Other exposing (Box(..))\n\n{EQ_BOX}")
+}
+
+/// Two unions of one name alternate in the type, and each is written by its module.
+///
+/// Mutation-checked by making `spelled_list` never qualify: the note reads `Box` for both.
+#[test]
+fn the_limits_note_tells_two_unions_of_one_name_apart() {
+    let app = growing("App", "import Other", EQ_BOX, "Other.Box (Box x)", "1");
+    let root = package_of_modules(
+        "the_limits_note_tells_two_unions_of_one_name_apart",
+        &[("App", &app), ("Other", &other_box())],
+    );
+
+    let (declaration, types) = reached_at(&root);
+
+    assert_eq!(declaration, "grow");
+    assert_eq!(types, boxed(&["App.Box", "Other.Box"], "Basics.Int"));
+}
+
+/// One `Box` is written bare, as is the `Int` inside it.
+///
+/// Mutation-checked by making `spelled_list` always qualify: the note reads `App.Box`.
+#[test]
+fn the_limits_note_writes_one_union_of_a_name_bare() {
+    let app = growing("App", "", EQ_BOX, "Box x", "1");
+    let root = package_of_modules(
+        "the_limits_note_writes_one_union_of_a_name_bare",
+        &[("App", &app)],
+    );
+
+    let (_, types) = reached_at(&root);
+
+    assert_eq!(types, boxed(&["Box"], "Int"));
+}
+
+/// The names are counted across the whole list: neither type alone holds two of one name.
+///
+/// Mutation-checked by calling `AdtNames::collide` on each type of `spelled_list` in turn:
+/// both `Tag`s are written bare.
+#[test]
+fn the_limits_note_counts_one_name_across_all_of_its_types() {
+    let app = indoc::indoc! {r#"
+        module App exposing (f)
+
+        import Other
+
+        type Tag
+          = Tag
+
+        instance Eq Tag where
+          derived
+
+        type Wrap a
+          = Wrap a
+
+        instance Eq (Wrap a) where
+          derived
+
+        grow : (Eq a, Eq b) => a -> b -> Int -> Int
+        grow x y n =
+          if x == x && y == y then
+            grow (Wrap x) y n
+          else
+            n
+
+        f : Int
+        f =
+          grow Tag Other.Tag 2
+    "#};
+    let other = "module Other exposing (Tag(..))\n\ntype Tag\n  = Tag\n\ninstance Eq Tag where\n  derived\n";
+    let root = package_of_modules(
+        "the_limits_note_counts_one_name_across_all_of_its_types",
+        &[("App", app), ("Other", other)],
+    );
+
+    let (_, types) = reached_at(&root);
+
+    assert_eq!(
+        types,
+        format!("{}, Other.Tag", boxed(&["App.Wrap"], "App.Tag"))
+    );
+}
+
+/// A module of the package that the declaring module is checked before, and so has no
+/// interface of, is still written by its own name.
+///
+/// Mutation-checked by dropping the call of `with_modules_of` in `World::spelled`: `App`'s
+/// union is written under the package's own namespace.
+#[test]
+fn the_limits_note_writes_a_later_module_of_the_package_by_its_name() {
+    let lib = growing("Lib", "", EQ_BOX, "Box x", "1").replace("exposing (f)", "exposing (grow)");
+    let app = indoc::indoc! {r#"
+        module App exposing (g)
+
+        import Lib
+
+        type Box
+          = Box
+
+        instance Eq Box where
+          derived
+
+        g : Int
+        g =
+          Lib.grow Box 2
+    "#};
+    // `Lib.f` alone would be `Lib`'s own chain, with no type of `App` in it.
+    let lib = lib.replace("f : Int\nf =\n  grow 1 2\n", "f : Int\nf =\n  2\n");
+    let root = package_of_modules(
+        "the_limits_note_writes_a_later_module_of_the_package_by_its_name",
+        &[("Lib", &lib), ("App", app)],
+    );
+
+    let (_, types) = reached_at(&root);
+
+    assert_eq!(types, boxed(&["Lib.Box"], "App.Box"));
+}
+
+/// A package `app` depending on `acme`, with the flag `wrapped`, each also depending on
+/// `std/core`. Answers the root of `app`.
+fn with_dependency(test: &str, wrapped: bool, app: &str, acme: &str) -> std::path::PathBuf {
+    let root = fresh_build_dir(test);
+    let manifest = |name: &str, dependency: &str| {
+        format!(
+            "name = \"{name}\"\nversion = \"0.1.0\"\nprivate-modules = []\n\n\
+             [dependencies.zelkova-core]\npath = \"{}\"\n\n{dependency}[test-dependencies]\n",
+            std_package_root().display()
+        )
+    };
+    write_files(
+        &root,
+        &[
+            (
+                "app/zelkova.toml",
+                &manifest(
+                    "app",
+                    &format!("[dependencies.acme]\npath = \"../acme\"\nwrapped = {wrapped}\n\n"),
+                ),
+            ),
+            ("app/src/App.zel", app),
+            ("acme/zelkova.toml", &manifest("acme", "")),
+            ("acme/src/Other.zel", acme),
+        ],
+    );
+    root.join("app")
+}
+
+/// A dependency's union is written by the words the package imports it by: under its
+/// namespace when it is wrapped, and by its module alone when it is not.
+///
+/// Mutation-checked by writing a qualified union by `name.to_name()` in `Type::write`
+/// instead of through `Spellings::spell`: the wrapped half reads `Other.Box`.
+#[test]
+fn the_limits_note_spells_a_dependencys_union_as_the_package_imports_it() {
+    for (test, wrapped, other) in [
+        ("limits_note_wrapped_dependency", true, "Acme.Other"),
+        ("limits_note_unwrapped_dependency", false, "Other"),
+    ] {
+        let app = growing(
+            "App",
+            &format!("import {other}"),
+            EQ_BOX,
+            &format!("{other}.Box (Box x)"),
+            "1",
+        );
+        let root = with_dependency(test, wrapped, &app, &other_box());
+
+        let (_, types) = reached_at(&root);
+
+        assert_eq!(
+            types,
+            boxed(&["App.Box", &format!("{other}.Box")], "Basics.Int"),
+            "{test}"
+        );
+    }
+}
+
+/// A union of a package that is not depended on is written under that package's namespace
+/// ([`DEC-32` decision
+/// 1](https://github.com/fmonniot/zelkova-lang/blob/main/docs/decisions/dec-32.md#1--a-type-reachable-only-through-another-package-is-written-with-its-declaring-packages-namespace)).
+///
+/// Mutation-checked by writing a module with no spelling by `name.to_name()` in
+/// `Spellings::spell`: the note reads `Other.Box`.
+#[test]
+fn the_limits_note_writes_a_transitive_union_under_its_packages_namespace() {
+    let widgets = format!("{}\nbox : Box Int\nbox =\n  Box 1\n", other_box())
+        .replace("exposing (Box(..))", "exposing (Box(..), box)");
+    let mid = "module Lib exposing (start)\n\nimport Other\n\nstart : Other.Box Int\nstart =\n  Other.box\n";
+    let app = growing("App", "import Lib", EQ_BOX, "Box x", "Lib.start");
+    let root = package_graph(
+        "the_limits_note_writes_a_transitive_union_under_its_packages_namespace",
+        &[
+            ("app", &["mid"], &[], &[("App", &app)]),
+            ("mid", &["widgets"], &[], &[("Lib", mid)]),
+            ("widgets", &[], &[], &[("Other", &widgets)]),
+        ],
+    );
+
+    let (_, types) = reached_at(&root);
+
+    assert_eq!(types, boxed(&["App.Box"], "Widgets.Other.Box Basics.Int"));
+}
+
+/// An error drawn in a dependency's module writes its types as that package does: its own
+/// union by its module, and one of the package that depends on it, which it cannot import,
+/// under that package's namespace.
+///
+/// Mutation-checked by reading the spellings of the using module rather than the one the
+/// declaration was written in: the note reads `App.Box`, which the dependency does not
+/// write.
+#[test]
+fn the_limits_note_in_a_dependency_is_spelled_as_the_dependency_writes_it() {
+    let acme = growing("Other", "", EQ_BOX, "Box x", "1")
+        .replace("exposing (f)", "exposing (grow)")
+        .replace("f : Int\nf =\n  grow 1 2\n", "");
+    let app = indoc::indoc! {r#"
+        module App exposing (g)
+
+        import Other
+
+        type Box
+          = Box
+
+        instance Eq Box where
+          derived
+
+        g : Int
+        g =
+          Other.grow Box 2
+    "#};
+    let root = with_dependency(
+        "the_limits_note_in_a_dependency_is_spelled_as_the_dependency_writes_it",
+        false,
+        app,
+        &acme,
+    );
+
+    let (_, types) = reached_at(&root);
+
+    assert_eq!(types, boxed(&["Other.Box"], "App.App.Box"));
+}

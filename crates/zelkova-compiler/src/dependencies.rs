@@ -639,7 +639,11 @@ mod tests {
             Vec::new(),
         );
 
-        CheckedModule { canonical, ir }
+        CheckedModule {
+            canonical,
+            ir,
+            spellings: Default::default(),
+        }
     }
 
     fn dummy_check(

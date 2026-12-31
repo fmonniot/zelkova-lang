@@ -224,7 +224,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | ERR-44 | task | — | closed 2026-12-31 | A mistyped bare accessor body gets no caret of its own |
 | ERR-45 | task | — | closed 2026-12-31 | A mistyped `let` body is blamed across the whole `let` |
 | ERR-46 | task | — | closed 2026-12-31 | An operator in a pattern with no pattern after it is not what the error points at |
-| [ERR-47](err-47.md) | task | — | open | The specialisation-limit note writes two types of one name alike |
+| ERR-47 | task | — | closed 2026-12-31 | The specialisation-limit note writes two types of one name alike |
 | ERR-48 | task | — | closed 2026-12-31 | A misaligned `case` branch is told of a column no line can be indented to |
 | [ERR-49](err-49.md) | task | — | open | "expected because of this branch" is drawn on the branch that is wrong |
 | ERR-50 | task | — | closed 2026-12-31 | "Not indented far enough" states a minimum for a block that has one column |
