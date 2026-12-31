@@ -284,7 +284,9 @@ fn parse_chunk<T>(
     let mut indented = layout::Layout::new(chunk.tokens.iter().cloned(), chunk.end);
 
     entry(&mut indented).map_err(|e| {
-        // The layout pass's tokens of the chunk that come before `stop`.
+        // The layout pass's tokens of the chunk, up to the first one with `stop`'s value and
+        // start. Two `CloseBlock`s injected at one offset are alike in both, so for the
+        // second of them these end before the first.
         let tokens_before = |stop: &Spanned<BytePos, tokenizer::Token>| {
             let start = stop.span.start;
             let value = stop.value.clone();
@@ -302,7 +304,7 @@ fn parse_chunk<T>(
 
             entry(&mut tokens).err().map(Error::from)
         };
-        // The token before `rejected`, an injected one included.
+        // The last token of `tokens_before(rejected)`, an injected one included.
         let token_before = |rejected: &Spanned<BytePos, tokenizer::Token>| {
             tokens_before(rejected)
                 .filter_map(Result::ok)
