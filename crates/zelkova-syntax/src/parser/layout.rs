@@ -922,8 +922,8 @@ where
     /// beneath it. A line that starts on it, or left of it, ends or restarts that block,
     /// so an `in` of its own line has to be right of it.
     ///
-    /// For a `case` branch that is the column of its pattern, one left of the context's
-    /// `indent`; for the rest, `indent` is the column itself.
+    /// That is the context's `indent`, which for a `case` branch is the column of its
+    /// pattern.
     fn enclosing_block_column(&self) -> usize {
         let stack = &self.contexts.stack;
 
@@ -931,10 +931,7 @@ where
             .len()
             .checked_sub(2)
             .and_then(|below| stack.get(below))
-            .map_or(0, |offside| match offside.context {
-                Context::CaseBranch => offside.indent.saturating_sub(1),
-                _ => offside.indent,
-            })
+            .map_or(0, |offside| offside.indent)
     }
 
     /// Open the context of a top-level declaration on `token`, the first token of the
@@ -1418,7 +1415,7 @@ where
         }
 
         // The same for a line that continues a branch body, unless a bracket the body
-        // opened is what it continues. A branch's `indent` is one past its pattern's column.
+        // opened is what it continues. A branch's `indent` is its pattern's column.
         let depth = self.contexts.stack.len();
         if offside.context == Context::CaseBranch
             && first_of_its_line
@@ -1426,7 +1423,7 @@ where
         {
             self.branch_continuation = Some(BranchContinuation {
                 first: token.clone(),
-                branch_column: offside.indent.saturating_sub(1),
+                branch_column: offside.indent,
                 nested_column: self
                     .closed_case
                     .filter(|(closed_by, _)| closed_by.absolute == start.absolute)
@@ -1496,10 +1493,14 @@ where
                 // `indent` is derived from the enclosing block rather than from
                 // `case`'s column, because it is the threshold step 2's implicit
                 // close keys on: a dedent back to the enclosing block's level has
-                // to *close* this block, not merely violate it.
+                // to *close* this block, not merely violate it. A branch's `indent` is
+                // the column of its pattern, so for a `case` in a branch body the
+                // threshold is one further: a line in the column right of that pattern
+                // closes the nested block and goes on with the branch's body.
+                let past_the_pattern = usize::from(offside.context == Context::CaseBranch);
                 self.contexts.push(Offside {
                     context: Context::CaseBlock(None),
-                    indent: offside.indent + 1,
+                    indent: offside.indent + 1 + past_the_pattern,
                     line: token.start().line,
                 });
                 self.reprocess_tokens
@@ -1513,7 +1514,7 @@ where
             (Token::Arrow, Context::CaseBlock(Some(min_indent))) => {
                 self.contexts.push(Offside {
                     context: Context::CaseBranch,
-                    indent: min_indent + 1,
+                    indent: *min_indent,
                     line: token.start().line,
                 });
                 self.reprocess_tokens
