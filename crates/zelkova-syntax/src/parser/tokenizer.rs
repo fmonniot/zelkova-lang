@@ -730,7 +730,7 @@ where
             self.at_line_start = true;
             self.position.new_line();
         } else if let Some(c) = current {
-            self.position.increment_by(c.len_utf8());
+            self.position.advance(c);
         } else {
             // EOF, we increment by one (even though I'm not sure we use
             // this position)

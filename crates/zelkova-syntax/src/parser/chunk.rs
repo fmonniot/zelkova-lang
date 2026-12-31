@@ -135,14 +135,14 @@ impl Chunk {
 }
 
 /// The position just past the last character of `source`, counted the way the tokenizer
-/// counts: lines and columns are 1-indexed, and a column advances by a character's byte
-/// length.
+/// counts: lines and columns are 1-indexed, a column advances by one for each character,
+/// and the offset by the bytes the character takes.
 pub(crate) fn end_of(source: &str) -> Position {
     let line = source.matches('\n').count() + 1;
-    let column = match source.rfind('\n') {
-        Some(newline) => source.len() - newline,
-        None => source.len() + 1,
-    };
+    let last_line = source
+        .rfind('\n')
+        .map_or(source, |newline| &source[newline + 1..]);
+    let column = last_line.chars().count() + 1;
 
     Position::new(source.len(), column, line)
 }
@@ -293,6 +293,17 @@ mod tests {
 
     fn lower(name: &str) -> Option<Token> {
         Some(Token::LowerIdentifier(name.to_string()))
+    }
+
+    /// The end of a source is one column past its last line's last character, and as many
+    /// bytes in as the source is long.
+    ///
+    /// Verified to fail by counting `last_line.len()` in place of its characters.
+    #[test]
+    fn the_end_of_a_source_counts_characters_in_its_column() {
+        assert_eq!(end_of("é𝑥"), Position::new(6, 3, 1));
+        assert_eq!(end_of("é\n-- é𝑥"), Position::new(12, 6, 2));
+        assert_eq!(end_of("é\n"), Position::new(3, 1, 2));
     }
 
     /// A column-1 token a declaration can start with cuts; an indented one and a

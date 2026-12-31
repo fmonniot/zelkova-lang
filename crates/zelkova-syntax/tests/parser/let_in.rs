@@ -177,7 +177,7 @@ fn a_binding_left_of_the_first_is_rejected() {
     "};
     let (error, range) = layout_error(source);
 
-    let LayoutError::LayoutError { offside, token } = error else {
+    let LayoutError::LayoutError { offside, token, .. } = error else {
         panic!("expected an offside violation, got {:?}", error);
     };
     assert_eq!(token.value, Token::LowerIdentifier("y".to_string()));
