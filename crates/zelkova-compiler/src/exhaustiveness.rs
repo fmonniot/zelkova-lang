@@ -61,6 +61,11 @@
 //! of, has the two a list pattern is read as: `[]` and `first :: rest` are the constructor
 //! patterns `Nil` and `Cons`, and cover the type between them as any two do.
 //!
+//! A missing constructor is written as the module can write it, which
+//! [`Module::constructor_spellings`](crate::canonical::Module::constructor_spellings)
+//! says: `Node` where that name resolves to it, `L.Node` where only an import's
+//! qualifier reaches it. One that nothing reaches is written by its own name.
+//!
 //! # What it declines to say
 //!
 //! A `case`, or a binding's clauses, is skipped and reports nothing when its patterns
@@ -103,9 +108,10 @@ pub enum Error {
         span: NodeSpan,
         /// Patterns, written as the source would write them, that nothing matches:
         /// `Off`, `Circle _`, `(On, _)` for a `case`, and `next Off`, `pick On (Circle _)`
-        /// for a binding's clauses. A position nothing constrains is `_`, which is
-        /// also all that can be said of the values a literal pattern leaves out. Never
-        /// empty.
+        /// for a binding's clauses. A constructor is named as the module can name it
+        /// (`L.Node _ _`); one it cannot name, an opaque type's, by its own name. A
+        /// position nothing constrains is `_`, which is also all that can be said of the
+        /// values a literal pattern leaves out. Never empty.
         missing: Vec<String>,
     },
 }
@@ -277,6 +283,7 @@ pub fn check(module: &Module, interfaces: &HashMap<Name, Interface>) -> Result<(
 
     let mut checker = Checker {
         unions,
+        spellings: &module.constructor_spellings,
         errors: Vec::new(),
     };
 
@@ -349,6 +356,8 @@ fn value_patterns(value: &Value) -> Vec<&Pattern> {
 /// The state of one [`check`]: the unions in reach and the errors found so far.
 struct Checker<'a> {
     unions: HashMap<QualName, &'a UnionType>,
+    /// The module's [`Module::constructor_spellings`].
+    spellings: &'a HashMap<(QualName, Name), Name>,
     errors: Vec<Error>,
 }
 
@@ -696,9 +705,8 @@ impl<'a> Checker<'a> {
                             }
                         }
                         if let Some(witnesses) = self.uncovered(&specialised, width - 1 + arity)? {
-                            let name = variant.name.clone();
                             return Ok(Some(rebuild(witnesses, arity, |args| {
-                                Witness::of_constructor(&lead.tpe, &name, args)
+                                self.witness(&lead.tpe, &variant.name, args)
                             })));
                         }
                     }
@@ -718,7 +726,7 @@ impl<'a> Checker<'a> {
                         absent
                             .into_iter()
                             .map(|variant| {
-                                let mut witness = vec![Witness::of_constructor(
+                                let mut witness = vec![self.witness(
                                     &lead.tpe,
                                     &variant.name,
                                     vec![Witness::Any; variant.type_parameters.len()],
@@ -731,6 +739,16 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+    }
+
+    /// The witness for the constructor `name` of `union`, applied to `args`, under the
+    /// spelling the module has for it, or its own name when it has none.
+    fn witness(&self, union: &QualName, name: &Name, args: Vec<Witness>) -> Witness {
+        let spelled = self
+            .spellings
+            .get(&(union.clone(), name.clone()))
+            .unwrap_or(name);
+        Witness::of_constructor(union, name, spelled, args)
     }
 
     /// The rows that match whatever stands in their first column, with that column
@@ -871,12 +889,18 @@ enum Witness {
 }
 
 impl Witness {
-    /// The witness for `name`, a constructor of the union `union`, applied to `args`.
+    /// The witness for `name`, a constructor of the union `union`, applied to `args`
+    /// and written `spelled`.
     ///
     /// The two constructors of `List` are not ones a program can name, so a witness for
     /// them is written the way a pattern for them is: this is the one place the checker
     /// is told what `List` is, and only to say a missing value in the user's own words.
-    fn of_constructor(union: &QualName, name: &Name, args: Vec<Witness>) -> Witness {
+    fn of_constructor(
+        union: &QualName,
+        name: &Name,
+        spelled: &Name,
+        args: Vec<Witness>,
+    ) -> Witness {
         if scalars::LIST.declares(union) {
             match (name.as_str(), args.as_slice()) {
                 (scalars::NIL, []) => return Witness::Nil,
@@ -886,7 +910,7 @@ impl Witness {
                 _ => {}
             }
         }
-        Witness::Constructor(name.clone(), args)
+        Witness::Constructor(spelled.clone(), args)
     }
 
     /// Whether the witness has to be parenthesised as the argument of a constructor: it
