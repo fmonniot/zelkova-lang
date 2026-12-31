@@ -789,10 +789,7 @@ An annotation describes the binding of its name, and
 the binding, on the same column, with nothing between the two, not another binding, a comment or
 a blank line. A `let` binding carries at most one.
 
-**Known gap:** an annotation that stands apart from its binding is accepted
-([`LANG-101`](../tickets/lang-101.md)):
-
-```zel expect=ok
+```zel expect=canonical-error:AnnotationApart
 module Example exposing ()
 
 type Flag

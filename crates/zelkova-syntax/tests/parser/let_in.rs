@@ -73,7 +73,7 @@ fn each_binding_form_is_its_own_block() {
     "}));
 
     assert_eq!(bindings.len(), 4, "{:#?}", bindings);
-    assert!(matches!(&bindings[0], LetBinding::Annotation(t) if t.name == name("double")));
+    assert!(matches!(&bindings[0], LetBinding::Annotation(t, _) if t.name == name("double")));
     assert_eq!(function_name(&bindings[1]), "double");
     assert!(matches!(
         &bindings[2],

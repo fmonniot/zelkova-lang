@@ -988,8 +988,7 @@ impl Value {
     }
 
     /// Everywhere this declaration was written, whichever variant it is. That is one span
-    /// but for a `let` binding whose annotation stands apart from it, and a declaration with
-    /// a chunk that failed to parse between two of its clauses.
+    /// but for a declaration with a chunk that failed to parse between two of its clauses.
     pub fn spans(&self) -> &DeclarationSpans {
         match self {
             Value::Value { spans, .. } | Value::TypedValue { spans, .. } => spans,
@@ -2121,6 +2120,11 @@ struct LetName<'a> {
     order: usize,
     name: &'a Name,
     annotation: Option<&'a parser::FunType>,
+    /// Where `annotation` stands in relation to the first binding of the name, `None` when
+    /// there is no annotation.
+    placement: Option<&'a parser::Placement>,
+    /// Whether the `let` annotates the name more than once.
+    annotated_twice: bool,
     bindings: Vec<&'a parser::FunBinding>,
     /// The position in the `let` of each of `bindings`, one for one, which is what
     /// [`stray_clauses`] reads to find a clause written apart from the one before it.
@@ -2137,7 +2141,9 @@ struct LetName<'a> {
 /// this is two passes, as [`do_values`] is for a module's top level: every name the
 /// bindings bind goes into one scope first, and every body — and the expression after
 /// `in` — is then read in that scope. An annotation is gathered with the binding of its
-/// name wherever the two stand in the `let`.
+/// name wherever the two stand in the `let`, and is then held to standing directly above
+/// it ([`Error::AnnotationApart`], read off [`parser::Placement`]). A name the `let`
+/// annotates twice, or whose clauses stand apart, is not judged for placement.
 ///
 /// A `let` binds each name once ([`Error::LetNameRepeated`]); an annotation needs a
 /// binding ([`Error::NoBindings`]), and a function may be written as several clauses, as at
@@ -2177,16 +2183,20 @@ fn canonicalize_let(
 
     for (order, binding) in bindings.iter().enumerate() {
         match binding {
-            parser::LetBinding::Annotation(annotation) => {
+            parser::LetBinding::Annotation(annotation, placement) => {
                 match named.iter_mut().find(|n| n.name == &annotation.name) {
                     Some(entry) => match entry.annotation {
-                        Some(first) => errors.push(Error::LetNameRepeated(
-                            annotation.name.clone(),
-                            annotation.span,
-                            first.span,
-                        )),
+                        Some(first) => {
+                            entry.annotated_twice = true;
+                            errors.push(Error::LetNameRepeated(
+                                annotation.name.clone(),
+                                annotation.span,
+                                first.span,
+                            ));
+                        }
                         None => {
                             entry.annotation = Some(annotation);
+                            entry.placement = Some(placement);
                             entry.pieces.push((order, annotation.span));
                         }
                     },
@@ -2194,6 +2204,8 @@ fn canonicalize_let(
                         order,
                         name: &annotation.name,
                         annotation: Some(annotation),
+                        placement: Some(placement),
+                        annotated_twice: false,
                         bindings: Vec::new(),
                         positions: Vec::new(),
                         pieces: vec![(order, annotation.span)],
@@ -2216,6 +2228,8 @@ fn canonicalize_let(
                             order,
                             name: &function.name,
                             annotation: None,
+                            placement: None,
+                            annotated_twice: false,
                             bindings: vec![function],
                             positions: vec![order],
                             pieces: vec![(order, function.span)],
@@ -2284,6 +2298,18 @@ fn canonicalize_let(
         let apart = stray_clauses(entry.name, &placed, &clauses);
         if !apart.is_empty() {
             errors.extend(apart);
+            continue;
+        }
+
+        if let (false, Some(annotation), Some(placement)) =
+            (entry.annotated_twice, entry.annotation, entry.placement)
+            && placement.annotation_directly_above == Some(false)
+        {
+            errors.push(Error::AnnotationApart(
+                entry.name.clone(),
+                annotation.span,
+                placement.first_binding,
+            ));
             continue;
         }
 
@@ -2964,13 +2990,13 @@ pub enum Error {
     /// [Where an annotation goes](https://francois.monniot.eu/zelkova-lang/spec/types.html#where-an-annotation-goes) gives a
     /// declaration at most one annotation, so what its type is has one answer.
     AnnotationRepeated(Name, NodeSpan, NodeSpan),
-    /// An annotation that is not written on the line directly above the declaration it
-    /// annotates: the name, where the annotation was written, and where the declaration's
-    /// first clause was, its name included.
+    /// An annotation that is not written on the line directly above the declaration, or the
+    /// `let` binding, it annotates: the name, where the annotation was written, and where
+    /// the first clause was, its name included.
     ///
     /// [Where an annotation goes](https://francois.monniot.eu/zelkova-lang/spec/types.html#where-an-annotation-goes) puts
     /// the annotation directly above its declaration with nothing between them: not another
-    /// declaration, not a comment, not a blank line. A comment after the annotation on its
+    /// declaration, or in a `let` another binding, not a comment, not a blank line. A comment after the annotation on its
     /// own line is a comment between them. An annotation written below its declaration is
     /// this error too.
     AnnotationApart(Name, NodeSpan, NodeSpan),
@@ -5001,7 +5027,7 @@ impl PhaseError for Error {
                 "a declaration has at most one type annotation; remove all but one".to_owned(),
             ],
             Error::AnnotationApart(..) => vec![
-                "a type annotation is written on the line directly above the declaration it annotates, with nothing between them: no other declaration, no comment and no blank line"
+                "a type annotation is written on the line directly above the declaration it annotates, with nothing between them: no other declaration or binding, no comment and no blank line"
                     .to_owned(),
             ],
             Error::UnsafeOutsideFacade(..) => vec![

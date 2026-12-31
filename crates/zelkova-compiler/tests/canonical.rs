@@ -10111,7 +10111,8 @@ fn a_failed_chunk_between_two_clauses_is_in_no_span_of_theirs() {
 
 /// `TOOL-15`: an annotation of a `let` that stands apart from its binding is a span of its
 /// own, and an error about the binding points at the binding, not across what is between
-/// them.
+/// them. The `let` annotates `x` twice, which is how a binding with its annotation apart
+/// still gets an error of its own beside the one about where annotations go.
 ///
 /// Mutation-checked twice: having `DeclarationSpans::gather` extend the last run with every
 /// piece draws both carets over `y`, and reading `spans.first()` in `let_value` and in
@@ -10131,6 +10132,7 @@ fn a_let_annotation_written_apart_is_a_span_of_its_own() {
               let
                 x : Int
                 y a = a
+                x : Int
                 {binding}
               in
               n
@@ -10140,45 +10142,25 @@ fn a_let_annotation_written_apart_is_a_span_of_its_own() {
             canonicalize_recovering_with_interfaces(&source, &HashMap::from([basics_interface()]));
 
         let at = match errors.as_slice() {
-            [canonical::Error::SelfDependency(members)] if expected == "SelfDependency" => {
+            [canonical::Error::Many(errors)] => errors.as_slice(),
+            errors => errors,
+        };
+        let at = match at {
+            [
+                canonical::Error::LetNameRepeated(..),
+                canonical::Error::SelfDependency(members),
+            ] if expected == "SelfDependency" => {
                 assert_eq!(members.len(), 1, "got {:?}", members);
                 members[0].span
             }
-            [canonical::Error::BindingPatternsInvalidLen(at)]
-                if expected == "BindingPatternsInvalidLen" =>
-            {
-                *at
-            }
+            [
+                canonical::Error::LetNameRepeated(..),
+                canonical::Error::BindingPatternsInvalidLen(at),
+            ] if expected == "BindingPatternsInvalidLen" => *at,
             other => panic!("expected {}, got {:?}", expected, other),
         };
         assert_eq!(at.to_range(), Some(range_of(&source, binding)));
     }
-
-    let source = indoc::indoc! {r#"
-        module Test exposing (f)
-
-        f : Int -> Int
-        f n =
-          let
-            x : Int
-            y = 1
-            x = n
-          in
-          x
-    "#};
-    let canonical::Canonicalized { module, errors } =
-        canonicalize_recovering_with_interfaces(source, &HashMap::from([basics_interface()]));
-    assert!(errors.is_empty(), "got {:?}", errors);
-    let canonical::ExpressionKind::Let(bindings, _) = &body_of(&module, "f").kind else {
-        panic!("expected a `let`");
-    };
-    let canonical::LetBinding::Value(x) = &bindings[0] else {
-        panic!("expected `x`, got {:?}", bindings[0]);
-    };
-    assert_eq!(
-        ranges(x.spans()),
-        vec![range_of(source, "x : Int"), range_of(source, "x = n")]
-    );
 }
 
 /// Two failed chunks naming one value are kept as two spans, in source order, and the
@@ -15495,7 +15477,7 @@ fn a_let_annotation_of_a_pattern_variable_is_rejected_as_such() {
         errors
     );
 
-    canonicalize_with_scalars(indoc::indoc! {"
+    let errors = canonicalize_with_scalars(indoc::indoc! {"
         module Test exposing ()
 
         f p =
@@ -15506,7 +15488,197 @@ fn a_let_annotation_of_a_pattern_variable_is_rejected_as_such() {
           in
           k
     "})
-    .expect("an annotation need not be beside its binding");
+    .expect_err("`z` stands between `k` and its annotation");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::AnnotationApart(name, ..)] if name.as_str() == "k"),
+        "{:?}",
+        errors
+    );
+}
+
+/// A module whose `f` is a `let` of the `bindings` given, each line at the bindings' column.
+fn let_module(bindings: &str) -> String {
+    let bindings: String = bindings
+        .lines()
+        .map(|line| match line {
+            "" => "\n".to_owned(),
+            line => format!("    {line}\n"),
+        })
+        .collect();
+
+    format!("module Test exposing ()\n\nf n =\n  let\n{bindings}  in\n  n\n")
+}
+
+/// The one error `source` is rejected with is an `AnnotationApart` about `x`, its primary
+/// label on the annotation and its secondary one on the whole of the binding.
+fn assert_let_annotation_apart(source: &str) {
+    use zelkova_compiler::PhaseError;
+
+    let errors = canonicalize_with_scalars(source).expect_err("the annotation stands apart");
+    let [error @ canonical::Error::AnnotationApart(name, annotation, binding)] = errors.as_slice()
+    else {
+        panic!(
+            "expected one AnnotationApart for {:?}, got {:?}",
+            source, errors
+        );
+    };
+    assert_eq!(name.as_str(), "x");
+    assert_eq!(source[annotation.to_range().unwrap()].trim(), "x : Int");
+    assert_eq!(source[binding.to_range().unwrap()].trim(), "x = 1");
+
+    let labels = error.labels();
+    assert_eq!(labels.len(), 2, "{:?}", labels);
+    assert!(labels[0].primary && !labels[1].primary, "{:?}", labels);
+}
+
+/// A `let` annotation that is not directly above its binding is an `AnnotationApart`, in
+/// a nested `let` and in the `let` of an instance's binding too.
+///
+/// Mutation-checked: dropping the `AnnotationApart` push in `canonicalize_let` lets every
+/// source canonicalize; dropping the `place_let_annotations` call in the grammar's
+/// `LetExpr` does the same.
+#[test]
+fn a_let_annotation_apart_from_its_binding_is_an_error() {
+    for bindings in [
+        // Another binding between the two.
+        "x : Int\ny = 2\nx = 1",
+        // A blank line.
+        "x : Int\n\nx = 1",
+        // A comment line.
+        "x : Int\n-- the one\nx = 1",
+        // A comment after the annotation.
+        "x : Int -- the one\nx = 1",
+        "x : Int {- the one -}\nx = 1",
+        // The annotation below its binding.
+        "x = 1\nx : Int",
+    ] {
+        assert_let_annotation_apart(&let_module(bindings));
+    }
+
+    assert_let_annotation_apart(indoc::indoc! {"
+        module Test exposing ()
+
+        f n =
+          let
+            g =
+              let
+                x : Int
+
+                x = 1
+              in
+              x
+          in
+          g
+    "});
+
+    assert_let_annotation_apart(indoc::indoc! {"
+        module Test exposing ()
+
+        class Size a where
+          size : a -> Int
+
+        instance Size Int where
+          size n =
+            let
+              x : Int
+
+              x = 1
+            in
+            x
+    "});
+}
+
+/// A `let` annotation directly above its binding is accepted: on a line of its own, above
+/// the first of several clauses, on the `let`'s own line, with trailing spaces, and in a
+/// source with `\r\n` line endings.
+///
+/// Mutation-checked: making `TokenizedText::directly_above` demand `"\n\n"` rejects each
+/// source; building the grammar's `TokenizedText` from the raw source, in place of
+/// `TokenizedText::of`, rejects the `\r\n` one.
+#[test]
+fn a_let_annotation_directly_above_its_binding_is_accepted() {
+    let placed = let_module("-- the one\nx : Int\nx = 1\ng : Int -> Int\ng 0 = 1\ng m = m");
+    let on_the_let_line = indoc::indoc! {"
+        module Test exposing ()
+
+        f n =
+          let x : Int
+              x = 1
+          in
+          x
+    "};
+    let trailing = let_module("x : Int  \nx = 1");
+
+    for source in [
+        placed.clone(),
+        on_the_let_line.to_owned(),
+        trailing,
+        placed.replace('\n', "\r\n"),
+        on_the_let_line.replace('\n', "\r\n"),
+    ] {
+        canonicalize_with_scalars(&source)
+            .unwrap_or_else(|errors| panic!("{:?}: {:?}", source, errors));
+    }
+}
+
+/// A name a `let` annotates twice is `LetNameRepeated` alone, wherever its annotations
+/// stand.
+///
+/// Mutation-checked: dropping `entry.annotated_twice = true` in `canonicalize_let` adds an
+/// `AnnotationApart`.
+#[test]
+fn a_let_annotation_repeated_apart_is_reported_once() {
+    let source = let_module("x : Int\ny = 2\nx : Int\nx = 1");
+    let errors = canonicalize_with_scalars(&source).expect_err("`x` is annotated twice");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::LetNameRepeated(name, ..)] if name.as_str() == "x"),
+        "{:?}",
+        errors
+    );
+}
+
+/// A `let` binding whose clauses stand apart is `ClauseStandsApart` alone, though its
+/// annotation stands apart from the first clause too.
+///
+/// Mutation-checked: moving the placement check in `canonicalize_let` above the
+/// `stray_clauses` one reports `AnnotationApart` instead.
+#[test]
+fn a_let_annotation_apart_from_clauses_apart_is_reported_once() {
+    let source = let_module("x : Int -> Int\n\nx 0 = 1\ny = 2\nx m = m");
+    let errors = canonicalize_with_scalars(&source).expect_err("`x`'s clauses stand apart");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::ClauseStandsApart(name, ..)] if name.as_str() == "x"),
+        "{:?}",
+        errors
+    );
+}
+
+/// A `let` annotation with no binding of its own is not judged for where it stands: of a
+/// name nothing binds it is `NoBindings`, and of a pattern's variable
+/// `LetAnnotationOfPatternVariable`.
+///
+/// Mutation-checked: making `place_let_annotations` set `annotation_directly_above` to
+/// `Some(false)` for a name no function binding binds, with the check in
+/// `canonicalize_let` moved above the pattern-variable one, turns both red.
+#[test]
+fn a_let_annotation_of_no_binding_is_not_reported_apart() {
+    let errors =
+        canonicalize_with_scalars(&let_module("z : Int\n\ny = 2")).expect_err("nothing binds `z`");
+    assert!(
+        matches!(errors.as_slice(), [canonical::Error::NoBindings(_)]),
+        "{:?}",
+        errors
+    );
+
+    for bindings in ["x : Int\n\n(x, y) = (1, 2)", "(x, y) = (1, 2)\nx : Int"] {
+        let errors = canonicalize_with_scalars(&let_module(bindings))
+            .expect_err("`x` is bound by a pattern");
+        assert!(
+            matches!(errors.as_slice(), [canonical::Error::LetAnnotationOfPatternVariable(name, ..)] if name.as_str() == "x"),
+            "{:?}",
+            errors
+        );
+    }
 }
 
 /// An annotation on a `let` binding is folded into its value, a type variable it writes
