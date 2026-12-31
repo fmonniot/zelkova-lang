@@ -355,11 +355,6 @@ instance derived in another module computes with that same declaration, and
 [the name stays out of reach](modules.md#exposing-is-what-other-modules-can-see) of everything
 that module writes itself.
 
-**Known gap:** a derivation may use an instance whose context requires a class of a module the
-deriving package cannot import. Where that class reaches the type only through its derivation, as
-it does a record, the derived instance should be accepted and is refused
-([`BUG-68`](../tickets/bug-68.md)).
-
 ```zel expect=ok package=derivation-helper
 module Shape exposing (Same)
 
@@ -397,6 +392,11 @@ unchanged : Switch -> Bool
 unchanged switch =
   same switch switch
 ```
+
+A derivation may use an instance whose context requires a class of a module that a deriving
+package cannot import. The instance answers in a derived instance as it does in the module that
+declares the derivation: where the class its context requires carries a derivation,
+[a record satisfies it by that derivation](records.md#records-and-derivation).
 
 A top-level value named by a derivation of an exposed class **must** carry an annotation, whether
 or not the module exposes the value. A class member is the exception: it needs no annotation of
