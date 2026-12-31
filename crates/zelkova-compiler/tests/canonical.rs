@@ -2632,6 +2632,7 @@ fn a_comment_between_an_annotation_and_its_declaration_is_an_error() {
     // A comment on the annotation's own line is still between the two.
     for trailing in [
         "-- the first flag",
+        " -- the first flag, two spaces on",
         "{- the first flag -}",
         "{- the first\n   flag -}",
     ] {
@@ -2699,6 +2700,23 @@ fn an_annotation_directly_above_its_declaration_is_accepted() {
     "#};
 
     canonicalize_with_scalars(source).expect("each annotation is directly above");
+}
+
+/// Spaces that trail an annotation's line put nothing between it and its declaration.
+///
+/// Mutation-checked: dropping the `trim_start_matches(' ')` from
+/// `TokenizedText::directly_above` makes each source an `AnnotationApart`, and the `expect`
+/// goes red.
+#[test]
+fn a_trailing_space_after_an_annotation_is_accepted() {
+    // Written with escapes, so that an editor trimming trailing spaces cannot empty the test.
+    for source in [
+        "module Test exposing (one)\none : Int \none =\n  1\n",
+        "module Test exposing (one)\none : Int   \none =\n  1\n",
+        "module Test exposing (one)\r\none : Int \r\none =\r\n  1\r\n",
+    ] {
+        canonicalize_with_scalars(source).expect("the annotation is directly above");
+    }
 }
 
 /// An annotation written between two clauses of its declaration is one mistake, reported

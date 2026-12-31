@@ -164,7 +164,7 @@ Open tickets link to their file. Rows with a close date are tombstones — the f
 | BUG-53 | bug | low | closed 2026-12-13 | A repeated `type` declaration marks the module incomplete and hides an unrelated not-found error |
 | BUG-54 | bug | low | closed 2026-12-16 | A module's functions are canonicalized in `HashMap` order, so independent diagnostics come out in a different order on each run |
 | BUG-55 | bug | medium | closed 2026-12-26 | A declaration that refers to an unannotated declaration of its own module is never type checked |
-| [BUG-56](bug-56.md) | bug | low | open | A trailing space after an annotation is reported as an annotation standing apart |
+| BUG-56 | bug | low | closed 2026-12-30 | A trailing space after an annotation is reported as an annotation standing apart |
 | BUG-57 | bug | medium | closed 2026-12-29 | A diagnostic in a file with `\r\n` line endings underlines the wrong text |
 | BUG-58 | bug | medium | closed 2026-12-29 | A derived instance in another module cannot reach a declaration its class's derivation names and the class's module does not expose |
 | [BUG-59](bug-59.md) | bug | low | open | A `case` branch one column right of its siblings is accepted |
