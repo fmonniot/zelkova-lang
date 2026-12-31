@@ -15437,8 +15437,8 @@ fn a_name_bound_twice_in_one_let_is_rejected() {
 }
 
 /// An annotation of a variable a destructuring pattern binds is rejected for what it is, and
-/// not as an annotation with no body; one with no binding at all still is the latter. An
-/// annotation that sits apart from its binding, or beside a function binding, is untouched.
+/// not as an annotation with no body; one with no binding at all still is the latter. One
+/// apart from the function binding of its name is `AnnotationApart`.
 ///
 /// Neutralised by dropping the `LetAnnotationOfPatternVariable` push in `canonicalize_let`: the
 /// first source is then `NoBindings` again.
@@ -15658,8 +15658,9 @@ fn a_let_annotation_apart_from_clauses_apart_is_reported_once() {
 /// `LetAnnotationOfPatternVariable`.
 ///
 /// Mutation-checked: making `place_let_annotations` set `annotation_directly_above` to
-/// `Some(false)` for a name no function binding binds, with the check in
-/// `canonicalize_let` moved above the pattern-variable one, turns both red.
+/// `Some(false)` for a name no function binding binds turns the first source into an
+/// `AnnotationApart`, and with the check in `canonicalize_let` also moved above the
+/// pattern-variable one the others become one too.
 #[test]
 fn a_let_annotation_of_no_binding_is_not_reported_apart() {
     let errors =
