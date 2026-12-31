@@ -3176,9 +3176,12 @@ fn not_in_reach(missing: Missing, span: NodeSpan) -> ErrorKind {
 /// and keeps its annotation's type and span. A destructuring binding `pattern = body`
 /// becomes one binding of `body` under the name [`destructured_value`] gives it, then one
 /// group per variable of the pattern, each the [`CaseForm::Destructure`] match `case
-/// $letN of pattern -> variable`. Canonicalization has rejected a destructuring binding in
-/// a cycle, so its group is that binding alone, and the variables' groups go straight
-/// after it, ahead of every group that can name them.
+/// $letN of pattern -> variable`. A pattern with no variable, `_` alone apart, gets one
+/// such group all the same, `case $letN of pattern -> $letN` under a second
+/// [`destructured_value`] name, which is what holds the value to the pattern's type.
+/// Canonicalization has rejected a
+/// destructuring binding in a cycle, so its group is that binding alone, and the matches'
+/// groups go straight after it, ahead of every group that can name them.
 fn translate_let(
     bindings: &[canonical::LetBinding],
     translation: &Translation,
@@ -3233,7 +3236,18 @@ fn translate_let(
                         value: canonical_expr_to_term(body, translation, annotated, counter)?,
                     });
 
-                    for variable in canonical::pattern_variables(pattern) {
+                    // What each match is bound under, and what its branch answers.
+                    let mut matches: Vec<(String, String)> = canonical::pattern_variables(pattern)
+                        .iter()
+                        .map(|name| (name.as_str().to_string(), name.as_str().to_string()))
+                        .collect();
+                    // `_` alone takes a value of any type, so it has nothing to hold.
+                    if matches.is_empty() && pattern.kind != canonical::PatternKind::Anything {
+                        *counter += 1;
+                        matches.push((destructured_value(*counter), destructured.clone()));
+                    }
+
+                    for (name, answer) in matches {
                         let span = pattern.span;
                         let local = |name: &str| Term {
                             span,
@@ -3241,16 +3255,13 @@ fn translate_let(
                         };
                         let translated = translate_pattern(pattern, translation, counter)?;
                         variables.push(vec![LetTerm {
-                            name: variable.as_str().to_string(),
+                            name,
                             annotation: None,
                             value: Term {
                                 span,
                                 kind: TermKind::Case {
                                     scrutinee: Box::new(local(&destructured)),
-                                    branches: vec![(
-                                        translated,
-                                        Box::new(local(variable.as_str())),
-                                    )],
+                                    branches: vec![(translated, Box::new(local(&answer)))],
                                     form: CaseForm::Destructure,
                                 },
                             },

@@ -2821,6 +2821,48 @@ fn a_destructuring_let_reads_each_variable_off_one_value() {
     );
 }
 
+/// A pattern that binds no variable reads its value once more and tests nothing, whether it
+/// is a tuple or a constructor's.
+///
+/// Mutation-checked by having `Emitter::destructured` answer `None` where no leaf binding is
+/// the body's name: each is then an immediately invoked `case`, with an `$abort` for the
+/// constructor.
+#[test]
+fn a_let_pattern_with_no_variable_evaluates_its_value_once() {
+    let text = emitted(indoc! {r#"
+        module Test exposing ()
+
+        type Box a
+          = Box a
+
+        g : Int -> (Int, Box Int)
+        g n =
+          (n, Box n)
+
+        f : Int -> Int
+        f n =
+          let
+            (_, Box _) = g n
+          in
+          n
+    "#});
+
+    assert_eq!(text.matches("= g(n)").count(), 1, "got:\n{}", text);
+    let body = &text[position(&text, "function f(n)")..];
+    let body = &body[..position(body, "return n;")];
+    let lines: Vec<&str> = body.lines().map(str::trim).skip(2).collect();
+    match lines.as_slice() {
+        [value, again, ""] | [value, again] => {
+            let value = value
+                .strip_prefix("const ")
+                .and_then(|line| line.strip_suffix(" = g(n);"))
+                .unwrap_or_else(|| panic!("got:\n{}", text));
+            assert!(again.ends_with(&format!(" = {value};")), "got:\n{}", text);
+        }
+        _ => panic!("got:\n{}", text),
+    }
+}
+
 /// A `let`-bound function has as many parameters as its binding and the lambdas straight under
 /// it take, a call with all of them is direct, and any other use is `$curry`'d. A name bound
 /// inside that hides it, a lambda's parameter here, is called one argument at a time.
@@ -3142,27 +3184,37 @@ fn a_function_that_takes_nothing_and_that_no_tail_call_reaches_is_a_function() {
 /// emitted.
 #[test]
 fn a_let_pattern_that_did_not_resolve_is_refused() {
-    let source = indoc! {r#"
-        module Test exposing ()
+    for source in [
+        indoc! {r#"
+            module Test exposing ()
 
-        h : (Int, Int) -> Int
-        h p =
-          let (x, Nope) = p in x
-    "#};
-    let module = checked_with_a_hole(source);
+            h : (Int, Int) -> Int
+            h p =
+              let (x, Nope) = p in x
+        "#},
+        indoc! {r#"
+            module Test exposing ()
 
-    let errors = zelkova_js::emit(&module, true, &unions_of(&module))
-        .expect_err("expected the pattern hole to be refused");
-    let start = position(source, "Nope");
-    assert!(
-        errors.iter().any(|error| matches!(
-            error,
-            Error::Unsupported { construct: Construct::Hole, span, .. }
-                if span.to_range() == Some(start..start + "Nope".len())
-        )),
-        "got {:?}",
-        errors
-    );
+            h : (Int, Int) -> Int
+            h p =
+              let (_, Nope) = p in 1
+        "#},
+    ] {
+        let module = checked_with_a_hole(source);
+
+        let errors = zelkova_js::emit(&module, true, &unions_of(&module))
+            .expect_err("expected the pattern hole to be refused");
+        let start = position(source, "Nope");
+        assert!(
+            errors.iter().any(|error| matches!(
+                error,
+                Error::Unsupported { construct: Construct::Hole, span, .. }
+                    if span.to_range() == Some(start..start + "Nope".len())
+            )),
+            "got {:?}",
+            errors
+        );
+    }
 }
 
 /// Every `let` more, nested in a value, in a function and after `in`, costs the same text as

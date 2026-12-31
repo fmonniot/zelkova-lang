@@ -382,8 +382,10 @@
 //!   ([*`let` follows the same
 //!   rule*](https://francois.monniot.eu/zelkova-lang/spec/evaluation-semantics.html#let-follows-the-same-rule)).
 //! - **A destructuring binding** is the `const` of the value it takes apart, `$let1`, and
-//!   then one `const` per variable that reads its part, `const x = $let1[0];`. Nothing is
-//!   tested, because canonicalization has rejected a pattern that can fail.
+//!   then one `const` per variable that reads its part, `const x = $let1[0];`. A pattern
+//!   with no variable, `_` alone apart, has one `const` that is the value again,
+//!   `const $let2 = $let1;`. Nothing is tested, because canonicalization has rejected a
+//!   pattern that can fail.
 //! - **A function of no arguments that a tail call jumps to**, which the
 //!   `ir::tail` module's doc comment is the account of, is a labelled
 //!   block and the function's body after it, and no function unless something else names it
@@ -2984,9 +2986,9 @@ impl Emitter {
         })
     }
 
-    /// What one variable of a destructuring `let` binding is: the read of its part of the
-    /// value, `$let1[0]`, for a `value` that is the [`CaseForm::Destructure`] match the
-    /// variable is bound to. `None` for any other `value`, and for a match whose pattern holds
+    /// What a [`CaseForm::Destructure`] match `value` is bound to: the read of the variable's
+    /// part of the value taken apart, `$let1[0]`, or that value itself, `$let1`, for a pattern
+    /// with no variable. `None` for any other `value`, and for a match whose pattern holds
     /// a hole, which emitting it as a `case` refuses.
     ///
     /// The tests of the decision tree are passed over: canonicalization has rejected a
@@ -3020,9 +3022,13 @@ impl Emitter {
         let TypedTermKind::Identifier { reference, .. } = &body.kind else {
             return None;
         };
-        let binding = bindings
+        let Some(binding) = bindings
             .iter()
-            .find(|binding| binding.name == reference.name)?;
+            .find(|binding| binding.name == reference.name)
+        else {
+            // The pattern binds no variable, and the body is the scrutinee again.
+            return Some(self.expression(body));
+        };
         let root = self.expression(scrutinee);
         Some(occurrence_expr(&root, &binding.occurrence))
     }
