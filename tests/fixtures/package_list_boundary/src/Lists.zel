@@ -1,13 +1,13 @@
 module foreign Lists exposing
   ( ints, units, nested, pairs, inTuple, inRecord, inMaybe, inResult
   , bag, spine, tree, inPair, mixed, nest, own, tag, plainPair
-  , chain, strand
+  , chain, strand, perm
   , count, consume, fixed, doubled
   , later, soon, waiting, badly
   )
 
 import Own
-import Shapes exposing (Bag, Spine, Tree, Pair, Mixed, Nest, Tag, Chain, Strand)
+import Shapes exposing (Bag, Spine, Tree, Pair, Mixed, Nest, Tag, Chain, Strand, Perm)
 import Task exposing (Task, Failure)
 
 
@@ -30,6 +30,7 @@ unsafe tag : Tag (List Int) -> Tag (List Int)
 unsafe plainPair : Pair Int Int -> Pair Int Int
 unsafe chain : Chain -> Chain
 unsafe strand : Strand (List Int) -> Strand (List Int)
+unsafe perm : Perm Int (List Int) -> Perm Int (List Int)
 
 unsafe count : Int -> List Int -> Int
 unsafe consume : List Int -> ()

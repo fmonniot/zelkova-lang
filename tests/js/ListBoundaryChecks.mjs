@@ -25,13 +25,19 @@
 // `ends_in_itself` turns both checks of a million links red, and in the latter alone, the one
 // that holds a list. Dropping the tests of the other arguments of such a constructor turns "a
 // bad value at the far end of a long chain" red, and storing each link's `$built` in `$v0`
-// rather than a new object turns "neither side's chain is written to" red.
+// rather than a new object turns "neither side's chain is written to" red. Dropping
+// `$v0 === $saved` from the looping predicate, or never moving `$saved` past the first link,
+// turns "a chain that comes back to itself" red, by the time limit it runs under; comparing
+// the links' `$` in place of the links turns "equal links and shared parts" red. In
+// `ends_in_itself`, accepting any variables in any order turns "a last argument with the
+// variables exchanged" red.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { before, beforeEach, describe, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { runInNewContext } from "node:vm";
 
 const repository = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const fixture = join(repository, "tests", "fixtures", "package_list_boundary");
@@ -315,6 +321,81 @@ describe("a union that ends in itself", () => {
       state.answer = () => union("Bead", [1n], union("Knot", 1n, bad));
       assert.throws(() => Lists.strand(union("Stop")), /`Lists\.strand`'s companion returned a value/);
     }
+  });
+
+  // A loop that never ends is synchronous, so no test timeout would stop it: `vm` does.
+  const bounded = (call) => runInNewContext("call()", { call }, { timeout: 10_000 });
+
+  test("a chain that comes back to itself is refused", () => {
+    const cycles = [
+      // Links before the cycle, and links in it.
+      [0, 1],
+      [0, 2],
+      [5, 3],
+      [1000, 1],
+      [3, 1000],
+    ];
+    for (const [before, around] of cycles) {
+      const links = Array.from({ length: before + around }, () => ({ $: "Link", a: 1n }));
+      links.forEach((link, index) => {
+        link.b = links[index + 1] ?? links[before];
+      });
+      state.answer = () => links[0];
+      assert.throws(
+        () => bounded(() => Lists.chain(union("Nought"))),
+        {
+          message: "`Lists.chain`'s companion returned a value its declared type, `Chain`, does not admit",
+        },
+        `${before} links, then ${around} in a cycle`,
+      );
+    }
+
+    const loop = { $: "Loop" };
+    loop.a = union("Knot", 1n, union("Bead", [1n], loop));
+    state.answer = () => loop;
+    assert.throws(
+      () => bounded(() => Lists.strand(union("Stop"))),
+      /`Lists\.strand`'s companion returned a value/,
+    );
+  });
+
+  test("equal links and shared parts are not a cycle", () => {
+    // Every link is equal to the next but for its length, and all hold one head.
+    const head = [1n];
+    let answer = union("Stop");
+    for (let index = 0; index < 100; index += 1) answer = union("Bead", head, answer);
+    state.answer = () => answer;
+    const returned = bounded(() => Lists.strand(union("Stop")));
+    let links = 0;
+    for (let link = returned; link.$ === "Bead"; link = link.b) links += 1;
+    assert.equal(links, 100);
+
+    // One tail, reached from a chain and from the argument `Twist` walks apart from it.
+    const tail = union("Loop", union("Loop", union("Stop")));
+    state.answer = () => union("Loop", union("Twist", tail, [1n]));
+    assert.deepEqual(
+      bounded(() => Lists.strand(union("Stop"))),
+      union("Loop", union("Twist", tail, list(1n))),
+    );
+  });
+
+  test("a last argument with the variables exchanged", () => {
+    // `Perm Int (List Int)`: each `PSwap` exchanges what the links after it hold.
+    const passed = union(
+      "PSwap",
+      list(1n),
+      union("PSame", list(2n), union("PSwap", 3n, union("PSame", 4n, union("PEnd")))),
+    );
+    const crossed = union(
+      "PSwap",
+      [1n],
+      union("PSame", [2n], union("PSwap", 3n, union("PSame", 4n, union("PEnd")))),
+    );
+    assert.deepEqual(Lists.perm(passed), passed);
+    assert.deepEqual(state.seen, crossed);
+
+    state.answer = () => union("PSwap", [1n], union("PSame", 2n, union("PEnd")));
+    assert.throws(() => Lists.perm(union("PEnd")), /`Lists\.perm`'s companion returned a value/);
   });
 
   test("neither side's chain is written to", () => {
