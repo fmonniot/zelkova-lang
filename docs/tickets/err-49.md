@@ -66,8 +66,7 @@ solution's type was a bare variable and the newer one is not. The program above 
 first rewrite is not the cause: making it keep the last one leaves the output above unchanged.
 
 **Fix:** Keep, for a type that reaches a variable through a link between two variables, the
-cause of the constraint that supplied the type. The ticket does not pick how. The experiment
-above is not enough as it stands:
+cause of the constraint that supplied the type. The experiment above is not enough as it stands:
 
 - `a_list_literal_explains_its_elements_by_an_element_and_the_rest_whole` and
   `a_list_literal_that_disagrees_with_its_context_is_blamed_whole` in
@@ -76,14 +75,21 @@ above is not enough as it stands:
 - It covers only an older solution that is a bare variable, not a variable inside a compound
   type.
 
-Whether such a label should name the other branch, the literal in it, or be left out when the
-only candidate is the failing branch itself is also not decided. Dropping the label for one
-`Reason` is not enough, since every shape in the list above shows it.
+**Decided by the language owner:** the secondary label names what supplied the type. For the
+program above that is the literal `2`, "expected because of this literal". Where the only candidate
+is inside the branch that fails, there is no secondary label. So `if True then 2 else Red` either
+labels `2` or has no secondary label, and never labels `Red`. The two list-literal tests keep
+passing as they are written. A label that moves in another diagnostic has to name something that
+supplied the expected type; one that gets worse is a defect of this change.
+
+Dropping the label for one `Reason` is not the fix, since it leaves the reader without the source
+of the type.
 
 Found in the review of the pull request that closed `ERR-45`, and left out of it because the
 label is drawn the same way without that change for a `let` whose body is a literal.
 
 **Acceptance:** A test in `crates/zelkova-compiler/tests/typer.rs` checks the program above and
-finds no secondary label inside the `else` branch, and another does the same for
-`if True then 2 else idc Red`. `if True then Red else 2` still labels `Red`.
+finds its secondary label on the `2`, and none inside the `else` branch. Another does the same for
+`if True then 2 else idc Red`, and a third finds no label on `Red` for `if True then 2 else Red`
+beyond the primary one. `if True then Red else 2` still labels `Red`.
 `cargo test --workspace` passes.

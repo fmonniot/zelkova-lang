@@ -58,10 +58,9 @@ f e = let a = 1
       in a
 ```
 
-compiles, and in the form `f é = let a = 1`, where `é` puts `a` a column later
-([BUG-70](bug-70.md)), it says "this token starts at column 11, but its block requires column
-12 or more". With 12 spaces before `b` in the first form, the line continues `a = 1` and is an
-unexpected `=`.
+compiles, and in the form `fg e = let a = 1`, which puts `a` a column later, it says "this token
+starts at column 11, but its block requires column 12 or more". With 12 spaces before `b` in the
+first form, the line continues `a = 1` and is an unexpected `=`.
 
 The same words are right for a block that has a minimum, such as the body of a branch.
 
@@ -74,8 +73,13 @@ The same words are right for a block that has a minimum, such as the body of a b
    line of its own, as `unreachable_column_note` words it; for a `let`, a first binding on a
    line of its own ([*Where `in` goes*](../spec/layout.md#where-in-goes)).
 
-The ticket does not pick the wording, or whether a line between two nested `case`s names both
-columns. [*The first branch fixes the column for all of
+**Decided by the language owner:** a line between the columns of two nested `case`s names both,
+the nested one's and that of the `case` around it, as the error for a branch too far right does
+(`branch_column` and `nested_column`). For the second program above those are columns 36 and 20.
+The layout error carries the outer column too. A label says "has to start on column N"; the rest of
+the wording is the implementer's, in the words the too-far-right error already uses.
+
+[*The first branch fixes the column for all of
 them*](../spec/layout.md#the-first-branch-fixes-the-column-for-all-of-them) already says that
 no line can be indented to such a column, so the chapter needs no change.
 
@@ -83,7 +87,7 @@ Found in the review of the pull request that closed `ERR-48`, which added the ad
 error for a branch that is too far right and left this one, a different error, as it was.
 
 **Acceptance:** Tests in `crates/zelkova-syntax/tests/parser/layout.rs` check the diagnostic of
-each of the three programs above, the `let` one with `é`: no label says "or more", and the
-first says that no line can be indented to column 24 and to start the first branch on a line of
-its own. A body that is not indented far enough still says "or more". `cargo test --workspace`
-passes.
+each of the three programs above, the `let` one with `fg`: no label says "or more", the second
+names columns 36 and 20, and the first says that no line can be indented to column 24 and to start
+the first branch on a line of its own. A body that is not indented far enough still says "or more".
+`cargo test --workspace` passes.
