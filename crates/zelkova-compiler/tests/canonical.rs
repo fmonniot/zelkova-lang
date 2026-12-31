@@ -10111,8 +10111,8 @@ fn a_failed_chunk_between_two_clauses_is_in_no_span_of_theirs() {
 
 /// `TOOL-15`: an annotation of a `let` that stands apart from its binding is a span of its
 /// own, and an error about the binding points at the binding, not across what is between
-/// them. The `let` annotates `x` twice, which is how a binding with its annotation apart
-/// still gets an error of its own beside the one about where annotations go.
+/// them. The `let` annotates `x` twice, so its placement is not judged, and the binding
+/// gets an error of its own beside the `LetNameRepeated` about the second annotation.
 ///
 /// Mutation-checked twice: having `DeclarationSpans::gather` extend the last run with every
 /// piece draws both carets over `y`, and reading `spans.first()` in `let_value` and in

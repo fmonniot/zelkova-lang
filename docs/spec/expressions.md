@@ -789,6 +789,8 @@ An annotation describes the binding of its name, and
 the binding, on the same column, with nothing between the two, not another binding, a comment or
 a blank line. A `let` binding carries at most one.
 
+Another binding between the two is an error:
+
 ```zel expect=canonical-error:AnnotationApart
 module Example exposing ()
 
@@ -800,10 +802,7 @@ f : Flag -> Flag
 f n =
   let
     x : Flag
-
-    -- another binding, between the two
     y = On
-
     x = n
   in
   x

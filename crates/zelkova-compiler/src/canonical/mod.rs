@@ -2996,9 +2996,9 @@ pub enum Error {
     ///
     /// [Where an annotation goes](https://francois.monniot.eu/zelkova-lang/spec/types.html#where-an-annotation-goes) puts
     /// the annotation directly above its declaration with nothing between them: not another
-    /// declaration, or in a `let` another binding, not a comment, not a blank line. A comment after the annotation on its
-    /// own line is a comment between them. An annotation written below its declaration is
-    /// this error too.
+    /// declaration, or in a `let` another binding, not a comment, not a blank line. A
+    /// comment after the annotation on its own line is a comment between them. An
+    /// annotation written below its declaration is this error too.
     AnnotationApart(Name, NodeSpan, NodeSpan),
     /// A declaration with a type annotation and no body, and where the annotation
     /// was written — which is the only part of it there is to point at.
