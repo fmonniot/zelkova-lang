@@ -1981,12 +1981,14 @@ fn a_union_result_is_checked_against_its_declaration() {
 }
 
 /// A union with a type variable takes one predicate per variable, which the call site
-/// builds from the type the union is applied to; a recursive union's function calls
+/// builds from the type the union is applied to. A recursive union's function calls
 /// itself, rather than being built again, and threads its own variable's predicate
-/// through.
+/// through; a constructor's last argument, when it is the union itself, is instead what
+/// the function loops on.
 ///
 /// Mutation-checked by deleting the `contains_key` early return in `Predicates::union`:
-/// building `Tree` then recurses until the stack overflows, and the test aborts.
+/// building `Tree` then recurses until the stack overflows, and the test aborts. And by
+/// answering `false` in `ends_in_itself`, which calls the function on `$v0.c`.
 #[test]
 fn a_recursive_parameterised_union_calls_itself_with_its_variable() {
     let text = facade_across(
@@ -2014,8 +2016,11 @@ fn a_recursive_parameterised_union_calls_itself_with_its_variable() {
     );
     assert!(
         text.contains(
-            "return $is$test_project$Tree$Tree($v0.a, ($v1) => $p0($v1)) && $p0($v0.b) \
-             && $is$test_project$Tree$Tree($v0.c, ($v1) => $p0($v1));"
+            "if (!($is$test_project$Tree$Tree($v0.a, ($v1) => $p0($v1)) && $p0($v0.b))) {\n\
+             \x20         return false;\n\
+             \x20       }\n\
+             \x20       $v0 = $v0.c;\n\
+             \x20       continue;"
         ),
         "got:\n{}",
         text
@@ -5616,6 +5621,65 @@ fn a_union_is_converted_by_the_arguments_that_hold_a_list() {
         text.contains(
             "$send$test_project$Lib$Pair$1(a, ($v0) => $listToArray($v0, ($v1) => $listToArray($v1)))"
         ),
+        "got:\n{}",
+        text
+    );
+}
+
+/// A union with a constructor ending in itself is converted by a loop, which builds each
+/// such value with its last field to be filled and fills it on the next turn. A
+/// constructor whose recursive argument is not the last one calls the function on it.
+///
+/// Mutation-checked by answering `false` in `ends_in_itself`.
+#[test]
+fn a_union_ending_in_itself_is_converted_by_a_loop() {
+    let text = facade_over_list(
+        CORE_LIST,
+        indoc! {r#"
+            module Lib exposing (Chain(..))
+
+            import List exposing (List)
+
+            type Chain
+              = End
+              | Link (List Int) Chain
+              | Fork Chain Int
+        "#},
+        indoc! {r#"
+            module foreign Test exposing (length)
+
+            import Lib exposing (Chain)
+
+            unsafe length : Chain -> Int
+        "#},
+    );
+
+    assert!(
+        text.contains(indoc! {r#"
+            function $send$test_project$Lib$Chain($v0) {
+              const $root = {a: undefined};
+              let $into = $root;
+              let $field = "a";
+              for (;;) {
+                switch ($v0.$) {
+                  case "Link": {
+                    const $built = {$: "Link", a: $listToArray($v0.a), b: undefined};
+                    $into[$field] = $built;
+                    $into = $built;
+                    $field = "b";
+                    $v0 = $v0.b;
+                    continue;
+                  }
+                  case "Fork":
+                    $into[$field] = {$: "Fork", a: $send$test_project$Lib$Chain($v0.a), b: $v0.b};
+                    return $root.a;
+                  default:
+                    $into[$field] = $v0;
+                    return $root.a;
+                }
+              }
+            }
+        "#}),
         "got:\n{}",
         text
     );

@@ -26,6 +26,8 @@ export {
   answers as own,
   answers as tag,
   answers as plainPair,
+  answers as chain,
+  answers as strand,
   answers as consume,
   answers as soon,
 };

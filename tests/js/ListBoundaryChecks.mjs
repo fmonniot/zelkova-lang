@@ -1,7 +1,8 @@
 // The JavaScript checks over a list crossing to a companion and back
 // (crates/zelkova-js/src/lib.rs, "A list"; docs/spec/interop.md#which-types-may-cross-the-boundary):
 // a list is a chain of `Cons` in the program and an array on the companion's side, wherever it
-// sits in the type a signature names. `cargo test` pins the text the conversion emits as
+// sits in the type a signature names; and over a union with a constructor ending in itself, which
+// is walked by a loop. `cargo test` pins the text the conversion emits as
 // (crates/zelkova-js/tests/javascript.rs) and does not run `node`
 // (docs/decisions/dec-18.md#6--the-generated-code-is-checked-in-two-halves-and-cargo-test-does-not-run-node),
 // so this file compiles its fixture itself, with the compiler built from this checkout, and
@@ -20,6 +21,11 @@
 // `Conversions::holds_list`, answering `true` for every union turns "a type no list is in" red.
 // In runtime/js/zelkova.mjs, dropping `$isArrayOf`'s `Object.hasOwn` turns the hole in a
 // `List ()` red, and a recursive `$listToArray` or `$arrayToList` the million elements.
+// In `Predicates::union_function` and `Conversions::union`, treating no constructor as one that
+// `ends_in_itself` turns both checks of a million links red, and in the latter alone, the one
+// that holds a list. Dropping the tests of the other arguments of such a constructor turns "a
+// bad value at the far end of a long chain" red, and storing each link's `$built` in `$v0`
+// rather than a new object turns "neither side's chain is written to" red.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -268,6 +274,94 @@ describe("a List that is not std/core's", () => {
     assert.equal(state.seen, own);
     state.answer = () => [1n, 2n];
     assert.throws(() => Lists.own(own), /`Lists\.own`'s companion returned a value/);
+  });
+});
+
+describe("a union that ends in itself", () => {
+  const strands = [
+    union("Stop"),
+    union("Bead", list(1n), union("Stop")),
+    union("Knot", 2n, union("Bead", list(), union("Loop", union("Stop")))),
+    union("Loop", union("Loop", union("Knot", 3n, union("Stop")))),
+    union("Twist", union("Bead", list(1n), union("Stop")), list(2n)),
+    union("Bead", list(1n), union("Twist", union("Knot", 4n, union("Stop")), list(3n, 4n))),
+  ];
+  const crossed = [
+    union("Stop"),
+    union("Bead", [1n], union("Stop")),
+    union("Knot", 2n, union("Bead", [], union("Loop", union("Stop")))),
+    union("Loop", union("Loop", union("Knot", 3n, union("Stop")))),
+    union("Twist", union("Bead", [1n], union("Stop")), [2n]),
+    union("Bead", [1n], union("Twist", union("Knot", 4n, union("Stop")), [3n, 4n])),
+  ];
+
+  test("each of its constructors crosses both ways", () => {
+    strands.forEach((value, index) => {
+      const result = Lists.strand(value);
+      assert.deepEqual(state.seen, crossed[index]);
+      assert.deepEqual(result, value);
+    });
+  });
+
+  test("a bad value at the far end of a long chain", () => {
+    let answer = union("Link", 1n, union("Link", 2, union("Nought")));
+    for (let index = 0; index < 100_000; index += 1) answer = union("Link", 1n, answer);
+    state.answer = () => answer;
+    assert.throws(() => Lists.chain(union("Nought")), {
+      message: "`Lists.chain`'s companion returned a value its declared type, `Chain`, does not admit",
+    });
+
+    for (const bad of [union("Snip"), union("Knot", 2, union("Stop")), union("Loop", 1n), null]) {
+      state.answer = () => union("Bead", [1n], union("Knot", 1n, bad));
+      assert.throws(() => Lists.strand(union("Stop")), /`Lists\.strand`'s companion returned a value/);
+    }
+  });
+
+  test("neither side's chain is written to", () => {
+    const passed = union("Bead", list(1n), union("Bead", list(2n), union("Stop")));
+    const answer = union("Bead", [3n], union("Bead", [4n], union("Stop")));
+    state.answer = () => answer;
+    const returned = Lists.strand(passed);
+    assert.deepEqual(passed, union("Bead", list(1n), union("Bead", list(2n), union("Stop"))));
+    assert.deepEqual(answer, union("Bead", [3n], union("Bead", [4n], union("Stop"))));
+    assert.deepEqual(returned, union("Bead", list(3n), union("Bead", list(4n), union("Stop"))));
+  });
+});
+
+describe("a chain of a million links", () => {
+  const length = 1_000_000;
+  const chain = (name, end, first) => {
+    let value = union(end);
+    for (let index = length - 1; index >= 0; index -= 1) {
+      value = { $: name, a: first(index), b: value };
+    }
+    return value;
+  };
+  // Walked by hand: `assert.deepEqual` recurses once per link.
+  const check = (value, name, end, holds) => {
+    let index = 0;
+    for (; value.$ === name; value = value.b) {
+      if (!holds(value.a, index)) assert.fail(`link ${index} holds ${value.a}`);
+      index += 1;
+    }
+    assert.equal(value.$, end);
+    assert.equal(index, length);
+  };
+
+  test("holding no list crosses to the companion and back", () => {
+    const passed = chain("Link", "Nought", BigInt);
+    const returned = Lists.chain(passed);
+    assert.equal(state.seen, passed);
+    assert.equal(returned, passed);
+    check(returned, "Link", "Nought", (a, index) => a === BigInt(index));
+  });
+
+  test("holding a list crosses to the companion and back", () => {
+    const passed = chain("Spine", "End", (index) => list(BigInt(index)));
+    const returned = Lists.spine(passed);
+    check(state.seen, "Spine", "End", (a, index) => a.length === 1 && a[0] === BigInt(index));
+    check(returned, "Spine", "End", (a, index) => a.$ === "Cons" && a.a === BigInt(index));
+    check(passed, "Spine", "End", (a, index) => a.$ === "Cons" && a.a === BigInt(index));
   });
 });
 

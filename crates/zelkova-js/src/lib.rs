@@ -259,9 +259,12 @@
 //! emitted into the facade that needs it: it reads `$` against the declaration's
 //! constructors and checks each argument against the type that constructor declares for
 //! it, and it takes one predicate per type variable of the union, so `Maybe Int` is
-//! `$is$…$Maybe(v, ($v0) => …)`. A recursive union's function calls itself, which
-//! terminates because a Zelkova value holds no cycle; the walk costs the size of the
-//! value at every crossing.
+//! `$is$…$Maybe(v, ($v0) => …)`. A recursive union's function calls itself, except
+//! that a constructor whose last argument is the union at its own variables
+//! (`ends_in_itself`) tests its other arguments and goes round a `for (;;)` loop on the
+//! last, so a chain's length costs no stack; a union that branches still recurses once per
+//! level of its depth. The walk terminates because a Zelkova value holds no cycle, and it
+//! costs the size of the value at every crossing.
 //!
 //! A record is decided by what it has and by what it has not: an object that is not an
 //! array and not `null`, whose own keys are the record's labels and no others, each
@@ -309,7 +312,10 @@
 //! `$arrayToList(v)`, given a function converting an element when the element's type holds a
 //! list too; both are loops, so a list's length costs no stack. A tuple and a record holding a
 //! list are built again around the converted parts, and a union is converted by a function of
-//! its own (`conversion`). Nothing the companion returned is written to.
+//! its own (`conversion`). Where a union has a constructor whose last argument is itself
+//! (`ends_in_itself`), its function is a loop: it builds that constructor's value with the
+//! last field still to be filled, and fills it on the next turn, returning only once the
+//! whole value is built. Nothing the companion returned is written to.
 //!
 //! **What holds no list is not converted.** A type no list can be in emits what it would
 //! without this section, and inside a type that holds one, a part that holds none — an `Int`
@@ -880,7 +886,8 @@ const RESERVED: &[&str] = &[
 ///   ([`next_argument`]), one per parameter, and, when its body holds a lambda, `$loop0`,
 ///   `$loop1`, … ([`loop_parameter`]), one per parameter too; and, inside a union predicate or
 ///   conversion, `$v0`, `$v1`, … for the value and `$p0`, `$p1`, … for the predicates or the
-///   conversions of the union's type variables: a `$` and a word that is not in
+///   conversions of the union's type variables; in a union conversion that is a loop,
+///   `$root`, `$into`, `$field` and `$built`: a `$` and a word that is not in
 ///   [`RESERVED`], and no other `$`. The `$jump0`, `$jump1`, … of [`Emitter::jumping_let`] are
 ///   labels, which JavaScript keeps apart from every other name;
 /// - a union predicate, [`predicate`]: `$is`, then the same segments as a hoisted
@@ -2143,7 +2150,9 @@ impl Predicates<'_> {
     /// union, `$p0`, `$p1`, … in declaration order. It answers `false` for anything but
     /// a non-null object, and otherwise switches on `$`: each constructor tests its
     /// arguments, read off the fields [`field`] names, against the types it declares
-    /// for them, and a `$` naming no constructor of the declaration is `false`.
+    /// for them, and a `$` naming no constructor of the declaration is `false`. Where a
+    /// constructor [`ends_in_itself`], the body is a loop, and that constructor reassigns
+    /// `$v0` to its last argument instead of calling the function on it.
     fn union(&mut self, union: &QualName) -> Result<String, NoPredicate> {
         let name = predicate(union);
         if self.functions.contains_key(&name) {
@@ -2193,9 +2202,14 @@ impl Predicates<'_> {
             .collect();
 
         let mut cases = Vec::new();
+        let mut loops = false;
         for constructor in &declaration.variants {
+            // The last argument of a constructor that ends in the union is what the loop
+            // goes round on, so it is not among the tests.
+            let tail = ends_in_itself(union, declaration, constructor);
+            let tested = constructor.type_parameters.len() - usize::from(tail);
             let mut tests = Vec::new();
-            for (index, argument) in constructor.type_parameters.iter().enumerate() {
+            for (index, argument) in constructor.type_parameters[..tested].iter().enumerate() {
                 let value = format!("$v0.{}", field(index));
                 let test =
                     self.test(argument, &value, 1, &parameters)
@@ -2206,6 +2220,24 @@ impl Predicates<'_> {
                             no_predicate
                         })?;
                 tests.push(test);
+            }
+            if tail {
+                loops = true;
+                let guard = if tests.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "      if (!({})) {{\n        return false;\n      }}\n",
+                        tests.join(" && ")
+                    )
+                };
+                cases.push(format!(
+                    "    case {}:\n{}      $v0 = $v0.{};\n      continue;",
+                    string_literal(constructor.name.as_str()),
+                    guard,
+                    field(tested)
+                ));
+                continue;
             }
             let test = if tests.is_empty() {
                 "true".to_string()
@@ -2223,11 +2255,18 @@ impl Predicates<'_> {
         let signature: Vec<&str> = std::iter::once("$v0")
             .chain(predicates.iter().map(String::as_str))
             .collect();
+        let mut body = format!(
+            "  if (typeof $v0 !== \"object\" || $v0 === null) {{\n    return false;\n  }}\n  switch ($v0.$) {{\n{}\n  }}",
+            cases.join("\n")
+        );
+        if loops {
+            body = forever(&body);
+        }
         Ok(format!(
-            "function {}({}) {{\n  if (typeof $v0 !== \"object\" || $v0 === null) {{\n    return false;\n  }}\n  switch ($v0.$) {{\n{}\n  }}\n}}",
+            "function {}({}) {{\n{}\n}}",
             name,
             signature.join(", "),
-            cases.join("\n")
+            body
         ))
     }
 }
@@ -2433,6 +2472,12 @@ impl Conversions<'_> {
     /// conversion of that argument's type, `$p0`, `$p1`, … by the argument's place. A
     /// constructor holding a list is built again around the converted one; a value of any
     /// other constructor is returned as it is.
+    ///
+    /// Where a constructor [`ends_in_itself`], the body is a loop over `$v0`. Each turn
+    /// stores what it has built at `$into[$field]`, which starts as `$root.a`: that
+    /// constructor's value holds `undefined` as its last field until the next turn stores
+    /// the conversion of the last argument there, and any other value ends the loop, the
+    /// function answering `$root.a`.
     fn union(
         &mut self,
         direction: Direction,
@@ -2465,35 +2510,94 @@ impl Conversions<'_> {
         let signature = signature.join(", ");
         let parameters: HashMap<&Name, String> = conversions.iter().cloned().collect();
 
+        let loops = declaration
+            .variants
+            .iter()
+            .any(|constructor| ends_in_itself(union, declaration, constructor));
+        // What a case does with the value it has finished.
+        let answer = |value: &str| {
+            if loops {
+                format!("      $into[$field] = {};\n      return $root.a;", value)
+            } else {
+                format!("      return {};", value)
+            }
+        };
+
         let mut cases = Vec::new();
         for constructor in &declaration.variants {
+            let tail = ends_in_itself(union, declaration, constructor);
+            let walked = constructor.type_parameters.len() - usize::from(tail);
             let mut converted = false;
             let mut fields = vec![format!("$: {}", string_literal(constructor.name.as_str()))];
-            for (index, argument) in constructor.type_parameters.iter().enumerate() {
+            for (index, argument) in constructor.type_parameters[..walked].iter().enumerate() {
                 let value = format!("$v0.{}", field(index));
                 let argument = self.convert(direction, argument, &value, 1, &parameters);
                 converted |= argument.is_some();
                 fields.push(format!("{}: {}", field(index), argument.unwrap_or(value)));
             }
-            if converted {
+            // The last argument of a constructor that ends in the union is a value of the
+            // union this function converts, so it holds a list and the value is built
+            // again whatever its other arguments hold.
+            if tail {
+                let last = field(walked);
+                fields.push(format!("{}: undefined", last));
                 cases.push(format!(
-                    "    case {}:\n      return {{{}}};",
+                    "    case {}: {{\n      const $built = {{{}}};\n      $into[$field] = $built;\n      $into = $built;\n      $field = {};\n      $v0 = $v0.{};\n      continue;\n    }}",
                     string_literal(constructor.name.as_str()),
-                    fields.join(", ")
+                    fields.join(", "),
+                    string_literal(&last),
+                    last
+                ));
+            } else if converted {
+                cases.push(format!(
+                    "    case {}:\n{}",
+                    string_literal(constructor.name.as_str()),
+                    answer(&format!("{{{}}}", fields.join(", ")))
                 ));
             }
         }
-        cases.push("    default:\n      return $v0;".to_string());
+        cases.push(format!("    default:\n{}", answer("$v0")));
 
-        let function = format!(
-            "function {}({}) {{\n  switch ($v0.$) {{\n{}\n  }}\n}}",
-            name,
-            signature,
-            cases.join("\n")
-        );
+        let mut body = format!("  switch ($v0.$) {{\n{}\n  }}", cases.join("\n"));
+        if loops {
+            body = format!(
+                "  const $root = {{a: undefined}};\n  let $into = $root;\n  let $field = \"a\";\n{}",
+                forever(&body)
+            );
+        }
+        let function = format!("function {}({}) {{\n{}\n}}", name, signature, body);
         self.functions.insert(name.clone(), function);
         Some(name)
     }
+}
+
+/// Whether the last argument of `constructor`, one of `declaration`'s, is `union` itself,
+/// applied to `declaration`'s variables in their order: a value of the same type as the one
+/// being walked, which the predicate and the conversions of `union` go on to in a loop.
+fn ends_in_itself(
+    union: &QualName,
+    declaration: &canonical::UnionType,
+    constructor: &canonical::TypeConstructor,
+) -> bool {
+    match constructor.type_parameters.last() {
+        Some(canonical::Type::Type(name, arguments)) => {
+            name == union
+                && arguments.len() == declaration.variables.len()
+                && arguments
+                    .iter()
+                    .zip(&declaration.variables)
+                    .all(|(argument, variable)| {
+                        matches!(argument, canonical::Type::Variable(v) if v == variable)
+                    })
+        }
+        _ => false,
+    }
+}
+
+/// The statements `body`, indented as a function's body, run again each time they `continue`.
+fn forever(body: &str) -> String {
+    let body: Vec<String> = body.lines().map(|line| format!("  {}", line)).collect();
+    format!("  for (;;) {{\n{}\n  }}", body.join("\n"))
 }
 
 /// An arrow function of one parameter answering `body`, which is parenthesised where its
