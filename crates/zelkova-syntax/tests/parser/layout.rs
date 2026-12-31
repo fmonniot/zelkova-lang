@@ -1010,6 +1010,34 @@ fn a_branch_body_on_deeper_lines_parses() {
     }
 }
 
+/// One column right of its siblings is right of them too. Only a first branch on the line of
+/// its `of` can sit on an even column, so only there is the next column one a line can
+/// start on.
+///
+/// Mutation-checked by giving a `CaseBranch` the `indent` `min_indent + 1` in
+/// `Layout::layout_token`: the source then parses.
+#[test]
+fn a_branch_one_column_right_of_its_siblings_is_misaligned() {
+    assert_eq!(
+        misaligned_branch("  case mm of A -> 1\n              B -> 2\n"),
+        ("B -> 2".to_owned(), 14)
+    );
+}
+
+/// A branch body may start in the column right of its pattern.
+///
+/// Mutation-checked by giving a `CaseBranch` the `indent` `min_indent + 1` in
+/// `Layout::layout_token`: the branch then closes on the body.
+#[test]
+fn a_branch_body_one_column_right_of_its_pattern_parses() {
+    // `On` is in column 24 and `1`, after 24 spaces, in column 25.
+    let source =
+        "module Example exposing (f)\n\ndescribe f = case f of On ->\n                        1\n";
+    let file = SimpleFile::new("test".to_owned(), source.to_owned());
+
+    parser::parse(&file).expect("the body is deeper than its pattern");
+}
+
 /// A deeper line that also ends a `case` of the body above may be meant for either one,
 /// and the diagnostic names the column of each. Of several it ends, it names the outermost.
 ///

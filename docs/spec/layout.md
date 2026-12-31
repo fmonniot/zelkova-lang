@@ -279,11 +279,12 @@ describe f =
 A deeper line begins a branch when it opens with a [pattern](patterns.md) followed by `->`.
 Here the error is reported on `Off`, and names the column the branches start on.
 
-**Known gap:** a branch exactly one column right of the others should be rejected, and is
-accepted. A branch body starting one column right of its pattern should be accepted, and is
-rejected. [`docs/tickets/bug-59.md`](../tickets/bug-59.md) tracks both.
+A first branch on the line of the `of` fixes the column in the same way. Where that leaves an
+odd number of spaces before the column, no line can be indented to it
+([*Indentation is measured in two-space levels*](#indentation-is-measured-in-two-space-levels)),
+so indentation cannot put a later branch there. One column right is already too far:
 
-```zel expect=ok
+```zel expect=parse-error:LayoutError
 module Example exposing ()
 
 type Flag
