@@ -128,11 +128,13 @@ impl<'a> ClassTable<'a> {
     ///
     /// An interface carries the signature of each class its module exposes, of each
     /// unexposed class whose member an exposed class's derivations name
-    /// ([`Interface::derivation_classes`]), and of every superclass of a class it exposes
-    /// ([`Interface::superclasses`]), so the superclasses of a class a constraint can name
-    /// here are followed all the way up. A class is derivable when its signature in any of
-    /// the three says so, or when its declaring module's interface lists it
-    /// ([`Interface::derivable_classes`]).
+    /// ([`Interface::derivation_classes`]), of each class those derivations bring with them
+    /// ([`Interface::derivation_imports`]), and of every superclass
+    /// of a class it exposes ([`Interface::superclasses`]), so the superclasses of a class a
+    /// constraint can name here are followed all the way up. A class is derivable when any
+    /// of those signatures says so, when its declaring module's interface lists it
+    /// ([`Interface::derivable_classes`]), or when a class module's interface carries that
+    /// fact ([`DerivationImports::derivable`](crate::canonical::DerivationImports::derivable)).
     pub(super) fn of(
         module: &'a CanonicalModule,
         interfaces: &'a HashMap<Name, Interface>,
@@ -157,6 +159,13 @@ impl<'a> ClassTable<'a> {
                 }
                 classes.insert(qualified, signature);
             }
+            for (name, signature) in &interface.derivation_imports.classes {
+                if signature.derivable() {
+                    derivable.insert(name.clone());
+                }
+                classes.insert(name.clone(), signature);
+            }
+            derivable.extend(interface.derivation_imports.derivable.iter().cloned());
             for name in &interface.derivable_classes {
                 derivable.insert(interface.module_name.qualify_name(name));
             }

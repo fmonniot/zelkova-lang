@@ -2537,6 +2537,7 @@ fn helper_interface() -> (Name, Interface) {
         infix_functions: HashMap::new(),
         derivation_values: HashMap::new(),
         derivation_classes: HashMap::new(),
+        derivation_imports: Default::default(),
         superclasses: HashMap::new(),
         derivable_classes: HashSet::new(),
         classes: HashMap::new(),
@@ -3946,6 +3947,7 @@ fn basics_interface_with_plus() -> (Name, Interface) {
         infix_functions: HashMap::new(),
         derivation_values: HashMap::new(),
         derivation_classes: HashMap::new(),
+        derivation_imports: Default::default(),
         superclasses: HashMap::new(),
         derivable_classes: HashSet::new(),
         classes: HashMap::new(),
@@ -10969,4 +10971,574 @@ fn an_unexposed_class_asks_no_annotation_of_what_its_derivation_names() {
         check_package(&package, &Overlay::new()).expect("the manifest and the build resolve");
 
     assert!(check.errors.is_empty(), "got {:?}", check.errors);
+}
+
+// ── What a derivation names of a module the deriving package cannot import ───
+
+/// Three packages under a fresh directory: `a` depending on `b`, and `b` on `c`, both
+/// unwrapped. `b`'s `Shape` declares the class `Same`, whose derivation answers `matched`
+/// where two constructors agree, and imports `Third`, which holds `whenEqual` and `Yes`:
+/// a module of `c`, or one `b` keeps private. `a`'s `Main` derives the class, and `extra`
+/// ends it.
+fn third_party_derivation(
+    test: &str,
+    private: bool,
+    matched: &str,
+    extra: &str,
+) -> std::path::PathBuf {
+    let root = fresh_build_dir(test);
+    let manifest = |name: &str, private: &str, dependency: Option<&str>| {
+        let dependency = dependency.map_or(String::new(), |other| {
+            format!("[dependencies.{other}]\npath = \"../{other}\"\nwrapped = false\n\n")
+        });
+        format!(
+            "name = \"{name}\"\nversion = \"0.1.0\"\nprivate-modules = [{private}]\n\n\
+             [dependencies.zelkova-core]\npath = \"{}\"\n\n{dependency}[test-dependencies]\n",
+            std_package_root().display()
+        )
+    };
+    let third = "module Third exposing (Answer(..), whenEqual)\n\ntype Answer\n  = Yes\n  | No\n\n\
+                 whenEqual : Bool\nwhenEqual =\n  True\n";
+    let shape = indoc::formatdoc! {r#"
+        module Shape exposing (Same)
+
+        import Third
+
+        class Same a where
+          same : a -> a -> Bool
+
+          derived same
+            matched = {matched}
+            differed _ _ = False
+            combine x y =
+              case x of
+                True ->
+                  y
+
+                False ->
+                  False
+    "#};
+    let main = indoc::formatdoc! {r#"
+        module Main exposing (Switch, unchanged)
+
+        import Shape exposing (Same)
+
+        type Switch
+          = On
+          | Off
+
+        instance Same Switch where
+          derived
+
+        unchanged : Switch -> Bool
+        unchanged switch =
+          same switch switch
+        {extra}
+    "#};
+
+    let b_private = if private { "\"Third\"" } else { "" };
+    let a_manifest = manifest("a", "", Some("b"));
+    let b_manifest = manifest("b", b_private, (!private).then_some("c"));
+    let mut files = vec![
+        ("a/zelkova.toml", a_manifest.as_str()),
+        ("a/src/Main.zel", main.as_str()),
+        ("b/zelkova.toml", b_manifest.as_str()),
+        ("b/src/Shape.zel", shape.as_str()),
+    ];
+    let c_manifest = manifest("c", "", None);
+    if private {
+        files.push(("b/src/Third.zel", third));
+    } else {
+        files.push(("c/zelkova.toml", c_manifest.as_str()));
+        files.push(("c/src/Third.zel", third));
+    }
+    write_files(&root, &files);
+    root.join("a")
+}
+
+/// A `matched` naming the constructor `Third.Yes`, in an expression and in a pattern.
+const MATCHED_BY_CONSTRUCTOR: &str = "\n      case Third.Yes of\n        Third.Yes ->\n          True\n\n        Third.No ->\n          False\n";
+
+/// A derived instance computes with a value of a package its own does not depend on.
+///
+/// Mutation-checked by not inserting `derivation_imports.values` into the environment in
+/// `typer::type_check_recovering`: the typer says no module in reach publishes it.
+#[test]
+fn a_derivation_names_a_value_of_a_package_not_depended_on() {
+    let package = third_party_derivation("third_value", false, "Third.whenEqual", "");
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// The same, of a module the class's package keeps private.
+///
+/// Mutation-checked by publishing an empty `derivation_imports` in
+/// `canonical::Module::to_interface`: the build has errors.
+#[test]
+fn a_derivation_names_a_value_of_a_private_module() {
+    let package = third_party_derivation("private_value", true, "Third.whenEqual", "");
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// A constructor, in an expression and in a pattern, of a package not depended on.
+///
+/// Mutation-checked by not inserting `derivation_imports.unions` into the unions of
+/// `typer::Translation::of`: no type in reach declares the constructor.
+#[test]
+fn a_derivation_names_a_constructor_of_a_package_not_depended_on() {
+    let package = third_party_derivation("third_constructor", false, MATCHED_BY_CONSTRUCTOR, "");
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// The same, of a module the class's package keeps private.
+///
+/// Mutation-checked by collecting no unions in `derivation::imported_declarations`: the
+/// build has errors.
+#[test]
+fn a_derivation_names_a_constructor_of_a_private_module() {
+    let package = third_party_derivation("private_constructor", true, MATCHED_BY_CONSTRUCTOR, "");
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// What an interface carries of another module is no name its importer can write.
+///
+/// Mutation-checked by entering each value of `Interface::derivation_imports` into the
+/// scope in `canonical::environment::process_import`: `Third.whenEqual` resolves.
+#[test]
+fn what_a_derivation_imports_stays_out_of_an_importers_reach() {
+    let package = third_party_derivation(
+        "third_out_of_reach",
+        false,
+        "Third.whenEqual",
+        "\nwritten : Bool\nwritten =\n  Third.whenEqual\n",
+    );
+
+    let errors = check_package(&package, &Overlay::new())
+        .expect("the manifest and the build resolve")
+        .errors;
+
+    match sharing_canonical_errors(&errors, "Main") {
+        [canonical::Error::ModuleNotImported(name, ..)] => assert_eq!(name.as_str(), "Third"),
+        other => panic!("expected `Third` not to be imported, got {:?}", other),
+    }
+}
+
+/// An operator, a class member and a constrained value of another package, and a private
+/// module's declarations, derived and walked over records, beside modules of the deriving
+/// package with the same names.
+///
+/// Mutation-checked each on its own, the build having errors: by not looking in
+/// `infix_functions`, and by recording no class, in `derivation::imported_declarations`.
+#[test]
+fn a_derivation_names_every_kind_of_import_of_its_classs_module() {
+    let package = fixture_package("package_derived_import");
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// A package of [`package_graph`]: its name, the packages beside it that it depends on,
+/// its private modules, and its modules' names and sources.
+type GraphPackage<'a> = (
+    &'a str,
+    &'a [&'a str],
+    &'a [&'a str],
+    &'a [(&'a str, &'a str)],
+);
+
+/// Packages under a fresh directory, each also depending on `std/core`. Answers the root of
+/// the first.
+fn package_graph(test: &str, packages: &[GraphPackage]) -> std::path::PathBuf {
+    let root = fresh_build_dir(test);
+    let mut files = Vec::new();
+    for (name, dependencies, private, modules) in packages {
+        let dependencies: String = dependencies
+            .iter()
+            .map(|other| {
+                format!("[dependencies.{other}]\npath = \"../{other}\"\nwrapped = false\n\n")
+            })
+            .collect();
+        let private: Vec<String> = private.iter().map(|m| format!("\"{m}\"")).collect();
+        files.push((
+            format!("{name}/zelkova.toml"),
+            format!(
+                "name = \"{name}\"\nversion = \"0.1.0\"\nprivate-modules = [{}]\n\n\
+                 [dependencies.zelkova-core]\npath = \"{}\"\n\n{dependencies}[test-dependencies]\n",
+                private.join(", "),
+                std_package_root().display()
+            ),
+        ));
+        for (module, source) in *modules {
+            files.push((format!("{name}/src/{module}.zel"), source.to_string()));
+        }
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, source)| (path.as_str(), source.as_str()))
+        .collect();
+    write_files(&root, &files);
+    root.join(packages[0].0)
+}
+
+/// `b`'s `Shape`: the class `Same`, whose derivation answers `matched` where two
+/// constructors agree, after `imports` and before `rest`.
+fn shape_module(imports: &str, matched: &str, rest: &str) -> String {
+    indoc::formatdoc! {r#"
+        module Shape exposing (Same)
+
+        {imports}
+
+        class Same a where
+          same : a -> a -> Bool
+
+          derived same
+            matched = {matched}
+            differed _ _ = False
+            combine x y =
+              case x of
+                True ->
+                  y
+
+                False ->
+                  False
+
+        {rest}
+    "#}
+}
+
+/// `a`'s `Main`, deriving `Shape`'s `Same`.
+const DERIVES_SAME: &str = indoc::indoc! {r#"
+    module Main exposing (Switch, unchanged)
+
+    import Shape exposing (Same)
+
+    type Switch
+      = On
+      | Off
+
+    instance Same Switch where
+      derived
+
+    unchanged : Switch -> Bool
+    unchanged switch =
+      same switch switch
+"#};
+
+/// `a` depending on `b` alone, whose `Shape` names `matched` out of `third`, a module of
+/// `c` or one `b` keeps private.
+fn wrapped_third(test: &str, private: bool, third: &str, matched: &str) -> std::path::PathBuf {
+    let shape = shape_module("import Third", matched, "");
+    let third = [("Third", third)];
+    if private {
+        let b = [("Shape", shape.as_str()), third[0]];
+        package_graph(
+            test,
+            &[
+                ("a", &["b"], &[], &[("Main", DERIVES_SAME)]),
+                ("b", &[], &["Third"], &b),
+            ],
+        )
+    } else {
+        package_graph(
+            test,
+            &[
+                ("a", &["b"], &[], &[("Main", DERIVES_SAME)]),
+                ("b", &["c"], &[], &[("Shape", &shape)]),
+                ("c", &[], &[], &third),
+            ],
+        )
+    }
+}
+
+const WRAP: &str = indoc::indoc! {r#"
+    module Third exposing (Wrap(..), unwrap)
+
+    type Wrap
+      = Wrap Bool
+
+    unwrap : Wrap -> Bool
+    unwrap w =
+      True
+"#};
+
+const BOX: &str = indoc::indoc! {r#"
+    module Third exposing (Box(..), unbox)
+
+    type Box a
+      = Box a
+
+    unbox : Box a -> Bool
+    unbox box =
+      True
+"#};
+
+/// A constructor that takes arguments, named only in an expression: no pattern carries
+/// its union.
+///
+/// Mutation-checked by inserting no union for `References::constructors` in
+/// `derivation::imported_declarations`: no type in reach declares the constructor.
+#[test]
+fn a_derivation_builds_with_a_constructor_of_a_package_not_depended_on() {
+    for (test, third, matched) in [
+        ("wrap_third", WRAP, "Third.unwrap (Third.Wrap True)"),
+        ("box_third", BOX, "Third.unbox (Third.Box True)"),
+    ] {
+        let package = wrapped_third(test, false, third, matched);
+
+        let result = compile_package(&package);
+
+        assert!(result.is_ok(), "{test}: got {:?}", result);
+    }
+}
+
+/// The same, of a module the class's package keeps private.
+///
+/// Mutation-checked as the test above.
+#[test]
+fn a_derivation_builds_with_a_constructor_of_a_private_module() {
+    for (test, third, matched) in [
+        ("wrap_private", WRAP, "Third.unwrap (Third.Wrap True)"),
+        ("box_private", BOX, "Third.unbox (Third.Box True)"),
+    ] {
+        let package = wrapped_third(test, true, third, matched);
+
+        let result = compile_package(&package);
+
+        assert!(result.is_ok(), "{test}: got {:?}", result);
+    }
+}
+
+/// `d`'s `Lower`: a derivable class `Top` with an instance for `Bool`.
+const LOWER_TOP: &str = indoc::indoc! {r#"
+    module Lower exposing (Top)
+
+    class Top a where
+      top : a -> a -> Bool
+
+      derived top
+        matched = True
+        differed _ _ = False
+        combine x y =
+          y
+
+    instance Top Bool where
+      top x _ =
+        x
+"#};
+
+/// `a` depending on `b`, `b` on `c` and `d`, and `c` on `d`: `b`'s `Shape` names what it
+/// does of `c`'s `Third`, and `Top`, which `d` declares, is out of `a`'s reach.
+fn above_third(test: &str, third: &str, shape: &str) -> std::path::PathBuf {
+    package_graph(
+        test,
+        &[
+            ("a", &["b"], &[], &[("Main", DERIVES_SAME)]),
+            ("b", &["c", "d"], &[], &[("Shape", shape)]),
+            ("c", &["d"], &[], &[("Third", third)]),
+            ("d", &[], &[], &[("Lower", LOWER_TOP)]),
+        ],
+    )
+}
+
+/// The superclass, and the superclass of that, of a class whose member a derivation names.
+///
+/// Mutation-checked by not extending `pending` with a signature's superclasses in
+/// `derivation::superclass_closure`: `Top` is said to carry no derivation.
+#[test]
+fn a_derivation_carries_the_superclasses_of_a_members_class() {
+    let third = indoc::indoc! {r#"
+        module Third exposing (Sub, Holder, held)
+
+        import Lower exposing (Top)
+
+        type Holder a
+          = Holder a
+
+        held : Holder { x : Bool }
+        held =
+          Holder { x = True }
+
+        class Top a => Mid a where
+          mid : a -> Bool
+
+        class Mid a => Sub a where
+          subm : a -> Bool
+
+        instance Top a => Top (Holder a) where
+          top _ _ =
+            True
+
+        instance Top a => Mid (Holder a) where
+          mid _ =
+            True
+
+        instance Top a => Sub (Holder a) where
+          subm _ =
+            True
+    "#};
+    let shape = shape_module("import Third exposing (Sub)", "subm Third.held", "");
+    let package = above_third("member_superclasses", third, &shape);
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// The class a carried value's context names.
+///
+/// Mutation-checked by seeding no class from an imported signature's context in
+/// `derivation::imported_declarations`: `Top` is said to carry no derivation.
+#[test]
+fn a_derivation_carries_the_classes_of_a_values_context() {
+    let third = indoc::indoc! {r#"
+        module Third exposing (useTop)
+
+        import Lower exposing (Top)
+
+        useTop : Top a => a -> Bool
+        useTop x =
+          top x x
+    "#};
+    let shape = shape_module("import Third", "Third.useTop { x = True }", "");
+    let package = above_third("value_context", third, &shape);
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// A class in a carried value's context that its own module does not expose: all that is
+/// published of it is that it is derivable.
+///
+/// Mutation-checked by not extending `derivable` with `derivation_imports.derivable` in
+/// `typer::classes::ClassTable::of`: `Top` is said to carry no derivation.
+#[test]
+fn a_derivation_carries_that_an_unexposed_class_is_derivable() {
+    let third = indoc::indoc! {r#"
+        module Third exposing (useTop)
+
+        class Top a where
+          top : a -> a -> Bool
+
+          derived top
+            matched = True
+            differed _ _ = False
+            combine x y =
+              y
+
+        instance Top Bool where
+          top x _ =
+            x
+
+        useTop : Top a => a -> Bool
+        useTop x =
+          top x x
+    "#};
+    let package = wrapped_third(
+        "unexposed_context_class",
+        false,
+        third,
+        "Third.useTop { x = True }",
+    );
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// The class the context of a value of the class's own module names.
+///
+/// Mutation-checked by seeding no class from `Readable::own_context` in
+/// `derivation::imported_declarations`: `Top` is said to carry no derivation.
+#[test]
+fn a_derivation_carries_the_classes_of_its_modules_own_contexts() {
+    let shape = shape_module(
+        "import Lower exposing (Top)",
+        "useTop { x = True }",
+        "useTop : Top a => a -> Bool\nuseTop x =\n  top x x",
+    );
+    let package = above_third("own_context", "module Third exposing ()\n", &shape);
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// The superclass of an unexposed class of the class's module, whose member a derivation
+/// names.
+///
+/// Mutation-checked by seeding no class for a member of the module's own in
+/// `derivation::imported_declarations`: `Top` is said to carry no derivation.
+#[test]
+fn a_derivation_carries_the_superclasses_of_its_modules_own_classes() {
+    let shape = shape_module(
+        "import Lower exposing (Top)",
+        "mine (Holder { x = True })",
+        indoc::indoc! {r#"
+            type Holder a
+              = Holder a
+
+            class Top a => Mine a where
+              mine : a -> Bool
+
+            instance Top a => Top (Holder a) where
+              top _ _ =
+                True
+
+            instance Top a => Mine (Holder a) where
+              mine _ =
+                True
+        "#},
+    );
+    let package = above_third("own_superclass", "module Third exposing ()\n", &shape);
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
+}
+
+/// A carried member's class that a record reaches through its derivation.
+///
+/// Mutation-checked by deleting the `derivation_imports.classes` loop of
+/// `typer::classes::ClassTable::of`: there is no instance of `Sub` for the record type.
+#[test]
+fn a_derivation_walks_a_record_with_a_carried_class() {
+    let third = indoc::indoc! {r#"
+        module Third exposing (Sub)
+
+        class Sub a where
+          subm : a -> a -> Bool
+
+          derived subm
+            matched = True
+            differed _ _ = False
+            combine x y =
+              y
+
+        instance Sub Bool where
+          subm x _ =
+            x
+    "#};
+    let package = wrapped_third(
+        "carried_class_record",
+        false,
+        third,
+        "Third.subm { x = True } { x = True }",
+    );
+
+    let result = compile_package(&package);
+
+    assert!(result.is_ok(), "got {:?}", result);
 }

@@ -1,0 +1,14 @@
+# The dependency of `tests/fixtures/package_derived_import`: classes whose derivations
+# name what `src/Kit.zel` imports, from another package and from a module this package
+# keeps private.
+name = "dep-derived-import"
+version = "0.1.0"
+private-modules = ["Hidden"]
+
+[dependencies.zelkova-core]
+path = "../../../std/core"
+
+[dependencies.dep-derived-import-third]
+path = "../dep_derived_import_third"
+
+[test-dependencies]

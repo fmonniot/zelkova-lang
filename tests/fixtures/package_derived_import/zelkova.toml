@@ -1,0 +1,16 @@
+# The fixture `tests/js/DerivedImportChecks.mjs` compiles and loads: instances of classes
+# whose derivations name what the classes' module imports and this package cannot. Its
+# own `Third` and `Hidden` share their names with those modules. `cargo test` checks that
+# it builds (crates/zelkova/tests/pipeline.rs), and `node --test 'tests/js/**/*.mjs'`
+# loads the output.
+name = "package-derived-import"
+version = "0.1.0"
+private-modules = []
+
+[dependencies.zelkova-core]
+path = "../../../std/core"
+
+[dependencies.dep-derived-import]
+path = "../dep_derived_import"
+
+[test-dependencies]

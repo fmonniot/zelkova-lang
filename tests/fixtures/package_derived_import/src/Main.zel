@@ -1,0 +1,106 @@
+module Main exposing (..)
+
+import DepDerivedImport.Kit exposing (Valued, Built, Operated, Answered, Checked, Kept, Matched)
+
+
+type D
+  = F
+  | G D
+
+
+instance Valued D where
+  derived
+
+
+instance Built D where
+  derived
+
+
+instance Operated D where
+  derived
+
+
+instance Answered D where
+  derived
+
+
+instance Checked D where
+  derived
+
+
+instance Kept D where
+  derived
+
+
+instance Matched D where
+  derived
+
+
+valuedSame : Bool
+valuedSame =
+  valued (G F) (G F)
+
+
+valuedDiffer : Bool
+valuedDiffer =
+  valued (G F) F
+
+
+builtSame : Bool
+builtSame =
+  built (G F) (G F)
+
+
+builtDiffer : Bool
+builtDiffer =
+  built (G F) F
+
+
+operatedSame : Bool
+operatedSame =
+  operated (G F) (G F)
+
+
+operatedDiffer : Bool
+operatedDiffer =
+  operated (G F) F
+
+
+answeredSame : Bool
+answeredSame =
+  answered (G F) (G F)
+
+
+answeredDiffer : Bool
+answeredDiffer =
+  answered (G F) F
+
+
+checkedSame : Bool
+checkedSame =
+  checked (G F) (G F)
+
+
+checkedDiffer : Bool
+checkedDiffer =
+  checked (G F) F
+
+
+keptSame : Bool
+keptSame =
+  kept (G F) (G F)
+
+
+keptDiffer : Bool
+keptDiffer =
+  kept (G F) F
+
+
+agreedSame : Bool
+agreedSame =
+  agreed (G F) (G F)
+
+
+agreedDiffer : Bool
+agreedDiffer =
+  agreed (G F) F

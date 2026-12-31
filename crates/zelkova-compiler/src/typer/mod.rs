@@ -1630,6 +1630,23 @@ pub fn type_check_recovering(module: &Module, interfaces: &HashMap<Name, Interfa
                 &mut counter,
             );
         }
+
+        // What a class's derivations name of modules this one may not import.
+        let imports = &interface.derivation_imports;
+        for (qname, signature) in &imports.values {
+            let scheme = scheme_of(&signature.tpe, &signature.context, &mut counter);
+            global.insert(environment_key(qname), scheme);
+        }
+        for (class, signature) in &imports.classes {
+            let declaring = ModuleName::new(class.package().clone(), class.module_name());
+            insert_members(
+                &mut global,
+                &declaring,
+                &class.unqualified_name(),
+                signature,
+                &mut counter,
+            );
+        }
     }
 
     // This module's own classes' members, under the name a `VarTopLevel` spells.
@@ -2647,6 +2664,19 @@ impl<'a> Translation<'a> {
             {
                 for member in &class.members {
                     foreign_arities.insert(interface.module_name.qualify_name(&member.name), 0);
+                }
+            }
+
+            let imports = &interface.derivation_imports;
+            for (name, union_type) in &imports.unions {
+                unions.insert(name.clone(), union_type);
+            }
+            for (name, signature) in &imports.values {
+                foreign_arities.insert(name.clone(), signature.arity);
+            }
+            for (name, class) in &imports.classes {
+                for member in &class.members {
+                    foreign_arities.insert(name.sibling(&member.name), 0);
                 }
             }
         }

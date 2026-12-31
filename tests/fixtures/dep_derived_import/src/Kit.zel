@@ -1,0 +1,95 @@
+module Kit exposing (Valued, Built, Operated, Answered, Checked, Kept, Matched)
+
+import DepDerivedImportThird.Third as Third exposing ((&&&))
+import Hidden
+
+
+-- Names a value of another package.
+class Valued a where
+  valued : a -> a -> Bool
+
+  derived valued
+    matched = Third.whenEqual
+    differed _ _ = False
+    combine x y =
+      if x then y else False
+
+
+-- Builds and matches constructors of another package.
+class Built a where
+  built : a -> a -> Bool
+
+  derived built
+    matched =
+      case Third.Yes of
+        Third.Yes ->
+          True
+
+        Third.No ->
+          False
+
+    differed _ _ = False
+    combine x y =
+      if x then y else False
+
+
+-- Names an operator of another package.
+class Operated a where
+  operated : a -> a -> Bool
+
+  derived operated
+    matched = True
+    differed _ _ = False
+    combine x y =
+      x &&& y
+
+
+-- Names a member of another package's class.
+class Answered a where
+  answered : a -> a -> Bool
+
+  derived answered
+    matched = Third.judge Third.Yes
+    differed _ _ = False
+    combine x y =
+      if x then y else False
+
+
+-- Names a value of another package that has a context.
+class Checked a where
+  checked : a -> a -> Bool
+
+  derived checked
+    matched = Third.reflexive True
+    differed _ _ = False
+    combine x y =
+      if x then y else False
+
+
+-- Names a value of a module this package keeps private.
+class Kept a where
+  kept : a -> a -> Bool
+
+  derived kept
+    matched = Hidden.whenEqual
+    differed _ _ = False
+    combine x y =
+      if x then y else False
+
+
+-- Builds and matches constructors of a module this package keeps private.
+class Matched a where
+  agreed : a -> a -> Bool
+
+  derived agreed
+    matched =
+      case Hidden.Yes of
+        Hidden.Yes ->
+          True
+
+        Hidden.No ->
+          False
+
+    differed _ _ = False
+    combine x y =
+      if x then y else False

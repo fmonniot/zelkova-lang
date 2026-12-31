@@ -1,0 +1,11 @@
+module Hidden exposing (Answer(..), whenEqual)
+
+
+type Answer
+  = Yes
+  | No
+
+
+whenEqual : Bool
+whenEqual =
+  True

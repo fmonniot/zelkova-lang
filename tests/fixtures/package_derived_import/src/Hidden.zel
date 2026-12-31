@@ -1,0 +1,6 @@
+module Hidden exposing (whenEqual)
+
+
+whenEqual : Bool
+whenEqual =
+  False
